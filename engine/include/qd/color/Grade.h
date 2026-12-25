@@ -44,7 +44,8 @@ void pack(const Basic& b, float p[16]);
 Rgb basic(const float p[16], Rgb linear);
 Rgb saturate(Rgb linear, float saturation, float vibrance);  // 1 and 0: as it was
 // Tints for shadows, midtones and highlights (three times r, g, b in -100..100); keep: brightness does not change.
-Rgb balance(const float tints[9], bool keep, Rgb linear);
+// lights: the three ranges lighter or darker, -100..100, each by up to a stop and a half.
+Rgb balance(const float tints[9], bool keep, Rgb linear, const float lights[3] = nullptr);
 float zones(float stops, float highlights, float shadows, float whites);  // stops from mid grey, in and out; -1..1
 float tone(float linear, float contrast, float blacks);                   // -1..1
 
@@ -63,6 +64,27 @@ enum Curve { Master, Red, Green, Blue, HueSat, HueHue, HueLuma, LumaSat, SatSat 
 // of the RGB curves, all from the same one.
 Rgb curves(const float* tables, Rgb linear);
 
+// ---- the look over the correction (OpCreative)
+// Faded Film lifts black and lets white down, the way a print ages. The two tints push the dark and the light tones towards
+// a place on a colour wheel (red at the top, then yellow, green, cyan, blue and magenta round to the left) and leave the
+// brightness alone; the balance moves the tone where one gives way to the other.
+struct Creative {
+    float faded = 0, vibrance = 0, saturation = 100;  // 0..100, -100..100, 0..200
+    float shadow[2] = {0, 0}, highlight[2] = {0, 0};  // -1..1 to the right and up
+    float balance = 0;                                // -100..100
+    bool rests() const;
+};
+void pack(const Creative& c, float p[16]);
+Rgb creative(const float p[16], Rgb linear);
+// A place on that wheel as how much each channel gets, -1..1.
+Rgb wheel(float x, float y);
+
+// ---- vignette (OpLensVignette)
+// How many stops a point is changed by: nothing inside the midpoint, all of it past the feather. x, y in 0..1 of the frame.
+struct Vignette { float amount = 0, midpoint = 50, roundness = 0, feather = 50; };  // stops -5..5, 0..100, -100..100, 0..100
+void pack(const Vignette& v, float p[16]);
+float vignette(const float p[16], float x, float y, float aspect);
+
 // ---- one colour of the picture (OpHslSecondary)
 struct Key {
     float hue = 0, hueRange = 180, hueSoft = 10;            // degrees; 180 either way is every hue
@@ -70,9 +92,12 @@ struct Key {
     float lumaLow = 0, lumaHigh = 100, lumaSoft = 10;
     bool invert = false;
 };
-void pack(const Key& k, int show, float p[16]);  // show: 0 the picture, 1 colour on grey, 2 colour on black, 3 the key itself
+void pack(const Key& k, int show, float p[16]);  // show: 0 the picture, 1 colour on grey, 2 colour on black, 3 the key itself, 4 the key as light
 float key(const float p[16], Rgb linear);        // how much of a pixel is chosen, 0..1
-Rgb secondary(const float p[16], const float correction[16], Rgb linear);
+// The correction: kSecondarySize numbers - the sixteen of Basic, then what balance takes (nine tints, keep, three lights).
+constexpr std::size_t kSecondarySize = 29;
+Rgb correct(const float* correction, Rgb linear);
+Rgb secondary(const float p[16], const float* correction, Rgb linear);
 
 // ---- Color Mode (OpColorMode)
 // One grade in four places, each on what the one before made: the whole picture, its shadows, its highlights, and a
@@ -99,6 +124,11 @@ struct Shift { float hue = 0, sat = 0, turn = 0, luma = 0; };
 void shiftCurves(const std::vector<Shift>& shifts, std::vector<CurvePoint> (&out)[3]);
 // The colours a picture is made of, strongest first, at least 25 degrees apart: where a panel offers to shift them.
 std::vector<float> mainHues(const std::vector<Rgb>& pixels, std::size_t most = 6);
+
+// What the wheels and the saturation take to make one picture look like another: the tones where the other has them, the
+// tint of its shadows, midtones and highlights, and as much colour. As balance reads them, and a percentage.
+struct Match { float tints[9] = {}, lights[3] = {}, saturation = 100; };
+Match match(const std::vector<Rgb>& from, const std::vector<Rgb>& to);
 
 // Settings that open a shot up: black and white at the ends of the range, the middle where it reads, neutrals neutral.
 // pixels: linear Rec.709, opaque.

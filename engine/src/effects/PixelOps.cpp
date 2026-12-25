@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -115,6 +116,17 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
         store({o.r, o.g, o.b}, a);
         return;
     }
+    if (op == 31) {
+        const grade::Rgb o = grade::creative(p, {L.r, L.g, L.b});
+        store({o.r, o.g, o.b}, a);
+        return;
+    }
+    if (op == 32) {
+        const float k = std::exp2(grade::vignette(p, (static_cast<float>(x) + 0.5f) / static_cast<float>(w), (static_cast<float>(y) + 0.5f) / static_cast<float>(h),
+                                                  static_cast<float>(w) / static_cast<float>(h)));
+        for (int c = 0; c < 3; ++c) px[c] *= k;
+        return;
+    }
     if (op == 28) {
         const grade::Rgb o = grade::mode(tbl.data(), {L.r, L.g, L.b});
         store({o.r, o.g, o.b}, a);
@@ -132,7 +144,7 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
     }
     if (op >= 17 && op <= 19) {  // grading works on light, not on code values: see qd/color/Grade.h
         const grade::Rgb in{L.r, L.g, L.b};
-        const grade::Rgb o = op == 17 ? grade::basic(p, in) : op == 18 ? grade::balance(p, p[9] > 0.5f, in) : grade::saturate(in, 1 + p[1] / 100, p[0] / 100);
+        const grade::Rgb o = op == 17 ? grade::basic(p, in) : op == 18 ? grade::balance(p, p[9] > 0.5f, in, p + 10) : grade::saturate(in, 1 + p[1] / 100, p[0] / 100);
         store({std::max(o.r, 0.f), std::max(o.g, 0.f), std::max(o.b, 0.f)}, a);
         return;
     }
@@ -317,7 +329,7 @@ std::vector<float> curveTable(const float y[5]) {
 }
 
 Result<Lut3D> loadCubeLut(const std::string& path) {
-    std::ifstream f(path);
+    std::ifstream f(std::filesystem::path(std::u8string(path.begin(), path.end())));  // UTF-8, whatever Windows is set to
     if (!f) return makeError("cannot open LUT " + path);
     Lut3D lut;
     std::string line;

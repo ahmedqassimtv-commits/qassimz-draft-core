@@ -22,7 +22,8 @@ constexpr const char* kBasic = "fx.color.lumetri_basic";
 constexpr const char* kCurves = "fx.color.lumetri_curves";
 constexpr const char* kWheels = "fx.color.color_balance";
 constexpr const char* kKey = "fx.color.hsl_secondary";
-constexpr const char* kVignette = "filter.vignette";
+constexpr const char* kVignette = "fx.color.lumetri_vignette";
+constexpr const char* kCreative = "fx.color.lumetri_creative";
 
 struct P { double x, y; };
 std::vector<P> parse(const std::string& s) {
@@ -62,18 +63,35 @@ Color hueColour(double turn, double sat = 1, double value = 1) {
 }
 }  // namespace
 
-// A colour wheel with its balance at dx, dy (-1..1, up is positive): the panel's, and the first-run screen's.
+// A colour wheel with its balance at dx, dy (-1..1, up is positive): the panel's, and the first-run screen's. Red is at the
+// top and the hues go round to the left through yellow, green, cyan, blue and magenta. The ring is drawn once for its size,
+// every point of its own colour, and kept.
 void Editor::drawColourWheel(const Rect& w, double dx, double dy, const std::function<Color(Color)>& tone) {
-    const float r = w.w / 2, cx = w.x + r, cy = w.y + r, ring = std::min(9.f, r * 0.2f), reach = r - ring - 3;
-    for (int a = 0; a < 72; ++a) {  // the ring: red to the right, going round the way the hues do
-        const double t0 = a * 5 * 3.14159265 / 180, t1 = (a + 1.15) * 5 * 3.14159265 / 180;
-        const auto at = [&](double t, float q) { return Canvas::Point{cx + float(std::cos(t)) * q, cy - float(std::sin(t)) * q}; };
-        const Color hue = hueColour(a / 72.0, 0.85, 0.92), faint = tone(rgb(0xFFFFFF));
-        m_c->fillPolygon({at(t0, r), at(t1, r), at(t1, r - ring), at(t0, r - ring)}, Color{(hue.rgba & 0xFFFFFF00u) | faint.a()});
+    const float r = w.w / 2, cx = w.x + r, cy = w.y + r, ring = r * 0.42f, reach = r - ring - 4;
+    const float dots = std::max(1.f, float(m_c->scale().factor()));
+    const int n = std::max(8, int(std::lround(w.w * dots)));
+    const Color ground = tone(C::panel);
+    auto& px = m_wheels[n];
+    const std::uint64_t stamp = (std::uint64_t(ground.rgba) << 16) ^ std::uint64_t(n);
+    const std::string slot = "wheel:" + std::to_string(n);
+    if (!m_c->drawKept(w, slot, stamp)) {
+        if (m_wheels.size() > 12) m_wheels.erase(m_wheels.begin()->first == n ? std::prev(m_wheels.end()) : m_wheels.begin());
+        px.assign(std::size_t(n) * std::size_t(n) * 4, 255);
+        const double mid = n / 2.0, outer = mid - 0.5, inner = outer * 0.58;
+        const auto back = [&](int c) { return double(c == 0 ? ground.r() : c == 1 ? ground.g() : ground.b()); };
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const double ax = x + 0.5 - mid, ay = mid - y - 0.5, d = std::hypot(ax, ay);
+                const double cover = std::clamp(outer - d + 0.5, 0.0, 1.0) * std::clamp(d - inner + 0.5, 0.0, 1.0);
+                const Color hue = hueColour(std::atan2(ay, ax) / 6.283185307 - 0.25);
+                for (int c = 0; c < 3; ++c)
+                    px[(std::size_t(y) * std::size_t(n) + std::size_t(x)) * 4 + std::size_t(c)] =
+                        std::uint8_t(std::lround(back(c) + (double(c == 0 ? hue.r() : c == 1 ? hue.g() : hue.b()) - back(c)) * cover));
+            }
+        m_c->drawImage(px.data(), n, n, n * 4, w, slot, stamp);
     }
-    m_c->fillRoundRect({cx - r + ring + 1, cy - r + ring + 1, 2 * (r - ring - 1), 2 * (r - ring - 1)}, r - ring - 1, tone(C::field));
-    m_c->fillRect({cx - 4, cy, 9, 1}, tone(C::sliderTrack));
-    m_c->fillRect({cx, cy - 4, 1, 9}, tone(C::sliderTrack));
+    m_c->fillRect({cx - 4, cy - 0.5f, 9, 1}, tone(C::sliderTrack));
+    m_c->fillRect({cx, cy - 4.5f, 1, 9}, tone(C::sliderTrack));
     m_c->strokeRoundRect({cx + float(dx) * reach - 4.5f, cy - float(dy) * reach - 4.5f, 9, 9}, 4.5f, 2, tone(C::textStrong));
 }
 
@@ -134,6 +152,32 @@ void Editor::colourPicked(float x, float y) {
         double h = d < 1e-6 ? 0 : hi == red ? (green - blue) / d : hi == green ? 2 + (blue - red) / d : 4 + (red - green) / d;
         if (h < 0) h += 6;
         const double sat = hi > 0 ? d / hi * 100 : 0;
+        if (what == "key-add" || what == "key-less") {  // the edges go out to take the colour in, or come in to leave it
+            const bool add = what == "key-add";
+            const auto edge = [&](const char* low, const char* high, double v, double least, double most) {
+                double a = effectParam(kKey, low, least), z = effectParam(kKey, high, most);
+                if (add) a = std::min(a, v - 2), z = std::max(z, v + 2);
+                else if (v > a && v < z) (v - a < z - v ? a : z) = v + (v - a < z - v ? 2 : -2);
+                setEffectNumber(kKey, low, std::clamp(a, least, most));
+                setEffectNumber(kKey, high, std::clamp(z, least, most));
+            };
+            if (d >= 0.02) {
+                const double at = effectParam(kKey, "hue", 0), half = effectParam(kKey, "hueRange", 180);
+                double by = h * 60 - at;
+                by -= 360 * std::round(by / 360);
+                double low = -half, high = half;
+                if (add) low = std::min(low, by - 4), high = std::max(high, by + 4);
+                else if (std::fabs(by) < half) (by < 0 ? low : high) = by + (by < 0 ? 4 : -4);
+                if (high - low >= 1 && high - low <= 360) {
+                    const double mid = at + (low + high) / 2;
+                    setEffectNumber(kKey, "hue", mid - 360 * std::floor(mid / 360));
+                    setEffectNumber(kKey, "hueRange", std::min(180.0, (high - low) / 2));
+                }
+            }
+            if (add) edge("satLow", "satHigh", sat, 0, 100), edge("lumaLow", "lumaHigh", luma * 100, 0, 100);
+            endStep();
+            return edited();
+        }
         for (const auto& [key, v] : {std::pair{"hue", h * 60}, std::pair{"hueRange", d < 0.02 ? 180.0 : 14.0}, std::pair{"hueSoft", 10.0}, std::pair{"satLow", std::max(0.0, sat - 25)},
                                      std::pair{"satHigh", std::min(100.0, sat + 25)}, std::pair{"lumaLow", std::max(0.0, luma * 100 - 25)}, std::pair{"lumaHigh", std::min(100.0, luma * 100 + 25)}})
             setEffectNumber(kKey, key, v);
@@ -150,19 +194,41 @@ void Editor::paintLumetri(const Rect& b) {
     const qd_id clip = idOf(m_clipInfo.at("id"));
     const float left = b.x + S::stripInset;
 
-    // What is graded, and the grade as a whole: its switch and its reset.
-    const std::string name = m_clipInfo.at("name").asString();
-    const Rect head{b.x, b.y, b.w, 74};
-    const float nameW = std::min(measure(name, 12) + 36, b.w - 2 * S::stripInset);
-    const Rect chip{left, b.y + 8, nameW, S::control};
-    m_c->fillRoundRect(chip, 4, T(C::control));
-    icon("film", {chip.x + 7, chip.y + 5, 14, 14}, C::textMuted);
-    text(name, {chip.x + 27, chip.y + 5, chip.w - 33, 14}, 12, C::textStrong);
-    const std::array<const char*, 5> parts{kBasic, kCurves, kWheels, kKey, kVignette};
+    // The page: what is set, and how the panel itself behaves.
+    for (int i = 0; i < 2; ++i) {
+        const char* name = i ? "Settings" : "Edit";
+        const float tw = measure(shownText(name), 12), tx = i ? left + measure(shownText("Edit"), 12) + 24 : left + 4;
+        const bool on = m_lumSettings == (i == 1);
+        text(name, {tx, b.y + 9, tw + 4, 14}, 12, on ? C::textStrong : hot(i ? "lum:tab:settings" : "lum:tab:edit") ? C::text : C::textMuted, on ? 600 : 400);
+        if (on) m_c->fillRect({tx, b.y + 27, tw, 2}, T(C::textStrong));
+        hit({tx - 8, b.y + 2, tw + 16, 28}, i ? "lum:tab:settings" : "lum:tab:edit", Cursor::Hand).down = [this, i](const Mouse&) { m_lumSettings = i == 1; m_lumScroll = 0; };
+    }
+    if (m_lumSettings) return paintLumetriSettings({b.x, b.y + 38, b.w, b.h - 38});
+
+    // Whose picture it is, and which cut of it: the file behind the clip, and the clip on the timeline, which is what is graded.
+    const std::string name = m_clipInfo.at("name").asString(), file = m_clipInfo.at("mediaPath").isString() ? m_clipInfo.at("mediaPath").asString() : std::string();
+    const Rect head{b.x, b.y, b.w, 112};
+    const float wide = b.w - 2 * S::stripInset, first = std::floor(wide * 0.42f);
+    for (int i = 0; i < 2; ++i) {
+        const Rect chip{i ? left + first + 5 : left, b.y + 40, i ? wide - first - 5 : first, S::control};
+        const std::string id = i ? "lum:clip" : "lum:source";
+        m_c->fillRoundRect(chip, 4, T(i ? C::controlRaised : hot(id) && !file.empty() ? C::control : C::field));
+        if (!i) m_c->strokeRoundRect(chip, 4, 1, T(C::fieldRing));
+        icon(i ? "sequence" : "film", {chip.x + 7, chip.y + 5, 14, 14}, i ? C::text : C::textMuted);
+        const float own = i ? 0 : measure(shownText("Source"), 12) + 5;
+        if (!i) text("Source", {chip.x + 27, chip.y + 5, own, 14}, 12, C::textMuted);
+        ownText(name, {chip.x + 27 + own, chip.y + 5, chip.w - 33 - own, 14}, 12, i ? C::textStrong : C::textMuted);
+        auto& h = hit(chip, id, i || file.empty() ? Cursor::Arrow : Cursor::Hand);
+        h.tip = i ? "The clip on the timeline: what is graded here" : "Open the clip's file in the Source monitor";
+        if (!i && !file.empty()) h.down = [this, file](const Mouse&) {
+            for (std::size_t k = 0; k < m_media.size(); ++k)
+                if (m_media[k].path == file) return openInSource(int(k));
+        };
+    }
+    const std::array<const char*, 6> parts{kBasic, kCreative, kCurves, kWheels, kKey, kVignette};
     bool any = false, on = false;
     for (const auto& fx : m_clipInfo.at("effects").asArray())
         if (std::find_if(parts.begin(), parts.end(), [&](const char* t) { return fx.at("type").asString() == t; }) != parts.end()) any = true, on = on || fx.at("enabled").asBool();
-    text("Draft Color", {left, b.y + 45, b.w - 90, 14}, 12, C::textMuted);
     const auto each = [this, clip, parts](const char* what, int v) {
         beginStep();
         std::vector<qd_id> ids;
@@ -175,7 +241,7 @@ void Editor::paintLumetri(const Rect& b) {
         edited();
     };
     const auto tool = [&](const char* id, const char* glyph, float x, const char* tip, bool can, std::function<void()> act) {
-        const Rect r{x, b.y + 40, S::control, S::control};
+        const Rect r{x, b.y + 76, S::control, S::control};
         if (can && hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
         icon(glyph, {r.x + 4, r.y + 4, 16, 16}, can ? C::textMuted : C::textOff);
         auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
@@ -183,6 +249,26 @@ void Editor::paintLumetri(const Rect& b) {
         if (can) h.down = [act = std::move(act)](const Mouse&) { act(); };
         else h.tipWhy = shownText("Nothing is graded on this clip yet.");
     };
+    {   // The grade by its name, and what can be done with the whole of it.
+        const Rect f{left, b.y + 75, b.w - S::stripInset - 2 * S::control - 32, 26};
+        m_c->fillRoundRect(f, 4, T(C::field));
+        m_c->strokeRoundRect(f, 4, 1, T(hot("lum:effect") ? C::pillRing : C::fieldRing));
+        text("Draft Color", {f.x + 9, f.y + 6, f.w - 34, 14}, 12, C::text);
+        icon("chevron-down", {f.right() - 21, f.y + 7, 12, 12}, C::text);
+        hit(f, "lum:effect", Cursor::Hand).down = [this, f, any, on, each](const Mouse&) {
+            const auto item = [](const char* label, const char* cmd, bool can, bool tick = false) {
+                MenuItem it;
+                it.label = label, it.command = cmd, it.enabled = can, it.checked = tick;
+                if (!can) it.reason = "Nothing is graded on this clip yet.";
+                return it;
+            };
+            MenuItem line;
+            line.separator = true;
+            const std::string c = menu({item("Draft Color", "", true, true), line, item(on || !any ? "Turn the grade off" : "Turn the grade on", "enable", any), item("Clear the grade", "remove", any)}, f.x, f.bottom() + 2);
+            if (c == "enable") each("enable", on ? 0 : 1);
+            else if (c == "remove") each("remove", 0);
+        };
+    }
     tool("lum:bypass", on || !any ? "fx" : "fx-mute", b.right() - 2 * S::control - 16, "Show the clip without its grade", any, [each, on] { each("enable", on ? 0 : 1); });
     tool("lum:reset", "reset", b.right() - S::control - 12, "Reset the whole grade", any, [each] { each("remove", 0); });
     m_c->fillRect({b.x, head.bottom() - 1, b.w, 1}, T(C::barBorder));
@@ -195,13 +281,14 @@ void Editor::paintLumetri(const Rect& b) {
     const float top = body.y - m_lumScroll, right = b.right() - 18;
     float y = top;
     const bool solo = prefBool("Lumetri", "Solo Mode", true);
+    struct Tenths { bool& on; ~Tenths() { on = false; } } tenths{m_tenths = true};
 
     const auto section = [&](const char* title, const char* type) {
         const std::string key = prefKey("Lumetri", std::string("open ") + title);
         const bool open = prefBool("Lumetri", std::string("open ") + title, std::string_view(title) == "Basic Correction");
-        const Rect r{b.x, y, b.w, 36};
-        icon(open ? "chevron-down" : "chevron-right", {left, r.y + 13, 10, 10}, C::textMuted);
-        text(title, {left + 18, r.y + 11, right - left - 60, 14}, 12, C::textStrong, 600);
+        const Rect r{b.x, y, b.w, 41};
+        icon(open ? "chevron-down" : "chevron-right", {left, r.y + 15, 11, 11}, C::text);
+        text(title, {left + 18, r.y + 14, right - left - 60, 14}, 12, C::textStrong, 600);
         hit({r.x, r.y, right - 40 - r.x, r.h}, std::string("lum:open:") + title, Cursor::Hand).down = [this, key, open, solo](const Mouse&) {
             if (solo && !open)
                 for (const char* t : {"Basic Correction", "Creative", "Curves", "Color Wheels & Match", "HSL Secondary", "Vignette"}) m_prefs[prefKey("Lumetri", std::string("open ") + t)] = false;
@@ -213,27 +300,27 @@ void Editor::paintLumetri(const Rect& b) {
             bool lit = true;  // a part nothing was changed in is on, and does nothing
             for (const auto& e : m_clipInfo.at("effects").asArray())
                 if (e.at("type").asString() == type) fx = idOf(e.at("id")), lit = e.at("enabled").asBool();
-            const Rect sw{right - 26, r.y + 11, 26, 14};
-            m_c->fillRoundRect(sw, 7, T(lit && fx ? C::accent : C::sliderTrack));
-            m_c->fillRoundRect({lit ? sw.right() - 12 : sw.x + 2, sw.y + 2, 10, 10}, 5, T(lit && fx ? C::onAccent : C::text));
+            const Rect sw{right - 24, r.y + 14, 24, 13};
+            m_c->fillRoundRect(sw, 6.5f, T(lit ? C::textMuted : C::sliderTrack));
+            m_c->fillRoundRect({lit ? sw.right() - 11.5f : sw.x + 1.5f, sw.y + 1.5f, 10, 10}, 5, T(C::bar));
             auto& h = hit({sw.x - 4, sw.y - 5, sw.w + 8, sw.h + 10}, std::string("lum:sw:") + title, Cursor::Hand);
             h.tip = lit ? "Turn this part off" : "Turn this part on";
             if (fx) h.down = [this, clip, fx, lit](const Mouse&) { qd_clip_effect_edit(m_project, m_seq, clip, fx, "enable", lit ? 0 : 1); reloadClip(); edited(); };
             else h.tipWhy = shownText("Nothing has been changed in this part.");
         }
-        y += 36;
+        y += 41;
         return open;
     };
     const auto close = [&] { m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder)); };
     const auto sub = [&](const char* title) {
         const bool open = prefBool("Lumetri", std::string("sub ") + title, true);
-        icon(open ? "chevron-down" : "chevron-right", {left + 16, y + 8, 10, 10}, C::textMuted);
-        text(title, {left + 34, y + 6, right - left - 40, 14}, 12, C::text);
-        hit({left + 12, y + 1, right - left - 12, 24}, std::string("lum:sub:") + title, Cursor::Hand).down = [this, title, open](const Mouse&) {
+        icon(open ? "chevron-down" : "chevron-right", {left + 17, y + 9, 11, 11}, C::text);
+        text(title, {left + 34, y + 8, right - left - 40, 14}, 12, C::text);
+        hit({left + 12, y + 2, right - left - 12, 26}, std::string("lum:sub:") + title, Cursor::Hand).down = [this, title, open](const Mouse&) {
             m_prefs[prefKey("Lumetri", std::string("sub ") + title)] = !open;
             savePrefs();
         };
-        y += 27;
+        y += 31;
         return open;
     };
     const float labelX = left + 34, trackX = std::round(left + std::clamp(b.w * 0.27f, 114.f, 150.f)), valueX = right - 34;
@@ -246,10 +333,10 @@ void Editor::paintLumetri(const Rect& b) {
         for (int i = 0; i < pieces; ++i) {
             const float a = x0 + (x1 - x0) * float(i) / float(pieces), z = x0 + (x1 - x0) * float(i + 1) / float(pieces);
             const Color col = paint ? paint((i + 0.5) / pieces) : T(C::sliderTrack);
-            for (const auto& [from, to] : {std::pair{a, std::min(z, kx - 7)}, std::pair{std::max(a, kx + 7), z}})  // open around the ring
+            for (const auto& [from, to] : {std::pair{a, std::min(z, kx - 9)}, std::pair{std::max(a, kx + 9), z}})  // open around the ring
                 if (to > from) m_c->fillRect({from, cy - 1, to - from, 2}, can ? col : Color{(col.rgba & 0xFFFFFF00u) | 0x60u});
         }
-        m_c->strokeRoundRect({kx - 4, cy - 4, 8, 8}, 4, 2, T(!can ? C::textOff : hot(id) ? C::textStrong : C::text));
+        m_c->strokeRoundRect({kx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 2, T(!can ? C::textOff : hot(id) ? C::textStrong : C::text));
         auto& h = hit({x0 - 8, cy - 11, x1 - x0 + 16, 22}, id, can ? Cursor::SizeWE : Cursor::Arrow);
         if (!can) return;
         h.down = [this, x0, x1, lo, hi, set, kx](const Mouse& m) {
@@ -267,11 +354,11 @@ void Editor::paintLumetri(const Rect& b) {
     };
     const auto row = [&](const char* label, const std::string& id, double v, double lo, double hi, double rest, const std::function<void(double)>& set, bool can = true,
                          const std::function<Color(double)>& paint = {}, const char* why = nullptr) {
-        text(label, {labelX, y + 5, trackX - labelX - 8, 14}, 12, can ? C::textMuted : C::textOff);
-        track(id, trackX + 6, valueX - 16, y + 12, v, lo, hi, rest, paint, can, set);
-        valueCell(id + ":n", valueX, y + 12, std::round(v * 10) / 10, "", lo, hi, (hi - lo) / 400, can, set);
+        text(label, {labelX, y + 7, trackX - labelX - 4, 14}, 12, can ? C::textMuted : C::textOff);
+        track(id, trackX + 6, valueX - 16, y + 14, v, lo, hi, rest, paint, can, set);
+        valueCell(id + ":n", valueX, y + 14, std::round(v * 10) / 10, "", lo, hi, (hi - lo) / 400, can, set);
         if (why) m_nextHits.back().tipWhy = shownText(why);
-        y += 25;
+        y += 28;
     };
     const auto param = [&](const char* label, const char* type, const char* key, double lo, double hi, double rest, const std::function<Color(double)>& paint = {}, double shown = 1) {
         row(label, std::string("lum:") + type + ":" + key, effectParam(type, key, rest / shown) * shown, lo, hi, rest,
@@ -299,14 +386,78 @@ void Editor::paintLumetri(const Rect& b) {
     const auto dropper = [&](const char* id, const char* what, float x) {
         const Rect r{x, y, S::control, S::control};
         if (m_pick == what || hot(id)) m_c->fillRoundRect(r, 4, T(m_pick == what ? C::accentSoft : C::control));
-        icon("dropper", {r.x + 4, r.y + 4, 16, 16}, m_pick == what ? C::accent : C::textMuted);
+        icon("dropper", {r.x + 4, r.y + 4, 16, 16}, m_pick == what ? C::accent : C::text);
+        const std::string_view kind(what);
+        if (kind == "key-add" || kind == "key-less") {  // which of the three it is, at its foot
+            m_c->fillRect({r.x + 15, r.y + 17, 6, 1.5f}, T(C::text));
+            if (kind == "key-add") m_c->fillRect({r.x + 17.25f, r.y + 14.75f, 1.5f, 6}, T(C::text));
+        }
         auto& h = hit(r, id, Cursor::Hand);
-        h.tip = std::string_view(what) == "wb" ? "Pick something white or grey" : "Pick the colour";
+        h.tip = kind == "wb" ? "Pick something white or grey" : kind == "key-add" ? "Add a colour to the choice" : kind == "key-less" ? "Take a colour out of the choice" : "Pick the colour";
         h.down = [this, w = std::string(what)](const Mouse&) { pickColour(w); };
     };
     const auto mixed = [](Color a, Color z, double t) {
         const auto one = [t](int p, int q) { return std::uint32_t(std::lround(p + (q - p) * t)); };
         return Color{one(a.r(), z.r()) << 24 | one(a.g(), z.g()) << 16 | one(a.b(), z.b()) << 8 | 0xFF};
+    };
+
+    // A wheel that is pulled: from where it stands and finer than the hand; Shift is quicker, Ctrl finer still.
+    const auto wheel = [&](const std::string& id, const Rect& w, double dx, double dy, const std::function<void(double, double)>& put) {
+        drawColourWheel(w, dx, dy, [this](Color c) { return T(c); });
+        auto& h = hit(w, id, Cursor::Hand);
+        h.tip = "Drag towards a colour; double-click puts it back";
+        const auto set = [put](double x, double up) {
+            const double far = std::hypot(x, up);
+            put(far > 1 ? x / far : x, far > 1 ? up / far : up);
+        };
+        h.down = [this, set, dx, dy, reach = w.w * 0.29 - 4](const Mouse& m) {
+            startDrag([set, x = dx, up = dy, last = Mouse(m), reach](const Mouse& mm) mutable {
+                const double k = (mm.mods & ModCtrl ? 0.1 : mm.mods & ModShift ? 1.0 : 0.4) / std::max(reach, 8.0);
+                x += double(mm.x - last.x) * k;
+                up -= double(mm.y - last.y) * k;
+                last = mm;
+                set(x, up);
+            }, [this](const Mouse&) { edited(); }, Cursor::Hand);
+        };
+        h.dbl = [this, set](const Mouse&) { beginStep(); set(0, 0); endStep(); edited(); };
+    };
+    // How light a wheel's tones are: a black slot beside it with a pointed handle, the middle at rest.
+    const auto light = [&](const std::string& id, float x, float top0, float height, double v, const std::function<void(double)>& set) {
+        m_c->fillRect({x, top0, 6, height}, T(C::black));
+        const float ky = top0 + float(0.5 - v / 200) * height;
+        const Color ink = T(hot(id) ? C::textStrong : C::textMuted);
+        m_c->fillPolygon({{x, ky - 4}, {x + 6, ky - 4}, {x + 10, ky}, {x + 6, ky + 4}, {x, ky + 4}}, ink);
+        auto& h = hit({x - 5, top0 - 5, 17, height + 10}, id, Cursor::SizeNS);
+        h.tip = "Lighter or darker; double-click puts it back";
+        h.down = [this, v, height, set](const Mouse& m) {
+            startDrag([set, height, at = v, last = m.y](const Mouse& mm) mutable {
+                at = std::clamp(at - double(mm.y - last) / height * 200 * (mm.mods & ModCtrl ? 0.1 : 1), -100.0, 100.0);
+                last = mm.y;
+                set(at);
+            }, [this](const Mouse&) { edited(); }, Cursor::SizeNS);
+        };
+        h.dbl = [this, set](const Mouse&) { set(0); edited(); };
+    };
+    // One of the three ranges of a wheel effect, as a place on its wheel; "" is all three at once.
+    const auto rangeWheel = [&](const std::string& id, const char* type, const std::string& range, const Rect& w, float slotX) {
+        const std::string from = range.empty() ? "midtone" : range;
+        const double red = effectParam(type, from + "Red", 0), green = effectParam(type, from + "Green", 0), blue = effectParam(type, from + "Blue", 0);
+        const std::vector<std::string> ranges = range.empty() ? std::vector<std::string>{"shadow", "midtone", "highlight"} : std::vector<std::string>{range};
+        wheel(id, w, 0.8660254 * (blue - green) / 100, (red - 0.5 * (green + blue)) / 100, [this, clip, type, ranges](double x, double up) {
+            const qd_id e = clipEffect(type, true);
+            if (!e) return;
+            const double keep = 1;  // a wheel tints; it does not make the shot lighter or darker
+            if (std::string_view(type) == kWheels) qd_effect_set(m_project, m_seq, clip, e, "preserveLuminosity", &keep, 1, -1);
+            for (const auto& k : ranges)
+                for (const auto& [c, v] : {std::pair{"Red", up * 200 / 3}, std::pair{"Green", (-up / 3 - x / 1.7320508) * 100}, std::pair{"Blue", (-up / 3 + x / 1.7320508) * 100}}) {
+                    const double one = v;
+                    qd_effect_set(m_project, m_seq, clip, e, (k + c).c_str(), &one, 1, -1);
+                }
+            reloadClip();
+        });
+        light(id + ":luma", slotX, w.y, w.h, effectParam(type, from + "Luma", 0), [this, type, ranges](double v) {
+            for (const auto& k : ranges) setEffectNumber(type, k + "Luma", v);
+        });
     };
 
     // ---------------------------------------------------------------- basic correction
@@ -339,18 +490,18 @@ void Editor::paintLumetri(const Rect& b) {
         });
         y += 32;
         const bool tuned = m_auto && m_auto->clip == clip;
-        text("Intensity", {left + 18, y + 5, trackX - left - 24, 14}, 12, tuned ? C::textMuted : C::textOff);
-        track("lum:intensity", trackX + 6, valueX - 16, y + 12, tuned ? m_auto->intensity : 50, 0, 100, 50, {}, tuned, [this](double v) { applyAuto(v); });
-        valueCell("lum:intensity:n", valueX, y + 12, tuned ? std::round(m_auto->intensity) : 50, "", 0, 100, 0.25, tuned, [this](double v) { applyAuto(v); });
+        text("Intensity", {left + 18, y + 7, trackX - left - 24, 14}, 12, tuned ? C::textMuted : C::textOff);
+        track("lum:intensity", trackX + 6, valueX - 16, y + 14, tuned ? m_auto->intensity : 50, 0, 100, 50, {}, tuned, [this](double v) { applyAuto(v); });
+        valueCell("lum:intensity:n", valueX, y + 14, tuned ? std::round(m_auto->intensity) : 50, "", 0, 100, 0.25, tuned, [this](double v) { applyAuto(v); });
         if (!tuned) m_nextHits.back().tipWhy = shownText("Press Auto first: this is how much of it is used.");
-        y += 28;
+        y += 30;
         if (sub("Color")) {
             text("White Balance", {labelX, y + 5, 100, 14}, 12, C::textMuted);
             dropper("lum:wb", "wb", labelX + std::max(90.f, measure(shownText("White Balance"), 12) + 10));
             y += 28;
             const Color grey = T(C::sliderTrack);
-            param("Temperature", kBasic, "temperature", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x2F7FD6), grey, t * 2) : mixed(grey, rgb(0xD9822B), t * 2 - 1); });
-            param("Tint", kBasic, "tint", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x2FA84F), grey, t * 2) : mixed(grey, rgb(0xB445C8), t * 2 - 1); });
+            param("Temperature", kBasic, "temperature", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x2E80F0), grey, t * 2) : mixed(grey, rgb(0xE8842A), t * 2 - 1); });
+            param("Tint", kBasic, "tint", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x35E03A), grey, t * 2) : mixed(grey, rgb(0xC400C8), t * 2 - 1); });
             param("Saturation", kBasic, "saturation", 0, 200, 100);
         }
         if (sub("Light")) {
@@ -363,9 +514,28 @@ void Editor::paintLumetri(const Rect& b) {
     close();
 
     // ---------------------------------------------------------------- creative
-    if (section("Creative", nullptr)) {
-        param("Vibrance", kBasic, "vibrance", -100, 100, 0);
-        y += 8;
+    if (section("Creative", kCreative)) {
+        paintLook(left + 18, right, y);
+        param("Intensity", kCreative, "intensity", 0, 200, 100);
+        if (sub("Adjustments")) {
+            param("Faded Film", kCreative, "faded", 0, 100, 0);
+            param("Sharpen", kCreative, "sharpen", -100, 100, 0);
+            param("Vibrance", kCreative, "vibrance", -100, 100, 0);
+            param("Saturation", kCreative, "saturation", 0, 200, 100);
+            const float ww = 94, mid = (left + 18 + right) / 2;
+            for (int i = 0; i < 2; ++i) {
+                const std::string k = i ? "highlight" : "shadow";
+                const Rect w{std::round(mid + (i ? 27 : -27 - ww)), y + 8, ww, ww};
+                wheel("lum:tint:" + k, w, effectParam(kCreative, k + "X", 0), effectParam(kCreative, k + "Y", 0), [this, k](double x, double up) {
+                    setEffectNumber(kCreative, k + "X", x);
+                    setEffectNumber(kCreative, k + "Y", up);
+                });
+                text(i ? "Highlight Tint" : "Shadow Tint", {w.x - 20, w.bottom() + 5, ww + 40, 14}, 12, C::textMuted, 400, 1);
+            }
+            y += ww + 36;
+            param("Tint Balance", kCreative, "balance", -100, 100, 0);
+        }
+        y += 6;
     }
     close();
 
@@ -373,25 +543,34 @@ void Editor::paintLumetri(const Rect& b) {
     if (section("Curves", kCurves)) {
         const auto graph = [&](const std::string& key, float height, bool wrap, bool flat, const std::function<Color(double)>& ink) {
             const Rect g{left + 16, y, right - left - 16, height};
-            m_c->fillRect(g, T(C::pasteboard));
-            for (int i = 1; i < 4; ++i) {
-                m_c->fillRect({std::round(g.x + g.w * float(i) / 4), g.y, 1, g.h}, T(C::barBorder));
-                m_c->fillRect({g.x, std::round(g.y + g.h * float(i) / 4), g.w, 1}, T(C::barBorder));
-            }
+            m_c->fillRect(g, T(C::black));
+            const int across = flat ? 12 : 4, down = flat ? 8 : 4;
+            for (int i = 1; i < across; ++i) m_c->fillRect({std::round(g.x + g.w * float(i) / float(across)), g.y, 1, g.h}, rgba(flat && i % 2 ? 0xFFFFFF14 : 0xFFFFFF30));
+            for (int i = 1; i < down; ++i) m_c->fillRect({g.x, std::round(g.y + g.h * float(i) / float(down)), g.w, 1}, rgba(flat ? 0xFFFFFF14 : 0xFFFFFF26));
+            m_c->strokeRect(g, 1, rgba(0xFFFFFF26));
             const std::string kept = effectText(kCurves, key);
             std::vector<P> points = parse(kept);
             if (points.empty() && !flat) points = {{0, 0}, {1, 1}};
+            // A curve over the hues is shown from cyan round to cyan, with red, where the most is done, in its middle.
+            const auto turned = [wrap](std::vector<P> p) {
+                if (!wrap) return p;
+                for (P& q : p) q.x = q.x < 0.5 ? q.x + 0.5 : q.x - 0.5;
+                std::sort(p.begin(), p.end(), [](const P& a, const P& z) { return a.x < z.x; });
+                return p;
+            };
+            points = turned(std::move(points));
             const int n = std::max(2, int(g.w / 2));
             std::vector<float> line(static_cast<std::size_t>(n));
             qd_curve_samples(kept.empty() && !flat ? "0,0;1,1" : kept.c_str(), wrap, flat, n, line.data());
+            if (wrap) std::rotate(line.begin(), line.begin() + n / 2, line.end());
             const auto px = [&](double v) { return g.x + float(v) * g.w; };
             const auto py = [&](double v) { return g.y + float(1 - v) * g.h; };
             m_c->pushClip(g);
-            const int piece = ink ? 6 : n;  // coloured by hue, a few pixels at a time
+            const int piece = ink ? 2 : n;  // coloured by hue, a few pixels at a time
             for (int i = 0; i + 1 < n; i += piece) {
                 std::vector<Canvas::Point> part;
                 for (int k = i; k <= std::min(n - 1, i + piece); ++k) part.push_back({px(double(k) / (n - 1)), py(line[std::size_t(k)])});
-                m_c->polyline(part, 1.6f, ink ? ink((i + piece / 2.0) / n) : T(C::text));
+                m_c->polyline(part, 2, ink ? ink((i + piece / 2.0) / n) : T(C::text));
             }
             m_c->popClip();
             const std::string id = "lum:curve:" + key;
@@ -403,8 +582,8 @@ void Editor::paintLumetri(const Rect& b) {
             auto& h = hit({g.x - 5, g.y - 5, g.w + 10, g.h + 10}, id);
             h.tip = "Click to add a point, drag to move it";
             h.tipBody = "Ctrl-click takes a point away; Shift keeps it on its line; double-click straightens the curve.";
-            const auto put = [this, key](const std::vector<P>& p) {
-                if (const qd_id e = clipEffect(kCurves, true)) qd_effect_set_string(m_project, m_seq, idOf(m_clipInfo.at("id")), e, key.c_str(), format(p).c_str());
+            const auto put = [this, key, turned](const std::vector<P>& p) {
+                if (const qd_id e = clipEffect(kCurves, true)) qd_effect_set_string(m_project, m_seq, idOf(m_clipInfo.at("id")), e, key.c_str(), format(turned(p)).c_str());
                 reloadClip();
             };
             h.down = [this, g, points, put, key, wrap, flat, line](const Mouse& m) {
@@ -443,24 +622,24 @@ void Editor::paintLumetri(const Rect& b) {
             y += height + 8;
         };
         if (sub("RGB Curves")) {
-            static const std::array<std::pair<const char*, std::uint32_t>, 4> channels{{{"master", 0xE8E8E8}, {"red", 0xE0433C}, {"green", 0x3FB552}, {"blue", 0x3F7BE8}}};
+            static const std::array<std::pair<const char*, std::uint32_t>, 4> channels{{{"master", 0xF0F0F0}, {"red", 0xE02020}, {"green", 0x18B818}, {"blue", 0x2A50F0}}};
             for (int i = 0; i < 4; ++i) {
-                const Rect r{left + 16 + float(i) * 28, y, 24, S::control};
-                if (m_curveChannel == i) m_c->strokeRoundRect({r.x + 3, r.y + 3, 18, 18}, 9, 1.5f, T(C::text));
-                m_c->fillRoundRect({r.x + 7, r.y + 7, 10, 10}, 5, rgb(channels[std::size_t(i)].second));
+                const Rect r{std::round((left + right) / 2) - 56 + float(i) * 32, y, 26, S::control};
+                if (m_curveChannel == i) m_c->strokeRoundRect({r.x + 3, r.y + 2, 20, 20}, 10, 1.5f, T(C::accent));
+                m_c->fillRoundRect({r.x + 6, r.y + 5, 14, 14}, 7, rgb(channels[std::size_t(i)].second));
                 hit(r, std::string("lum:channel:") + channels[std::size_t(i)].first, Cursor::Hand).down = [this, i](const Mouse&) { m_curveChannel = i; };
             }
             y += 30;
             const Color own = rgb(channels[std::size_t(m_curveChannel)].second);
-            graph(channels[std::size_t(m_curveChannel)].first, std::min(240.f, right - left - 16), false, false, m_curveChannel ? std::function<Color(double)>([own](double) { return own; }) : nullptr);
+            graph(channels[std::size_t(m_curveChannel)].first, std::min(246.f, right - left - 16), false, false, m_curveChannel ? std::function<Color(double)>([own](double) { return own; }) : nullptr);
         }
         if (sub("Hue Saturation Curves")) {
-            const auto byHue = [](double t) { return hueColour(t, 0.75, 0.95); };
+            const auto byHue = [](double t) { return hueColour(t + 0.5, 0.95, 1); };
             for (const auto& [label, key, hue] : {std::tuple{"Hue vs Sat", "hueSat", true}, std::tuple{"Hue vs Hue", "hueHue", true}, std::tuple{"Hue vs Luma", "hueLuma", true},
                                                   std::tuple{"Luma vs Sat", "lumaSat", false}, std::tuple{"Sat vs Sat", "satSat", false}}) {
-                text(label, {left + 16, y + 3, 140, 14}, 12, C::textMuted);
-                y += 22;
-                graph(key, 88, hue, true, hue ? std::function<Color(double)>(byHue) : nullptr);
+                text(label, {left + 16, y + 8, 140, 14}, 12, C::textMuted);
+                y += 26;
+                graph(key, 148, hue, true, hue ? std::function<Color(double)>(byHue) : nullptr);
             }
         }
         y += 4;
@@ -469,44 +648,39 @@ void Editor::paintLumetri(const Rect& b) {
 
     // ---------------------------------------------------------------- wheels
     if (section("Color Wheels & Match", kWheels)) {
-        const float ww = std::clamp((right - left - 40) / 3, 60.f, 104.f), step = (right - left - 3 * ww) / 2;
+        text("Color Match", {left + 18, y + 5, 120, 14}, 12, C::textMuted);
+        button("lum:compare", "Reference Monitor", right, [this] {
+            if (!checked("Reference Monitor")) command("Reference Monitor");
+            say(shownText("Show the shot to match on the Reference Monitor, then press Apply Match"));
+        });
+        y += 34;
+        const bool referred = checked("Reference Monitor") && m_ref.gang == 0;
+        button("lum:match", "Apply Match", right, [this, clip] {
+            double m[13];
+            if (qd_clip_match(m_project, m_seq, clip, m_position, m_ref.time, m) != 1) return say(std::string(qd_last_error()));
+            beginStep();
+            if (const qd_id e = clipEffect(kWheels, true)) {
+                const double keep = 1;
+                qd_effect_set(m_project, m_seq, clip, e, "preserveLuminosity", &keep, 1, -1);
+                int at = 0;
+                for (const char* k : {"shadow", "midtone", "highlight"})
+                    for (const char* c : {"Red", "Green", "Blue"}) qd_effect_set(m_project, m_seq, clip, e, (std::string(k) + c).c_str(), &m[at++], 1, -1);
+                for (const char* k : {"shadow", "midtone", "highlight"}) qd_effect_set(m_project, m_seq, clip, e, (std::string(k) + "Luma").c_str(), &m[at++], 1, -1);
+            }
+            setEffectNumber(kCreative, "saturation", std::clamp(effectParam(kCreative, "saturation", 100) * m[12] / 100, 0.0, 200.0));
+            endStep();
+            edited();
+        }, referred ? nullptr : "Open the Reference Monitor on the shot to match first.");
+        y += 40;
+        // The midtones above, the shadows and the highlights below them, each with its slot at its left.
+        const float room = right - left, ww = std::floor(std::clamp((room - 3 * 19 - 8) / 3, 48.f, 106.f)), step = (room - ww - 16) / 2, drop = std::round(ww * 0.9f);
         const std::array<std::pair<const char*, const char*>, 3> ranges{{{"shadow", "Shadows"}, {"midtone", "Midtones"}, {"highlight", "Highlights"}}};
         for (std::size_t i = 0; i < 3; ++i) {
-            const std::string range = ranges[i].first;
-            const Rect w{left + float(i) * (ww + step), y + 4, ww, ww};
-            const double red = effectParam(kWheels, range + "Red", 0), green = effectParam(kWheels, range + "Green", 0), blue = effectParam(kWheels, range + "Blue", 0);
-            // Where the balance pushes: red right, green up to the left, blue down to the left.
-            const double dx = (red - 0.5 * (green + blue)) / 100, dy = 0.8660254 * (green - blue) / 100;
-            const float reach = w.w / 2 - 12;
-            drawColourWheel(w, dx, dy, [this](Color c) { return T(c); });
-            text(ranges[i].second, {w.x - 10, w.bottom() + 6, ww + 20, 14}, 11.5f, C::textMuted, 400, 1);
-            auto& h = hit(w, "lum:wheel:" + range, Cursor::Hand);
-            h.tip = "Drag towards a colour; double-click puts it back";
-            const auto set = [this, clip, range](double x, double up) {
-                const double far = std::hypot(x, up);
-                if (far > 1) x /= far, up /= far;
-                const qd_id e = clipEffect(kWheels, true);
-                if (!e) return;
-                const double keep = 1;  // a wheel tints; it does not make the shot lighter or darker
-                qd_effect_set(m_project, m_seq, clip, e, "preserveLuminosity", &keep, 1, -1);
-                for (const auto& [c, v] : {std::pair{"Red", x * 200 / 3}, std::pair{"Green", (-x / 3 + up / 1.7320508) * 100}, std::pair{"Blue", (-x / 3 - up / 1.7320508) * 100}}) {
-                    const double one = v;
-                    qd_effect_set(m_project, m_seq, clip, e, (range + c).c_str(), &one, 1, -1);
-                }
-                reloadClip();
-            };
-            h.down = [this, set, dx, dy, reach](const Mouse& m) {  // from where it stands, finer than the hand
-                startDrag([set, x = dx, up = dy, last = Mouse(m), reach](const Mouse& mm) mutable {
-                    const double k = (mm.mods & ModCtrl ? 0.1 : mm.mods & ModShift ? 1.0 : 0.4) / reach;
-                    x += double(mm.x - last.x) * k;
-                    up -= double(mm.y - last.y) * k;
-                    last = mm;
-                    set(x, up);
-                }, [this](const Mouse&) { edited(); }, Cursor::Hand);
-            };
-            h.dbl = [this, set](const Mouse&) { beginStep(); set(0, 0); endStep(); edited(); };
+            const Rect w{std::round(left + 16 + float(i) * step), y + (i == 1 ? 0 : drop), ww, ww};
+            rangeWheel(std::string("lum:wheel:") + ranges[i].first, kWheels, ranges[i].first, w, w.x - 16);
+            text(ranges[i].second, {w.x - 10, w.bottom() + 5, ww + 20, 14}, 12, C::textMuted, 400, 1);
         }
-        y += ww + 34;
+        y += drop + ww + 34;
     }
     close();
 
@@ -516,12 +690,18 @@ void Editor::paintLumetri(const Rect& b) {
         if (sub("Key")) {
             text("Set color", {labelX, y + 5, 80, 14}, 12, C::textMuted);
             dropper("lum:key", "key", trackX);
-            for (int i = 0; i < 6; ++i) {
-                const Rect r{trackX + 34 + float(i) * 24, y, 22, S::control};
-                m_c->fillRoundRect({r.x + 6, r.y + 7, 10, 10}, 5, hueColour(i / 6.0, 0.8, 0.85));
+            dropper("lum:key-add", "key-add", trackX + 28);
+            dropper("lum:key-less", "key-less", trackX + 56);
+            y += 34;
+            for (int i = 0; i < 7; ++i) {  // the six hues, and what has none
+                const float stepX = (right - 40 - trackX + 18) / 6;
+                const Rect r{trackX - 26 + float(i) * stepX, y, 26, S::control};
+                m_c->fillRoundRect({r.x + 6, r.y + 5, 14, 14}, 7, i < 6 ? hueColour(i / 6.0, 1, i == 4 ? 0.95 : 0.6) : rgb(0xB8B8B8));
                 hit(r, "lum:key:" + std::to_string(i), Cursor::Hand).down = [this, i, set](const Mouse&) {
                     beginStep();
-                    for (const auto& [key, v] : {std::pair{"hue", i * 60.0}, std::pair{"hueRange", 22.0}, std::pair{"hueSoft", 12.0}, std::pair{"satLow", 12.0}, std::pair{"satHigh", 100.0}, std::pair{"lumaLow", 0.0}, std::pair{"lumaHigh", 100.0}}) set(key, v);
+                    for (const char* k : {"hueOff", "satOff", "lumaOff"}) if (effectParam(kKey, k, 0) > 0.5) set(k, 0);
+                    for (const auto& [key, v] : {std::pair{"hue", (i % 6) * 60.0}, std::pair{"hueRange", i < 6 ? 22.0 : 180.0}, std::pair{"hueSoft", 12.0}, std::pair{"satLow", i < 6 ? 12.0 : 0.0},
+                                                 std::pair{"satHigh", i < 6 ? 100.0 : 8.0}, std::pair{"lumaLow", 0.0}, std::pair{"lumaHigh", 100.0}}) set(key, v);
                     endStep();
                     edited();
                 };
@@ -529,15 +709,18 @@ void Editor::paintLumetri(const Rect& b) {
             y += 34;
             // A range on a strip: the upper marks hold the edges, the lower ones where it has faded out, the middle carries it.
             const auto range = [&](const char* label, const char* id, double lo, double hi, double soft, const std::function<Color(double)>& paint, const std::function<void(double, double, double)>& put) {
-                const float x0 = trackX, x1 = right, cy = y + 14;
-                text(label, {labelX, cy - 7, 20, 14}, 12, C::textMuted);
-                for (float x = x0; x < x1; x += 2) m_c->fillRect({x, cy - 1.5f, std::min(2.f, x1 - x), 3}, paint((x - x0) / (x1 - x0)));
+                const float x0 = trackX - 12, x1 = right - 34, cy = y + 18;
+                const std::string offKey = std::string(id) + "Off";
+                bool counted = effectParam(kKey, offKey, 0) < 0.5;
+                text(label, {labelX + 18, cy - 7, 20, 14}, 12, counted ? C::textMuted : C::textOff);
+                for (float x = x0; x < x1; x += 1) m_c->fillRect({x, cy, std::min(1.f, x1 - x), 3}, paint((x - x0) / (x1 - x0)));
                 const auto at = [&](double v) { return x0 + float(std::clamp(v, 0.0, 1.0)) * (x1 - x0); };
                 const Color ink = T(C::text), dim = T(C::textMuted);
-                m_c->fillRect({at(lo), cy - 8, std::max(1.f, at(hi) - at(lo)), 2}, ink);
-                for (const double v : {lo, hi}) m_c->fillPolygon({{at(v) - 5, cy - 10}, {at(v) + 5, cy - 10}, {at(v), cy - 3}}, ink);
-                for (const double v : {lo - soft, hi + soft}) m_c->fillPolygon({{at(v) - 5, cy + 10}, {at(v) + 5, cy + 10}, {at(v), cy + 3}}, dim);
-                hit({x0 - 6, cy - 13, x1 - x0 + 12, 26}, std::string("lum:range:") + id, Cursor::SizeWE).down = [=, this](const Mouse& m) {
+                m_c->fillRect({at(lo), cy - 12, std::max(1.f, at(hi) - at(lo)), 2}, ink);
+                for (const double v : {lo, hi}) m_c->fillPolygon({{at(v) - 7, cy - 14}, {at(v) + 7, cy - 14}, {at(v), cy - 5}}, ink);
+                for (const double v : {lo - soft, hi + soft}) m_c->fillPolygon({{at(v) - 7, cy + 11}, {at(v) + 7, cy + 11}, {at(v), cy + 3}}, dim);
+                checkBox(std::string("lum:count:") + id, right - 14, cy - 8, counted, "", true, [set, offKey, this](bool v) { set(offKey.c_str(), v ? 0 : 1); edited(); });
+                hit({x0 - 6, cy - 15, x1 - x0 + 12, 28}, std::string("lum:range:") + id, Cursor::SizeWE).down = [=, this](const Mouse& m) {
                     const auto value = [=](float x) { return std::clamp(double(x - x0) / double(x1 - x0), 0.0, 1.0); };
                     const auto near = [&](double v) { return std::fabs(m.x - (x0 + float(std::clamp(v, 0.0, 1.0)) * (x1 - x0))); };
                     const bool below = m.y > cy;
@@ -556,7 +739,7 @@ void Editor::paintLumetri(const Rect& b) {
                         }
                     }, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
                 };
-                y += 32;
+                y += 42;
             };
             const double hue = effectParam(kKey, "hue", 0) / 360, half = effectParam(kKey, "hueRange", 180) / 360;
             const bool every = half >= 0.499;
@@ -580,22 +763,58 @@ void Editor::paintLumetri(const Rect& b) {
             plainRange("S", "sat", [=](double t) { return hueColour(every ? 0.5 : hue, t, 0.85); });
             plainRange("L", "luma", [](double t) { return hueColour(0, 0, t); });
             const int show = int(std::lround(effectParam(kKey, "show", 0)));
+            y += 6;
             bool mask = show > 0;
-            checkBox("lum:mask", labelX, y + 5, mask, "Show mask", true, [set, this](bool v) { set("show", v ? 1 : 0); edited(); });
+            checkBox("lum:mask", labelX, y + 5, mask, "", true, [set, this](bool v) { set("show", v ? 1 : 0); edited(); });
+            m_nextHits.back().tip = "Show what is chosen";
             int kind = std::max(0, show - 1);
-            choiceField("lum:mask-kind", {trackX + 20, y, 126, S::control}, {"Color/Gray", "Color/Black", "White/Black"}, kind, [set, this](int i) { set("show", i + 1); edited(); });
-            y += 30;
-            bool inverted = effectParam(kKey, "invert", 0) > 0.5;
-            checkBox("lum:invert", labelX, y + 5, inverted, "Invert mask", true, [set, this](bool v) { set("invert", v ? 1 : 0); edited(); });
+            choiceField("lum:mask-kind", {labelX + 20, y, 140, S::control}, {"Color/Gray", "Color/Black", "White/Black"}, kind, [set, this](int i) { set("show", i + 1); edited(); });
+            const bool inverted = effectParam(kKey, "invert", 0) > 0.5;
+            const Rect inv{labelX + 168, y, S::control, S::control};
+            if (inverted || hot("lum:invert")) m_c->fillRoundRect(inv, 4, T(inverted ? C::accentSoft : C::control));
+            icon("mask", {inv.x + 4, inv.y + 4, 16, 16}, inverted ? C::accent : C::text);
+            auto& ih = hit(inv, "lum:invert", Cursor::Hand);
+            ih.tip = "Invert mask";
+            ih.down = [set, inverted, this](const Mouse&) { set("invert", inverted ? 0 : 1); edited(); };
             button("lum:key-reset", "Reset", right, [reset] { reset(kKey); });
-            y += 34;
+            y += 36;
+        }
+        if (sub("Refine")) {
+            param("Denoise", kKey, "denoise", 0, 100, 0);
+            param("Blur", kKey, "blur", 0, 100, 0);
         }
         if (sub("Correction")) {
+            for (int i = 0; i < 2; ++i) {  // one wheel for all the tones, or one for each
+                const Rect r{labelX + 14 + float(i) * 30, y, S::control, S::control};
+                const bool on = m_lumThree == (i == 1);
+                const Color ink = T(on ? C::accent : C::textMuted);
+                if (!i) m_c->fillRoundRect({r.x + 7.5f, r.y + 7.5f, 9, 9}, 4.5f, ink);
+                else for (const auto& [px, py] : {std::pair{8.5f, 5.f}, std::pair{4.5f, 11.f}, std::pair{12.5f, 11.f}}) m_c->fillRoundRect({r.x + px, r.y + py, 7, 7}, 3.5f, ink);
+                auto& h = hit(r, i ? "lum:three" : "lum:one", Cursor::Hand);
+                h.tip = i ? "Three wheels: shadows, midtones, highlights" : "One wheel for all the tones";
+                h.down = [this, i](const Mouse&) { m_lumThree = i == 1; };
+            }
+            y += 30;
+            if (!m_lumThree) {
+                const float ww = std::floor(std::clamp(right - left - 60, 80.f, 214.f));
+                const Rect w{std::round((left + 16 + right - ww) / 2), y, ww, ww};
+                rangeWheel("lum:key-wheel", kKey, "", w, w.x - 16);
+                y += ww + 14;
+            } else {
+                const float room = right - left, ww = std::floor(std::clamp((room - 3 * 19 - 8) / 3, 48.f, 106.f)), step = (room - ww - 16) / 2, drop = std::round(ww * 0.9f);
+                const std::array<std::pair<const char*, const char*>, 3> ranges{{{"shadow", "Shadows"}, {"midtone", "Midtones"}, {"highlight", "Highlights"}}};
+                for (std::size_t i = 0; i < 3; ++i) {
+                    const Rect w{std::round(left + 16 + float(i) * step), y + (i == 1 ? 0 : drop), ww, ww};
+                    rangeWheel(std::string("lum:key-wheel:") + ranges[i].first, kKey, ranges[i].first, w, w.x - 16);
+                    text(ranges[i].second, {w.x - 10, w.bottom() + 5, ww + 20, 14}, 12, C::textMuted, 400, 1);
+                }
+                y += drop + ww + 30;
+            }
             const Color grey = T(C::sliderTrack);
-            param("Temperature", kKey, "temperature", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x2F7FD6), grey, t * 2) : mixed(grey, rgb(0xD9822B), t * 2 - 1); });
-            param("Tint", kKey, "tint", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x2FA84F), grey, t * 2) : mixed(grey, rgb(0xB445C8), t * 2 - 1); });
-            param("Exposure", kKey, "exposure", -4, 4, 0);
+            param("Temperature", kKey, "temperature", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x2E80F0), grey, t * 2) : mixed(grey, rgb(0xE8842A), t * 2 - 1); });
+            param("Tint", kKey, "tint", -100, 100, 0, [=](double t) { return t < 0.5 ? mixed(rgb(0x35E03A), grey, t * 2) : mixed(grey, rgb(0xC400C8), t * 2 - 1); });
             param("Contrast", kKey, "contrast", -100, 100, 0);
+            param("Sharpen", kKey, "sharpen", -100, 100, 0);
             param("Saturation", kKey, "saturation", 0, 200, 100);
         }
         y += 8;
@@ -604,10 +823,10 @@ void Editor::paintLumetri(const Rect& b) {
 
     // ---------------------------------------------------------------- vignette
     if (section("Vignette", kVignette)) {
-        const bool there = clipEffect(kVignette, false) != 0;
-        row("Amount", "lum:vig:amount", there ? effectParam(kVignette, "amount", 0) * 100 : 0, 0, 100, 0, [this](double v) { setEffectNumber(kVignette, "amount", v / 100); });
-        row("Feather", "lum:vig:softness", there ? effectParam(kVignette, "softness", 0.5) * 100 : 50, 1, 100, 50, [this](double v) { setEffectNumber(kVignette, "softness", v / 100); }, there, {},
-            there ? nullptr : "Give the vignette an amount first.");
+        param("Amount", kVignette, "amount", -5, 5, 0);
+        param("Midpoint", kVignette, "midpoint", 0, 100, 50);
+        param("Roundness", kVignette, "roundness", -100, 100, 0);
+        param("Feather", kVignette, "feather", 0, 100, 50);
         y += 8;
     }
     m_c->popClip();
@@ -623,6 +842,124 @@ void Editor::paintLumetri(const Rect& b) {
     }
     for (std::size_t i = firstHit; i < m_nextHits.size(); ++i)
         if (!m_nextHits[i].wheel) m_nextHits[i].wheel = [this](float notches, unsigned) { m_lumScroll = std::max(0.f, m_lumScroll - notches * 48); };
+}
+
+// The look, a picture of the clip through it, and an arrow to the one before and the one after.
+void Editor::paintLook(float x0, float x1, float& y) {
+    static const std::vector<std::pair<std::string, std::string>> own = [] {
+        std::vector<std::pair<std::string, std::string>> v{{"", "None"}};
+        const auto list = Json::parse(qd_looks_json());
+        if (list && list.value().isArray())
+            for (const Json& l : list.value().asArray()) v.emplace_back(l.at("id").asString(), l.at("name").asString());
+        return v;
+    }();
+    const qd_id clip = idOf(m_clipInfo.at("id"));
+    std::string now;
+    for (const auto& fx : m_clipInfo.at("effects").asArray())
+        if (fx.at("type").asString() == kCreative && fx.at("given").isString()) now = fx.at("given").asString();
+    const auto wear = [this, clip](const std::string& look) {
+        beginStep();
+        if (const qd_id e = clipEffect(kCreative, true)) qd_effect_set_name(m_project, m_seq, clip, e, look.c_str());
+        endStep();
+        reloadClip();
+        edited();
+    };
+    int at = -1;
+    std::vector<std::string> names;
+    for (std::size_t i = 0; i < own.size(); ++i) {
+        names.push_back(own[i].second);
+        if (own[i].first == now) at = int(i);
+    }
+    if (at < 0) {  // a file: by its own name
+        const std::size_t cut = now.find_last_of("/\\");
+        names.push_back(cut == std::string::npos ? now : now.substr(cut + 1));
+        at = int(names.size()) - 1;
+    }
+    const int file = int(names.size());
+    names.push_back("Browse…");
+    text("Look", {x0, y + 5, 60, 14}, 12, C::textMuted);
+    choiceField("lum:look", {x0 + 72, y, std::min(230.f, x1 - x0 - 72), S::control}, names, at, [this, wear, file](int i) {
+        if (i == file) {
+            const auto files = m_host.openFiles("Choose a look", {{"Cube LUT", "*.cube"}}, false);
+            if (!files.empty()) wear(files.front());
+        } else if (i < int(own.size())) wear(own[std::size_t(i)].first);
+    });
+    y += 36;
+    const float w = std::floor(std::min(340.f, x1 - x0)), h = std::round(w * float(std::max(m_seqH, 1)) / float(std::max(m_seqW, 1)));
+    const Rect pic{std::round((x0 + x1 - w) / 2), y, w, std::min(h, 300.f)};
+    m_c->fillRect(pic, T(C::black));
+    const float dots = std::max(1.f, float(m_c->scale().factor()));
+    const int pw = int(std::lround(pic.w * dots)), ph = int(std::lround(pic.h * dots));
+    const double strength = effectParam(kCreative, "intensity", 100);
+    // Under it: the frame, and everything set before the look.
+    const std::string key = std::to_string(clip) + "|" + now + "|" + std::to_string(int(strength)) + "|" + std::to_string(pw) + "x" + std::to_string(ph) + "|" +
+                            std::to_string(playing() ? -1 : std::llround(m_position * m_fps)) + "|" + std::to_string(m_changesSinceSave);
+    if (!m_look1.rgba.empty()) m_c->drawImage(m_look1.rgba.data(), m_look1.w, m_look1.h, m_look1.w * 4, pic, "look", m_lookStamp);
+    if (m_look1.key != key && !m_lookWork && !m_drag) {
+        m_lookWork = std::make_unique<LookWork>();
+        m_lookWork->picture = {{}, pw, ph, key};
+        m_lookWork->thread = std::thread([w = m_lookWork.get(), p = m_project, seq = m_seq, clip, look = now, strength, t = m_position] {
+            auto& to = w->picture;
+            to.rgba.assign(std::size_t(to.w) * std::size_t(to.h) * 4, 0);
+            if (qd_clip_look_preview(p, seq, clip, t, look.c_str(), strength, to.rgba.data(), to.w, to.h) != 1) to.rgba.clear();
+            w->done = true;
+        });
+    }
+    for (const bool next : {false, true}) {
+        const int to = at + (next ? 1 : -1);
+        const bool can = to >= 0 && to < int(own.size());
+        const std::string id = next ? "lum:look-next" : "lum:look-back";
+        const Rect r{next ? pic.right() - 30 : pic.x, pic.y, 30, pic.h};
+        icon(next ? "chevron-right" : "chevron-left", {r.x + 5, r.y + r.h / 2 - 10, 20, 20}, can ? hot(id) ? C::textStrong : C::text : C::textOff);
+        auto& hh = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
+        hh.tip = next ? "The next look" : "The look before";
+        if (can) hh.down = [wear, to](const Mouse&) { wear(own[std::size_t(to)].first); };
+    }
+    y += pic.h + 8;
+}
+
+void Editor::lookMade(bool wait) {
+    if (!m_lookWork || (!wait && !m_lookWork->done)) return;
+    const auto w = std::move(m_lookWork);
+    w->thread.join();
+    if (w->picture.rgba.empty()) m_look1.key = w->picture.key;  // it could not be made: the last one stays, and it is not tried for ever
+    else m_look1 = std::move(w->picture), ++m_lookStamp;
+    m_host.invalidate();
+}
+
+// How the panel behaves, and the ways to the colour of what comes in and what it is cut in.
+void Editor::paintLumetriSettings(const Rect& b) {
+    const float left = b.x + S::stripInset;
+    float y = b.y + 12;
+    text("Panel", {left, y, b.w - 40, 14}, 12, C::textStrong, 600);
+    y += 26;
+    bool solo = prefBool("Lumetri", "Solo Mode", true);
+    checkBox("lum:solo", left, y, solo, "Solo Mode: one part open at a time", true, [this](bool v) { m_prefs[prefKey("Lumetri", "Solo Mode")] = v; savePrefs(); });
+    y += 40;
+    for (const auto& [title, about, label, cmd] : {std::tuple{"Source clip", "The colour a file is read in", "Interpret Footage…", "Interpret Footage…"},
+                                                   std::tuple{"Sequence", "Its frame, its rate and its working colour", "Sequence Settings…", "Sequence Settings…"}}) {
+        m_c->fillRect({b.x, y - 14, b.w, 1}, T(C::barBorder));
+        text(title, {left, y, b.w - 40, 14}, 12, C::textStrong, 600);
+        text(about, {left, y + 20, b.w - 2 * S::stripInset, 14}, 12, C::textMuted);
+        const float w = measure(shownText(label), 12) + 24;
+        const Rect r{left, y + 42, w, S::control};
+        const bool source = std::string_view(title) == "Source clip";
+        std::vector<qd_id> own;  // the item of the Project panel this clip comes from
+        if (source && m_clipInfo.at("mediaPath").isString())
+            for (const MediaView& m : m_media)
+                if (m.path == m_clipInfo.at("mediaPath").asString()) own = {m.id};
+        const bool can = source ? !own.empty() : enabled(cmd);
+        m_c->fillRoundRect(r, 4, T(can && hot(std::string("lum:go:") + cmd) ? C::controlRaised : C::field));
+        m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
+        text(label, {r.x, r.y + 5, r.w, 14}, 12, can ? C::text : C::textOff, 400, 1);
+        auto& h = hit(r, std::string("lum:go:") + cmd, can ? Cursor::Hand : Cursor::Arrow);
+        if (can) h.down = [this, c = std::string(cmd), own](const Mouse&) {
+            if (!own.empty()) m_picked = own;
+            command(c);
+        };
+        else h.tipWhy = source ? shownText("This clip has no file of its own.") : shownText(disabledReason(cmd));
+        y += 96;
+    }
 }
 
 // What Auto measured, used by half as it comes, and by as much as the slider says.

@@ -112,6 +112,14 @@ void main() {
         o = org;
         float y = lumOf(org), e = srgbEncode(y), d = e - srgbEncode(lumOf(b));
         if (y > 1e-7) o.rgb *= srgbDecode(max(e + d * pc.p0 * (pc.p1 > 0.0 ? clamp(abs(d) / pc.p1, 0.0, 1.0) : 1.0), 0.0)) / y;
+    } else if (pc.mode == 11) {  // binding 1 where the mask (binding 3) is dark, binding 2 where it is light; p0 what is shown instead of binding 1
+        vec4 org = load1(i), b = load2(i), k = load3(i);
+        float m = k.a > 0.0 ? clamp(k.r / k.a, 0.0, 1.0) : 0.0;
+        if (pc.p0 > 2.5) o = vec4(vec3(srgbDecode(m)) * org.a, org.a);
+        else {
+            o = mix(org, b, m);
+            if (pc.p0 > 0.5) o.rgb = mix(vec3(pc.p0 > 1.5 ? 0.0 : lumOf(org) * org.a), o.rgb, m);
+        }
     } else {                    // unsharp mask combine: binding 2 = blurred; p0 amount, p1 threshold
         vec4 org = load1(i), b = load2(i);
         o = org;

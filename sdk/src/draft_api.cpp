@@ -25,6 +25,7 @@
 #include <tuple>
 #include <vector>
 
+#include "qd/effects/PixelOps.h"
 #include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
@@ -1490,6 +1491,72 @@ int qd_clip_effects_on(qd_project* p, qd_id seq, qd_id clip, double time, unsign
         if (fx->enabled() && fx->typeName().rfind("fx.time.", 0) != 0 && fx->typeName() != "fx.keying.track_matte_key" && fx->typeName() != "fx.distort.warp_stabilizer")
             if (const ImagePtr out = runMasked(*fx, ctx, img); out && out->width() == width && out->height() == height) img = out;
     img->toRGBA8(rgba, width * 4);
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_looks_json(void) {
+    static const std::string text = [] {
+        Json list = Json::array();
+        for (const auto& [id, name] : fx::builtInLooks()) {
+            Json one = Json::object();
+            one["id"] = id, one["name"] = name;
+            list.push(std::move(one));
+        }
+        return list.dump(0);
+    }();
+    return text.c_str();
+}
+
+int qd_clip_look_preview(qd_project* p, qd_id seq, qd_id clip, double time, const char* look, double intensity, unsigned char* rgba, int width, int height) {
+    try {
+    if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return fail("no picture");
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return 0;
+    const auto& all = l->clip->effects;
+    const auto own = std::find_if(all.begin(), all.end(), [](const NodePtr& n) { return n->typeName() == "fx.color.lumetri_creative"; });
+    Renderer r(*p->project);
+    const float quality = std::clamp(1.5f * float(width) / float(std::max(l->seq->width, 1)), 0.05f, 1.f);
+    const auto pic = see(p, [&] { return r.effectInput(*l->seq, *l->clip, own != all.end() ? (*own)->id() : all.empty() ? 0 : all.front()->id(), inside(*l->clip, time), quality, nullptr, nullptr); });
+    if (!pic) return fail(pic);
+    if (!pic.value()) return fail("this clip has no picture");
+    Image img = ops::resize(*pic.value(), width, height);
+    if (const std::string name = look ? look : ""; !name.empty()) {
+        const auto lut = fx::loadLook(name);
+        if (!lut) return fail(lut);
+        fx::applyPixelOp(img, gpu::OpLut3D, std::array<float, 16>{float(lut.value().size), float(std::clamp(intensity, 0.0, 200.0) / 100)}, lut.value().table);
+    }
+    img.toRGBA8(rgba, width * 4);
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_match(qd_project* p, qd_id seq, qd_id clip, double time, double reference, double out[13]) {
+    try {
+    if (!out) return fail("no place for the result");
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return 0;
+    const auto& all = l->clip->effects;
+    const auto own = std::find_if(all.begin(), all.end(), [](const NodePtr& n) { return n->typeName() == "fx.color.color_balance"; });
+    Renderer r(*p->project);
+    const auto have = see(p, [&] {
+        return own != all.end() ? r.effectInput(*l->seq, *l->clip, (*own)->id(), inside(*l->clip, time), 0.25f, nullptr, nullptr) : r.renderFrame(*l->seq, inside(*l->clip, time), {0.25f});
+    });
+    const auto want = see(p, [&] { return r.renderFrame(*l->seq, secs(std::max(reference, 0.0)), {0.25f}); });
+    if (!have || !want) return fail(!have ? have : want);
+    if (!have.value() || !want.value()) return fail("there is no picture to compare");
+    const auto pixels = [](const Image& img) {
+        std::vector<grade::Rgb> v;
+        const int step = std::max(1, int(std::sqrt(double(img.width()) * img.height() / 20000)));
+        for (int y = step / 2; y < img.height(); y += step)
+            for (int x = step / 2; x < img.width(); x += step)
+                if (const float* px = img.row(y) + x * 4; px[3] > 0.5f) v.push_back({px[0] / px[3], px[1] / px[3], px[2] / px[3]});
+        return v;
+    };
+    const grade::Match m = grade::match(pixels(*have.value()), pixels(*want.value()));
+    std::copy(std::begin(m.tints), std::end(m.tints), out);
+    std::copy(std::begin(m.lights), std::end(m.lights), out + 9);
+    out[12] = m.saturation;
     return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
