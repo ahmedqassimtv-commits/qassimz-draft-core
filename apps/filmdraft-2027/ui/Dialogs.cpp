@@ -229,8 +229,13 @@ void Editor::openDialog(const std::string& kind) {
     if (kind == "new-project") {
         d.w = 560;
         d.h = 550;
-        d.text["name"] = "Untitled";
         d.text["location"] = u8s(u8p(m_host.documentsDir()) / "FilmDraft Pro");
+        // The first name nobody has used there: a name already taken only leads to a question about replacing a project.
+        std::error_code ec;
+        for (int n = 1; n < 1000; ++n) {
+            d.text["name"] = n == 1 ? std::string("Untitled") : "Untitled " + std::to_string(n);
+            if (!fs::exists(u8p(d.text["location"]) / u8p(d.text["name"] + ".fdproj"), ec)) break;
+        }
         d.choice["template"] = 0;
         for (std::size_t i = 0; i < std::size(kPresets); ++i)
             if (prefString("General", "Default sequence preset", "") == kPresets[i].name) d.choice["template"] = int(i);
