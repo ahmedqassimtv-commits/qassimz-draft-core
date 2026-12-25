@@ -123,7 +123,7 @@ XTEST(auto_proxy_service_makes_reuses_and_export_reads_originals) {
         ProxyService svc(project, pol);
         XCHECK(svc.scan() == 1);         // only the big clip
         XCHECK(svc.scan() == 0);         // already known
-        XCHECK(svc.waitIdle(60000));
+        XCHECK(svc.waitIdle(240000));  // a bound, not a speed: ThreadSanitizer alone takes most of a minute
         auto jobs = svc.jobs();
         XCHECK(jobs.size() == 1 && jobs[0].state == ProxyService::Job::State::Done && jobs[0].progress == 1.0);
         proxyPath = jobs.empty() ? "" : jobs[0].proxy;
