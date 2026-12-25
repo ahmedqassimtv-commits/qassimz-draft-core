@@ -93,7 +93,9 @@ struct State {
 };
 
 enum class Combine : uint8_t { New, Add, Subtract, Intersect };
-enum class MaskFrom : uint8_t { White, Black, Selection };
+enum class MaskFrom : uint8_t { White, Black, Selection, NotSelection, Transparency };
+enum class TrimBy : uint8_t { Transparent, TopLeft, BottomRight };  // what counts as empty: nothing, or a corner's colour
+enum class AutoTone : uint8_t { Tone, Contrast, Colour };
 
 // What part of the document to draw, and how large.
 struct View {
@@ -125,6 +127,7 @@ public:
     LayerId add(Layer layer);       // above the active layer, or inside it when it is an open group; becomes active
     Result<void> select(std::vector<LayerId> ids, bool onMask = false);
     Result<void> remove();          // the selected layers
+    Result<void> removeHidden();
     Result<void> duplicate();
     LayerId addGroup();             // an empty one
     Result<void> group();           // round the selected layers
@@ -133,8 +136,16 @@ public:
     Result<void> shift(int by);     // the active layer up or down among its neighbours; +-1000 for the ends
     Result<void> mergeDown();       // the active layer into the one below, or a group into one layer
     Result<void> flattenAll();
+    Result<void> mergeVisible();    // into the lowest one seen; hidden layers stay, those inside groups come out of them
     Result<void> stampVisible();    // a new layer with the picture as it looks
     Result<void> rasterize();
+    void selectAllLayers();
+    void selectNoLayer();
+    Result<void> reverseOrder();    // the selected layers trade places
+    // left | center | right | top | middle | bottom: to the selection, to each other when several, or to the page.
+    Result<void> alignLayers(std::string_view how);
+    // The same edges or middles evenly apart, or "horizontal" and "vertical" for even gaps. The outer two stay.
+    Result<void> distributeLayers(std::string_view how);
     // Changes a layer in place. Its pixels must be replaced, never written through.
     Result<void> change(LayerId id, const std::function<void(Layer&)>& fn);
     Result<void> nudge(int dx, int dy);  // the selected layers, with their linked masks
@@ -160,10 +171,16 @@ public:
     Result<void> modifySelection(std::string_view how, float amount);  // feather | expand | contract | smooth | border
     Result<void> selectFromLayer(LayerId id);
     Result<void> selectSimilar(Point at, int tolerance, bool contiguous, bool allLayers, Combine how);
+    Result<void> growSelection(int tolerance, bool everywhere, bool allLayers);  // to the colours beside it, or all alike
     Rect selectionBox() const;
 
     // ---- pixels: on the active layer, or its mask when that is what is chosen
-    Result<void> fillWith(Colour colour);
+    Result<void> fillWith(Colour colour, bool keepClear = false);  // keepClear: what is transparent stays so
+    Result<void> strokeSelection(float width, Colour colour, ShapeSpec::Side side);  // with none: round what the layer shows
+    Result<void> autoTone(AutoTone how);
+    Result<void> equalize();
+    Result<void> removeMatte(bool black);   // the colour a cut-out was blended with, out of its soft edge
+    Result<void> defringe(int width);       // the edge takes the colours of what lies further in
     Result<void> clearPixels();
     Result<void> bucket(Point at, int tolerance, bool contiguous, Colour colour);
     Result<void> drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b);
@@ -187,6 +204,9 @@ public:
 
     // ---- the whole picture
     Result<void> crop(Rect r, bool deleteOutside);
+    Result<void> trim(TrimBy by, bool top, bool bottom, bool left, bool right);
+    Result<void> revealAll();       // the page grows to all there is on the layers
+    Result<void> turnBy(double degrees);  // clockwise; the page grows to hold it
     Result<void> resizeCanvas(int w, int h, float anchorX, float anchorY);  // anchors 0..1
     Result<void> resizeImage(int w, int h);
     Result<void> turn(int quarters);
@@ -226,6 +246,8 @@ private:
 
     Layer* findNow(LayerId id);
     Result<Target> target();
+    Result<void> recolour(const Adjuster& run);  // the active layer's pixels, inside the selection
+    Result<std::array<std::array<uint64_t, 256>, 3>> histogram() const;
     std::vector<LayerId> tops() const;  // the selected layers without those inside another selected one
     Result<void> repaint(Layer& layer);  // text and shapes from their description
     void transformAll(std::vector<Layer>& layers, const Affine& m);

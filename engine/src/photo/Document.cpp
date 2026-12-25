@@ -656,9 +656,39 @@ Result<void> Document::addMask(MaskFrom from) {
     if (a->mask) return error("the layer already has a mask");
     if (from == MaskFrom::Selection && !m_now.selection) from = MaskFrom::White;
     LayerMask m;
-    m.grey = from == MaskFrom::Selection ? std::make_shared<const Raster>(*m_now.selection) : std::make_shared<const Raster>(1, from == MaskFrom::White ? uint8_t{255} : uint8_t{0});
+    if (from == MaskFrom::NotSelection) {
+        if (!m_now.selection) return error("nothing is selected");
+        // Grey that is white outside: hidden where it was selected, and seen past the picture's edge too.
+        const Rect r = m_now.selection->tiles();
+        std::vector<uint8_t> g = m_now.selection->read(r);
+        for (uint8_t& v : g) v = static_cast<uint8_t>(255 - v);
+        Raster rest(1, 255);
+        rest.write(r, g.data());
+        m.grey = std::make_shared<const Raster>(std::move(rest));
+    } else if (from == MaskFrom::Transparency) {
+        if (a->kind != Kind::Pixel || !a->pixels) return error("select a layer of pixels");
+        const Rect r = a->pixels->inked();
+        if (r.empty()) return error("there is nothing on this layer yet");
+        Layer& l = *findNow(a->id);
+        auto grey = std::make_shared<Raster>(1);
+        const auto px = ownPixels(l);
+        px->edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> row(static_cast<size_t>(part.w));
+            for (int y = 0; y < part.h; ++y) {
+                uint8_t* o = p + static_cast<size_t>(y) * stride + 3;
+                for (size_t x = 0; x < row.size(); ++x, o += 4) { row[x] = *o; if (*o) *o = 255; }
+                grey->write({part.x, part.y + y, part.w, 1}, row.data());
+            }
+        });
+        grey->prune();
+        m.grey = std::move(grey);
+        m.x = l.x;
+        m.y = l.y;
+    } else {
+        m.grey = from == MaskFrom::Selection ? std::make_shared<const Raster>(*m_now.selection) : std::make_shared<const Raster>(1, from == MaskFrom::White ? uint8_t{255} : uint8_t{0});
+    }
     findNow(a->id)->mask = std::move(m);
-    if (from == MaskFrom::Selection) setSelection(std::nullopt);
+    if (from == MaskFrom::Selection || from == MaskFrom::NotSelection) setSelection(std::nullopt);
     m_now.onMask = true;
     touchAll();
     return {};
@@ -930,10 +960,10 @@ Result<void> Document::modifySelection(std::string_view how, float amount) {
     const auto grade = [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); };
     if (how == "expand") {
         const auto d = distance(true);
-        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(amount + 0.5f - d[i]);
+        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(amount + 1 - d[i]);  // the first pixel outside is 1 away, so 3 takes in three
     } else if (how == "contract") {
         const auto d = distance(false);
-        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(d[i] - amount + 0.5f);
+        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(d[i] - amount);
     } else {
         const auto a = distance(true), b = distance(false);
         for (size_t i = 0; i < out.size(); ++i) out[i] = grade(amount / 2 + 0.5f - std::max(a[i], b[i]));
@@ -1010,9 +1040,10 @@ Result<Document::Target> Document::target() {
     return t;
 }
 
-Result<void> Document::fillWith(Colour colour) {
+Result<void> Document::fillWith(Colour colour, bool keepClear) {
     auto t = target();
     if (!t) return t.error();
+    if (keepClear && !t->mask) t->limits.lockAlpha = true;
     const Raster all = m_now.selection ? *m_now.selection : full(area());
     t->limits.selection.reset();
     paintThrough(*t->raster, all, colour, t->limits);
@@ -1049,25 +1080,28 @@ Result<void> Document::applyAdjustment(const Adjustment& a) {
     auto t = target();
     if (!t) return t.error();
     if (t->mask && a.type != "invert") return error("choose the layer itself, not its mask");
-    const Adjuster run(a);
-    const Rect r = t->mask ? area() : t->raster->inked();
-    if (t->mask) {
-        // Outside the picture the mask turns too, so moving the layer later shows no seam.
-        const Rect mine{r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h};
-        t->raster->edit(mine, [&](const Rect& part, uint8_t* p, int stride) {
-            std::vector<uint8_t> sel(static_cast<size_t>(part.w), 255);
-            for (int y = 0; y < part.h; ++y) {
-                if (m_now.selection) m_now.selection->readRow(part.x + t->limits.dx, part.y + y + t->limits.dy, part.w, sel.data());
-                for (int x = 0; x < part.w; ++x) {
-                    uint8_t& v = p[static_cast<size_t>(y) * stride + x];
-                    v = static_cast<uint8_t>((v * (255 - sel[static_cast<size_t>(x)]) + (255 - v) * sel[static_cast<size_t>(x)] + 127) / 255);
-                }
+    if (!t->mask) return recolour(Adjuster(a));
+    const Rect r = area();
+    // Outside the picture the mask turns too, so moving the layer later shows no seam.
+    const Rect mine{r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h};
+    t->raster->edit(mine, [&](const Rect& part, uint8_t* p, int stride) {
+        std::vector<uint8_t> sel(static_cast<size_t>(part.w), 255);
+        for (int y = 0; y < part.h; ++y) {
+            if (m_now.selection) m_now.selection->readRow(part.x + t->limits.dx, part.y + y + t->limits.dy, part.w, sel.data());
+            for (int x = 0; x < part.w; ++x) {
+                uint8_t& v = p[static_cast<size_t>(y) * stride + x];
+                v = static_cast<uint8_t>((v * (255 - sel[static_cast<size_t>(x)]) + (255 - v) * sel[static_cast<size_t>(x)] + 127) / 255);
             }
-        });
-        touchAll();
-        return {};
-    }
-    t->raster->edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+        }
+    });
+    touchAll();
+    return {};
+}
+Result<void> Document::recolour(const Adjuster& run) {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the layer itself, not its mask");
+    t->raster->edit(t->raster->inked(), [&](const Rect& part, uint8_t* p, int stride) {
         std::vector<uint8_t> row(static_cast<size_t>(part.w) * 4), sel(static_cast<size_t>(part.w), 255);
         for (int y = 0; y < part.h; ++y) {
             uint8_t* o = p + static_cast<size_t>(y) * stride;

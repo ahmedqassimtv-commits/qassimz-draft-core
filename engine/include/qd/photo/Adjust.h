@@ -44,6 +44,7 @@ const AdjustType* adjustmentType(std::string_view id);
 class Adjuster {
 public:
     explicit Adjuster(const Adjustment& a);
+    explicit Adjuster(const std::array<float, 256>& curve);  // one curve for the three channels, 0..1
     void apply(float& r, float& g, float& b) const noexcept;
     void apply(std::span<uint8_t> rgba) const noexcept;  // straight 8-bit pixels; alpha stays
 

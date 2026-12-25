@@ -13,21 +13,21 @@
 
 | القسم | شغال | جزئي | ناقص | مش عندنا |
 |---|---|---|---|---|
-| الأدوات | 5 | 20 | 37 | 0 |
-| File | 3 | 9 | 11 | 1 |
-| Edit | 11 | 6 | 15 | 0 |
-| Image | 13 | 9 | 18 | 0 |
-| Layer | 32 | 13 | 15 | 0 |
-| Type | 1 | 1 | 10 | 0 |
-| Select | 8 | 3 | 10 | 0 |
+| الأدوات | 5 | 21 | 36 | 0 |
+| File | 5 | 10 | 9 | 1 |
+| Edit | 15 | 7 | 14 | 0 |
+| Image | 19 | 10 | 13 | 0 |
+| Layer | 41 | 13 | 14 | 0 |
+| Type | 2 | 2 | 9 | 0 |
+| Select | 10 | 2 | 10 | 0 |
 | Filter | 1 | 2 | 21 | 1 |
-| View | 6 | 1 | 9 | 0 |
-| Plugins وWindow وHelp | 2 | 9 | 14 | 1 |
+| View | 8 | 3 | 8 | 0 |
+| Plugins وWindow وHelp | 5 | 7 | 16 | 1 |
 | الجديد في الإصدار 28 | 0 | 2 | 13 | 1 |
 | من فهرس دروس Tooltorial | 0 | 3 | 42 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **82** | **82** | **221** | **6** |
+| **المجموع** | **111** | **86** | **211** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -48,61 +48,61 @@
 | Single Row / Single Column Marquee | - | ناقص | - | 4 |
 | Lasso | `tool:lasso` | شغال | - | - |
 | Polygonal Lasso | `tool:polygonLasso` | شغال | - | - |
-| Magnetic Lasso | - | ناقص | - | 4 |
-| Object Selection | - | ناقص | - | 4 |
+| Magnetic Lasso | `tool:magneticLasso` | ناقص | - | 4 |
+| Object Selection | `tool:objectSelect` | ناقص | - | 4 |
 | Quick Selection | `tool:quickSelect` | ناقص | - | 4 |
 | Selection Brush | - | ناقص | - | 4 |
 | Magic Wand | `tool:wand` | جزئي | مقاس العينة | 4 |
 | Crop | `tool:crop` | جزئي | نسب جاهزة، Straighten، تدوير الإطار | 4 |
-| Perspective Crop | - | ناقص | - | 4 |
+| Perspective Crop | `tool:perspectiveCrop` | ناقص | - | 4 |
 | Slice / Slice Select | - | ناقص | - | 8 |
-| Frame | - | ناقص | - | 7 |
+| Frame | `tool:frame` | ناقص | - | 7 |
 | Eyedropper | `tool:eyedropper` | جزئي | متوسط 3×3 وما فوق، وعينة من الطبقة الحالية | 3 |
-| Color Sampler | - | ناقص | - | 3 |
-| Ruler | - | ناقص | - | 4 |
+| Color Sampler | `tool:sampler` | ناقص | - | 3 |
+| Ruler | `tool:ruler` | ناقص | - | 4 |
 | Note | - | ناقص | - | 9 |
 | Count | - | ناقص | - | 9 |
 | Spot Healing Brush | `tool:heal` | ناقص | - | 5 |
-| Healing Brush | - | ناقص | - | 5 |
-| Patch | - | ناقص | - | 5 |
+| Healing Brush | `tool:healingBrush` | ناقص | - | 5 |
+| Patch | `tool:patch` | ناقص | - | 5 |
 | Content-Aware Move | - | ناقص | - | 5 |
-| Remove | - | ناقص | - | 5 |
-| Red Eye | - | ناقص | - | 5 |
+| Remove | `tool:remove` | ناقص | - | 5 |
+| Red Eye | `tool:redEye` | ناقص | - | 5 |
 | Brush | `tool:brush` | جزئي | محرك الفرش الكامل، وطرق دمج للفرشة، وتنعيم الخط | 5 |
-| Pencil | - | ناقص | - | 5 |
+| Pencil | `tool:pencil` | ناقص | - | 5 |
 | Color Replacement | - | ناقص | - | 5 |
-| Mixer Brush | - | ناقص | - | 5 |
+| Mixer Brush | `tool:mixer` | ناقص | - | 5 |
 | Clone Stamp | `tool:stamp` | جزئي | Aligned، والنسخ من كل الطبقات، ولوحة Clone Source | 5 |
-| Pattern Stamp | - | ناقص | - | 5 |
-| History Brush | - | ناقص | - | 5 |
+| Pattern Stamp | `tool:patternStamp` | ناقص | - | 5 |
+| History Brush | `tool:historyBrush` | ناقص | - | 5 |
 | Art History Brush | - | ناقص | - | 5 |
 | Eraser | `tool:eraser` | جزئي | Erase to History | 5 |
-| Background Eraser | - | ناقص | - | 5 |
-| Magic Eraser | - | ناقص | - | 5 |
+| Background Eraser | `tool:backgroundEraser` | ناقص | - | 5 |
+| Magic Eraser | `tool:magicEraser` | ناقص | - | 5 |
 | Gradient | `tool:gradient` | جزئي | خطي ودائري بلونين بس: ناقص Angle وReflected وDiamond ومحرر التدرّج | 6 |
 | Paint Bucket | `tool:bucket` | جزئي | الملء بباترن | 7 |
 | Blur | `tool:blur` | جزئي | العينة من كل الطبقات | 5 |
 | Sharpen | `tool:sharpen` | جزئي | حماية التفاصيل | 5 |
-| Smudge | - | ناقص | - | 5 |
+| Smudge | `tool:smudge` | ناقص | - | 5 |
 | Dodge | `tool:dodge` | جزئي | Shadows وMidtones وHighlights، وحماية الألوان | 5 |
 | Burn | `tool:burn` | جزئي | نفس اللي فوق | 5 |
 | Sponge | `tool:sponge` | جزئي | اختيار Saturate من الشريط (دلوقتي بـ Alt) | 5 |
-| Pen / Freeform / Curvature Pen | - | ناقص | - | 4 |
+| Pen / Freeform / Curvature Pen | `tool:pen`<br>`tool:freePen`<br>`tool:curvePen` | ناقص | - | 4 |
 | Add / Delete / Convert Point | - | ناقص | - | 4 |
-| Path Selection / Direct Selection | - | ناقص | - | 4 |
+| Path Selection / Direct Selection | `tool:pathSelect`<br>`tool:directSelect` | ناقص | - | 4 |
 | Horizontal Type | `tool:type` | جزئي | مؤشر جوه النص وتحديد جزء منه، وتنسيق لكل حرف | 7 |
-| Vertical Type | - | ناقص | - | 7 |
+| Vertical Type | `tool:verticalType` | ناقص | - | 7 |
 | Type Mask | - | ناقص | - | 7 |
 | Rectangle | `tool:rectangle` | جزئي | أركان مستقلة وتعديل على الصورة | 7 |
 | Ellipse | `tool:ellipse` | شغال | - | - |
 | Line | `tool:line` | جزئي | رؤوس أسهم | 7 |
-| Triangle / Polygon / Star / Custom Shape | - | ناقص | - | 7 |
+| Triangle / Polygon / Star / Custom Shape | `tool:polygon` | ناقص | - | 7 |
 | Hand | `tool:hand` | شغال | - | - |
 | Rotate View | - | ناقص | - | 3 |
 | Zoom | `tool:zoom` | جزئي | السحب لتكبير متدرّج أو مستطيل | 3 |
 | Foreground / Background (X, D) | - | شغال | - | - |
 | Quick Mask (Q) | - | ناقص | الزرار ظاهر ومعطّل | 4 |
-| Screen Modes (F) | - | ناقص | - | 3 |
+| Screen Modes (F) | - | جزئي | زي صف View | 3 |
 
 ## File
 
@@ -114,25 +114,26 @@
 | Open… | `Open…` | جزئي | بيوقف الواجهة، والصيغ الناقصة تحت | 1 |
 | Open Recent | `Open Recent` | شغال | - | - |
 | Browse in Bridge | - | مش عندنا | برنامج تاني عند Adobe، المقابل AssetDraft | - |
-| Open As / Open as Smart Object | - | ناقص | - | 7 |
+| Open As / Open as Smart Object | `Open as Smart Object…` | ناقص | - | 7 |
 | Close | `Close` | شغال | - | - |
-| Close All / Close Others | - | ناقص | - | 3 |
+| Close All / Close Others | `Close All`<br>`Close Others` | شغال | - | - |
 | Save | `Save` | جزئي | بيوقف الواجهة | 1 |
 | Save As… | `Save As…` | جزئي | PSB وخيارات كل صيغة | 8 |
 | Save a Copy… | `Save a Copy…` | جزئي | نفس اللي فوق | 8 |
-| Revert | - | ناقص | - | 3 |
+| Revert | `Revert` | جزئي | بيسأل الأول، لأن الرجوع بيمسح السجل بدل ما يبقى خطوة فيه | 3 |
 | Quick Export | `Export > Quick Export as PNG` | جزئي | بيوقف الواجهة | 1 |
 | Export As… (JPEG, WebP, TIFF) | `Export > Export as JPEG…`<br>`Export > Export as WebP…`<br>`Export > Export as TIFF…` | جزئي | مقاسات ومعاينة وحجم الملف وجودة | 8 |
-| Export Layers / Layer Comps / Paths | - | ناقص | - | 8 |
+| Export Layers / Layer Comps / Paths | `Export > Save for Web…`<br>`Export > Layers to Files…`<br>`Export > Artboards to Files…`<br>`Export > Layer Comps to Files…`<br>`Export > Color Lookup Tables…`<br>`Export > Paths to SVG…`<br>`Export > Render Video…` | ناقص | - | 8 |
 | Generate Image Assets | - | ناقص | - | 8 |
 | Place على طبقة أو Frame | `Place on Layer…` | جزئي | بتتقص على شكل الطبقة وتتحرك جواها. ناقص أداة Frame نفسها، وإبراز الصف وقت السحب | 7 |
 | Place Embedded / Place Linked | `Place…` | جزئي | بتدخل بكسلات مش Smart Object | 7 |
-| Package | - | ناقص | - | 7 |
-| Automate: Batch, Photomerge, HDR, Contact Sheet | - | ناقص | - | 9 |
-| Scripts: Image Processor, Load Files into Stack | - | ناقص | - | 9 |
-| Import / Export: Data Sets | - | ناقص | - | 9 |
-| File Info | - | ناقص | - | 8 |
-| Print… | `Print…` | ناقص | - | 9 |
+| Package | `Package…`<br>`Place Linked…` | ناقص | - | 7 |
+| Automate: Batch, Photomerge, HDR, Contact Sheet | `Automate > Batch…`<br>`Automate > PDF Presentation…`<br>`Automate > Contact Sheet…`<br>`Automate > Conditional Mode Change…`<br>`Automate > Lens Correction…`<br>`Automate > Merge to HDR…`<br>`Automate > Photomerge…`<br>`Automate > Crop and Straighten Photos` | ناقص | - | 9 |
+| Automate > Fit Image | `Automate > Fit Image…` | شغال | - | - |
+| Scripts: Image Processor, Load Files into Stack | `Scripts > Image Processor…`<br>`Scripts > Load Files into Layers…`<br>`Scripts > Load Files into Stack…` | ناقص | - | 9 |
+| Import / Export: Data Sets | `Import > Variable Data Sets…`<br>`Import > Video Frames to Layers…`<br>`Import > Notes…` | ناقص | - | 9 |
+| File Info | `File Info…` | ناقص | - | 8 |
+| Print… | `Print…`<br>`Print One Copy` | ناقص | - | 9 |
 | Exit | `Exit` | شغال | - | - |
 
 ## Edit
@@ -143,36 +144,40 @@
 |---|---|---|---|---|
 | Undo | `Undo` | شغال | - | - |
 | Redo | `Redo` | شغال | - | - |
-| Toggle Last State | - | جزئي | ‏Ctrl+Alt+Z بيتراجع خطوة، مش بيبدّل | 3 |
-| Fade | - | ناقص | - | 6 |
+| Toggle Last State | `Toggle Last State` | شغال | - | - |
+| Fade | `Fade…` | ناقص | - | 6 |
 | Cut | `Cut` | شغال | - | - |
 | Copy | `Copy` | جزئي | بكسلات بس، مش طبقات | 9 |
 | Copy Merged | `Copy Merged` | شغال | - | - |
 | Paste | `Paste` | شغال | - | - |
-| Paste Special: In Place, Into, Outside | - | ناقص | - | 4 |
+| Paste Special: In Place, Into, Outside | `Paste Special > Paste in Place`<br>`Paste Special > Paste Into`<br>`Paste Special > Paste Outside` | شغال | - | - |
 | Clear | `Clear` | شغال | - | - |
 | Search | `Search…` | جزئي | أوامر بس | 3 |
-| Check Spelling / Find and Replace Text | - | ناقص | - | 7 |
+| Check Spelling / Find and Replace Text | `Check Spelling…`<br>`Find and Replace Text…` | ناقص | - | 7 |
 | Fill… | `Fill with Foreground Color`<br>`Fill with Background Color` | جزئي | نافذة Fill بباترن وشفافية ودمج | 4 |
-| Stroke… | `Stroke…` | ناقص | - | 4 |
+| Stroke… | `Stroke…` | جزئي | من غير طرق دمج | 5 |
+| Fill (Shift+F5) | `Fill…` | جزئي | من غير باترن ولا طرق دمج | 7 |
+| Sky Replacement | `Sky Replacement…` | ناقص | - | 10 |
 | Content-Aware Fill… | `Content-Aware Fill…` | ناقص | - | 5 |
-| Content-Aware Scale | - | ناقص | - | 5 |
-| Puppet Warp / Perspective Warp | - | ناقص | - | 6 |
+| Content-Aware Scale | `Content-Aware Scale` | ناقص | - | 5 |
+| Puppet Warp / Perspective Warp | `Puppet Warp`<br>`Perspective Warp` | ناقص | - | 6 |
 | Free Transform | `Free Transform` | جزئي | Skew وDistort وPerspective وWarp، ونقطة مرجعية، وأرقام في الشريط | 4 |
-| Transform > Again, Scale, Rotate, Skew, Distort, Perspective, Warp | - | ناقص | - | 4 |
+| Transform > Again (ومعاها نسخة بـ Ctrl+Alt+Shift+T) | `Transform > Again` | شغال | - | - |
+| Transform > Scale / Rotate | `Transform > Scale`<br>`Transform > Rotate` | شغال | - | - |
+| Transform > Skew / Distort / Perspective / Warp | `Transform > Skew`<br>`Transform > Distort`<br>`Transform > Perspective`<br>`Transform > Warp` | ناقص | - | 4 |
 | Transform > Rotate 180° | `Transform > Rotate 180°` | شغال | - | - |
 | Transform > Rotate 90° Clockwise | `Transform > Rotate 90° Clockwise` | شغال | - | - |
 | Transform > Rotate 90° Counter Clockwise | `Transform > Rotate 90° Counter Clockwise` | شغال | - | - |
 | Transform > Flip Horizontal | `Transform > Flip Horizontal` | شغال | - | - |
 | Transform > Flip Vertical | `Transform > Flip Vertical` | شغال | - | - |
-| Auto-Align / Auto-Blend Layers | - | ناقص | - | 9 |
-| Define Brush / Pattern / Shape | - | ناقص | - | 5 |
-| Purge | - | ناقص | - | 3 |
-| Presets | - | ناقص | - | 8 |
-| Color Settings / Assign Profile / Convert to Profile | - | ناقص | - | 2 |
+| Auto-Align / Auto-Blend Layers | `Auto-Align Layers…`<br>`Auto-Blend Layers…` | ناقص | - | 9 |
+| Define Brush / Pattern / Shape | `Define Brush Preset…`<br>`Define Pattern…`<br>`Define Custom Shape…` | ناقص | - | 5 |
+| Purge | `Purge` | ناقص | - | 3 |
+| Presets | `Preset Manager…` | ناقص | - | 8 |
+| Color Settings / Assign Profile / Convert to Profile | `Color Settings…`<br>`Assign Profile…`<br>`Convert to Profile…` | ناقص | - | 2 |
 | Keyboard Shortcuts… | `Keyboard Shortcuts…` | جزئي | قايمة بس، من غير تعديل | 3 |
-| Menus / Toolbar customisation | - | ناقص | - | 3 |
-| Preferences | - | ناقص | - | 3 |
+| Menus / Toolbar customisation | `Menus…`<br>`Toolbar…` | ناقص | - | 3 |
+| Preferences | `Preferences…` | ناقص | - | 3 |
 
 ## Image
 
@@ -180,7 +185,8 @@
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
-| Mode | `Mode` | ناقص | 8-بت RGB بس | 2 |
+| Mode > RGB / 8 Bits | `Mode > RGB Color`<br>`Mode > 8 Bits/Channel` | شغال | - | - |
+| Mode > باقي الأوضاع والأعماق | `Mode > Bitmap…`<br>`Mode > Grayscale`<br>`Mode > Duotone…`<br>`Mode > Indexed Color…`<br>`Mode > CMYK Color`<br>`Mode > Lab Color`<br>`Mode > Multichannel`<br>`Mode > 16 Bits/Channel`<br>`Mode > 32 Bits/Channel`<br>`Mode > Color Table…` | ناقص | 8-بت RGB بس | 2 |
 | Brightness/Contrast | `Adjustments > Brightness/Contrast…`<br>`New Adjustment Layer > Brightness/Contrast` | شغال | - | - |
 | Levels | `Adjustments > Levels…`<br>`New Adjustment Layer > Levels` | جزئي | قطّارات الأسود والرمادي والأبيض، وAuto | 6 |
 | Curves | `Adjustments > Curves…`<br>`New Adjustment Layer > Curves` | جزئي | قطّارات، ورسم حر، وAuto | 6 |
@@ -194,32 +200,33 @@
 | Posterize | `Adjustments > Posterize…`<br>`New Adjustment Layer > Posterize` | شغال | - | - |
 | Threshold | `Adjustments > Threshold…`<br>`New Adjustment Layer > Threshold` | شغال | - | - |
 | Gradient Map | `Adjustments > Gradient Map…`<br>`New Adjustment Layer > Gradient Map` | جزئي | محرر التدرّج | 6 |
-| Channel Mixer | - | ناقص | - | 6 |
-| Color Lookup | - | ناقص | - | 6 |
-| Selective Color | - | ناقص | - | 6 |
-| Shadows/Highlights | - | ناقص | - | 6 |
-| HDR Toning | - | ناقص | - | 6 |
-| Desaturate | - | ناقص | - | 6 |
-| Match Color | - | ناقص | - | 6 |
-| Replace Color | - | ناقص | - | 6 |
-| Equalize | - | ناقص | - | 6 |
+| Channel Mixer | `Adjustments > Channel Mixer…` | ناقص | - | 6 |
+| Color Lookup | `Adjustments > Color Lookup…` | ناقص | - | 6 |
+| Selective Color | `Adjustments > Selective Color…` | ناقص | - | 6 |
+| Shadows/Highlights | `Adjustments > Shadows/Highlights…` | ناقص | - | 6 |
+| HDR Toning | `Adjustments > HDR Toning…` | ناقص | - | 6 |
+| Desaturate | `Adjustments > Desaturate` | شغال | - | - |
+| Match Color | `Adjustments > Match Color…` | ناقص | - | 6 |
+| Replace Color | `Adjustments > Replace Color…` | ناقص | - | 6 |
+| Equalize | `Adjustments > Equalize` | شغال | - | - |
 | Clarity and Dehaze, Grain, Light (طبقات ضبط جديدة) | - | ناقص | مذكورة في فهرس الدليل الرسمي | 6 |
-| Auto Tone / Auto Contrast / Auto Color | - | ناقص | - | 6 |
+| Auto Tone / Auto Contrast / Auto Color | `Auto Tone`<br>`Auto Contrast`<br>`Auto Color` | جزئي | من غير نافذة الخيارات، والأرقام مش متقارنة بـ Photoshop نفسه | 6 |
 | Image Size… | `Image Size…` | جزئي | طرق الحساب والوحدات والدقة | 6 |
 | Canvas Size… | `Canvas Size…` | جزئي | نسبي ولون الامتداد | 4 |
 | Image Rotation > 180° | `Image Rotation > 180°` | شغال | - | - |
 | Image Rotation > 90° CW | `Image Rotation > 90° Clockwise` | شغال | - | - |
 | Image Rotation > 90° CCW | `Image Rotation > 90° Counter Clockwise` | شغال | - | - |
-| Image Rotation > Arbitrary | - | ناقص | - | 4 |
+| Image Rotation > Arbitrary | `Image Rotation > Arbitrary…` | شغال | - | - |
 | Flip Canvas Horizontal | `Image Rotation > Flip Canvas Horizontal` | شغال | - | - |
 | Flip Canvas Vertical | `Image Rotation > Flip Canvas Vertical` | شغال | - | - |
 | Crop | `Crop` | شغال | - | - |
-| Trim… | `Trim…` | ناقص | - | 4 |
-| Reveal All | - | ناقص | - | 4 |
+| Trim… | `Trim…` | شغال | - | - |
+| Reveal All | `Reveal All` | شغال | - | - |
 | Duplicate… | `Duplicate…` | جزئي | بيدمج الطبقات بدل ما ينسخها | 3 |
-| Apply Image / Calculations | - | ناقص | - | 4 |
-| Variables | - | ناقص | - | 9 |
-| Analysis | - | ناقص | - | 9 |
+| Apply Image / Calculations | `Apply Image…`<br>`Calculations…` | ناقص | - | 4 |
+| Variables | `Variables…`<br>`Apply Data Set…` | ناقص | - | 9 |
+| Trap | `Trap…` | ناقص | - | 8 |
+| Analysis | `Analysis` | ناقص | - | 9 |
 
 ## Layer
 
@@ -227,14 +234,19 @@
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
-| New Layer | `New Layer` | جزئي | نافذة الاسم والدمج | 3 |
-| New Group | `New Group` | شغال | - | - |
-| Layer from Background / Background from Layer | - | ناقص | - | 4 |
-| Layer via Copy | `Layer via Copy` | شغال | - | - |
-| Layer via Cut | `Layer via Cut` | شغال | - | - |
+| New Layer | `New > Layer` | جزئي | نافذة الاسم والدمج | 3 |
+| New Group | `New > Group` | شغال | - | - |
+| Layer from Background / Background from Layer | `New > Layer from Background…` | ناقص | - | 4 |
+| Layer via Copy | `New > Layer via Copy` | شغال | - | - |
+| Layer via Cut | `New > Layer via Cut` | شغال | - | - |
 | Duplicate Layer | `Duplicate Layer` | جزئي | النسخ لمستند تاني | 4 |
-| Delete Layer | `Delete Layer` | شغال | - | - |
-| Quick Export Layer | - | ناقص | - | 8 |
+| Delete Layer | `Delete > Layer` | شغال | - | - |
+| Quick Export Layer as PNG | `Quick Export Layer as PNG` | جزئي | طبقة واحدة، من غير المجموعات | 8 |
+| Copy CSS / Copy SVG | `Copy CSS`<br>`Copy SVG` | ناقص | - | 8 |
+| Rename Layer | `Rename Layer…` | شغال | - | - |
+| New > Artboard / Frame from Layers | `New > Artboard…`<br>`New > Frame from Layers…` | ناقص | - | 7 |
+| New > Group from Layers | `New > Group from Layers` | شغال | - | - |
+| Delete > Hidden Layers | `Delete > Hidden Layers` | شغال | - | - |
 | Layer Style > Drop Shadow | `Layer Style > Drop Shadow…` | جزئي | Contour وأكتر من نسخة | 7 |
 | Layer Style > Inner Shadow | `Layer Style > Inner Shadow…` | جزئي | Contour وأكتر من نسخة | 7 |
 | Layer Style > Outer Glow | `Layer Style > Outer Glow…` | جزئي | Contour | 7 |
@@ -244,49 +256,52 @@
 | Layer Style > Stroke | `Layer Style > Stroke…` | جزئي | Contour وملء بتدرّج وباترن وأكتر من نسخة | 7 |
 | Layer Style > Color Overlay | `Layer Style > Color Overlay…` | جزئي | أكتر من نسخة | 7 |
 | Layer Style > Gradient Overlay | `Layer Style > Gradient Overlay…` | جزئي | أكتر من نسخة | 7 |
-| Layer Style > Pattern Overlay | - | ناقص | - | 7 |
-| Blending Options, Blend If | - | ناقص | - | 7 |
+| Layer Style > Pattern Overlay | `Layer Style > Pattern Overlay…` | ناقص | - | 7 |
+| Blending Options, Blend If | `Layer Style > Blending Options…` | ناقص | - | 7 |
 | Layer Style > Copy Layer Style | `Layer Style > Copy Layer Style` | شغال | - | - |
 | Layer Style > Paste Layer Style | `Layer Style > Paste Layer Style` | شغال | - | - |
 | Layer Style > Clear Layer Style | `Layer Style > Clear Layer Style` | شغال | - | - |
 | Layer Style > Hide All Effects | `Layer Style > Show or Hide Effects` | شغال | - | - |
 | Layer Style > Create Layers | `Layer Style > Rasterize Layer Style` | جزئي | بيدمجهم في الطبقة بدل طبقات منفصلة | 7 |
-| Layer Style > Global Light, Scale Effects | - | ناقص | - | 7 |
-| New Fill Layer: Solid, Gradient, Pattern | - | ناقص | - | 7 |
+| Layer Style > Global Light, Scale Effects | `Layer Style > Global Light…`<br>`Layer Style > Scale Effects…`<br>`Layer Style > Create Layers` | ناقص | - | 7 |
+| New Fill Layer: Solid, Gradient, Pattern | `New Fill Layer > Solid Color…`<br>`New Fill Layer > Gradient…`<br>`New Fill Layer > Pattern…`<br>`Layer Content Options…` | ناقص | - | 7 |
 | Layer Mask > Reveal All | `Layer Mask > Reveal All` | شغال | - | - |
 | Layer Mask > Hide All | `Layer Mask > Hide All` | شغال | - | - |
 | Layer Mask > Reveal Selection | `Layer Mask > Reveal Selection` | شغال | - | - |
-| Layer Mask > Hide Selection, From Transparency | - | ناقص | - | 4 |
+| Layer Mask > Hide Selection, From Transparency | `Layer Mask > Hide Selection`<br>`Layer Mask > From Transparency` | شغال | - | - |
 | Layer Mask > Apply | `Layer Mask > Apply` | شغال | - | - |
 | Layer Mask > Delete | `Layer Mask > Delete` | شغال | - | - |
 | Layer Mask > Disable | `Layer Mask > Turn On or Off` | شغال | - | - |
-| Vector Mask | - | ناقص | - | 4 |
-| Create Clipping Mask | `Clipping Mask` | شغال | - | - |
-| Smart Objects | - | ناقص | - | 7 |
+| Vector Mask | `Vector Mask > Reveal All`<br>`Vector Mask > Hide All`<br>`Vector Mask > Current Path` | ناقص | - | 4 |
+| Create Clipping Mask | `Create Clipping Mask` | شغال | - | - |
+| Smart Objects | `Smart Objects > Convert to Smart Object`<br>`Smart Objects > New Smart Object via Copy`<br>`Smart Objects > Edit Contents`<br>`Smart Objects > Replace Contents…`<br>`Smart Objects > Export Contents…`<br>`Smart Objects > Convert to Linked…`<br>`Smart Objects > Convert to Layers`<br>`Smart Objects > Stack Mode`<br>`Smart Filter` | ناقص | - | 7 |
+| Video Layers | `Video Layers` | ناقص | - | 9 |
+| New Layer Based Slice | `New Layer Based Slice` | ناقص | - | 8 |
 | Rasterize | `Rasterize` | شغال | - | - |
 | Group Layers | `Group Layers` | شغال | - | - |
 | Ungroup Layers | `Ungroup Layers` | شغال | - | - |
-| Hide Layers | - | جزئي | بالعين بس، من غير أمر ولا Ctrl+, | 3 |
+| Hide Layers | `Hide or Show Layers` | شغال | - | - |
 | Arrange > Bring to Front | `Arrange > Bring to Front` | شغال | - | - |
 | Arrange > Bring Forward | `Arrange > Bring Forward` | شغال | - | - |
 | Arrange > Send Backward | `Arrange > Send Backward` | شغال | - | - |
 | Arrange > Send to Back | `Arrange > Send to Back` | شغال | - | - |
-| Arrange > Reverse | - | ناقص | - | 4 |
+| Arrange > Reverse | `Arrange > Reverse` | شغال | - | - |
 | Align > Left Edges | `Align > Left Edges` | شغال | - | - |
 | Align > Horizontal Centers | `Align > Horizontal Centers` | شغال | - | - |
 | Align > Right Edges | `Align > Right Edges` | شغال | - | - |
 | Align > Top Edges | `Align > Top Edges` | شغال | - | - |
 | Align > Vertical Centers | `Align > Vertical Centers` | شغال | - | - |
 | Align > Bottom Edges | `Align > Bottom Edges` | شغال | - | - |
-| Distribute | - | ناقص | - | 4 |
-| Combine Shapes | - | ناقص | - | 7 |
+| Distribute، ومعاها المسافات المتساوية | `Distribute > Top Edges`<br>`Distribute > Vertical Centers`<br>`Distribute > Bottom Edges`<br>`Distribute > Left Edges`<br>`Distribute > Horizontal Centers`<br>`Distribute > Right Edges`<br>`Distribute > Horizontal Gaps`<br>`Distribute > Vertical Gaps` | شغال | - | - |
+| Combine Shapes | `Combine Shapes > Unite Shapes`<br>`Combine Shapes > Subtract Front Shape`<br>`Combine Shapes > Unite Shapes at Overlap`<br>`Combine Shapes > Subtract Shapes at Overlap` | ناقص | - | 7 |
 | Lock Layers | `Lock Layer` | شغال | - | - |
-| Link Layers | - | ناقص | الزرار ظاهر ومعطّل | 4 |
+| Link Layers | `Link Layers` | ناقص | الزرار ظاهر ومعطّل | 4 |
 | Merge Down | `Merge Down` | شغال | - | - |
-| Merge Visible | - | ناقص | - | 4 |
+| Merge Visible | `Merge Visible` | شغال | - | - |
 | Stamp Visible | `Stamp Visible` | شغال | - | - |
 | Flatten Image | `Flatten Image` | شغال | - | - |
-| Matting | - | ناقص | - | 4 |
+| Matting: Defringe, Remove Black / White Matte | `Matting > Defringe…`<br>`Matting > Remove Black Matte`<br>`Matting > Remove White Matte` | شغال | - | - |
+| Matting: Color Decontaminate | - | ناقص | - | 4 |
 
 ## Type
 
@@ -299,13 +314,14 @@
 | Warp Text… | `Warp Text…` | ناقص | - | 7 |
 | Rasterize Type Layer | `Rasterize Type Layer` | شغال | - | - |
 | Convert to Shape | `Convert to Shape` | ناقص | - | 7 |
-| Create Work Path | - | ناقص | - | 7 |
-| Horizontal / Vertical | - | ناقص | - | 7 |
-| Convert to Paragraph / Point Text | - | ناقص | - | 7 |
-| Match Font | - | ناقص | - | 10 |
-| Dynamic Text | - | ناقص | - | 7 |
-| Language Options, Middle Eastern | - | جزئي | الشكل والاتجاه من المحرك، من غير خيارات | 7 |
-| Paste Lorem Ipsum | - | ناقص | - | 7 |
+| Create Work Path | `Create Work Path` | ناقص | - | 7 |
+| Horizontal / Vertical | `Orientation` | ناقص | - | 7 |
+| Convert to Paragraph / Point Text | `Convert to Paragraph Text`<br>`Convert to Point Text` | شغال | - | - |
+| Match Font | `Match Font…` | ناقص | - | 10 |
+| Dynamic Text | `Convert to Dynamic Text` | ناقص | - | 7 |
+| Middle Eastern | - | جزئي | الشكل والاتجاه من المحرك، من غير خيارات | 7 |
+| Language Options / Font Preview Size / Update All / Default Styles | `Language Options`<br>`Font Preview Size`<br>`Update All Text Layers`<br>`Load Default Type Styles`<br>`Save Default Type Styles` | ناقص | - | 7 |
+| Paste Lorem Ipsum | `Paste Placeholder Text` | جزئي | بيكتب مكان النص كله، مش عند المؤشر | 7 |
 
 ## Select
 
@@ -317,23 +333,24 @@
 | Deselect | `Deselect` | شغال | - | - |
 | Reselect | `Reselect` | شغال | - | - |
 | Inverse | `Inverse` | جزئي | Shift+F7 كمان | 3 |
-| All Layers / Deselect Layers / Find Layers / Isolate | - | ناقص | - | 4 |
-| Color Range… | - | ناقص | - | 4 |
-| Focus Area | - | ناقص | - | 10 |
+| All Layers / Deselect Layers | `All Layers`<br>`Deselect Layers` | شغال | - | - |
+| Find Layers / Isolate Layers | `Find Layers`<br>`Isolate Layers` | ناقص | - | 4 |
+| Color Range… | `Color Range…` | ناقص | - | 4 |
+| Focus Area | `Focus Area…` | ناقص | - | 10 |
 | Subject | `Subject` | ناقص | - | 10 |
-| Sky | - | ناقص | - | 10 |
-| Select People | - | ناقص | - | 10 |
+| Sky | `Sky` | ناقص | - | 10 |
+| Select People | `People…` | ناقص | - | 10 |
 | Select and Mask… | `Select and Mask…` | ناقص | - | 4 |
 | Modify > Border | `Modify > Border…` | شغال | - | - |
 | Modify > Smooth | `Modify > Smooth…` | شغال | - | - |
 | Modify > Expand | `Modify > Expand…` | شغال | - | - |
 | Modify > Contract | `Modify > Contract…` | شغال | - | - |
 | Modify > Feather | `Modify > Feather…` | شغال | - | - |
-| Grow / Similar | - | جزئي | ‏Similar موجود في المحرك من غير صف في القايمة | 4 |
-| Transform Selection | - | ناقص | - | 4 |
-| Edit in Quick Mask Mode | - | ناقص | - | 4 |
+| Grow / Similar | `Grow`<br>`Similar` | شغال | - | - |
+| Transform Selection | `Transform Selection` | ناقص | - | 4 |
+| Edit in Quick Mask Mode | `Edit in Quick Mask Mode` | ناقص | - | 4 |
 | Load Selection | `Load Selection from Layer` | جزئي | من قناة محفوظة | 4 |
-| Save Selection | - | ناقص | - | 4 |
+| Save Selection / Load Selection من قناة | `Save Selection…`<br>`Load Selection…` | ناقص | - | 4 |
 
 ## Filter
 
@@ -342,26 +359,26 @@
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
 | Last Filter | `Last Filter` | شغال | - | - |
-| Convert for Smart Filters | - | ناقص | - | 7 |
+| Convert for Smart Filters | `Convert for Smart Filters` | ناقص | - | 7 |
 | Neural Filters | - | مش عندنا | خدمة وموديلات Adobe. المقابل اللي ينفع على الجهاز في المرحلة 10 | 10 |
 | Filter Gallery | `Filter Gallery…` | ناقص | - | 6 |
 | Camera Raw Filter | `Camera Raw Filter…` | ناقص | - | 6 |
 | Liquify | `Liquify…` | ناقص | - | 6 |
-| Adaptive Wide Angle, Lens Correction, Vanishing Point | - | ناقص | - | 6 |
+| Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
 | Blur > Motion Blur | `Blur > Motion Blur…` | ناقص | - | 6 |
-| Blur > Average, Blur, Blur More, Box, Lens, Radial, Shape, Smart, Surface | - | ناقص | - | 6 |
-| Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | - | ناقص | - | 6 |
-| Distort: Displace, Pinch, Polar Coordinates, Ripple, Shear, Spherize, Twirl, Wave, ZigZag | `Distort` | ناقص | - | 6 |
-| Noise: Add Noise, Despeckle, Dust & Scratches, Median, Reduce Noise | `Noise` | ناقص | - | 6 |
-| Pixelate: Color Halftone, Crystallize, Facet, Fragment, Mezzotint, Mosaic, Pointillize | `Pixelate` | ناقص | - | 6 |
-| Render: Clouds, Difference Clouds, Fibers, Lens Flare, Lighting Effects | - | ناقص | - | 6 |
+| Blur > Average, Blur, Blur More, Box, Lens, Radial, Shape, Smart, Surface | `Blur > Average`<br>`Blur > Box Blur…`<br>`Blur > Lens Blur…`<br>`Blur > Radial Blur…`<br>`Blur > Shape Blur…`<br>`Blur > Smart Blur…`<br>`Blur > Surface Blur…` | ناقص | - | 6 |
+| Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | ناقص | - | 6 |
+| Distort: Displace, Pinch, Polar Coordinates, Ripple, Shear, Spherize, Twirl, Wave, ZigZag | `Distort > Displace…`<br>`Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Ripple…`<br>`Distort > Shear…`<br>`Distort > Spherize…`<br>`Distort > Twirl…`<br>`Distort > Wave…`<br>`Distort > ZigZag…` | ناقص | - | 6 |
+| Noise: Add Noise, Despeckle, Dust & Scratches, Median, Reduce Noise | `Noise > Add Noise…`<br>`Noise > Despeckle`<br>`Noise > Dust & Scratches…`<br>`Noise > Median…`<br>`Noise > Reduce Noise…` | ناقص | - | 6 |
+| Pixelate: Color Halftone, Crystallize, Facet, Fragment, Mezzotint, Mosaic, Pointillize | `Pixelate > Color Halftone…`<br>`Pixelate > Crystallize…`<br>`Pixelate > Facet`<br>`Pixelate > Fragment`<br>`Pixelate > Mezzotint…`<br>`Pixelate > Mosaic…`<br>`Pixelate > Pointillize…` | ناقص | - | 6 |
+| Render: Clouds, Difference Clouds, Fibers, Lens Flare, Lighting Effects | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…`<br>`Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…`<br>`Render > Lens Flare…`<br>`Render > Lighting Effects…` | ناقص | - | 6 |
 | Sharpen > Unsharp Mask | `Sharpen > Unsharp Mask…` | جزئي | Threshold، وبيوقف الواجهة | 1 |
 | Sharpen > Smart Sharpen | `Sharpen > Smart Sharpen…` | ناقص | - | 6 |
-| Sharpen, Sharpen More, Sharpen Edges | - | ناقص | - | 6 |
-| Stylize: Diffuse, Emboss, Extrude, Find Edges, Oil Paint, Solarize, Tiles, Trace Contour, Wind | `Stylize` | ناقص | - | 6 |
-| Other: Custom, High Pass, Maximum, Minimum, Offset | - | ناقص | - | 6 |
-| Video: De-Interlace, NTSC Colors | - | ناقص | - | 6 |
+| Sharpen, Sharpen More, Sharpen Edges | `Sharpen > Shake Reduction…`<br>`Sharpen > Sharpen Edges` | ناقص | - | 6 |
+| Stylize: Diffuse, Emboss, Extrude, Find Edges, Oil Paint, Solarize, Tiles, Trace Contour, Wind | `Stylize > Diffuse…`<br>`Stylize > Emboss…`<br>`Stylize > Extrude…`<br>`Stylize > Find Edges`<br>`Stylize > Oil Paint…`<br>`Stylize > Solarize`<br>`Stylize > Tiles…`<br>`Stylize > Trace Contour…`<br>`Stylize > Wind…` | ناقص | - | 6 |
+| Other: Custom, High Pass, Maximum, Minimum, Offset | `Other > Custom…`<br>`Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | ناقص | - | 6 |
+| Video: De-Interlace, NTSC Colors | `Video > De-Interlace…`<br>`Video > NTSC Colors` | ناقص | - | 6 |
 | Gallery > Artistic (13) | - | ناقص | - | 6 |
 | Gallery > Brush Strokes (8) | - | ناقص | - | 6 |
 | Gallery > Sketch (14) | - | ناقص | - | 6 |
@@ -378,17 +395,20 @@
 | Fit on Screen | `Fit on Screen` | شغال | - | - |
 | 100% | `100%` | شغال | - | - |
 | 200% | `200%` | شغال | - | - |
-| Print Size / Fit Layer(s) | - | ناقص | - | 3 |
-| Proof Setup / Proof Colors / Gamut Warning | - | ناقص | - | 2 |
-| Pattern Preview | - | ناقص | - | 7 |
-| Quick Compare | - | ناقص | تفاصيله في «الجديد في الإصدار 28» | 3 |
-| Screen Mode | - | ناقص | - | 3 |
+| Fit Layer on Screen | `Fit Layer on Screen` | شغال | - | - |
+| Print Size / Pixel Aspect Ratio | `Print Size`<br>`Pixel Aspect Ratio` | ناقص | - | 3 |
+| Proof Setup / Proof Colors / Gamut Warning | `Proof Setup > Custom…`<br>`Proof Setup > Working CMYK`<br>`Proof Setup > Internet Standard RGB (sRGB)`<br>`Proof Setup > Color Blindness: Red`<br>`Proof Setup > Color Blindness: Green`<br>`Proof Colors`<br>`Gamut Warning` | ناقص | - | 2 |
+| Pattern Preview | `Pattern Preview` | ناقص | - | 7 |
+| Quick Compare | `Quick Compare` | ناقص | تفاصيله في «الجديد في الإصدار 28» | 3 |
+| Screen Mode (F) | `Screen Mode > Standard`<br>`Screen Mode > Full Screen with Menu Bar`<br>`Screen Mode > Full Screen` | جزئي | ملء الشاشة نفسه على Windows ما اتجربش بالعين لسه | 3 |
 | Extras | `Extras` | شغال | - | - |
-| Show: Grid, Guides, Smart Guides, Edges | - | ناقص | - | 4 |
+| Show > Grid / Pixel Grid | `Show > Grid`<br>`Show > Pixel Grid` | جزئي | المسافة ثابتة 100 بكسل، ومن غير التصاق | 4 |
+| Show > Layer Edges / Selection Edges | `Show > Layer Edges`<br>`Show > Selection Edges` | شغال | - | - |
+| Show > Guides / Smart Guides / Target Path، وأوامر Guides | `Show > Guides`<br>`Show > Smart Guides`<br>`Show > Target Path`<br>`Snap To > Guides`<br>`Snap To > Grid`<br>`Snap To > Layers`<br>`Snap To > Document Bounds`<br>`Guides > New Guide…`<br>`Guides > New Guide Layout…`<br>`Guides > Lock Guides`<br>`Guides > Clear Guides` | ناقص | - | 4 |
 | Rulers | `Rulers` | جزئي | وحدات غير البكسل، ونقل الصفر | 4 |
 | Snap | `Snap` | ناقص | - | 4 |
-| Guides | `Guides` | ناقص | - | 4 |
-| Flip View / Rotate View | - | ناقص | - | 3 |
+| New Guide / Guide Layout / Lock / Clear | - | ناقص | مع صف Show | 4 |
+| Flip View / Rotate View | `Flip Horizontal`<br>`tool:rotateView` | ناقص | - | 3 |
 
 ## Plugins وWindow وHelp
 
@@ -401,25 +421,28 @@
 | Color | `Color` | جزئي | سلايدرات RGB وHSL وCMYK، وآخر الألوان | 3 |
 | History | `History` | جزئي | لقطات، ومستند من خطوة | 5 |
 | Layers | `Layers` | جزئي | بحث وفلترة، ربط، ألوان الصفوف | 4 |
-| Properties | `Properties` | جزئي | حسب نوع كل طبقة بالكامل | 7 |
+| Properties | `Properties` | جزئي | بيانات المستند من غير طبقة (دقة ووضع ووحدات)، والزاوية والقلب في Transform، وKerning، وFeather وInvert للماسك، وأزرار طبقة الضبط (قص، قبل، رجوع، إخفاء) | 7 |
 | Swatches | `Swatches` | جزئي | مجموعات، إضافة وحذف، .aco و.ase | 8 |
-| Hide panels (Tab) | `Hide or Show Panels` | جزئي | ‏Shift+Tab للوحات بس | 3 |
-| Channels | - | ناقص | التاب ظاهر ومعطّل | 4 |
-| Paths | - | ناقص | التاب ظاهر ومعطّل | 4 |
-| Gradients | - | ناقص | التاب ظاهر ومعطّل | 6 |
-| Actions | - | ناقص | - | 9 |
-| Brushes / Brush Settings | - | ناقص | - | 5 |
-| Character / Paragraph / Glyphs / Styles | - | ناقص | - | 7 |
-| Clone Source | - | ناقص | - | 5 |
-| Histogram / Info / Navigator | - | ناقص | - | 3 |
-| Layer Comps | - | ناقص | - | 7 |
-| Libraries | - | ناقص | مرتبطة بالحساب | 9 |
-| Patterns / Shapes / Styles | - | ناقص | - | 7 |
-| Tool Presets | - | ناقص | - | 3 |
-| Timeline / Measurement Log / Notes | - | ناقص | - | 9 |
+| Hide panels (Tab، وShift+Tab للوحات بس) | `Hide or Show Panels`<br>`Hide or Show Panels on the Right` | شغال | - | - |
+| Channels | `Channels` | ناقص | التاب ظاهر ومعطّل | 4 |
+| Paths | `Paths` | ناقص | التاب ظاهر ومعطّل | 4 |
+| Gradients | `Gradients` | ناقص | التاب ظاهر ومعطّل | 6 |
+| Actions | `Actions` | ناقص | - | 9 |
+| Brushes / Brush Settings | `Brushes`<br>`Brush Settings` | ناقص | - | 5 |
+| Character / Paragraph / Glyphs / Styles | `Character`<br>`Paragraph`<br>`Glyphs`<br>`Panels > Character Panel`<br>`Panels > Paragraph Panel`<br>`Panels > Glyphs Panel`<br>`Panels > Character Styles Panel`<br>`Panels > Paragraph Styles Panel` | ناقص | - | 7 |
+| Clone Source | `Clone Source` | ناقص | - | 5 |
+| Histogram / Info / Navigator | `Histogram`<br>`Info`<br>`Navigator` | ناقص | - | 3 |
+| Layer Comps | `Layer Comps` | ناقص | - | 7 |
+| Libraries | `Libraries` | ناقص | مرتبطة بالحساب | 9 |
+| Patterns / Shapes / Styles | `Patterns`<br>`Shapes`<br>`Styles` | ناقص | - | 7 |
+| Tool Presets | `Tool Presets` | ناقص | - | 3 |
+| Timeline / Measurement Log / Notes | `Timeline`<br>`Notes` | ناقص | - | 9 |
 | Version History | - | مش عندنا | قايمة على تخزين Adobe. عندنا الاسترجاع المحلي في المرحلة 3 | - |
-| Contextual Task Bar | - | جزئي | الشريط موجود، وأزرار الذكاء معطّلة | 10 |
-| Arrange documents, Workspaces | - | جزئي | مساحات عمل ثابتة، من غير حفظ ولا مستندين جنب بعض | 3 |
+| Contextual Task Bar | `Contextual Task Bar` | جزئي | الشريط موجود، وأزرار الذكاء معطّلة | 10 |
+| Workspace: Essentials, Painting, Photography, Reset | `Workspace > Essentials`<br>`Workspace > Painting`<br>`Workspace > Photography`<br>`Workspace > Reset Workspace` | شغال | - | - |
+| Workspace: New, Delete | `Workspace > New Workspace…`<br>`Workspace > Delete Workspace…` | ناقص | - | 3 |
+| Arrange documents | `Arrange > Tile All Vertically`<br>`Arrange > Tile All Horizontally`<br>`Arrange > 2-up`<br>`Arrange > 4-up`<br>`Arrange > Consolidate All to Tabs`<br>`Arrange > Float in Window`<br>`Arrange > Match Zoom`<br>`Arrange > Match Location` | ناقص | مستند واحد في الشاشة | 3 |
+| Options / Tools / الملفات المفتوحة | `Options`<br>`Tools`<br>`Open Documents` | شغال | - | - |
 | Shortcuts help | `Keyboard Shortcuts…` | شغال | - | - |
 | About | `About FotoDraft` | شغال | - | - |
 
@@ -462,9 +485,9 @@
 
 المصدر: [فهرس الكورس](https://tooltorial.net/photoshop/)، 475 درس في 24 شابتر، طلب المالك 26 ديسمبر 2026. الفهرس كله اتقارن بالجرد ده، واللي هنا هو اللي ما كانش مكتوب فوق أو كان مجمّع في صف واحد. رقم الدرس جنب كل صف عشان يتقري وقت بناء الجزء بتاعه.
 
-اتقرت بالكامل: الدروس 1 و11 و15 و22 و37. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
+اتقرت بالكامل: الدروس 1 و11 و15 و22 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
 
-**التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. ترتيب الأدوات اللي عندنا نفس ترتيب الدرس 11. الناقص خانات: Frame وHistory Brush وAdjustment Brush وPen وPath Selection.
+**التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. خانات الأدوات كلها في مكانها بترتيب الدرس 11، واللي لسه مش معمول ظاهر ومعطّل.
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
@@ -483,8 +506,8 @@
 | الخطوط المتغيرة والملونة والإيموجي (درس 99–100) | - | ناقص | - | 7 |
 | نص على مسار ونص جوه شكل (درس 101) | - | ناقص | - | 7 |
 | تدقيق إملائي، وبحث واستبدال في النص (درس 107) | - | ناقص | - | 7 |
-| طرق تنعيم حواف النص (درس 108) | - | ناقص | - | 7 |
-| استبدال الخطوط الناقصة عند الفتح (درس 110) | - | ناقص | - | 7 |
+| طرق تنعيم حواف النص (درس 108) | `Anti-Alias` | ناقص | - | 7 |
+| استبدال الخطوط الناقصة عند الفتح (درس 110) | `Manage Missing Fonts` | ناقص | - | 7 |
 | كل صفحات Brush Settings: Shape وScattering وTexture وDual وColor وTransfer وPose (درس 116–120) | - | ناقص | - | 5 |
 | رسم متماثل (Symmetry) (درس 133) | - | ناقص | - | 5 |
 | Bitmap وHalftone وDuotone وIndexed (درس 135–137) | - | ناقص | - | 2 |
@@ -494,12 +517,12 @@
 | ماسك لكل عنصر في الصورة (درس 162) | - | ناقص | - | 10 |
 | ماسكات الإضاءة من القنوات (درس 164, 344) | - | ناقص | - | 4 |
 | Light وRelight وColor and Vibrance وClarity and Dehaze وGrain كطبقات ضبط (درس 188–190) | - | ناقص | - | 6 |
-| Adjustment Brush (درس 191) | - | ناقص | - | 6 |
+| Adjustment Brush (درس 191) | `tool:adjustBrush` | ناقص | - | 6 |
 | عرض HDR وتصديره (درس 201) | - | ناقص | - | 2 |
 | Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | - | ناقص | - | 6 |
 | Content-Aware Fill بنافذته وContent-Aware Scale (درس 224, 228) | - | ناقص | - | 5 |
 | Liquify على الوش: عين وأنف وبق (درس 238) | - | ناقص | - | 6 |
-| Transform Again بنسخ متكررة، وSplit Warp (درس 244–245) | - | ناقص | - | 4 |
+| Split Warp (درس 245) | - | ناقص | - | 4 |
 | Smart Objects: تعديل المحتوى واستبداله وربطه وتجميعه وفكه لطبقات (درس 249–252) | - | ناقص | - | 7 |
 | Flame وTree وPicture Frame (درس 299) | - | ناقص | - | 6 |
 | لف التصميم على أسطوانة، وMockup (درس 329–330) | - | ناقص | - | 7 |

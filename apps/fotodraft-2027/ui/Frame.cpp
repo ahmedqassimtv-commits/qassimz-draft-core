@@ -246,15 +246,19 @@ void Editor::paint(Canvas& c, float w, float h) {
     m_flow.begin(Flow::Clock::time_point(std::chrono::duration_cast<Flow::Clock::duration>(std::chrono::duration<double, std::milli>(m_clock))));
     c.clear(m_theme == "light" ? C::gutterLight : C::gutter);  // the relationship to the panels is what holds, so it is not mapped
     const float g = S::panelGutter;
-    drawTop({g, g, w - 2 * g, S::top});
-    float y = g + S::top + g;
-    drawOptions({g, y, w - 2 * g, S::options});
-    y += S::options + g;
+    const bool alone = m_screen == 2 && !m_docs.empty();  // the picture and nothing else; F or Esc comes back
+    float x = g, y = g, right = w - g;
+    if (!alone) {
+        drawTop({g, g, w - 2 * g, S::top});
+        y += S::top + g;
+        if (m_optionsOn) { drawOptions({g, y, w - 2 * g, S::options}); y += S::options + g; }
+    }
     const float bottom = h - g - y;
-    float x = g, right = w - g;
-    if (m_panels) {
+    if (m_panels && m_toolsOn && !alone) {
         drawTools({x, y, S::tools(), bottom});
         x += S::tools() + g;
+    }
+    if (m_panels && m_dockOn && !alone) {
         if (std::ranges::any_of(m_groups, &Group::open)) {
             // The picture keeps room to work in, however wide the dock was pulled in a larger window.
             const float dock = std::min(m_dockW, std::max(S::dock, right - x - S::strip - g - 420));
@@ -264,7 +268,10 @@ void Editor::paint(Canvas& c, float w, float h) {
         drawStrip({right - S::strip, y, S::strip, bottom});
         right -= S::strip + g;
     }
-    drawDocument({x, y, right - x, bottom});
+    if (alone) {
+        placeView({0, 0, w, h});
+        drawView(m_view);
+    } else drawDocument({x, y, right - x, bottom});
     drawTabDrag();
     drawStyle();
     drawForm();
@@ -314,7 +321,7 @@ void Editor::drawTop(const Rect& r) {
         const Rect b{right - 108, r.y + 6, 108, 28};
         lit(b, kSmall.radius, "space");
         icon("panel", {b.x + 6, b.y + 6, 16, 16}, C::text);
-        text("Essentials", {b.x + 28, b.y, 62, b.h}, 12.5f, C::text);
+        text(m_workspace, {b.x + 28, b.y, 62, b.h}, 12.5f, C::text);
         icon("chevron-down", {b.right() - 16, b.y + 8, 12, 12}, C::textMuted);
         hit(b, "space").down = [this, b](const Mouse&) {
             std::vector<Row> rows;
@@ -593,15 +600,17 @@ void Editor::drawDocument(const Rect& r) {
     const float inset = m_rulers ? S::ruler : 0, top = r.y + S::tabRow + 2;
     const Rect all{r.x + 1, top, r.w - 2, status.y - top};
     m_c->fillRect(all, C::pasteboard);
-    const Rect was = m_view;
-    m_view = {all.x + inset, all.y + inset, all.w - inset, all.h - inset};
-    if (was.w != m_view.w || was.h != m_view.h || was.x != m_view.x)
-        for (Doc& d : m_docs)
-            if (d.fitted) { const std::size_t keep = std::exchange(m_at, static_cast<std::size_t>(&d - m_docs.data())); if (keep == m_at) fit(); m_at = keep; }
+    placeView({all.x + inset, all.y + inset, all.w - inset, all.h - inset});
     drawView(m_view);
     if (m_rulers) drawRulers(all);
-    drawTaskBar();
+    if (m_barOn) drawTaskBar();
     drawStatus(status);
+}
+
+void Editor::placeView(const Rect& r) {
+    const Rect was = std::exchange(m_view, r);
+    if (was.w == r.w && was.h == r.h && was.x == r.x) return;
+    if (Doc* d = doc(); d && d->fitted) fit();
 }
 
 void Editor::drawView(const Rect& r) {
@@ -612,7 +621,7 @@ void Editor::drawView(const Rect& r) {
     const std::size_t need = static_cast<std::size_t>(w) * h * 4;
     if (m_pixels.size() != need) m_pixels.resize(need);
     // The corner lands on a whole pixel, so a picture at 100% is drawn as it is.
-    const qd_photo_view v{d.zoom * f, std::round(d.x * f), std::round(d.y * f), w, h, m_extras && !m_box ? m_ants : -1, f};
+    const qd_photo_view v{d.zoom * f, std::round(d.x * f), std::round(d.y * f), w, h, m_extras && m_antsOn && !m_box ? m_ants : -1, f};
     // A light under a button or a menu that fades does not change the picture, and drawing that is the dear part.
     const std::array<double, 7> now{v.zoom, v.x, v.y, static_cast<double>(w), static_cast<double>(h), static_cast<double>(v.ants), static_cast<double>(m_at)};
     // The same view of the same document: only what changed in it is drawn again.
@@ -622,12 +631,44 @@ void Editor::drawView(const Rect& r) {
     m_drawnOf = photo();
     if (!m_stale) m_c->drawImage(m_pixels.data(), w, h, w * 4, r);
     m_c->pushClip(r);
+    if (m_extras) drawGrids();
     drawOver();
     m_c->popClip();
     Hit& k = hit(r, "view", Cursor::Cross);
     k.down = [this](const Mouse& m) { viewDown(m); };
     k.drag = [this](const Mouse& m) { viewDrag(m); };
     k.up = [this](const Mouse& m) { viewUp(m); };
+}
+
+// The grid, the pixels' own when they are large enough to tell apart, and the edge of the active layer.
+void Editor::drawGrids() {
+    const Painter::Plain plain(m_painter);  // it lies on the photograph, not on the interface
+    const Doc& d = m_docs[m_at];
+    const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber();
+    const auto a = toScreen(0, 0), b = toScreen(W, H);
+    const float l = std::max(m_view.x, a[0]), t = std::max(m_view.y, a[1]), r = std::min(m_view.right(), b[0]), e = std::min(m_view.bottom(), b[1]);
+    if (r <= l || e <= t) return;
+    const auto lines = [&](double every, Color c, int skip) {
+        const auto p0 = toDoc(l, t), p1 = toDoc(r, e);
+        for (double k = std::ceil(p0[0] / every); k * every < std::min(p1[0], W); ++k)
+            if (k > 0 && (!skip || std::fmod(k, skip) != 0)) { const float x = toScreen(k * every, 0)[0]; m_c->line({x, t}, {x, e}, 1, c); }
+        for (double k = std::ceil(p0[1] / every); k * every < std::min(p1[1], H); ++k)
+            if (k > 0 && (!skip || std::fmod(k, skip) != 0)) { const float y = toScreen(0, k * every)[1]; m_c->line({l, y}, {r, y}, 1, c); }
+    };
+    const auto faint = [](unsigned alpha) { return rgba((C::textFaint.rgba & ~0xFFu) | alpha); };  // a middle grey: seen on white and on black
+    if (m_pixelGrid && d.zoom * m_c->scale().factor() >= 6) lines(1, faint(0x50), 0);
+    if (m_grid) {
+        // A line every 100 pixels and three between, doubled while they are too close together to see through.
+        double every = 100;
+        while (every * d.zoom < 32) every *= 2;
+        if (every * d.zoom >= 64) lines(every / 4, faint(0x50), 4);
+        lines(every, faint(0xB0), 0);
+    }
+    if (m_edges && m_info.contains("bounds")) {
+        const Json& q = m_info.at("bounds");
+        const auto n = [&](std::size_t i) { return q.asArray()[i].asNumber(); };
+        if (n(2) > 0) { const auto p = toScreen(n(0), n(1)), z = toScreen(n(0) + n(2), n(1) + n(3)); m_c->strokeRect({p[0], p[1], z[0] - p[0], z[1] - p[1]}, 1, m_painter.tone(C::accent)); }
+    }
 }
 
 void Editor::drawOver() {
@@ -866,6 +907,13 @@ void Editor::openMenu(std::vector<Row> rows, float x, float y, std::function<voi
     const bool taken = !m_popups.empty();
     m_popups.clear();
     if (rows.empty()) { redraw(); return; }
+    // The open pictures take the place of the row that stands for them.
+    if (const auto it = std::ranges::find(rows, "documents", &Row::dynamic); it != rows.end()) {
+        std::vector<Row> open;
+        for (std::size_t i = 0; i < m_docs.size(); ++i) { Row k; k.label = m_docs[i].name; k.ui = "view.document"; k.args = object({{"index", Json(static_cast<double>(i))}}); k.check = i == m_at ? "on" : ""; open.push_back(std::move(k)); }
+        if (!open.empty()) { Row line; line.separator = true; open.insert(open.begin(), std::move(line)); }
+        rows.insert(rows.erase(it), open.begin(), open.end());
+    }
     Popup p;
     if (!taken) p.born = m_clock;
     p.rows = std::move(rows);
@@ -914,7 +962,8 @@ void Editor::drawPopup(std::size_t at) {
             it.enabled = p.why.back().empty();
             it.reason = p.why.back();
             it.submenu = !k.items.empty();
-            it.checked = k.check == "on" || (k.check == "extras" && m_extras) || (k.check == "rulers" && m_rulers) || k.check == "theme." + m_theme || k.check == "accent." + m_accent ||
+            it.checked = k.check == "on" || (k.check == "extras" && m_extras) || (k.check == "rulers" && m_rulers) || (k.check == "edges" && m_edges) || (k.check == "ants" && m_antsOn) || (k.check == "grid" && m_grid) || (k.check == "pixelGrid" && m_pixelGrid) ||
+                         (k.check == "options" && m_optionsOn) || (k.check == "tools" && m_toolsOn) || (k.check == "taskbar" && m_barOn) || k.check == "screen." + std::to_string(m_screen) || k.check == "space." + m_workspace || k.check == "theme." + m_theme || k.check == "accent." + m_accent ||
                          (k.check.rfind("panel.", 0) == 0 && shown(std::string_view(k.check).substr(6)));
             p.items.push_back(std::move(it));
         }

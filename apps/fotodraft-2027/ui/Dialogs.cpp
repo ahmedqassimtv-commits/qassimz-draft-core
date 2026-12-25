@@ -283,6 +283,83 @@ void Editor::selectionForm(const std::string& how) {
     openForm(std::move(f));
 }
 
+void Editor::fillForm() {
+    Form f;
+    f.title = "Fill";
+    FormItem i;
+    i.kind = Item::Choice; i.key = "with"; i.label = "Contents"; i.text = "front";
+    i.choices = {{"front", "Foreground colour"}, {"back", "Background colour"}, {"#000000", "Black"}, {"#808080", "50% grey"}, {"#FFFFFF", "White"}};
+    f.items.push_back(i);
+    i = {}; i.key = "opacity"; i.label = "Opacity"; i.unit = "%"; i.min = 1; i.max = 100; i.value = 100; f.items.push_back(i);
+    i = {}; i.kind = Item::Check; i.key = "keep"; i.label = "Keep what is transparent"; f.items.push_back(i);
+    previewCommand("edit.fill", [this](const Form& k) {
+        const std::string& w = k.find("with")->text;
+        return object({{"colour", Json(w == "front" ? m_front : w == "back" ? m_back : w)}, {"opacity", Json(k.number("opacity") / 100)}, {"keepClear", Json(k.number("keep") >= 0.5)}});
+    }, std::move(f));
+}
+
+void Editor::strokeForm() {
+    Form f;
+    f.title = "Stroke";
+    FormItem i;
+    i.key = "width"; i.label = "Width"; i.unit = "px"; i.min = 1; i.max = 250; i.value = 3; f.items.push_back(i);
+    i = {}; i.kind = Item::Colour; i.key = "colour"; i.label = "Colour"; i.text = m_front; f.items.push_back(i);
+    i = {}; i.kind = Item::Choice; i.key = "side"; i.label = "Location"; i.text = "center"; i.choices = {{"inside", "Inside"}, {"center", "Center"}, {"outside", "Outside"}}; f.items.push_back(i);
+    i = {}; i.key = "opacity"; i.label = "Opacity"; i.unit = "%"; i.min = 1; i.max = 100; i.value = 100; f.items.push_back(i);
+    previewCommand("edit.stroke", [](const Form& k) { return object({{"width", Json(k.number("width"))}, {"colour", Json(k.find("colour")->text)}, {"side", Json(k.find("side")->text)}, {"opacity", Json(k.number("opacity") / 100)}}); }, std::move(f));
+}
+
+void Editor::trimForm() {
+    Form f;
+    f.title = "Trim";
+    FormItem i;
+    i.kind = Item::Choice; i.key = "by"; i.label = "Based on"; i.text = "transparent";
+    i.choices = {{"transparent", "Transparent pixels"}, {"topLeft", "Top left pixel colour"}, {"bottomRight", "Bottom right pixel colour"}};
+    f.items.push_back(i);
+    for (const auto& [key, label] : {std::pair{"top", "Top"}, {"bottom", "Bottom"}, {"left", "Left"}, {"right", "Right"}}) { i = {}; i.kind = Item::Check; i.key = key; i.label = label; i.value = 1; f.items.push_back(i); }
+    f.done = [this](Form& k) {
+        Json j = object({{"by", Json(k.find("by")->text)}});
+        for (const char* side : {"top", "bottom", "left", "right"}) j[side] = Json(k.number(side) >= 0.5);
+        return run("image.trim", j);
+    };
+    openForm(std::move(f));
+}
+
+void Editor::turnForm() {
+    Form f;
+    f.title = "Rotate Canvas";
+    FormItem i;
+    i.key = "angle"; i.label = "Angle"; i.unit = "\u00B0"; i.min = 0; i.max = 359.99; i.value = 10; f.items.push_back(i);
+    i = {}; i.kind = Item::Choice; i.key = "way"; i.label = "Direction"; i.text = "cw"; i.choices = {{"cw", "Clockwise"}, {"ccw", "Counter clockwise"}}; f.items.push_back(i);
+    f.done = [this](Form& k) { return run("image.turn", object({{"degrees", Json(k.number("angle") * (k.find("way")->text == "ccw" ? -1 : 1))}})); };
+    openForm(std::move(f));
+}
+
+void Editor::fitForm() {
+    Form f;
+    f.title = "Fit Image";
+    const double w = m_info.at("width").asNumber(), h = m_info.at("height").asNumber();
+    FormItem i;
+    i.key = "w"; i.label = "At most wide"; i.unit = "px"; i.min = 1; i.max = 30000; i.value = w; f.items.push_back(i);
+    i.key = "h"; i.label = "At most high"; i.value = h; f.items.push_back(i);
+    i = {}; i.kind = Item::Check; i.key = "small"; i.label = "Don't enlarge"; i.value = 1; f.items.push_back(i);
+    f.done = [this, w, h](Form& k) {
+        double by = std::min(k.number("w") / w, k.number("h") / h);
+        if (k.number("small") >= 0.5) by = std::min(by, 1.0);
+        if (by == 1) { say("The picture already fits"); return true; }
+        return run("image.size", object({{"w", Json(std::max(1.0, std::round(w * by)))}, {"h", Json(std::max(1.0, std::round(h * by)))}, {"label", Json("Fit Image")}}));
+    };
+    openForm(std::move(f));
+}
+
+void Editor::defringeForm() {
+    Form f;
+    f.title = "Defringe";
+    FormItem i;
+    i.key = "width"; i.label = "Width"; i.unit = "px"; i.min = 1; i.max = 200; i.value = 1; f.items.push_back(i);
+    previewCommand("layer.defringe", [](const Form& k) { return object({{"width", Json(k.number("width"))}}); }, std::move(f));
+}
+
 void Editor::keysForm() {
     Form f;
     f.title = "Keyboard shortcuts";

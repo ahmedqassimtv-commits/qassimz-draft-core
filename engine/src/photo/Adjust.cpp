@@ -173,6 +173,15 @@ Adjuster::Adjuster(const Adjustment& a) {
     }
 }
 
+Adjuster::Adjuster(const std::array<float, 256>& curve) : m_way(Way::Table) {
+    for (auto& t : m_table)
+        for (size_t i = 0; i <= 1024; ++i) {
+            const float at = static_cast<float>(i) * 255 / 1024;
+            const auto k = std::min<size_t>(254, static_cast<size_t>(at));
+            t[i] = clamp01(curve[k] + (curve[k + 1] - curve[k]) * (at - static_cast<float>(k)));
+        }
+}
+
 float Adjuster::look(int channel, float v) const noexcept {
     const auto& t = m_table[static_cast<size_t>(channel)];
     const float at = clamp01(v) * 1024;

@@ -74,8 +74,8 @@ Shortcut shortcut(const std::string& written) {
     if (rest.size() == 1) {
         const char c = rest[0];
         if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) s.key = c;
-        else if (const size_t i = std::string_view(";+,-./[\\]").find(c); i != std::string_view::npos)
-            s.key = std::array{0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xDB, 0xDC, 0xDD}[i];
+        else if (const size_t i = std::string_view(";+,-./[\\]'").find(c); i != std::string_view::npos)
+            s.key = std::array{0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xDB, 0xDC, 0xDD, 0xDE}[i];
     } else if (rest == "Delete") s.key = 0x2E;
     else if (rest == "Backspace") s.key = 0x08;
     else if (rest == "Tab") s.key = 0x09;

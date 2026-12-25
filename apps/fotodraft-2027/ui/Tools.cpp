@@ -64,6 +64,8 @@ void Editor::finishTool(bool keep) {
         else if (t.made) run("text.set", object({{"id", Json(static_cast<double>(t.id))}, {"text", Json(t.text)}, {"label", Json("Edit Text")}}));
     }
     if (m_box) {
+        const Box& k = *m_box;
+        if (keep && !m_placing) m_turned = {{k.sx, k.sy, k.turn * 180 / 3.14159265358979323846, k.cx - k.ox - k.w / 2, k.cy - k.oy - k.h / 2}};
         m_box.reset();
         const bool placing = std::exchange(m_placing, false);
         qd_photo_transform_end(photo(), keep, placing ? "Place" : "Free Transform");

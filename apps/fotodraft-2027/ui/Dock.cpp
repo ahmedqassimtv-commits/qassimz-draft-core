@@ -45,6 +45,8 @@ std::filesystem::path fileAt(const std::string& utf8) { return std::filesystem::
 
 // ---------------------------------------------------------------- which panels are open
 void Editor::workspace(const std::string& name) {
+    m_workspace = name;
+    m_dockOn = true;
     m_groups = {{{"color", "swatches", "gradients"}, name == "Painting" ? "swatches" : "color", name != "Photography", 0},
                 {{"properties", "adjustments", "history"}, name == "Photography" ? "adjustments" : "properties", true, 0},
                 {{"layers", "channels", "paths"}, "layers", true, 0}};
@@ -73,6 +75,7 @@ std::string Editor::arrangement() const {
 void Editor::show(const std::string& panel, bool orHide) {
     Group* g = groupOf(panel);
     if (!g) return;
+    if (!m_dockOn) { m_dockOn = true; orHide = false; }
     if (orHide && m_panels && g->open && g->front == panel) g->open = false;
     else {
         g->open = true;
@@ -279,6 +282,7 @@ void Editor::recall() {
     if (j->contains("theme")) m_theme = j->at("theme").asString() == "light" || j->at("theme").asString() == draftui::kDarkest ? j->at("theme").asString() : "dark";
     if (j->contains("accent") && j->at("accent").asString() == "amber") m_accent = "amber";
     if (j->contains("rulers")) m_rulers = j->at("rulers").asBool();
+    if (j->contains("workspace")) for (const char* w : {"Painting", "Photography"}) if (j->at("workspace").asString() == w) m_workspace = w;
     if (!j->contains("dock") || !j->at("dock").isObject()) return;
     const Json& d = j->at("dock");
     m_dockW = std::clamp(static_cast<float>(d.at("width").asNumber(S::dock)), kNarrow, kWide);
@@ -314,7 +318,7 @@ void Editor::keep() {
         for (const std::string& t : g.tabs) tabs.push(Json(t));
         groups.push(object({{"tabs", tabs}, {"front", Json(g.front)}, {"open", Json(g.open)}, {"share", Json(static_cast<double>(g.share))}}));
     }
-    const Json all = object({{"version", Json(1)}, {"recent", recent}, {"rulers", Json(m_rulers)}, {"theme", Json(m_theme)}, {"accent", Json(m_accent)}, {"dock", object({{"width", Json(static_cast<double>(m_dockW))}, {"groups", groups}})}});
+    const Json all = object({{"version", Json(1)}, {"recent", recent}, {"rulers", Json(m_rulers)}, {"workspace", Json(m_workspace)}, {"theme", Json(m_theme)}, {"accent", Json(m_accent)}, {"dock", object({{"width", Json(static_cast<double>(m_dockW))}, {"groups", groups}})}});
     const std::filesystem::path to = fileAt(m_paths.settings);
     std::filesystem::path half = to;
     half += ".new";

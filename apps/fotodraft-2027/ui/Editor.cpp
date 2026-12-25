@@ -250,6 +250,67 @@ bool Editor::closeDoc(std::size_t i) {
     return true;
 }
 
+// The picture as it was last saved. The history goes with it, so it asks.
+void Editor::revertDoc() {
+    Doc* d = doc();
+    if (!d || d->path.empty()) return;
+    if (!m_info.at("dirty").asBool()) { say("Nothing changed since it was saved"); return; }
+    if (m_host.ask("Go back to the saved \"" + d->name + "\"? What changed since then is lost.", {"Revert", "Cancel"}) != 0) return;
+    std::unique_ptr<qd_photo, Free> saved(qd_photo_open(d->path.c_str()));
+    if (!saved) { fails(); return; }
+    d->photo = std::move(saved);
+    m_thumbs.clear();
+    refresh();
+    say("Back to the saved picture");
+}
+
+// The active layer by itself, cut to what is on it, with its transparency.
+void Editor::exportLayer() {
+    const Json* a = activeLayer();
+    if (!a) return;
+    const std::string name = a->at("name").asString();
+    int at[4] = {};
+    if (!qd_photo_copy(photo(), 0, at, nullptr)) { fails(); return; }
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(at[2]) * at[3] * 4);
+    qd_photo_copy(photo(), 0, at, px.data());
+    const std::string path = m_host.saveFile(name, "png");
+    if (path.empty()) return;
+    const std::unique_ptr<qd_photo, Free> alone(qd_photo_new(at[2], at[3], ""));
+    if (alone && qd_photo_add_pixels(alone.get(), name.c_str(), px.data(), 0, 0, at[2], at[3]) && qd_photo_save(alone.get(), path.c_str(), 92)) say("Exported " + nameOf(path));
+    else fails();
+}
+
+void Editor::pasteAs(Paste how) {
+    const auto p = m_host.clipboard();
+    if (!p || p->width < 1) { say("There is no picture on the clipboard"); return; }
+    const Json s = m_info.at("selection");
+    // What came from here goes back to where it was; anything else to the middle of the selection, or of the page.
+    const bool ours = how == Paste::InPlace && m_copied[2] == p->width && m_copied[3] == p->height;
+    const double w = s.isArray() ? s.asArray()[2].asNumber() : m_info.at("width").asNumber(), h = s.isArray() ? s.asArray()[3].asNumber() : m_info.at("height").asNumber();
+    const double x = s.isArray() ? s.asArray()[0].asNumber() : 0, y = s.isArray() ? s.asArray()[1].asNumber() : 0;
+    const int px = ours ? m_copied[0] : static_cast<int>(x + (w - p->width) / 2), py = ours ? m_copied[1] : static_cast<int>(y + (h - p->height) / 2);
+    if (how == Paste::InPlace) {
+        if (!qd_photo_add_pixels(photo(), "", p->rgba.data(), px, py, p->width, p->height)) fails();
+        refresh();
+        return;
+    }
+    // One step in the history: the picture, and the mask the selection becomes. The mask stays when the picture moves.
+    if (!qd_photo_place(photo(), 0, "", p->rgba.data(), px, py, p->width, p->height)) { fails(); return; }
+    const bool into = how == Paste::Into;
+    if (!qd_photo_do(photo(), "mask.add", object({{"from", Json(into ? "selection" : "notSelection")}, {"live", Json(true)}}).dump(0).c_str())) { fails(); run("history.revert"); return; }
+    refresh();
+    if (const Json* a = activeLayer()) run("layer.select", object({{"id", a->at("id")}, {"live", Json(true)}}));  // the picture is what moves next, not its mask
+    run("layer.set", object({{"maskLinked", Json(false)}, {"label", Json(into ? "Paste Into" : "Paste Outside")}}));
+}
+
+void Editor::setScreen(int mode) {
+    if (mode == 2 && !photo()) mode = 0;
+    if ((mode > 0) != (m_screen > 0)) m_host.setFullScreen(mode > 0);
+    m_screen = mode;
+    closeMenus();
+    redraw();
+}
+
 bool Editor::canClose() {
     while (!m_docs.empty())
         if (!closeDoc(m_docs.size() - 1)) return false;
@@ -341,10 +402,15 @@ std::string Editor::whyNot(const Row& r) const {
     if (n == "undo") return m_info.at("historyIndex").asNumber() > 0 ? "" : why("undo");
     if (n == "redo") return m_info.at("historyIndex").asNumber() + 1 < static_cast<double>(m_info.at("history").size()) ? "" : why("redo");
     if (n == "selection") return m_info.at("selection").isArray() ? "" : why("selection");
+    if (n == "file") return m_docs[m_at].path.empty() ? why("file") : std::string();
+    if (n == "turned") return !a ? why("layer") : m_turned ? std::string() : why("turned");
     if (n == "clipboard") return {};  // the clipboard may have been filled elsewhere; Paste says when it is empty
     if (n == "lastFilter") return m_lastFilter.empty() ? why("lastFilter") : std::string();
     if (!a) return why("layer");
     if (n == "layer") return {};
+    if (n == "several") return layersChosen() > 1 ? "" : why("several");
+    if (n == "three") return layersChosen() > 2 ? "" : why("three");
+    if (n == "pointText" || n == "boxText") return kind == "text" && (a->at("text").at("boxWidth").asNumber() > 0) == (n == "boxText") ? "" : why(n.c_str());
     if (n == "effects") return a->contains("effects") ? "" : why("effects");
     if (n == "style") return m_styleCopied.isObject() ? "" : why("style");
     if (n == "pixels") return kind == "pixel" || (m_info.at("onMask").asBool() && a->contains("mask")) ? "" : why("pixels");
@@ -356,10 +422,12 @@ std::string Editor::whyNot(const Row& r) const {
 }
 
 void Editor::choose(const Row& r) {
+    if (!r.later.empty()) { say(r.label + ": not in this version yet"); return; }
     if (const std::string why = whyNot(r); !why.empty()) { say(why); return; }
     if (!r.command.empty()) {
         finishTool(true);
-        run(r.command, r.args);
+        const auto n = [&](const char* k, double d) { return r.args.contains(k) ? r.args.at(k).asNumber(d) : d; };
+        if (run(r.command, r.args) && r.command == "layer.turn") m_turned = {{n("scaleX", 1), n("scaleY", 1), n("degrees", 0), 0, 0}};
     } else if (!r.ui.empty()) {
         act(r.ui, r.args);
     }
@@ -373,6 +441,15 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("file.open")) open(m_host.openFile());
     else if (is("file.recent")) open(arg("path"));
     else if (is("file.close")) closeDoc(m_at);
+    else if (is("file.closeAll")) { while (!m_docs.empty() && closeDoc(m_docs.size() - 1)) {} }
+    else if (is("file.closeOthers")) {
+        const qd_photo* keep = photo();
+        for (std::size_t i = m_docs.size(); i-- > 0;)
+            if (m_docs[i].photo.get() != keep && !closeDoc(i)) break;
+        for (std::size_t i = 0; i < m_docs.size(); ++i) if (m_docs[i].photo.get() == keep) m_at = i;
+        refresh();
+    } else if (is("file.revert")) revertDoc();
+    else if (is("layer.export")) exportLayer();
     else if (is("file.save")) save(false, false);
     else if (is("file.saveAs")) save(true, false);
     else if (is("file.saveCopy")) save(true, true);
@@ -403,6 +480,7 @@ void Editor::act(const std::string& ui, const Json& args) {
         Pixels p{at[2], at[3], std::vector<std::uint8_t>(static_cast<std::size_t>(at[2]) * at[3] * 4)};
         qd_photo_copy(photo(), merged, at, p.rgba.data());
         m_host.setClipboard(p);
+        m_copied = {at[0], at[1], at[2], at[3]};
         if (is("edit.cut")) run("edit.clear", object({{"label", Json("Cut")}}));
     } else if (is("edit.paste")) {
         const auto p = m_host.clipboard();
@@ -416,6 +494,37 @@ void Editor::act(const std::string& ui, const Json& args) {
         refresh();
     } else if (is("edit.fillFront") || is("edit.fillBack")) run("edit.fill", object({{"colour", Json(is("edit.fillFront") ? m_front : m_back)}}));
     else if (is("edit.transform")) beginTransform();
+    else if (is("edit.pasteInPlace")) pasteAs(Paste::InPlace);
+    else if (is("edit.pasteInto")) pasteAs(Paste::Into);
+    else if (is("edit.pasteOutside")) pasteAs(Paste::Outside);
+    else if (is("edit.toggleLast")) {
+        // The same two states, back and forth; the first time it brings back what was just undone, or undoes.
+        const double at = m_info.at("historyIndex").asNumber();
+        const bool more = at + 1 < static_cast<double>(m_info.at("history").size()), back = m_toggled && (*m_toggled)[0] == at ? (*m_toggled)[1] < 0 : !more;
+        if (run(back ? "history.undo" : "history.redo")) m_toggled = {{m_info.at("historyIndex").asNumber(), back ? 1.0 : -1.0}};
+    }
+    else if (is("edit.again")) {
+        if (!m_turned) { say(m_spec.needs.at("turned")); return; }
+        const auto& t = *m_turned;
+        run("layer.turn", object({{"scaleX", Json(t[0])}, {"scaleY", Json(t[1])}, {"degrees", Json(t[2])}, {"dx", Json(t[3])}, {"dy", Json(t[4])}}));
+    } else if (is("select.grow") || is("select.alike")) run(ui, object({{"tolerance", Json(m_opt.tolerance)}, {"allLayers", Json(m_opt.allLayers)}}));
+    else if (is("layer.hide")) { if (const Json* a = activeLayer()) setLayer("visible", Json(!a->at("visible").asBool())); }
+    else if (is("layer.rename")) {
+        const Json* a = activeLayer();
+        if (!a) return;
+        show("layers");
+        const std::string name = a->at("name").asString(), key = "layer:" + trimmed(a->at("id").asNumber(), 0) + ".name";
+        m_field = Field{key, name, name.size(), true, false, 1, [this, id = a->at("id")](const std::string& t, bool done) { if (done && !t.empty()) run("layer.set", object({{"id", id}, {"name", Json(t)}})); }};
+    } else if (is("text.box")) run("text.set", object({{"boxWidth", Json(m_info.contains("bounds") ? std::ceil(m_info.at("bounds").asArray()[2].asNumber()) + 4 : 400.0)}, {"label", Json("Convert to Paragraph Text")}}));
+    else if (is("text.unbox")) run("text.set", object({{"boxWidth", Json(0)}, {"label", Json("Convert to Point Text")}}));
+    else if (is("text.placeholder")) run("text.set", object({{"text", Json("Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.")}, {"label", Json("Paste Placeholder Text")}}));
+    else if (is("mode.rgb") || is("mode.8")) say(is("mode.rgb") ? "The picture is in RGB" : "The picture has 8 bits a channel");
+    else if (is("dialog.fill")) fillForm();
+    else if (is("dialog.stroke")) strokeForm();
+    else if (is("dialog.trim")) trimForm();
+    else if (is("dialog.turn")) turnForm();
+    else if (is("dialog.fitImage")) fitForm();
+    else if (is("dialog.defringe")) defringeForm();
     else if (is("style.open")) openStyle(arg("effect"));
     else if (is("style.copy")) { if (const Json* a = activeLayer(); a && a->contains("effects")) { m_styleCopied = a->at("effects"); say("The layer style was copied"); } }
     else if (is("style.paste")) run("effects.set", m_styleCopied);
@@ -436,6 +545,27 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("view.extras")) m_extras = !m_extras;
     else if (is("view.rulers")) { m_rulers = !m_rulers; remind(); }
     else if (is("view.panels")) m_panels = !m_panels;
+    else if (is("view.dock")) { if (!m_panels) m_panels = m_dockOn = true; else m_dockOn = !m_dockOn; }
+    else if (is("view.options")) m_optionsOn = !m_optionsOn;
+    else if (is("view.tools")) m_toolsOn = !m_toolsOn;
+    else if (is("view.taskbar")) m_barOn = !m_barOn;
+    else if (is("view.edges")) m_edges = !m_edges;
+    else if (is("view.ants")) m_antsOn = !m_antsOn;
+    else if (is("view.grid")) m_grid = !m_grid;
+    else if (is("view.pixelGrid")) m_pixelGrid = !m_pixelGrid;
+    else if (is("view.screen")) setScreen(arg("mode") == "full" ? 1 : arg("mode") == "picture" ? 2 : 0);
+    else if (is("view.fitLayer")) {
+        const Json b = m_info.contains("bounds") ? m_info.at("bounds") : Json();
+        if (!b.isArray() || b.asArray()[2].asNumber() < 1) { say("There is nothing on this layer yet"); return; }
+        const auto n = [&](std::size_t i) { return b.asArray()[i].asNumber(); };
+        const double z = std::clamp(std::min((m_view.w - 56) / n(2), (m_view.h - 104) / n(3)), 0.002, 64.0);
+        doc()->fitted = false;
+        goTo({z, m_view.w / 2 - (n(0) + n(2) / 2) * z, 28 + (m_view.h - 104) / 2 - (n(1) + n(3) / 2) * z}, 160);
+    } else if (is("view.document")) {
+        const auto i = static_cast<std::size_t>(args.at("index").asNumber());
+        if (i < m_docs.size() && i != m_at) { finishTool(true); land(); m_at = i; refresh(); }
+    } else if (is("workspace")) workspace(arg("name"));
+    else if (is("workspace.reset")) workspace(m_workspace);
     else if (is("app.theme")) setTheme(args.contains("theme") ? arg("theme") : m_theme, args.contains("accent") ? arg("accent") : m_accent);
     else if (is("search")) { for (const Hit& h : m_hits) if (h.id == "search") { const auto down = h.down; down(m_mouse); break; } }
     else if (is("help.keys")) keysForm();
@@ -649,6 +779,7 @@ bool Editor::key(int vk, unsigned mods) {
     if (vk == kEsc) {
         if (m_box || m_crop || !m_polygon.empty()) finishTool(false);
         else if (m_drag.on) m_drag = {};
+        else if (m_screen) setScreen(0);
         redraw();
         return true;
     }
@@ -670,10 +801,11 @@ bool Editor::key(int vk, unsigned mods) {
     };
     for (const Menu& m : m_spec.menus) look(look, m.items);
     if (found) { choose(*found); return true; }
-    if (vk == 'Z' && mods == (ModCtrl | ModAlt)) { run("history.undo"); return true; }
+    if (vk == 'T' && mods == (ModCtrl | ModAlt | ModShift) && m_turned && activeLayer()) { if (run("layer.duplicate")) act("edit.again"); return true; }  // step and repeat
     if (vk == kBack && photo() && mods == 0) { if (m_info.at("selection").isArray()) run("edit.clear"); else run("layer.delete"); return true; }
     if (vk == kDelete && photo()) { run("layer.delete"); return true; }
     if (mods & (ModCtrl | ModAlt)) return false;
+    if (vk == 'F' && photo()) { setScreen((m_screen + 1) % 3); return true; }
     if (vk == 'X') { std::swap(m_front, m_back); setColour(m_front); return true; }
     if (vk == 'D') { m_back = "#FFFFFF"; setColour("#000000"); return true; }
     if (vk == 0xDB || vk == 0xDD) {

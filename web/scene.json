@@ -30,5 +30,19 @@
   ["effect.set", {"effect": "bevel", "size": 6}],
   ["effect.set", {"effect": "gradientOverlay", "opacity": 0.6, "gradient": {"style": "radial", "angle": 30}}],
   ["effect.set", {"effect": "satin"}],
-  ["layer.nudge", {"dx": 5, "dy": 3}]
+  ["layer.nudge", {"dx": 5, "dy": 3}],
+  ["edit.stroke", {"width": 5, "colour": "#CC2244", "side": "outside", "opacity": 0.7}],
+  ["image.auto", {"how": "colour"}],
+  ["image.equalize", {}],
+  ["layer.all", {}],
+  ["layer.distribute", {"to": "horizontal"}],
+  ["layer.mergeVisible", {}],
+  ["layer.defringe", {"width": 2}],
+  ["select.grow", {"tolerance": 20}],
+  ["mask.add", {"from": "notSelection"}],
+  ["image.turn", {"degrees": 17}],
+  ["layer.nudge", {"dx": -31, "dy": 12}],
+  ["image.reveal", {}],
+  ["image.canvas", {"w": 420, "h": 380}],
+  ["image.trim", {"by": "transparent"}]
 ]

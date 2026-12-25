@@ -1,425 +1,989 @@
 {
-  "about": "FotoDraft's menus, tools and shortcuts: one description for the desktop program and the web page. 'do' is a command of the engine (qd_photo_do) with its 'args'; 'ui' is something the interface itself does; 'needs' names the reason a row is off; 'later' says why it cannot run yet.",
-  "needs": {
-    "doc": {"en": "Open a picture first", "ar": "افتح صورة الأول"},
-    "layer": {"en": "Select a layer first", "ar": "اختار طبقة الأول"},
-    "pixels": {"en": "Select a layer of pixels", "ar": "اختار طبقة بكسلات"},
-    "selection": {"en": "Nothing is selected", "ar": "مفيش حاجة متحددة"},
-    "mask": {"en": "The layer has no mask", "ar": "الطبقة مالهاش ماسك"},
-    "group": {"en": "Select a group", "ar": "اختار مجموعة"},
-    "vector": {"en": "The layer is already pixels", "ar": "الطبقة بكسلات أصلاً"},
-    "text": {"en": "Select a text layer", "ar": "اختار طبقة نص"},
-    "undo": {"en": "Nothing to undo", "ar": "مفيش حاجة تتراجع"},
-    "redo": {"en": "Nothing to redo", "ar": "مفيش حاجة تترجع"},
-    "clipboard": {"en": "Nothing was copied", "ar": "مفيش حاجة منسوخة"},
-    "effects": {"en": "The layer has no effects", "ar": "الطبقة مالهاش تأثيرات"},
-    "style": {"en": "No style was copied", "ar": "مفيش تأثيرات منسوخة"},
-    "lastFilter": {"en": "No filter was used yet", "ar": "لسه ما استعملتش فلتر"}
-  },
-  "tools": [
-    [{"id": "move", "en": "Move", "ar": "تحريك", "key": "V", "icon": "move"}],
-    [
-      {"id": "marquee", "en": "Rectangular Marquee", "ar": "تحديد مستطيل", "key": "M", "icon": "marquee"},
-      {"id": "ellipseMarquee", "en": "Elliptical Marquee", "ar": "تحديد بيضاوي", "key": "M", "icon": "ellipse-sel"}
-    ],
-    [
-      {"id": "lasso", "en": "Lasso", "ar": "لاسو", "key": "L", "icon": "lasso"},
-      {"id": "polygonLasso", "en": "Polygonal Lasso", "ar": "لاسو مضلع", "key": "L", "icon": "poly-lasso"}
-    ],
-    [
-      {"id": "wand", "en": "Magic Wand", "ar": "العصا السحرية", "key": "W", "icon": "wand"},
-      {
-        "id": "quickSelect",
-        "en": "Quick Selection",
-        "ar": "تحديد سريع",
-        "key": "W",
-        "icon": "quick-sel",
-        "later": "Not in this version yet",
-        "laterAr": "لسه مش في الإصدار ده"
-      }
-    ],
-    [{"id": "crop", "en": "Crop", "ar": "قص", "key": "C", "icon": "crop"}],
-    [{"id": "eyedropper", "en": "Eyedropper", "ar": "القطّارة", "key": "I", "icon": "eyedropper"}],
-    "-",
-    [
-      {
-        "id": "heal",
-        "en": "Spot Healing Brush",
-        "ar": "فرشة المعالجة",
-        "key": "J",
-        "icon": "heal",
-        "later": "Not in this version yet",
-        "laterAr": "لسه مش في الإصدار ده"
-      }
-    ],
-    [{"id": "brush", "en": "Brush", "ar": "فرشة", "key": "B", "icon": "brush"}],
-    [{"id": "stamp", "en": "Clone Stamp", "ar": "ختم النسخ", "key": "S", "icon": "stamp"}],
-    [{"id": "eraser", "en": "Eraser", "ar": "ممحاة", "key": "E", "icon": "eraser"}],
-    [
-      {"id": "gradient", "en": "Gradient", "ar": "تدرّج", "key": "G", "icon": "gradient"},
-      {"id": "bucket", "en": "Paint Bucket", "ar": "دلو الدهان", "key": "G", "icon": "bucket"}
-    ],
-    [
-      {"id": "blur", "en": "Blur", "ar": "تنعيم", "key": null, "icon": "blur"},
-      {"id": "sharpen", "en": "Sharpen", "ar": "حدّة", "key": null, "icon": "sharpen"}
-    ],
-    [
-      {"id": "dodge", "en": "Dodge", "ar": "تفتيح", "key": "O", "icon": "dodge"},
-      {"id": "burn", "en": "Burn", "ar": "تغميق", "key": "O", "icon": "burn"},
-      {"id": "sponge", "en": "Sponge", "ar": "إسفنجة", "key": "O", "icon": "vibrance"}
-    ],
-    "-",
-    [{"id": "type", "en": "Horizontal Type", "ar": "نص أفقي", "key": "T", "icon": "type"}],
-    [
-      {"id": "rectangle", "en": "Rectangle", "ar": "مستطيل", "key": "U", "icon": "rect"},
-      {"id": "ellipse", "en": "Ellipse", "ar": "بيضاوي", "key": "U", "icon": "ellipse"},
-      {"id": "line", "en": "Line", "ar": "خط", "key": "U", "icon": "line"}
-    ],
-    [{"id": "hand", "en": "Hand", "ar": "اليد", "key": "H", "icon": "hand"}],
-    [{"id": "zoom", "en": "Zoom", "ar": "تكبير", "key": "Z", "icon": "zoom"}]
+ "about": "FotoDraft's menus, tools and shortcuts: one description for the desktop program and the web page. 'do' is a command of the engine (qd_photo_do) with its 'args'; 'ui' is something the interface itself does; 'needs' names the reason a row is off; 'later' says why it cannot run yet.",
+ "needs": {
+  "doc": {"en": "Open a picture first", "ar": "افتح صورة الأول"},
+  "layer": {"en": "Select a layer first", "ar": "اختار طبقة الأول"},
+  "pixels": {"en": "Select a layer of pixels", "ar": "اختار طبقة بكسلات"},
+  "selection": {"en": "Nothing is selected", "ar": "مفيش حاجة متحددة"},
+  "mask": {"en": "The layer has no mask", "ar": "الطبقة مالهاش ماسك"},
+  "group": {"en": "Select a group", "ar": "اختار مجموعة"},
+  "vector": {"en": "The layer is already pixels", "ar": "الطبقة بكسلات أصلاً"},
+  "text": {"en": "Select a text layer", "ar": "اختار طبقة نص"},
+  "undo": {"en": "Nothing to undo", "ar": "مفيش حاجة تتراجع"},
+  "redo": {"en": "Nothing to redo", "ar": "مفيش حاجة تترجع"},
+  "clipboard": {"en": "Nothing was copied", "ar": "مفيش حاجة منسوخة"},
+  "effects": {"en": "The layer has no effects", "ar": "الطبقة مالهاش تأثيرات"},
+  "style": {"en": "No style was copied", "ar": "مفيش تأثيرات منسوخة"},
+  "lastFilter": {"en": "No filter was used yet", "ar": "لسه ما استعملتش فلتر"},
+  "file": {"en": "The picture was not saved yet", "ar": "الصورة لسه ما اتحفظتش"},
+  "several": {"en": "Select two layers or more", "ar": "اختار طبقتين أو أكتر"},
+  "three": {"en": "Select three layers or more", "ar": "اختار تلات طبقات أو أكتر"},
+  "turned": {"en": "Nothing was transformed yet", "ar": "لسه ما حوّلتش حاجة"},
+  "pointText": {"en": "Select a line of text", "ar": "اختار نص سطر حر"},
+  "boxText": {"en": "Select a paragraph of text", "ar": "اختار نص فقرة"}
+ },
+ "tools": [
+  [
+   {"id": "move", "en": "Move", "ar": "تحريك", "key": "V", "icon": "move"}
   ],
-  "menus": [
-    {
-      "en": "File",
-      "ar": "ملف",
-      "items": [
-        {"en": "New…", "ar": "جديد…", "ui": "file.new", "key": "Ctrl+N"},
-        {"en": "Open…", "ar": "فتح…", "ui": "file.open", "key": "Ctrl+O"},
-        {"en": "Open Recent", "ar": "فتح الأخيرة", "dynamic": "recent"},
-        "-",
-        {"en": "Close", "ar": "إغلاق", "ui": "file.close", "key": "Ctrl+W", "needs": "doc"},
-        {"en": "Save", "ar": "حفظ", "ui": "file.save", "key": "Ctrl+S", "needs": "doc"},
-        {"en": "Save As…", "ar": "حفظ باسم…", "ui": "file.saveAs", "key": "Ctrl+Shift+S", "needs": "doc"},
-        {"en": "Save a Copy…", "ar": "حفظ نسخة…", "ui": "file.saveCopy", "key": "Ctrl+Alt+S", "needs": "doc"},
-        "-",
-        {
-          "en": "Export",
-          "ar": "تصدير",
-          "items": [
-            {"en": "Quick Export as PNG", "ar": "تصدير سريع PNG", "ui": "file.export", "needs": "doc", "args": {"ext": "png"}},
-            {"en": "Export as JPEG…", "ar": "تصدير JPEG…", "ui": "file.export", "needs": "doc", "args": {"ext": "jpg"}},
-            {"en": "Export as WebP…", "ar": "تصدير WebP…", "ui": "file.export", "needs": "doc", "args": {"ext": "webp"}},
-            {"en": "Export as TIFF…", "ar": "تصدير TIFF…", "ui": "file.export", "needs": "doc", "args": {"ext": "tif"}}
-          ]
-        },
-        {"en": "Place…", "ar": "إدراج صورة…", "ui": "file.place", "needs": "doc"},
-        {"en": "Place on Layer…", "ar": "إدراج صورة على الطبقة…", "ui": "file.placeOnto", "needs": "layer"},
-        "-",
-        {"en": "Print…", "ar": "طباعة…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده", "key": "Ctrl+P"},
-        "-",
-        {"en": "Exit", "ar": "خروج", "ui": "app.quit", "key": "Ctrl+Q"}
-      ]
-    },
-    {
-      "en": "Edit",
-      "ar": "تعديل",
-      "items": [
-        {"en": "Undo", "ar": "تراجع", "do": "history.undo", "key": "Ctrl+Z", "needs": "undo"},
-        {"en": "Redo", "ar": "إعادة", "do": "history.redo", "key": "Ctrl+Shift+Z", "needs": "redo"},
-        "-",
-        {"en": "Cut", "ar": "قص", "ui": "edit.cut", "key": "Ctrl+X", "needs": "pixels"},
-        {"en": "Copy", "ar": "نسخ", "ui": "edit.copy", "key": "Ctrl+C", "needs": "doc"},
-        {"en": "Copy Merged", "ar": "نسخ المدموج", "ui": "edit.copyMerged", "key": "Ctrl+Shift+C", "needs": "doc"},
-        {"en": "Paste", "ar": "لصق", "ui": "edit.paste", "key": "Ctrl+V", "needs": "clipboard"},
-        {"en": "Clear", "ar": "مسح", "do": "edit.clear", "key": "Delete", "needs": "selection"},
-        "-",
-        {"en": "Fill with Foreground Color", "ar": "تعبئة باللون الأمامي", "ui": "edit.fillFront", "key": "Alt+Backspace", "needs": "doc"},
-        {"en": "Fill with Background Color", "ar": "تعبئة بلون الخلفية", "ui": "edit.fillBack", "key": "Ctrl+Backspace", "needs": "doc"},
-        {"en": "Stroke…", "ar": "تحديد الإطار…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {"en": "Content-Aware Fill…", "ar": "تعبئة حسب المحتوى…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        "-",
-        {"en": "Free Transform", "ar": "تحويل حر", "ui": "edit.transform", "key": "Ctrl+T", "needs": "layer"},
-        {
-          "en": "Transform",
-          "ar": "تحويل",
-          "items": [
-            {"en": "Rotate 180°", "ar": "تدوير 180°", "do": "layer.turn", "args": {"degrees": 180}, "needs": "layer"},
-            {"en": "Rotate 90° Clockwise", "ar": "تدوير 90° يمين", "do": "layer.turn", "args": {"degrees": 90}, "needs": "layer"},
-            {"en": "Rotate 90° Counter Clockwise", "ar": "تدوير 90° شمال", "do": "layer.turn", "args": {"degrees": -90}, "needs": "layer"},
-            "-",
-            {"en": "Flip Horizontal", "ar": "قلب أفقي", "do": "layer.turn", "args": {"scaleX": -1}, "needs": "layer"},
-            {"en": "Flip Vertical", "ar": "قلب رأسي", "do": "layer.turn", "args": {"scaleY": -1}, "needs": "layer"}
-          ]
-        },
-        "-",
-        {"en": "Search…", "ar": "بحث…", "ui": "search", "key": "Ctrl+F"},
-        {"en": "Keyboard Shortcuts…", "ar": "اختصارات الكيبورد…", "ui": "help.keys", "key": "Ctrl+Alt+Shift+K"}
-      ]
-    },
-    {
-      "en": "Image",
-      "ar": "صورة",
-      "items": [
-        {"en": "Mode", "ar": "الوضع", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {
-          "en": "Adjustments",
-          "ar": "تعديلات",
-          "items": [
-            {"en": "Brightness/Contrast…", "ar": "الإضاءة والتباين…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "brightness"}},
-            {"en": "Levels…", "ar": "المستويات…", "ui": "dialog.adjust", "key": "Ctrl+L", "needs": "pixels", "args": {"type": "levels"}},
-            {"en": "Curves…", "ar": "المنحنيات…", "ui": "dialog.adjust", "key": "Ctrl+M", "needs": "pixels", "args": {"type": "curves"}},
-            {"en": "Exposure…", "ar": "التعريض…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "exposure"}},
-            "-",
-            {"en": "Vibrance…", "ar": "الحيوية…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "vibrance"}},
-            {"en": "Hue/Saturation…", "ar": "درجة اللون والتشبّع…", "ui": "dialog.adjust", "key": "Ctrl+U", "needs": "pixels", "args": {"type": "hue"}},
-            {"en": "Color Balance…", "ar": "توازن الألوان…", "ui": "dialog.adjust", "key": "Ctrl+B", "needs": "pixels", "args": {"type": "balance"}},
-            {"en": "Black & White…", "ar": "أبيض وأسود…", "ui": "dialog.adjust", "key": "Ctrl+Alt+Shift+B", "needs": "pixels", "args": {"type": "bw"}},
-            {"en": "Photo Filter…", "ar": "فلتر العدسة…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "filter"}},
-            "-",
-            {"en": "Invert", "ar": "عكس الألوان", "do": "image.adjust", "args": {"type": "invert"}, "key": "Ctrl+I", "needs": "pixels"},
-            {"en": "Posterize…", "ar": "تقليل الدرجات…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "posterize"}},
-            {"en": "Threshold…", "ar": "حد الأبيض والأسود…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "threshold"}},
-            {"en": "Gradient Map…", "ar": "خريطة التدرّج…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "gradientMap"}}
-          ]
-        },
-        "-",
-        {"en": "Image Size…", "ar": "مقاس الصورة…", "ui": "dialog.imageSize", "key": "Ctrl+Alt+I", "needs": "doc"},
-        {"en": "Canvas Size…", "ar": "مقاس اللوحة…", "ui": "dialog.canvasSize", "key": "Ctrl+Alt+C", "needs": "doc"},
-        {
-          "en": "Image Rotation",
-          "ar": "تدوير الصورة",
-          "items": [
-            {"en": "180°", "ar": "180°", "do": "image.rotate", "args": {"quarters": 2}, "needs": "doc"},
-            {"en": "90° Clockwise", "ar": "90° يمين", "do": "image.rotate", "args": {"quarters": 1}, "needs": "doc"},
-            {"en": "90° Counter Clockwise", "ar": "90° شمال", "do": "image.rotate", "args": {"quarters": -1}, "needs": "doc"},
-            "-",
-            {"en": "Flip Canvas Horizontal", "ar": "قلب اللوحة أفقي", "do": "image.flip", "args": {"way": "horizontal"}, "needs": "doc"},
-            {"en": "Flip Canvas Vertical", "ar": "قلب اللوحة رأسي", "do": "image.flip", "args": {"way": "vertical"}, "needs": "doc"}
-          ]
-        },
-        {"en": "Crop", "ar": "قص", "do": "image.cropToSelection", "needs": "selection"},
-        {"en": "Trim…", "ar": "تشذيب…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        "-",
-        {"en": "Duplicate…", "ar": "تكرار…", "ui": "file.duplicate", "needs": "doc"}
-      ]
-    },
-    {
-      "en": "Layer",
-      "ar": "طبقة",
-      "items": [
-        {"en": "New Layer", "ar": "طبقة جديدة", "do": "layer.new", "key": "Ctrl+Shift+N", "needs": "doc"},
-        {"en": "New Group", "ar": "مجموعة جديدة", "do": "layer.newGroup", "needs": "doc"},
-        {"en": "Layer via Copy", "ar": "طبقة بالنسخ", "do": "layer.via.copy", "key": "Ctrl+J", "needs": "layer"},
-        {"en": "Layer via Cut", "ar": "طبقة بالقص", "do": "layer.via.cut", "key": "Ctrl+Shift+J", "needs": "selection"},
-        {"en": "Duplicate Layer", "ar": "تكرار الطبقة", "do": "layer.duplicate", "needs": "layer"},
-        {"en": "Delete Layer", "ar": "حذف الطبقة", "do": "layer.delete", "needs": "layer"},
-        "-",
-        {"en": "Layer Style", "ar": "تأثيرات الطبقة", "items": [
-          {"en": "Drop Shadow…", "ar": "ظل…", "ui": "style.open", "args": {"effect": "dropShadow"}, "needs": "layer"},
-          {"en": "Inner Shadow…", "ar": "ظل داخلي…", "ui": "style.open", "args": {"effect": "innerShadow"}, "needs": "layer"},
-          {"en": "Outer Glow…", "ar": "توهج خارجي…", "ui": "style.open", "args": {"effect": "outerGlow"}, "needs": "layer"},
-          {"en": "Inner Glow…", "ar": "توهج داخلي…", "ui": "style.open", "args": {"effect": "innerGlow"}, "needs": "layer"},
-          {"en": "Bevel & Emboss…", "ar": "نحت وبروز…", "ui": "style.open", "args": {"effect": "bevel"}, "needs": "layer"},
-          {"en": "Satin…", "ar": "ساتان…", "ui": "style.open", "args": {"effect": "satin"}, "needs": "layer"},
-          {"en": "Color Overlay…", "ar": "لون فوق الطبقة…", "ui": "style.open", "args": {"effect": "colourOverlay"}, "needs": "layer"},
-          {"en": "Gradient Overlay…", "ar": "تدرج فوق الطبقة…", "ui": "style.open", "args": {"effect": "gradientOverlay"}, "needs": "layer"},
-          {"en": "Stroke…", "ar": "إطار…", "ui": "style.open", "args": {"effect": "stroke"}, "needs": "layer"},
-          "-",
-          {"en": "Copy Layer Style", "ar": "نسخ التأثيرات", "ui": "style.copy", "needs": "effects"},
-          {"en": "Paste Layer Style", "ar": "لصق التأثيرات", "ui": "style.paste", "needs": "style"},
-          {"en": "Clear Layer Style", "ar": "مسح التأثيرات", "do": "effects.clear", "needs": "effects"},
-          "-",
-          {"en": "Show or Hide Effects", "ar": "إظهار وإخفاء التأثيرات", "do": "effects.show", "needs": "effects"},
-          {"en": "Rasterize Layer Style", "ar": "تحويل التأثيرات لبكسلات", "do": "effects.bake", "needs": "effects"}
-        ]},
-        {
-          "en": "New Adjustment Layer",
-          "ar": "طبقة تعديل جديدة",
-          "items": [
-            {"en": "Brightness/Contrast", "ar": "الإضاءة والتباين", "do": "adjust.new", "args": {"type": "brightness"}, "needs": "doc"},
-            {"en": "Levels", "ar": "المستويات", "do": "adjust.new", "args": {"type": "levels"}, "needs": "doc"},
-            {"en": "Curves", "ar": "المنحنيات", "do": "adjust.new", "args": {"type": "curves"}, "needs": "doc"},
-            {"en": "Exposure", "ar": "التعريض", "do": "adjust.new", "args": {"type": "exposure"}, "needs": "doc"},
-            "-",
-            {"en": "Vibrance", "ar": "الحيوية", "do": "adjust.new", "args": {"type": "vibrance"}, "needs": "doc"},
-            {"en": "Hue/Saturation", "ar": "درجة اللون والتشبّع", "do": "adjust.new", "args": {"type": "hue"}, "needs": "doc"},
-            {"en": "Color Balance", "ar": "توازن الألوان", "do": "adjust.new", "args": {"type": "balance"}, "needs": "doc"},
-            {"en": "Black & White", "ar": "أبيض وأسود", "do": "adjust.new", "args": {"type": "bw"}, "needs": "doc"},
-            {"en": "Photo Filter", "ar": "فلتر العدسة", "do": "adjust.new", "args": {"type": "filter"}, "needs": "doc"},
-            "-",
-            {"en": "Invert", "ar": "عكس الألوان", "do": "adjust.new", "args": {"type": "invert"}, "needs": "doc"},
-            {"en": "Posterize", "ar": "تقليل الدرجات", "do": "adjust.new", "args": {"type": "posterize"}, "needs": "doc"},
-            {"en": "Threshold", "ar": "حد الأبيض والأسود", "do": "adjust.new", "args": {"type": "threshold"}, "needs": "doc"},
-            {"en": "Gradient Map", "ar": "خريطة التدرّج", "do": "adjust.new", "args": {"type": "gradientMap"}, "needs": "doc"}
-          ]
-        },
-        "-",
-        {
-          "en": "Layer Mask",
-          "ar": "ماسك الطبقة",
-          "items": [
-            {"en": "Reveal All", "ar": "إظهار الكل", "do": "mask.add", "args": {"from": "reveal"}, "needs": "layer"},
-            {"en": "Hide All", "ar": "إخفاء الكل", "do": "mask.add", "args": {"from": "hide"}, "needs": "layer"},
-            {"en": "Reveal Selection", "ar": "إظهار التحديد", "do": "mask.add", "args": {"from": "selection"}, "needs": "selection"},
-            "-",
-            {"en": "Apply", "ar": "تطبيق", "do": "mask.apply", "needs": "mask"},
-            {"en": "Delete", "ar": "حذف", "do": "mask.delete", "needs": "mask"},
-            {"en": "Turn On or Off", "ar": "تشغيل أو إيقاف", "ui": "mask.toggle", "needs": "mask"}
-          ]
-        },
-        {"en": "Clipping Mask", "ar": "قص على اللي تحت", "do": "layer.clip", "key": "Ctrl+Alt+G", "needs": "layer"},
-        "-",
-        {"en": "Rasterize", "ar": "تحويل لبكسلات", "do": "layer.rasterize", "needs": "vector"},
-        {"en": "Group Layers", "ar": "تجميع", "do": "layer.group", "key": "Ctrl+G", "needs": "layer"},
-        {"en": "Ungroup Layers", "ar": "فك المجموعة", "do": "layer.ungroup", "key": "Ctrl+Shift+G", "needs": "group"},
-        "-",
-        {
-          "en": "Arrange",
-          "ar": "ترتيب",
-          "items": [
-            {"en": "Bring to Front", "ar": "فوق الكل", "do": "layer.front", "key": "Ctrl+Shift+]", "needs": "layer"},
-            {"en": "Bring Forward", "ar": "لفوق", "do": "layer.forward", "key": "Ctrl+]", "needs": "layer"},
-            {"en": "Send Backward", "ar": "لتحت", "do": "layer.backward", "key": "Ctrl+[", "needs": "layer"},
-            {"en": "Send to Back", "ar": "تحت الكل", "do": "layer.back", "key": "Ctrl+Shift+[", "needs": "layer"}
-          ]
-        },
-        {
-          "en": "Align",
-          "ar": "محاذاة",
-          "items": [
-            {"en": "Left Edges", "ar": "الحافة الشمال", "do": "layer.align", "args": {"to": "left"}, "needs": "layer"},
-            {"en": "Horizontal Centers", "ar": "المنتصف أفقي", "do": "layer.align", "args": {"to": "center"}, "needs": "layer"},
-            {"en": "Right Edges", "ar": "الحافة اليمين", "do": "layer.align", "args": {"to": "right"}, "needs": "layer"},
-            "-",
-            {"en": "Top Edges", "ar": "الحافة اللي فوق", "do": "layer.align", "args": {"to": "top"}, "needs": "layer"},
-            {"en": "Vertical Centers", "ar": "المنتصف رأسي", "do": "layer.align", "args": {"to": "middle"}, "needs": "layer"},
-            {"en": "Bottom Edges", "ar": "الحافة اللي تحت", "do": "layer.align", "args": {"to": "bottom"}, "needs": "layer"}
-          ]
-        },
-        {"en": "Lock Layer", "ar": "قفل الطبقة", "ui": "layer.lock", "key": "Ctrl+/", "needs": "layer"},
-        "-",
-        {"en": "Merge Down", "ar": "دمج لتحت", "do": "layer.mergeDown", "key": "Ctrl+E", "needs": "layer"},
-        {"en": "Stamp Visible", "ar": "نسخة مدموجة", "do": "layer.stamp", "key": "Ctrl+Alt+Shift+E", "needs": "doc"},
-        {"en": "Flatten Image", "ar": "تسطيح الصورة", "do": "layer.flatten", "needs": "doc"}
-      ]
-    },
-    {
-      "en": "Type",
-      "ar": "نص",
-      "items": [
-        {"en": "Add Fonts from Draft Fonts…", "ar": "إضافة خطوط من Draft Fonts…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        "-",
-        {"en": "OpenType", "ar": "OpenType", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {"en": "Warp Text…", "ar": "لوي النص…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        "-",
-        {"en": "Rasterize Type Layer", "ar": "تحويل النص لبكسلات", "do": "layer.rasterize", "needs": "text"},
-        {"en": "Convert to Shape", "ar": "تحويل لشكل", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
-      ]
-    },
-    {
-      "en": "Select",
-      "ar": "تحديد",
-      "items": [
-        {"en": "All", "ar": "الكل", "do": "select.all", "key": "Ctrl+A", "needs": "doc"},
-        {"en": "Deselect", "ar": "إلغاء التحديد", "do": "select.none", "key": "Ctrl+D", "needs": "selection"},
-        {"en": "Reselect", "ar": "إعادة التحديد", "do": "select.again", "key": "Ctrl+Shift+D", "needs": "doc"},
-        {"en": "Inverse", "ar": "عكس", "do": "select.inverse", "key": "Ctrl+Shift+I", "needs": "doc"},
-        "-",
-        {"en": "Subject", "ar": "العنصر الأساسي", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {"en": "Select and Mask…", "ar": "تحديد وماسك…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده", "key": "Ctrl+Alt+R"},
-        "-",
-        {
-          "en": "Modify",
-          "ar": "تعديل التحديد",
-          "items": [
-            {"en": "Border…", "ar": "إطار…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "border"}},
-            {"en": "Smooth…", "ar": "تنعيم…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "smooth"}},
-            {"en": "Expand…", "ar": "توسيع…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "expand"}},
-            {"en": "Contract…", "ar": "تضييق…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "contract"}},
-            {"en": "Feather…", "ar": "نعومة الحواف…", "ui": "dialog.selection", "key": "Shift+F6", "needs": "selection", "args": {"how": "feather"}}
-          ]
-        },
-        "-",
-        {"en": "Load Selection from Layer", "ar": "تحديد من الطبقة", "do": "select.layer", "needs": "layer"}
-      ]
-    },
-    {
-      "en": "Filter",
-      "ar": "فلتر",
-      "items": [
-        {"en": "Last Filter", "ar": "آخر فلتر", "ui": "filter.last", "key": "Ctrl+Alt+F", "needs": "lastFilter"},
-        "-",
-        {"en": "Filter Gallery…", "ar": "معرض الفلاتر…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {"en": "Camera Raw Filter…", "ar": "فلتر Camera Raw…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده", "key": "Ctrl+Shift+A"},
-        {"en": "Liquify…", "ar": "تسييل…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده", "key": "Ctrl+Shift+X"},
-        "-",
-        {
-          "en": "Blur",
-          "ar": "تمويه",
-          "items": [
-            {"en": "Gaussian Blur…", "ar": "تمويه جاوس…", "ui": "dialog.blur", "needs": "pixels"},
-            {"en": "Motion Blur…", "ar": "تمويه الحركة…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
-          ]
-        },
-        {"en": "Distort", "ar": "تشويه", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {"en": "Noise", "ar": "حبيبات", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {"en": "Pixelate", "ar": "بكسلة", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-        {
-          "en": "Sharpen",
-          "ar": "حدّة",
-          "items": [
-            {"en": "Unsharp Mask…", "ar": "حدّة…", "ui": "dialog.sharpen", "needs": "pixels"},
-            {"en": "Smart Sharpen…", "ar": "حدّة ذكية…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
-          ]
-        },
-        {"en": "Stylize", "ar": "أسلوب", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
-      ]
-    },
-    {
-      "en": "View",
-      "ar": "عرض",
-      "items": [
-        {"en": "Zoom In", "ar": "تكبير", "ui": "view.in", "key": "Ctrl++", "needs": "doc"},
-        {"en": "Zoom Out", "ar": "تصغير", "ui": "view.out", "key": "Ctrl+-", "needs": "doc"},
-        {"en": "Fit on Screen", "ar": "على قد الشاشة", "ui": "view.fit", "key": "Ctrl+0", "needs": "doc"},
-        {"en": "100%", "ar": "100%", "ui": "view.actual", "key": "Ctrl+1", "needs": "doc"},
-        {"en": "200%", "ar": "200%", "ui": "view.double", "needs": "doc"},
-        "-",
-        {"en": "Extras", "ar": "الإضافات", "ui": "view.extras", "key": "Ctrl+H", "check": "extras"},
-        {"en": "Rulers", "ar": "المساطر", "ui": "view.rulers", "key": "Ctrl+R", "check": "rulers"},
-        {"en": "Snap", "ar": "التصاق", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده", "key": "Ctrl+Shift+;"},
-        {"en": "Guides", "ar": "خطوط إرشاد", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
-      ]
-    },
-    {
-      "en": "Plugins",
-      "ar": "إضافات",
-      "items": [{"en": "Browse Plugins…", "ar": "تصفح الإضافات…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}]
-    },
-    {
-      "en": "Window",
-      "ar": "نافذة",
-      "items": [
-        {"en": "Adjustments", "ar": "التعديلات", "ui": "panel.adjustments", "check": "panel.adjustments"},
-        {"en": "Color", "ar": "اللون", "ui": "panel.color", "key": "F6", "check": "panel.color"},
-        {"en": "History", "ar": "السجل", "ui": "panel.history", "check": "panel.history"},
-        {"en": "Layers", "ar": "الطبقات", "ui": "panel.layers", "key": "F7", "check": "panel.layers"},
-        {"en": "Properties", "ar": "الخصائص", "ui": "panel.properties", "check": "panel.properties"},
-        {"en": "Swatches", "ar": "العينات", "ui": "panel.swatches", "check": "panel.swatches"},
-        "-",
-        {
-          "en": "Appearance",
-          "ar": "المظهر",
-          "items": [
-            {"en": "Dark", "ar": "غامق", "ui": "app.theme", "args": {"theme": "dark"}, "check": "theme.dark"},
-            {"en": "Darkest", "ar": "أغمق", "ui": "app.theme", "args": {"theme": "darkest"}, "check": "theme.darkest"},
-            {"en": "Light", "ar": "فاتح", "ui": "app.theme", "args": {"theme": "light"}, "check": "theme.light"},
-            "-",
-            {"en": "Blue Accent", "ar": "لون أزرق", "ui": "app.theme", "args": {"accent": "blue"}, "check": "accent.blue"},
-            {"en": "Amber Accent", "ar": "لون كهرماني", "ui": "app.theme", "args": {"accent": "amber"}, "check": "accent.amber"}
-          ]
-        },
-        {"en": "Hide or Show Panels", "ar": "إخفاء أو إظهار اللوحات", "ui": "view.panels", "key": "Tab"}
-      ]
-    },
-    {
-      "en": "Help",
-      "ar": "مساعدة",
-      "items": [
-        {"en": "Keyboard Shortcuts…", "ar": "اختصارات الكيبورد…", "ui": "help.keys"},
-        "-",
-        {"en": "About FotoDraft", "ar": "عن FotoDraft", "ui": "help.about"}
-      ]
-    }
+  [
+   {"id": "marquee", "en": "Rectangular Marquee", "ar": "تحديد مستطيل", "key": "M", "icon": "marquee"},
+   {"id": "ellipseMarquee", "en": "Elliptical Marquee", "ar": "تحديد بيضاوي", "key": "M", "icon": "ellipse-sel"}
+  ],
+  [
+   {"id": "lasso", "en": "Lasso", "ar": "لاسو", "key": "L", "icon": "lasso"},
+   {"id": "polygonLasso", "en": "Polygonal Lasso", "ar": "لاسو مضلع", "key": "L", "icon": "poly-lasso"},
+   {"id": "magneticLasso", "en": "Magnetic Lasso", "ar": "لاسو مغناطيسي", "key": "L", "icon": "lasso", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "wand", "en": "Magic Wand", "ar": "العصا السحرية", "key": "W", "icon": "wand"},
+   {"id": "quickSelect", "en": "Quick Selection", "ar": "تحديد سريع", "key": "W", "icon": "quick-sel", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "objectSelect", "en": "Object Selection", "ar": "تحديد عنصر", "key": "W", "icon": "obj-select", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "crop", "en": "Crop", "ar": "قص", "key": "C", "icon": "crop"},
+   {"id": "perspectiveCrop", "en": "Perspective Crop", "ar": "قص بمنظور", "key": "C", "icon": "persp-crop", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "frame", "en": "Frame", "ar": "إطار", "key": "K", "icon": "frame", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "eyedropper", "en": "Eyedropper", "ar": "القطّارة", "key": "I", "icon": "eyedropper"},
+   {"id": "sampler", "en": "Color Sampler", "ar": "عينات الألوان", "key": "I", "icon": "sampler", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "ruler", "en": "Ruler", "ar": "مسطرة", "key": "I", "icon": "ruler", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  "-",
+  [
+   {"id": "heal", "en": "Spot Healing Brush", "ar": "فرشة المعالجة", "key": "J", "icon": "heal", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "remove", "en": "Remove", "ar": "إزالة", "key": "J", "icon": "remove", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "healingBrush", "en": "Healing Brush", "ar": "فرشة الترميم", "key": "J", "icon": "heal", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "patch", "en": "Patch", "ar": "رقعة", "key": "J", "icon": "patch", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "redEye", "en": "Red Eye", "ar": "العين الحمرا", "key": "J", "icon": "eye", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "brush", "en": "Brush", "ar": "فرشة", "key": "B", "icon": "brush"},
+   {"id": "pencil", "en": "Pencil", "ar": "قلم رصاص", "key": "B", "icon": "pencil", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "mixer", "en": "Mixer Brush", "ar": "فرشة خلط", "key": "B", "icon": "mixer", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "stamp", "en": "Clone Stamp", "ar": "ختم النسخ", "key": "S", "icon": "stamp"},
+   {"id": "patternStamp", "en": "Pattern Stamp", "ar": "ختم الباترن", "key": "S", "icon": "stamp", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "historyBrush", "en": "History Brush", "ar": "فرشة السجل", "key": "Y", "icon": "history-brush", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "eraser", "en": "Eraser", "ar": "ممحاة", "key": "E", "icon": "eraser"},
+   {"id": "backgroundEraser", "en": "Background Eraser", "ar": "ممحاة الخلفية", "key": "E", "icon": "eraser", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "magicEraser", "en": "Magic Eraser", "ar": "ممحاة سحرية", "key": "E", "icon": "eraser", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "gradient", "en": "Gradient", "ar": "تدرّج", "key": "G", "icon": "gradient"},
+   {"id": "bucket", "en": "Paint Bucket", "ar": "دلو الدهان", "key": "G", "icon": "bucket"}
+  ],
+  [
+   {"id": "blur", "en": "Blur", "ar": "تنعيم", "key": null, "icon": "blur"},
+   {"id": "sharpen", "en": "Sharpen", "ar": "حدّة", "key": null, "icon": "sharpen"},
+   {"id": "smudge", "en": "Smudge", "ar": "تلطيخ", "key": null, "icon": "smudge", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "adjustBrush", "en": "Adjustment Brush", "ar": "فرشة التعديل", "key": null, "icon": "adjust-brush", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "dodge", "en": "Dodge", "ar": "تفتيح", "key": "O", "icon": "dodge"},
+   {"id": "burn", "en": "Burn", "ar": "تغميق", "key": "O", "icon": "burn"},
+   {"id": "sponge", "en": "Sponge", "ar": "إسفنجة", "key": "O", "icon": "vibrance"}
+  ],
+  "-",
+  [
+   {"id": "pen", "en": "Pen", "ar": "القلم", "key": "P", "icon": "pen", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "freePen", "en": "Freeform Pen", "ar": "قلم حر", "key": "P", "icon": "pen", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "curvePen", "en": "Curvature Pen", "ar": "قلم المنحنيات", "key": "P", "icon": "pen", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "type", "en": "Horizontal Type", "ar": "نص أفقي", "key": "T", "icon": "type"},
+   {"id": "verticalType", "en": "Vertical Type", "ar": "نص رأسي", "key": "T", "icon": "type", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "pathSelect", "en": "Path Selection", "ar": "تحديد المسار", "key": "A", "icon": "path-select", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "directSelect", "en": "Direct Selection", "ar": "تحديد مباشر", "key": "A", "icon": "direct-select", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "rectangle", "en": "Rectangle", "ar": "مستطيل", "key": "U", "icon": "rect"},
+   {"id": "ellipse", "en": "Ellipse", "ar": "بيضاوي", "key": "U", "icon": "ellipse"},
+   {"id": "line", "en": "Line", "ar": "خط", "key": "U", "icon": "line"},
+   {"id": "polygon", "en": "Polygon", "ar": "مضلع", "key": "U", "icon": "polygon", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "hand", "en": "Hand", "ar": "اليد", "key": "H", "icon": "hand"},
+   {"id": "rotateView", "en": "Rotate View", "ar": "تدوير العرض", "key": "R", "icon": "rot-r", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+  ],
+  [
+   {"id": "zoom", "en": "Zoom", "ar": "تكبير", "key": "Z", "icon": "zoom"}
   ]
+ ],
+ "menus": [
+  {
+   "en": "File",
+   "ar": "ملف",
+   "items": [
+    {"en": "New…", "ar": "جديد…", "ui": "file.new", "key": "Ctrl+N"},
+    {"en": "Open…", "ar": "فتح…", "ui": "file.open", "key": "Ctrl+O"},
+    {"en": "Open as Smart Object…", "ar": "فتح كعنصر ذكي…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Open Recent", "ar": "فتح الأخيرة", "dynamic": "recent"},
+    "-",
+    {"en": "Close", "ar": "إغلاق", "ui": "file.close", "key": "Ctrl+W", "needs": "doc"},
+    {"en": "Close All", "ar": "إغلاق الكل", "ui": "file.closeAll", "key": "Ctrl+Alt+W", "needs": "doc"},
+    {"en": "Close Others", "ar": "إغلاق الباقي", "ui": "file.closeOthers", "key": "Ctrl+Alt+P", "needs": "doc"},
+    {"en": "Save", "ar": "حفظ", "ui": "file.save", "key": "Ctrl+S", "needs": "doc"},
+    {"en": "Save As…", "ar": "حفظ باسم…", "ui": "file.saveAs", "key": "Ctrl+Shift+S", "needs": "doc"},
+    {"en": "Save a Copy…", "ar": "حفظ نسخة…", "ui": "file.saveCopy", "key": "Ctrl+Alt+S", "needs": "doc"},
+    {"en": "Revert", "ar": "رجوع لآخر حفظ", "ui": "file.revert", "key": "F12", "needs": "file"},
+    "-",
+    {
+     "en": "Export",
+     "ar": "تصدير",
+     "items": [
+      {"en": "Quick Export as PNG", "ar": "تصدير سريع PNG", "ui": "file.export", "needs": "doc", "args": {"ext": "png"}},
+      {"en": "Export as JPEG…", "ar": "تصدير JPEG…", "ui": "file.export", "needs": "doc", "args": {"ext": "jpg"}},
+      {"en": "Export as WebP…", "ar": "تصدير WebP…", "ui": "file.export", "needs": "doc", "args": {"ext": "webp"}},
+      {"en": "Export as TIFF…", "ar": "تصدير TIFF…", "ui": "file.export", "needs": "doc", "args": {"ext": "tif"}},
+      "-",
+      {"en": "Save for Web…", "ar": "حفظ للويب…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+S"},
+      {"en": "Layers to Files…", "ar": "الطبقات لملفات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Artboards to Files…", "ar": "لوحات الرسم لملفات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Layer Comps to Files…", "ar": "تركيبات الطبقات لملفات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Color Lookup Tables…", "ar": "جداول الألوان…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Paths to SVG…", "ar": "المسارات SVG…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Render Video…", "ar": "تصدير فيديو…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {"en": "Place…", "ar": "إدراج صورة…", "ui": "file.place", "needs": "doc"},
+    {"en": "Place on Layer…", "ar": "إدراج صورة على الطبقة…", "ui": "file.placeOnto", "needs": "layer"},
+    {"en": "Place Linked…", "ar": "إدراج مربوط…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Package…", "ar": "تجميع الملفات…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {
+     "en": "Automate",
+     "ar": "أتمتة",
+     "items": [
+      {"en": "Batch…", "ar": "دفعة ملفات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "PDF Presentation…", "ar": "عرض PDF…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Contact Sheet…", "ar": "صفحة مصغرات…", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Conditional Mode Change…", "ar": "تغيير الوضع بشرط…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Fit Image…", "ar": "على قد مقاس…", "ui": "dialog.fitImage", "needs": "doc"},
+      {"en": "Lens Correction…", "ar": "تصحيح العدسة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Merge to HDR…", "ar": "دمج HDR…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Photomerge…", "ar": "بانوراما…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Crop and Straighten Photos", "ar": "قص وتعديل الصور", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Scripts",
+     "ar": "سكربتات",
+     "items": [
+      {"en": "Image Processor…", "ar": "معالج الصور…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Load Files into Layers…", "ar": "ملفات كطبقات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Load Files into Stack…", "ar": "ملفات في رصّة…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Import",
+     "ar": "استيراد",
+     "items": [
+      {"en": "Variable Data Sets…", "ar": "بيانات متغيرة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Video Frames to Layers…", "ar": "فريمات فيديو كطبقات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Notes…", "ar": "ملاحظات…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {"en": "File Info…", "ar": "بيانات الملف…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+I"},
+    "-",
+    {"en": "Print…", "ar": "طباعة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+P"},
+    {"en": "Print One Copy", "ar": "طباعة نسخة", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+P"},
+    "-",
+    {"en": "Exit", "ar": "خروج", "ui": "app.quit", "key": "Ctrl+Q"}
+   ]
+  },
+  {
+   "en": "Edit",
+   "ar": "تعديل",
+   "items": [
+    {"en": "Undo", "ar": "تراجع", "do": "history.undo", "key": "Ctrl+Z", "needs": "undo"},
+    {"en": "Redo", "ar": "إعادة", "do": "history.redo", "key": "Ctrl+Shift+Z", "needs": "redo"},
+    {"en": "Toggle Last State", "ar": "بدّل آخر خطوة", "ui": "edit.toggleLast", "key": "Ctrl+Alt+Z", "needs": "doc"},
+    {"en": "Fade…", "ar": "تخفيف…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+F"},
+    "-",
+    {"en": "Cut", "ar": "قص", "ui": "edit.cut", "key": "Ctrl+X", "needs": "pixels"},
+    {"en": "Copy", "ar": "نسخ", "ui": "edit.copy", "key": "Ctrl+C", "needs": "doc"},
+    {"en": "Copy Merged", "ar": "نسخ المدموج", "ui": "edit.copyMerged", "key": "Ctrl+Shift+C", "needs": "doc"},
+    {"en": "Paste", "ar": "لصق", "ui": "edit.paste", "key": "Ctrl+V", "needs": "clipboard"},
+    {
+     "en": "Paste Special",
+     "ar": "لصق خاص",
+     "items": [
+      {"en": "Paste in Place", "ar": "لصق في نفس المكان", "ui": "edit.pasteInPlace", "key": "Ctrl+Shift+V", "needs": "clipboard"},
+      {"en": "Paste Into", "ar": "لصق جوه التحديد", "ui": "edit.pasteInto", "key": "Ctrl+Alt+Shift+V", "needs": "selection"},
+      {"en": "Paste Outside", "ar": "لصق بره التحديد", "ui": "edit.pasteOutside", "needs": "selection"}
+     ]
+    },
+    {"en": "Clear", "ar": "مسح", "do": "edit.clear", "key": "Delete", "needs": "selection"},
+    "-",
+    {"en": "Search…", "ar": "بحث…", "ui": "search", "key": "Ctrl+F"},
+    {"en": "Check Spelling…", "ar": "تدقيق إملائي…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Find and Replace Text…", "ar": "بحث واستبدال في النص…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Fill…", "ar": "تعبئة…", "ui": "dialog.fill", "key": "Shift+F5", "needs": "doc"},
+    {"en": "Fill with Foreground Color", "ar": "تعبئة باللون الأمامي", "ui": "edit.fillFront", "key": "Alt+Backspace", "needs": "doc"},
+    {"en": "Fill with Background Color", "ar": "تعبئة بلون الخلفية", "ui": "edit.fillBack", "key": "Ctrl+Backspace", "needs": "doc"},
+    {"en": "Stroke…", "ar": "رسم إطار…", "ui": "dialog.stroke", "needs": "layer"},
+    {"en": "Content-Aware Fill…", "ar": "تعبئة حسب المحتوى…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Content-Aware Scale", "ar": "تكبير حسب المحتوى", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+C"},
+    {"en": "Puppet Warp", "ar": "تحريك بالدبابيس", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Perspective Warp", "ar": "لوي المنظور", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Free Transform", "ar": "تحويل حر", "ui": "edit.transform", "key": "Ctrl+T", "needs": "layer"},
+    {
+     "en": "Transform",
+     "ar": "تحويل",
+     "items": [
+      {"en": "Again", "ar": "مرة كمان", "ui": "edit.again", "key": "Ctrl+Shift+T", "needs": "turned"},
+      "-",
+      {"en": "Scale", "ar": "تكبير وتصغير", "ui": "edit.transform", "needs": "layer"},
+      {"en": "Rotate", "ar": "تدوير", "ui": "edit.transform", "needs": "layer"},
+      {"en": "Skew", "ar": "ميل", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Distort", "ar": "تشويه", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Perspective", "ar": "منظور", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Warp", "ar": "لوي", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Rotate 180°", "ar": "تدوير 180°", "do": "layer.turn", "args": {"degrees": 180}, "needs": "layer"},
+      {"en": "Rotate 90° Clockwise", "ar": "تدوير 90° يمين", "do": "layer.turn", "args": {"degrees": 90}, "needs": "layer"},
+      {"en": "Rotate 90° Counter Clockwise", "ar": "تدوير 90° شمال", "do": "layer.turn", "args": {"degrees": -90}, "needs": "layer"},
+      "-",
+      {"en": "Flip Horizontal", "ar": "قلب أفقي", "do": "layer.turn", "args": {"scaleX": -1}, "needs": "layer"},
+      {"en": "Flip Vertical", "ar": "قلب رأسي", "do": "layer.turn", "args": {"scaleY": -1}, "needs": "layer"}
+     ]
+    },
+    {"en": "Auto-Align Layers…", "ar": "محاذاة الطبقات تلقائي…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Auto-Blend Layers…", "ar": "دمج الطبقات تلقائي…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Sky Replacement…", "ar": "تغيير السما…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Define Brush Preset…", "ar": "تعريف فرشة…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Define Pattern…", "ar": "تعريف باترن…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Define Custom Shape…", "ar": "تعريف شكل…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Purge", "ar": "تفريغ الذاكرة", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Preset Manager…", "ar": "مدير القوالب…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Color Settings…", "ar": "إعدادات الألوان…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+K"},
+    {"en": "Assign Profile…", "ar": "تعيين بروفايل…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Convert to Profile…", "ar": "تحويل لبروفايل…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Keyboard Shortcuts…", "ar": "اختصارات الكيبورد…", "ui": "help.keys", "key": "Ctrl+Alt+Shift+K"},
+    {"en": "Menus…", "ar": "القوايم…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Toolbar…", "ar": "شريط الأدوات…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Preferences…", "ar": "التفضيلات…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+K"}
+   ]
+  },
+  {
+   "en": "Image",
+   "ar": "صورة",
+   "items": [
+    {
+     "en": "Mode",
+     "ar": "الوضع",
+     "items": [
+      {"en": "Bitmap…", "ar": "أبيض وأسود صافي…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Grayscale", "ar": "رمادي", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Duotone…", "ar": "لونين…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Indexed Color…", "ar": "ألوان مفهرسة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "RGB Color", "ar": "ألوان RGB", "ui": "mode.rgb", "needs": "doc", "check": "on"},
+      {"en": "CMYK Color", "ar": "ألوان CMYK", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Lab Color", "ar": "ألوان Lab", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Multichannel", "ar": "قنوات متعددة", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "8 Bits/Channel", "ar": "8 بت للقناة", "ui": "mode.8", "needs": "doc", "check": "on"},
+      {"en": "16 Bits/Channel", "ar": "16 بت للقناة", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "32 Bits/Channel", "ar": "32 بت للقناة", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Color Table…", "ar": "جدول الألوان…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Adjustments",
+     "ar": "تعديلات",
+     "items": [
+      {"en": "Brightness/Contrast…", "ar": "الإضاءة والتباين…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "brightness"}},
+      {"en": "Levels…", "ar": "المستويات…", "ui": "dialog.adjust", "key": "Ctrl+L", "needs": "pixels", "args": {"type": "levels"}},
+      {"en": "Curves…", "ar": "المنحنيات…", "ui": "dialog.adjust", "key": "Ctrl+M", "needs": "pixels", "args": {"type": "curves"}},
+      {"en": "Exposure…", "ar": "التعريض…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "exposure"}},
+      "-",
+      {"en": "Vibrance…", "ar": "الحيوية…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "vibrance"}},
+      {"en": "Hue/Saturation…", "ar": "درجة اللون والتشبّع…", "ui": "dialog.adjust", "key": "Ctrl+U", "needs": "pixels", "args": {"type": "hue"}},
+      {"en": "Color Balance…", "ar": "توازن الألوان…", "ui": "dialog.adjust", "key": "Ctrl+B", "needs": "pixels", "args": {"type": "balance"}},
+      {"en": "Black & White…", "ar": "أبيض وأسود…", "ui": "dialog.adjust", "key": "Ctrl+Alt+Shift+B", "needs": "pixels", "args": {"type": "bw"}},
+      {"en": "Photo Filter…", "ar": "فلتر العدسة…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "filter"}},
+      {"en": "Channel Mixer…", "ar": "خلط القنوات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Color Lookup…", "ar": "جدول ألوان LUT…", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Invert", "ar": "عكس الألوان", "do": "image.adjust", "args": {"type": "invert"}, "key": "Ctrl+I", "needs": "pixels"},
+      {"en": "Posterize…", "ar": "تقليل الدرجات…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "posterize"}},
+      {"en": "Threshold…", "ar": "حد الأبيض والأسود…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "threshold"}},
+      {"en": "Gradient Map…", "ar": "خريطة التدرّج…", "ui": "dialog.adjust", "needs": "pixels", "args": {"type": "gradientMap"}},
+      {"en": "Selective Color…", "ar": "لون محدد…", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Shadows/Highlights…", "ar": "الظلال والإضاءات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "HDR Toning…", "ar": "تدريج HDR…", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Desaturate", "ar": "إزالة الألوان", "do": "image.desaturate", "key": "Ctrl+Shift+U", "needs": "pixels"},
+      {"en": "Match Color…", "ar": "مطابقة الألوان…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Replace Color…", "ar": "استبدال لون…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Equalize", "ar": "توزيع الدرجات", "do": "image.equalize", "needs": "pixels"}
+     ]
+    },
+    "-",
+    {"en": "Auto Tone", "ar": "درجات تلقائي", "do": "image.auto", "key": "Ctrl+Shift+L", "needs": "pixels", "args": {"how": "tone"}},
+    {"en": "Auto Contrast", "ar": "تباين تلقائي", "do": "image.auto", "key": "Ctrl+Alt+Shift+L", "needs": "pixels", "args": {"how": "contrast"}},
+    {"en": "Auto Color", "ar": "ألوان تلقائي", "do": "image.auto", "key": "Ctrl+Shift+B", "needs": "pixels", "args": {"how": "colour"}},
+    "-",
+    {"en": "Image Size…", "ar": "مقاس الصورة…", "ui": "dialog.imageSize", "key": "Ctrl+Alt+I", "needs": "doc"},
+    {"en": "Canvas Size…", "ar": "مقاس اللوحة…", "ui": "dialog.canvasSize", "key": "Ctrl+Alt+C", "needs": "doc"},
+    {
+     "en": "Image Rotation",
+     "ar": "تدوير الصورة",
+     "items": [
+      {"en": "180°", "ar": "180°", "do": "image.rotate", "args": {"quarters": 2}, "needs": "doc"},
+      {"en": "90° Clockwise", "ar": "90° يمين", "do": "image.rotate", "args": {"quarters": 1}, "needs": "doc"},
+      {"en": "90° Counter Clockwise", "ar": "90° شمال", "do": "image.rotate", "args": {"quarters": -1}, "needs": "doc"},
+      {"en": "Arbitrary…", "ar": "بزاوية…", "ui": "dialog.turn", "needs": "doc"},
+      "-",
+      {"en": "Flip Canvas Horizontal", "ar": "قلب اللوحة أفقي", "do": "image.flip", "args": {"way": "horizontal"}, "needs": "doc"},
+      {"en": "Flip Canvas Vertical", "ar": "قلب اللوحة رأسي", "do": "image.flip", "args": {"way": "vertical"}, "needs": "doc"}
+     ]
+    },
+    {"en": "Crop", "ar": "قص", "do": "image.cropToSelection", "needs": "selection"},
+    {"en": "Trim…", "ar": "تشذيب…", "ui": "dialog.trim", "needs": "doc"},
+    {"en": "Reveal All", "ar": "إظهار كل اللي بره", "do": "image.reveal", "needs": "doc"},
+    "-",
+    {"en": "Duplicate…", "ar": "تكرار…", "ui": "file.duplicate", "needs": "doc"},
+    {"en": "Apply Image…", "ar": "تطبيق صورة…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Calculations…", "ar": "حسابات…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Variables…", "ar": "متغيرات…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Apply Data Set…", "ar": "تطبيق بيانات…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Trap…", "ar": "تداخل الطباعة…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Analysis", "ar": "قياس", "later": "Not yet", "laterAr": "لسه"}
+   ]
+  },
+  {
+   "en": "Layer",
+   "ar": "طبقة",
+   "items": [
+    {
+     "en": "New",
+     "ar": "جديد",
+     "items": [
+      {"en": "Layer", "ar": "طبقة", "do": "layer.new", "key": "Ctrl+Shift+N", "needs": "doc"},
+      {"en": "Layer from Background…", "ar": "طبقة من الخلفية…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Group", "ar": "مجموعة", "do": "layer.newGroup", "needs": "doc"},
+      {"en": "Group from Layers", "ar": "مجموعة من الطبقات", "do": "layer.group", "needs": "layer"},
+      {"en": "Artboard…", "ar": "لوحة رسم…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Frame from Layers…", "ar": "إطار من الطبقات…", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Layer via Copy", "ar": "طبقة بالنسخ", "do": "layer.via.copy", "key": "Ctrl+J", "needs": "layer"},
+      {"en": "Layer via Cut", "ar": "طبقة بالقص", "do": "layer.via.cut", "key": "Ctrl+Shift+J", "needs": "selection"}
+     ]
+    },
+    {"en": "Copy CSS", "ar": "نسخ CSS", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Copy SVG", "ar": "نسخ SVG", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Duplicate Layer", "ar": "تكرار الطبقة", "do": "layer.duplicate", "needs": "layer"},
+    {
+     "en": "Delete",
+     "ar": "حذف",
+     "items": [
+      {"en": "Layer", "ar": "الطبقة", "do": "layer.delete", "needs": "layer"},
+      {"en": "Hidden Layers", "ar": "الطبقات المخفية", "do": "layer.deleteHidden", "needs": "doc"}
+     ]
+    },
+    {"en": "Quick Export Layer as PNG", "ar": "تصدير الطبقة PNG", "ui": "layer.export", "key": "Ctrl+Shift+'", "needs": "layer"},
+    {"en": "Rename Layer…", "ar": "تسمية الطبقة…", "ui": "layer.rename", "needs": "layer"},
+    "-",
+    {
+     "en": "Layer Style",
+     "ar": "تأثيرات الطبقة",
+     "items": [
+      {"en": "Blending Options…", "ar": "خيارات الدمج…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Bevel & Emboss…", "ar": "نحت وبروز…", "ui": "style.open", "args": {"effect": "bevel"}, "needs": "layer"},
+      {"en": "Stroke…", "ar": "إطار…", "ui": "style.open", "args": {"effect": "stroke"}, "needs": "layer"},
+      {"en": "Inner Shadow…", "ar": "ظل داخلي…", "ui": "style.open", "args": {"effect": "innerShadow"}, "needs": "layer"},
+      {"en": "Inner Glow…", "ar": "توهج داخلي…", "ui": "style.open", "args": {"effect": "innerGlow"}, "needs": "layer"},
+      {"en": "Satin…", "ar": "ساتان…", "ui": "style.open", "args": {"effect": "satin"}, "needs": "layer"},
+      {"en": "Color Overlay…", "ar": "لون فوق الطبقة…", "ui": "style.open", "args": {"effect": "colourOverlay"}, "needs": "layer"},
+      {"en": "Gradient Overlay…", "ar": "تدرج فوق الطبقة…", "ui": "style.open", "args": {"effect": "gradientOverlay"}, "needs": "layer"},
+      {"en": "Pattern Overlay…", "ar": "باترن فوق الطبقة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Outer Glow…", "ar": "توهج خارجي…", "ui": "style.open", "args": {"effect": "outerGlow"}, "needs": "layer"},
+      {"en": "Drop Shadow…", "ar": "ظل…", "ui": "style.open", "args": {"effect": "dropShadow"}, "needs": "layer"},
+      "-",
+      {"en": "Copy Layer Style", "ar": "نسخ التأثيرات", "ui": "style.copy", "needs": "effects"},
+      {"en": "Paste Layer Style", "ar": "لصق التأثيرات", "ui": "style.paste", "needs": "style"},
+      {"en": "Clear Layer Style", "ar": "مسح التأثيرات", "do": "effects.clear", "needs": "effects"},
+      "-",
+      {"en": "Global Light…", "ar": "إضاءة موحدة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Create Layers", "ar": "تأثيرات كطبقات", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Show or Hide Effects", "ar": "إظهار وإخفاء التأثيرات", "do": "effects.show", "needs": "effects"},
+      {"en": "Rasterize Layer Style", "ar": "تحويل التأثيرات لبكسلات", "do": "effects.bake", "needs": "effects"},
+      {"en": "Scale Effects…", "ar": "مقاس التأثيرات…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {"en": "Smart Filter", "ar": "فلتر ذكي", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {
+     "en": "New Fill Layer",
+     "ar": "طبقة تعبئة جديدة",
+     "items": [
+      {"en": "Solid Color…", "ar": "لون واحد…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Gradient…", "ar": "تدرّج…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Pattern…", "ar": "باترن…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "New Adjustment Layer",
+     "ar": "طبقة تعديل جديدة",
+     "items": [
+      {"en": "Brightness/Contrast", "ar": "الإضاءة والتباين", "do": "adjust.new", "args": {"type": "brightness"}, "needs": "doc"},
+      {"en": "Levels", "ar": "المستويات", "do": "adjust.new", "args": {"type": "levels"}, "needs": "doc"},
+      {"en": "Curves", "ar": "المنحنيات", "do": "adjust.new", "args": {"type": "curves"}, "needs": "doc"},
+      {"en": "Exposure", "ar": "التعريض", "do": "adjust.new", "args": {"type": "exposure"}, "needs": "doc"},
+      "-",
+      {"en": "Vibrance", "ar": "الحيوية", "do": "adjust.new", "args": {"type": "vibrance"}, "needs": "doc"},
+      {"en": "Hue/Saturation", "ar": "درجة اللون والتشبّع", "do": "adjust.new", "args": {"type": "hue"}, "needs": "doc"},
+      {"en": "Color Balance", "ar": "توازن الألوان", "do": "adjust.new", "args": {"type": "balance"}, "needs": "doc"},
+      {"en": "Black & White", "ar": "أبيض وأسود", "do": "adjust.new", "args": {"type": "bw"}, "needs": "doc"},
+      {"en": "Photo Filter", "ar": "فلتر العدسة", "do": "adjust.new", "args": {"type": "filter"}, "needs": "doc"},
+      "-",
+      {"en": "Invert", "ar": "عكس الألوان", "do": "adjust.new", "args": {"type": "invert"}, "needs": "doc"},
+      {"en": "Posterize", "ar": "تقليل الدرجات", "do": "adjust.new", "args": {"type": "posterize"}, "needs": "doc"},
+      {"en": "Threshold", "ar": "حد الأبيض والأسود", "do": "adjust.new", "args": {"type": "threshold"}, "needs": "doc"},
+      {"en": "Gradient Map", "ar": "خريطة التدرّج", "do": "adjust.new", "args": {"type": "gradientMap"}, "needs": "doc"}
+     ]
+    },
+    {"en": "Layer Content Options…", "ar": "خيارات محتوى الطبقة…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {
+     "en": "Layer Mask",
+     "ar": "ماسك الطبقة",
+     "items": [
+      {"en": "Reveal All", "ar": "إظهار الكل", "do": "mask.add", "args": {"from": "reveal"}, "needs": "layer"},
+      {"en": "Hide All", "ar": "إخفاء الكل", "do": "mask.add", "args": {"from": "hide"}, "needs": "layer"},
+      {"en": "Reveal Selection", "ar": "إظهار التحديد", "do": "mask.add", "args": {"from": "selection"}, "needs": "selection"},
+      {"en": "Hide Selection", "ar": "إخفاء التحديد", "do": "mask.add", "needs": "selection", "args": {"from": "notSelection"}},
+      {"en": "From Transparency", "ar": "من الشفافية", "do": "mask.add", "needs": "pixels", "args": {"from": "transparency"}},
+      "-",
+      {"en": "Delete", "ar": "حذف", "do": "mask.delete", "needs": "mask"},
+      {"en": "Apply", "ar": "تطبيق", "do": "mask.apply", "needs": "mask"},
+      "-",
+      {"en": "Turn On or Off", "ar": "تشغيل أو إيقاف", "ui": "mask.toggle", "needs": "mask"}
+     ]
+    },
+    {
+     "en": "Vector Mask",
+     "ar": "ماسك متجه",
+     "items": [
+      {"en": "Reveal All", "ar": "إظهار الكل", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Hide All", "ar": "إخفاء الكل", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Current Path", "ar": "المسار الحالي", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {"en": "Create Clipping Mask", "ar": "قص على اللي تحت", "do": "layer.clip", "key": "Ctrl+Alt+G", "needs": "layer"},
+    "-",
+    {
+     "en": "Smart Objects",
+     "ar": "عناصر ذكية",
+     "items": [
+      {"en": "Convert to Smart Object", "ar": "تحويل لعنصر ذكي", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "New Smart Object via Copy", "ar": "نسخة مستقلة", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Edit Contents", "ar": "تعديل المحتوى", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Replace Contents…", "ar": "استبدال المحتوى…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Export Contents…", "ar": "تصدير المحتوى…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Convert to Linked…", "ar": "تحويل لمربوط…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Convert to Layers", "ar": "تحويل لطبقات", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Stack Mode", "ar": "وضع الرصّة", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {"en": "Video Layers", "ar": "طبقات فيديو", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Rasterize", "ar": "تحويل لبكسلات", "do": "layer.rasterize", "needs": "vector"},
+    {"en": "New Layer Based Slice", "ar": "شريحة من الطبقة", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Group Layers", "ar": "تجميع", "do": "layer.group", "key": "Ctrl+G", "needs": "layer"},
+    {"en": "Ungroup Layers", "ar": "فك المجموعة", "do": "layer.ungroup", "key": "Ctrl+Shift+G", "needs": "group"},
+    {"en": "Hide or Show Layers", "ar": "إخفاء أو إظهار الطبقات", "ui": "layer.hide", "key": "Ctrl+,", "needs": "layer"},
+    "-",
+    {
+     "en": "Arrange",
+     "ar": "ترتيب",
+     "items": [
+      {"en": "Bring to Front", "ar": "فوق الكل", "do": "layer.front", "key": "Ctrl+Shift+]", "needs": "layer"},
+      {"en": "Bring Forward", "ar": "لفوق", "do": "layer.forward", "key": "Ctrl+]", "needs": "layer"},
+      {"en": "Send Backward", "ar": "لتحت", "do": "layer.backward", "key": "Ctrl+[", "needs": "layer"},
+      {"en": "Send to Back", "ar": "تحت الكل", "do": "layer.back", "key": "Ctrl+Shift+[", "needs": "layer"},
+      {"en": "Reverse", "ar": "عكس الترتيب", "do": "layer.reverse", "needs": "several"}
+     ]
+    },
+    {
+     "en": "Combine Shapes",
+     "ar": "دمج الأشكال",
+     "items": [
+      {"en": "Unite Shapes", "ar": "توحيد", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Subtract Front Shape", "ar": "طرح", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Unite Shapes at Overlap", "ar": "تقاطع", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Subtract Shapes at Overlap", "ar": "استبعاد التقاطع", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    "-",
+    {
+     "en": "Align",
+     "ar": "محاذاة",
+     "items": [
+      {"en": "Top Edges", "ar": "الحافة اللي فوق", "do": "layer.align", "args": {"to": "top"}, "needs": "layer"},
+      {"en": "Vertical Centers", "ar": "المنتصف رأسي", "do": "layer.align", "args": {"to": "middle"}, "needs": "layer"},
+      {"en": "Bottom Edges", "ar": "الحافة اللي تحت", "do": "layer.align", "args": {"to": "bottom"}, "needs": "layer"},
+      "-",
+      {"en": "Left Edges", "ar": "الحافة الشمال", "do": "layer.align", "args": {"to": "left"}, "needs": "layer"},
+      {"en": "Horizontal Centers", "ar": "المنتصف أفقي", "do": "layer.align", "args": {"to": "center"}, "needs": "layer"},
+      {"en": "Right Edges", "ar": "الحافة اليمين", "do": "layer.align", "args": {"to": "right"}, "needs": "layer"}
+     ]
+    },
+    {
+     "en": "Distribute",
+     "ar": "توزيع",
+     "items": [
+      {"en": "Top Edges", "ar": "الحافة اللي فوق", "do": "layer.distribute", "needs": "three", "args": {"to": "top"}},
+      {"en": "Vertical Centers", "ar": "المنتصف رأسي", "do": "layer.distribute", "needs": "three", "args": {"to": "middle"}},
+      {"en": "Bottom Edges", "ar": "الحافة اللي تحت", "do": "layer.distribute", "needs": "three", "args": {"to": "bottom"}},
+      "-",
+      {"en": "Left Edges", "ar": "الحافة الشمال", "do": "layer.distribute", "needs": "three", "args": {"to": "left"}},
+      {"en": "Horizontal Centers", "ar": "المنتصف أفقي", "do": "layer.distribute", "needs": "three", "args": {"to": "center"}},
+      {"en": "Right Edges", "ar": "الحافة اليمين", "do": "layer.distribute", "needs": "three", "args": {"to": "right"}},
+      "-",
+      {"en": "Horizontal Gaps", "ar": "مسافات أفقية", "do": "layer.distribute", "needs": "three", "args": {"to": "horizontal"}},
+      {"en": "Vertical Gaps", "ar": "مسافات رأسية", "do": "layer.distribute", "needs": "three", "args": {"to": "vertical"}}
+     ]
+    },
+    "-",
+    {"en": "Lock Layer", "ar": "قفل الطبقة", "ui": "layer.lock", "key": "Ctrl+/", "needs": "layer"},
+    {"en": "Link Layers", "ar": "ربط الطبقات", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Merge Down", "ar": "دمج لتحت", "do": "layer.mergeDown", "key": "Ctrl+E", "needs": "layer"},
+    {"en": "Merge Visible", "ar": "دمج الظاهر", "do": "layer.mergeVisible", "key": "Ctrl+Shift+E", "needs": "doc"},
+    {"en": "Stamp Visible", "ar": "نسخة مدموجة", "do": "layer.stamp", "key": "Ctrl+Alt+Shift+E", "needs": "doc"},
+    {"en": "Flatten Image", "ar": "تسطيح الصورة", "do": "layer.flatten", "needs": "doc"},
+    "-",
+    {
+     "en": "Matting",
+     "ar": "تنضيف الحواف",
+     "items": [
+      {"en": "Defringe…", "ar": "إزالة الهالة…", "ui": "dialog.defringe", "needs": "pixels"},
+      {"en": "Remove Black Matte", "ar": "إزالة السواد من الحافة", "do": "layer.matte", "needs": "pixels", "args": {"from": "black"}},
+      {"en": "Remove White Matte", "ar": "إزالة البياض من الحافة", "do": "layer.matte", "needs": "pixels", "args": {"from": "white"}}
+     ]
+    }
+   ]
+  },
+  {
+   "en": "Type",
+   "ar": "نص",
+   "items": [
+    {"en": "Add Fonts from Draft Fonts…", "ar": "إضافة خطوط من Draft Fonts…", "later": "Not yet", "laterAr": "لسه"},
+    {
+     "en": "Panels",
+     "ar": "لوحات",
+     "items": [
+      {"en": "Character Panel", "ar": "لوحة الحروف", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Paragraph Panel", "ar": "لوحة الفقرات", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Glyphs Panel", "ar": "لوحة الرموز", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Character Styles Panel", "ar": "ستايلات الحروف", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Paragraph Styles Panel", "ar": "ستايلات الفقرات", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    "-",
+    {"en": "Anti-Alias", "ar": "تنعيم الحواف", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Orientation", "ar": "الاتجاه", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "OpenType", "ar": "OpenType", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Create Work Path", "ar": "عمل مسار", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Convert to Shape", "ar": "تحويل لشكل", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Rasterize Type Layer", "ar": "تحويل النص لبكسلات", "do": "layer.rasterize", "needs": "text"},
+    {"en": "Convert to Paragraph Text", "ar": "تحويل لفقرة", "ui": "text.box", "needs": "pointText"},
+    {"en": "Convert to Point Text", "ar": "تحويل لسطر حر", "ui": "text.unbox", "needs": "boxText"},
+    {"en": "Convert to Dynamic Text", "ar": "تحويل لنص متغير المقاس", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Warp Text…", "ar": "لوي النص…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Match Font…", "ar": "معرفة الخط…", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Font Preview Size", "ar": "مقاس معاينة الخط", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Language Options", "ar": "خيارات اللغة", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Update All Text Layers", "ar": "تحديث كل النصوص", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Manage Missing Fonts", "ar": "الخطوط الناقصة", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Paste Placeholder Text", "ar": "نص مؤقت", "ui": "text.placeholder", "needs": "text"},
+    {"en": "Load Default Type Styles", "ar": "تحميل الستايلات الافتراضية", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Save Default Type Styles", "ar": "حفظ الستايلات الافتراضية", "later": "Not yet", "laterAr": "لسه"}
+   ]
+  },
+  {
+   "en": "Select",
+   "ar": "تحديد",
+   "items": [
+    {"en": "All", "ar": "الكل", "do": "select.all", "key": "Ctrl+A", "needs": "doc"},
+    {"en": "Deselect", "ar": "إلغاء التحديد", "do": "select.none", "key": "Ctrl+D", "needs": "selection"},
+    {"en": "Reselect", "ar": "إعادة التحديد", "do": "select.again", "key": "Ctrl+Shift+D", "needs": "doc"},
+    {"en": "Inverse", "ar": "عكس", "do": "select.inverse", "key": "Ctrl+Shift+I", "needs": "doc"},
+    "-",
+    {"en": "All Layers", "ar": "كل الطبقات", "do": "layer.all", "key": "Ctrl+Alt+A", "needs": "doc"},
+    {"en": "Deselect Layers", "ar": "إلغاء تحديد الطبقات", "do": "layer.none", "needs": "layer"},
+    {"en": "Find Layers", "ar": "بحث في الطبقات", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+F"},
+    {"en": "Isolate Layers", "ar": "عزل الطبقات", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Color Range…", "ar": "نطاق لوني…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Focus Area…", "ar": "المنطقة الواضحة…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Subject", "ar": "العنصر الأساسي", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Sky", "ar": "السما", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "People…", "ar": "الأشخاص…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Select and Mask…", "ar": "تحديد وماسك…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+R"},
+    {
+     "en": "Modify",
+     "ar": "تعديل التحديد",
+     "items": [
+      {"en": "Border…", "ar": "إطار…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "border"}},
+      {"en": "Smooth…", "ar": "تنعيم…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "smooth"}},
+      {"en": "Expand…", "ar": "توسيع…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "expand"}},
+      {"en": "Contract…", "ar": "تضييق…", "ui": "dialog.selection", "needs": "selection", "args": {"how": "contract"}},
+      {"en": "Feather…", "ar": "نعومة الحواف…", "ui": "dialog.selection", "key": "Shift+F6", "needs": "selection", "args": {"how": "feather"}}
+     ]
+    },
+    {"en": "Grow", "ar": "توسيع باللون", "ui": "select.grow", "needs": "selection"},
+    {"en": "Similar", "ar": "كل المشابه", "ui": "select.alike", "needs": "selection"},
+    "-",
+    {"en": "Transform Selection", "ar": "تحويل التحديد", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Edit in Quick Mask Mode", "ar": "الماسك السريع", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Load Selection from Layer", "ar": "تحديد من الطبقة", "do": "select.layer", "needs": "layer"},
+    {"en": "Load Selection…", "ar": "تحميل تحديد…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Save Selection…", "ar": "حفظ التحديد…", "later": "Not yet", "laterAr": "لسه"}
+   ]
+  },
+  {
+   "en": "Filter",
+   "ar": "فلتر",
+   "items": [
+    {"en": "Last Filter", "ar": "آخر فلتر", "ui": "filter.last", "key": "Ctrl+Alt+F", "needs": "lastFilter"},
+    "-",
+    {"en": "Convert for Smart Filters", "ar": "تجهيز للفلاتر الذكية", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Filter Gallery…", "ar": "معرض الفلاتر…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Adaptive Wide Angle…", "ar": "زاوية واسعة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+A"},
+    {"en": "Camera Raw Filter…", "ar": "فلتر Camera Raw…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+A"},
+    {"en": "Lens Correction…", "ar": "تصحيح العدسة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+R"},
+    {"en": "Liquify…", "ar": "تسييل…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+X"},
+    {"en": "Vanishing Point…", "ar": "نقطة التلاشي…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+V"},
+    "-",
+    {
+     "en": "Blur",
+     "ar": "تمويه",
+     "items": [
+      {"en": "Average", "ar": "متوسط", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Box Blur…", "ar": "تمويه مربع…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Gaussian Blur…", "ar": "تمويه جاوس…", "ui": "dialog.blur", "needs": "pixels"},
+      {"en": "Lens Blur…", "ar": "تمويه العدسة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Motion Blur…", "ar": "تمويه الحركة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Radial Blur…", "ar": "تمويه دائري…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Shape Blur…", "ar": "تمويه بشكل…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Smart Blur…", "ar": "تمويه ذكي…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Surface Blur…", "ar": "تمويه السطح…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Blur Gallery",
+     "ar": "معرض التمويه",
+     "items": [
+      {"en": "Field Blur…", "ar": "تمويه المجال…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Iris Blur…", "ar": "تمويه القزحية…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Tilt-Shift…", "ar": "تمويه الميل…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Path Blur…", "ar": "تمويه المسار…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Spin Blur…", "ar": "تمويه الدوران…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Distort",
+     "ar": "تشويه",
+     "items": [
+      {"en": "Displace…", "ar": "إزاحة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Pinch…", "ar": "قرصة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Polar Coordinates…", "ar": "إحداثيات قطبية…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Ripple…", "ar": "تموّج…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Shear…", "ar": "قص مائل…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Spherize…", "ar": "كروي…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Twirl…", "ar": "لف…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Wave…", "ar": "موجة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "ZigZag…", "ar": "زجزاج…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Noise",
+     "ar": "حبيبات",
+     "items": [
+      {"en": "Add Noise…", "ar": "إضافة حبيبات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Despeckle", "ar": "إزالة النقط", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Dust & Scratches…", "ar": "تراب وخدوش…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Median…", "ar": "وسيط…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Reduce Noise…", "ar": "تقليل الحبيبات…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Pixelate",
+     "ar": "بكسلة",
+     "items": [
+      {"en": "Color Halftone…", "ar": "نقط طباعة ملونة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Crystallize…", "ar": "بلورات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Facet", "ar": "أوجه", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Fragment", "ar": "تكرار مهزوز", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Mezzotint…", "ar": "حفر…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Mosaic…", "ar": "موزاييك…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Pointillize…", "ar": "تنقيط…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Render",
+     "ar": "توليد",
+     "items": [
+      {"en": "Flame…", "ar": "لهب…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Picture Frame…", "ar": "برواز…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Tree…", "ar": "شجرة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Clouds", "ar": "سحاب", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Difference Clouds", "ar": "سحاب بالفرق", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Fibers…", "ar": "ألياف…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Lens Flare…", "ar": "وهج العدسة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Lighting Effects…", "ar": "إضاءة…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Sharpen",
+     "ar": "حدّة",
+     "items": [
+      {"en": "Shake Reduction…", "ar": "تقليل الاهتزاز…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Sharpen Edges", "ar": "حدّة الحواف", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Smart Sharpen…", "ar": "حدّة ذكية…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Unsharp Mask…", "ar": "حدّة…", "ui": "dialog.sharpen", "needs": "pixels"}
+     ]
+    },
+    {
+     "en": "Stylize",
+     "ar": "أسلوب",
+     "items": [
+      {"en": "Diffuse…", "ar": "بعثرة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Emboss…", "ar": "بروز…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Extrude…", "ar": "مجسمات…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Find Edges", "ar": "إيجاد الحواف", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Oil Paint…", "ar": "رسم زيتي…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Solarize", "ar": "تشميس", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Tiles…", "ar": "بلاط…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Trace Contour…", "ar": "رسم الكنتور…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Wind…", "ar": "رياح…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Video",
+     "ar": "فيديو",
+     "items": [
+      {"en": "De-Interlace…", "ar": "إزالة التشابك…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "NTSC Colors", "ar": "ألوان NTSC", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Other",
+     "ar": "أخرى",
+     "items": [
+      {"en": "Custom…", "ar": "مخصص…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "High Pass…", "ar": "تمرير عالي…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Maximum…", "ar": "أقصى…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Minimum…", "ar": "أدنى…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Offset…", "ar": "إزاحة الصورة…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    }
+   ]
+  },
+  {
+   "en": "View",
+   "ar": "عرض",
+   "items": [
+    {
+     "en": "Proof Setup",
+     "ar": "إعداد المعاينة",
+     "items": [
+      {"en": "Custom…", "ar": "مخصص…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Working CMYK", "ar": "CMYK الحالي", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Internet Standard RGB (sRGB)", "ar": "sRGB للويب", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Color Blindness: Red", "ar": "عمى الأحمر", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Color Blindness: Green", "ar": "عمى الأخضر", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {"en": "Proof Colors", "ar": "معاينة الألوان", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Y"},
+    {"en": "Gamut Warning", "ar": "تحذير الألوان", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+Y"},
+    {"en": "Pixel Aspect Ratio", "ar": "نسبة البكسل", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {"en": "Zoom In", "ar": "تكبير", "ui": "view.in", "key": "Ctrl++", "needs": "doc"},
+    {"en": "Zoom Out", "ar": "تصغير", "ui": "view.out", "key": "Ctrl+-", "needs": "doc"},
+    {"en": "Fit on Screen", "ar": "على قد الشاشة", "ui": "view.fit", "key": "Ctrl+0", "needs": "doc"},
+    {"en": "Fit Layer on Screen", "ar": "الطبقة على قد الشاشة", "ui": "view.fitLayer", "needs": "layer"},
+    {"en": "100%", "ar": "100%", "ui": "view.actual", "key": "Ctrl+1", "needs": "doc"},
+    {"en": "200%", "ar": "200%", "ui": "view.double", "needs": "doc"},
+    {"en": "Print Size", "ar": "مقاس الطباعة", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Flip Horizontal", "ar": "قلب العرض أفقي", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Pattern Preview", "ar": "معاينة الباترن", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Quick Compare", "ar": "مقارنة سريعة", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {
+     "en": "Screen Mode",
+     "ar": "وضع الشاشة",
+     "items": [
+      {"en": "Standard", "ar": "عادي", "ui": "view.screen", "args": {"mode": "standard"}, "check": "screen.0"},
+      {"en": "Full Screen with Menu Bar", "ar": "ملء الشاشة بالقوايم", "ui": "view.screen", "args": {"mode": "full"}, "check": "screen.1"},
+      {"en": "Full Screen", "ar": "ملء الشاشة", "ui": "view.screen", "needs": "doc", "args": {"mode": "picture"}, "check": "screen.2"}
+     ]
+    },
+    "-",
+    {"en": "Extras", "ar": "الإضافات", "ui": "view.extras", "key": "Ctrl+H", "check": "extras"},
+    {
+     "en": "Show",
+     "ar": "إظهار",
+     "items": [
+      {"en": "Layer Edges", "ar": "حدود الطبقة", "ui": "view.edges", "check": "edges"},
+      {"en": "Selection Edges", "ar": "حدود التحديد", "ui": "view.ants", "check": "ants"},
+      {"en": "Target Path", "ar": "المسار", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Grid", "ar": "شبكة", "ui": "view.grid", "key": "Ctrl+'", "check": "grid"},
+      {"en": "Guides", "ar": "خطوط إرشاد", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+;"},
+      {"en": "Smart Guides", "ar": "خطوط ذكية", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Pixel Grid", "ar": "شبكة البكسل", "ui": "view.pixelGrid", "check": "pixelGrid"}
+     ]
+    },
+    {"en": "Rulers", "ar": "المساطر", "ui": "view.rulers", "key": "Ctrl+R", "check": "rulers"},
+    "-",
+    {"en": "Snap", "ar": "التصاق", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+;"},
+    {
+     "en": "Snap To",
+     "ar": "الالتصاق بـ",
+     "items": [
+      {"en": "Guides", "ar": "خطوط الإرشاد", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Grid", "ar": "الشبكة", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Layers", "ar": "الطبقات", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Document Bounds", "ar": "حدود الصورة", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    "-",
+    {
+     "en": "Guides",
+     "ar": "خطوط إرشاد",
+     "items": [
+      {"en": "New Guide…", "ar": "خط جديد…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "New Guide Layout…", "ar": "تخطيط خطوط…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Lock Guides", "ar": "قفل الخطوط", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+;"},
+      {"en": "Clear Guides", "ar": "مسح الخطوط", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    }
+   ]
+  },
+  {
+   "en": "Plugins",
+   "ar": "إضافات",
+   "items": [
+    {"en": "Browse Plugins…", "ar": "تصفح الإضافات…", "later": "Not yet", "laterAr": "لسه"}
+   ]
+  },
+  {
+   "en": "Window",
+   "ar": "نافذة",
+   "items": [
+    {
+     "en": "Arrange",
+     "ar": "ترتيب النوافذ",
+     "items": [
+      {"en": "Tile All Vertically", "ar": "جنب بعض رأسي", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Tile All Horizontally", "ar": "جنب بعض أفقي", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "2-up", "ar": "اتنين", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "4-up", "ar": "أربعة", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Consolidate All to Tabs", "ar": "الكل في تابات", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Float in Window", "ar": "نافذة عايمة", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Match Zoom", "ar": "نفس التكبير", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Match Location", "ar": "نفس المكان", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    {
+     "en": "Workspace",
+     "ar": "مساحة العمل",
+     "items": [
+      {"en": "Essentials", "ar": "الأساسية", "ui": "workspace", "args": {"name": "Essentials"}, "check": "space.Essentials"},
+      {"en": "Painting", "ar": "الرسم", "ui": "workspace", "args": {"name": "Painting"}, "check": "space.Painting"},
+      {"en": "Photography", "ar": "التصوير", "ui": "workspace", "args": {"name": "Photography"}, "check": "space.Photography"},
+      "-",
+      {"en": "Reset Workspace", "ar": "رجّع الترتيب", "ui": "workspace.reset"},
+      {"en": "New Workspace…", "ar": "مساحة جديدة…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Delete Workspace…", "ar": "حذف مساحة…", "later": "Not yet", "laterAr": "لسه"}
+     ]
+    },
+    "-",
+    {"en": "Actions", "ar": "الأكشنز", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Adjustments", "ar": "التعديلات", "ui": "panel.adjustments", "check": "panel.adjustments"},
+    {"en": "Brush Settings", "ar": "إعدادات الفرشة", "later": "Not yet", "laterAr": "لسه", "key": "F5"},
+    {"en": "Brushes", "ar": "الفرش", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Channels", "ar": "القنوات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Character", "ar": "الحروف", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Clone Source", "ar": "مصدر النسخ", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Color", "ar": "اللون", "ui": "panel.color", "key": "F6", "check": "panel.color"},
+    {"en": "Glyphs", "ar": "الرموز", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Gradients", "ar": "التدرّجات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Histogram", "ar": "الهيستوجرام", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "History", "ar": "السجل", "ui": "panel.history", "check": "panel.history"},
+    {"en": "Info", "ar": "معلومات", "later": "Not yet", "laterAr": "لسه", "key": "F8"},
+    {"en": "Layer Comps", "ar": "تركيبات الطبقات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Layers", "ar": "الطبقات", "ui": "panel.layers", "key": "F7", "check": "panel.layers"},
+    {"en": "Libraries", "ar": "المكتبات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Navigator", "ar": "الملاح", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Notes", "ar": "ملاحظات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Paragraph", "ar": "الفقرات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Paths", "ar": "المسارات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Patterns", "ar": "الباترن", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Properties", "ar": "الخصائص", "ui": "panel.properties", "check": "panel.properties"},
+    {"en": "Shapes", "ar": "الأشكال", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Styles", "ar": "الستايلات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Swatches", "ar": "العينات", "ui": "panel.swatches", "check": "panel.swatches"},
+    {"en": "Timeline", "ar": "التايم لاين", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Tool Presets", "ar": "قوالب الأدوات", "later": "Not yet", "laterAr": "لسه"},
+    "-",
+    {
+     "en": "Appearance",
+     "ar": "المظهر",
+     "items": [
+      {"en": "Dark", "ar": "غامق", "ui": "app.theme", "args": {"theme": "dark"}, "check": "theme.dark"},
+      {"en": "Darkest", "ar": "أغمق", "ui": "app.theme", "args": {"theme": "darkest"}, "check": "theme.darkest"},
+      {"en": "Light", "ar": "فاتح", "ui": "app.theme", "args": {"theme": "light"}, "check": "theme.light"},
+      "-",
+      {"en": "Blue Accent", "ar": "لون أزرق", "ui": "app.theme", "args": {"accent": "blue"}, "check": "accent.blue"},
+      {"en": "Amber Accent", "ar": "لون كهرماني", "ui": "app.theme", "args": {"accent": "amber"}, "check": "accent.amber"}
+     ]
+    },
+    {"en": "Options", "ar": "شريط الإعدادات", "ui": "view.options", "check": "options"},
+    {"en": "Tools", "ar": "الأدوات", "ui": "view.tools", "check": "tools"},
+    {"en": "Contextual Task Bar", "ar": "الشريط العائم", "ui": "view.taskbar", "check": "taskbar"},
+    {"en": "Hide or Show Panels", "ar": "إخفاء أو إظهار اللوحات", "ui": "view.panels", "key": "Tab"},
+    {"en": "Hide or Show Panels on the Right", "ar": "إخفاء أو إظهار لوحات اليمين", "ui": "view.dock", "key": "Shift+Tab"},
+    {"en": "Open Documents", "ar": "الملفات المفتوحة", "dynamic": "documents"}
+   ]
+  },
+  {
+   "en": "Help",
+   "ar": "مساعدة",
+   "items": [
+    {"en": "Keyboard Shortcuts…", "ar": "اختصارات الكيبورد…", "ui": "help.keys"},
+    "-",
+    {"en": "About FotoDraft", "ar": "عن FotoDraft", "ui": "help.about"}
+   ]
+  }
+ ]
 }

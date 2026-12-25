@@ -151,7 +151,7 @@ FTEST(fotodraft_a_job_with_the_pointer) {
     const std::string wrong = steps(e, R"([
         ["new",1000,700,"#FFFFFF"],["press","foot:new-layer"],["press","tool:brush"],["drag",400,300,800,500],
         ["press","tool:marquee"],["drag",300,250,600,450],["press","task:mask"],["press","tool:rectangle"],["drag",650,250,900,400],
-        ["press","bar:1"],["press","menu:0:14"],["drag",775,325,825,365],["press","opt:done"],["press","tool:type"],["click",400,600],["type","سلام"],["press","opt:done"]])");
+        ["press","bar:1"],["press","menu:0:25"],["drag",775,325,825,365],["press","opt:done"],["press","tool:type"],["click",400,600],["type","سلام"],["press","opt:done"]])");
     // At rest nothing asks to be drawn again: a program that does never leaves WM_PAINT, and no click gets in.
     e.paint(c, 1440, 900);
     e.paint(c, 1440, 900);
@@ -452,4 +452,78 @@ FTEST(fotodraft_a_picture_is_dropped_on_a_layer) {
     FCHECK(z > 0 && drop("500,400").empty() && !layers().asArray()[0].at("clipped").asBool() && s.e.key(13, 0) && box(2) == 400 && box(3) == 100);
     FCHECK(drop("700,3").empty() && layers().size() == 1 && number(s.e, "width") == 400);
     std::filesystem::remove_all(dir);
+}
+
+FTEST(fotodraft_menus_follow_the_order_people_know) {
+    auto spec = foto::Spec::load(kApp + "interface.json");
+    FCHECK(spec.ok());
+    std::string bar;
+    for (const foto::Menu& m : spec->menus) bar += m.title + " ";
+    FCHECK(bar == "File Edit Image Layer Type Select Filter View Plugins Window Help ");
+    const auto at = [&](std::size_t menu, const char* label) {
+        const auto& rows = spec->menus[menu].items;
+        const auto it = std::ranges::find(rows, label, &foto::Row::label);
+        FCHECK(it != rows.end());
+        return it - rows.begin();
+    };
+    FCHECK(at(1, "Undo") < at(1, "Cut") && at(1, "Cut") < at(1, "Fill\u2026") && at(1, "Fill\u2026") < at(1, "Free Transform") && at(1, "Free Transform") < at(1, "Preferences\u2026"));
+    FCHECK(at(2, "Mode") == 0 && at(2, "Adjustments") < at(2, "Auto Tone") && at(2, "Auto Color") < at(2, "Image Size\u2026") && at(2, "Crop") < at(2, "Trim\u2026"));
+    FCHECK(at(3, "New") == 0 && at(3, "Layer Style") < at(3, "Layer Mask") && at(3, "Arrange") < at(3, "Merge Down"));
+    // The strip slot by slot: one letter for the tools of a group.
+    std::string letters;
+    for (const auto& g : spec->tools)
+        if (!g.empty()) { letters += g.front().key.empty() ? "-" : g.front().key; for (const foto::Tool& t : g) FCHECK(t.key == g.front().key || t.id == "rotateView"); }
+    FCHECK(letters == "VMLWCKIJBSYEG--OPTAUHZ");
+}
+
+FTEST(fotodraft_the_commands_of_the_menus_work) {
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",200,100,"#FFFFFF"]])").empty());
+    const auto layers = [&] { return e.info().at("layers").size(); };
+    const auto last = [&] { return e.info().at("history").asArray().back().asString(); };
+    const auto steps0 = [&] { return e.info().at("historyIndex").asNumber(); };
+
+    // Copied, moved to a new layer: Paste in Place puts it where it was, Paste Into behind the selection's shape.
+    FCHECK(steps(e, R"([["do","select.rectangle",{"x":10,"y":20,"w":30,"h":15}],["act","edit.fillFront"],["key","Ctrl+C"],["key","Ctrl+D"],["key","Ctrl+Shift+V"]])").empty());
+    FCHECK(layers() == 2 && e.info().at("bounds").asArray()[0].asNumber() == 10 && e.info().at("bounds").asArray()[1].asNumber() == 20);
+    const double before = steps0();
+    FCHECK(steps(e, R"([["do","select.rectangle",{"x":100,"y":50,"w":10,"h":10,"live":true}],["key","Ctrl+Alt+Shift+V"]])").empty());
+    const Json top = e.info().at("layers").asArray()[0];
+    FCHECK(layers() == 3 && top.contains("mask") && !top.at("mask").at("linked").asBool() && !e.info().at("onMask").asBool() && last() == "Paste Into");
+    FCHECK(steps0() == before + 1);  // one step
+    FCHECK(steps(e, R"([["key","Ctrl+Z"]])").empty() && layers() == 2);
+
+    // Toggle Last State goes back and forth; Transform Again repeats the last one.
+    FCHECK(steps(e, R"([["key","Ctrl+Alt+Z"]])").empty() && layers() == 3);
+    FCHECK(steps(e, R"([["key","Ctrl+Alt+Z"]])").empty() && layers() == 2 && steps0() == before);
+    FCHECK(steps(e, R"([["key","Ctrl+Alt+Z"]])").empty() && layers() == 3);
+    FCHECK(steps(e, R"([["do","history.go",{"index":0}],["do","layer.new"],["do","select.rectangle",{"x":10,"y":10,"w":20,"h":20}],["act","edit.fillFront"],["key","Ctrl+D"],["key","Ctrl+T"]])").empty());
+    for (int i = 0; i < 7; ++i) (void)e.key(39, 0);  // seven pixels to the right
+    FCHECK(e.key(13, 0) && e.info().at("bounds").asArray()[0].asNumber() == 17);
+    FCHECK(steps(e, R"([["key","Ctrl+Shift+T"]])").empty() && e.info().at("bounds").asArray()[0].asNumber() == 24);
+    FCHECK(steps(e, R"([["key","Ctrl+Alt+Shift+T"]])").empty() && layers() == 3 && e.info().at("bounds").asArray()[0].asNumber() == 31);
+
+    // Every new dialog opens, OK does it, and Escape leaves nothing behind.
+    for (const char* dialog : {"dialog.fill", "dialog.stroke", "dialog.defringe", "dialog.trim", "dialog.turn", "dialog.fitImage"}) {
+        const double was = steps0();
+        FCHECK(steps(e, (std::string(R"([["act",")") + dialog + R"("]])").c_str()).empty());
+        for (int i = 0; i < 3; ++i) e.tick();
+        FCHECK(e.key(27, 0) && steps0() == was && number(e, "width") == 200);
+    }
+    FCHECK(steps(e, R"([["act","dialog.turn"]])").empty() && e.key(13, 0) && number(e, "width") > 200 && last() == "Rotate Canvas");
+    FCHECK(steps(e, R"([["key","Ctrl+Z"],["act","dialog.fill"]])").empty() && e.key(13, 0) && last() == "Fill");
+
+    // The layers' own rows.
+    FCHECK(steps(e, R"([["key","Ctrl+,"]])").empty() && !e.info().at("layers").asArray()[0].at("visible").asBool());
+    FCHECK(steps(e, R"([["do","layer.deleteHidden"]])").empty() && layers() == 2);
+    FCHECK(steps(e, R"([["act","layer.rename"],["type","sail"]])").empty() && e.key(13, 0) && e.info().at("layers").asArray()[0].at("name").asString() == "sail");
+    FCHECK(steps(e, R"([["key","Ctrl+Alt+A"],["key","Ctrl+Shift+E"]])").empty() && layers() == 1);
+
+    // Closing the others keeps the one that is shown; a picture never saved has nothing to go back to.
+    FCHECK(steps(e, R"([["new",50,40,"#FFFFFF"],["new",60,40,"#FFFFFF"],["act","view.document",{"index":1}]])").empty() && number(e, "width") == 50);
+    FCHECK(steps(e, R"([["act","file.revert"]])").empty() && number(e, "width") == 50);
+    FCHECK(steps(e, R"([["act","file.closeOthers"]])").empty() && number(e, "width") == 50);
+    FCHECK(steps(e, R"([["key","Ctrl+Alt+W"]])").empty() && !e.info().contains("width"));
 }

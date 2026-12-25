@@ -63,6 +63,7 @@ public:
     virtual void setClipboard(const Pixels& p) = 0;
     virtual std::optional<Pixels> clipboard() = 0;
     virtual void quit() = 0;
+    virtual void setFullScreen(bool) {}  // the window over the whole monitor, without its frame
 };
 
 enum class FormKind { Number, Check, Colour, Choice, Curve, Text };
@@ -236,6 +237,8 @@ private:
     void drawTools(const Rect& r);
     void drawDocument(const Rect& r);
     void drawView(const Rect& r);
+    void placeView(const Rect& r);  // where the picture is seen; what was fitted is fitted again
+    void drawGrids();
     void drawOver();
     void drawTaskBar();
     void drawStatus(const Rect& r);
@@ -300,6 +303,12 @@ private:
     bool save(bool as, bool copy);
     bool place(const std::string& path, std::uint32_t onto, std::optional<std::array<double, 2>> middle = {});
     bool closeDoc(std::size_t i);
+    void revertDoc();
+    void exportLayer();
+    enum class Paste { InPlace, Into, Outside };
+    void pasteAs(Paste how);
+    void setScreen(int mode);
+    std::size_t layersChosen() const { return m_info.contains("selected") ? m_info.at("selected").size() : 0; }
     void fit(bool smooth = false);
     void zoomTo(double z, float sx, float sy, bool smooth = true);
     void remember(const std::string& path);
@@ -314,6 +323,12 @@ private:
     void filterForm(bool blur);
     void previewCommand(const std::string& command, const std::function<qd::Json(const Form&)>& args, Form f);
     void newForm();
+    void fillForm();
+    void strokeForm();
+    void trimForm();
+    void turnForm();
+    void fitForm();
+    void defringeForm();
     void sizeForm(bool canvas);
     void selectionForm(const std::string& how);
     void keysForm();
@@ -386,7 +401,13 @@ private:
     const qd_photo* m_drawnOf = nullptr;  // only compared; a new document never says it was drawn
     bool m_stale = true;
     int m_ants = 0, m_ticks = 0;
-    bool m_extras = true, m_rulers = true, m_panels = true;
+    bool m_extras = true, m_rulers = true, m_panels = true, m_dockOn = true, m_optionsOn = true, m_toolsOn = true, m_barOn = true;
+    bool m_edges = false, m_antsOn = true, m_grid = false, m_pixelGrid = true;
+    int m_screen = 0;  // 0: a window, 1: the whole monitor, 2: the picture alone on it
+    std::string m_workspace = "Essentials";
+    std::optional<std::array<double, 5>> m_turned;  // the last transform: scale x, y, degrees, how far x, y
+    std::optional<std::array<double, 2>> m_toggled;  // the step Toggle Last State went to, and which way it goes next
+    std::array<int, 4> m_copied{};  // where what this program copied last came from
     std::vector<Group> m_groups;
     std::vector<float> m_groupH;
     float m_dockW = S::dock;

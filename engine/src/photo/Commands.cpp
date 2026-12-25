@@ -177,24 +177,6 @@ struct Command {
     bool step = true;  // adds to the history
 };
 
-// Moving a layer's edges or middle to the picture's.
-Result<void> align(Document& d, const Args& a) {
-    const Layer* l = d.active();
-    if (!l) return makeError("no layer is selected");
-    const Rect b = d.bounds(l->id), to = d.selectionBox().empty() ? d.area() : d.selectionBox();
-    if (b.empty()) return makeError("there is nothing on this layer yet");
-    const std::string how = a.text("to");
-    int dx = 0, dy = 0;
-    if (how == "left") dx = to.x - b.x;
-    else if (how == "right") dx = to.right() - b.right();
-    else if (how == "center") dx = to.x + (to.w - b.w) / 2 - b.x;
-    else if (how == "top") dy = to.y - b.y;
-    else if (how == "bottom") dy = to.bottom() - b.bottom();
-    else if (how == "middle") dy = to.y + (to.h - b.h) / 2 - b.y;
-    else return makeError("unknown alignment");
-    return d.nudge(dx, dy);
-}
-
 Result<void> turnLayer(Document& d, const Args& a) {
     const Layer* l = d.active();
     if (!l) return makeError("no layer is selected");
@@ -205,7 +187,7 @@ Result<void> turnLayer(Document& d, const Args& a) {
     // Quarter turns land on whole pixels.
     if (std::fabs(c) < 1e-12) c = 0;
     if (std::fabs(s) < 1e-12) s = 0;
-    const Affine m = Affine::move(cx, cy) * Affine{c, s, -s, c, 0, 0} * Affine::scale(a.num("scaleX", 1), a.num("scaleY", 1)) * Affine::move(-cx, -cy);
+    const Affine m = Affine::move(cx + a.num("dx"), cy + a.num("dy")) * Affine{c, s, -s, c, 0, 0} * Affine::scale(a.num("scaleX", 1), a.num("scaleY", 1)) * Affine::move(-cx, -cy);
     const auto r = d.transformTo(m);
     d.transformEnd(static_cast<bool>(r));
     return r;
@@ -247,7 +229,15 @@ const std::vector<Command>& table() {
         {{"layer.via.copy", "Layer Via Copy"}, [](D d, A) { return d.liftSelection(false); }},
         {{"layer.via.cut", "Layer Via Cut"}, [](D d, A) { return d.liftSelection(true); }},
         {{"layer.nudge", "Move"}, [](D d, A a) { return d.nudge(a.i("dx"), a.i("dy")); }},
-        {{"layer.align", "Align Layer"}, align},
+        {{"layer.align", "Align Layer"}, [](D d, A a) { return d.alignLayers(a.text("to")); }},
+        {{"layer.distribute", "Distribute Layers"}, [](D d, A a) { return d.distributeLayers(a.text("to")); }},
+        {{"layer.deleteHidden", "Delete Hidden Layers"}, [](D d, A) { return d.removeHidden(); }},
+        {{"layer.matte", "Remove Matte"}, [](D d, A a) { return d.removeMatte(a.text("from") != "white"); }},
+        {{"layer.defringe", "Defringe"}, [](D d, A a) { return d.defringe(a.i("width", 1)); }},
+        {{"layer.reverse", "Reverse Layer Order"}, [](D d, A) { return d.reverseOrder(); }},
+        {{"layer.mergeVisible", "Merge Visible"}, [](D d, A) { return d.mergeVisible(); }},
+        {{"layer.all", "Select All Layers"}, [](D d, A) -> Result<void> { d.selectAllLayers(); return {}; }},
+        {{"layer.none", "Deselect Layers"}, [](D d, A) -> Result<void> { d.selectNoLayer(); return {}; }},
         {{"layer.turn", "Transform Layer"}, turnLayer},
         {{"layer.clip", "Clipping Mask"}, [](D d, A) -> Result<void> {
              const Layer* l = d.active();
@@ -306,7 +296,7 @@ const std::vector<Command>& table() {
              return d.setEffects(l->id, {});
          }},
         {{"effects.bake", "Rasterize Layer Style"}, [](D d, A) { return d.bakeEffects(); }},
-        {{"mask.add", "Add Layer Mask"}, [](D d, A a) { return d.addMask(a.text("from") == "hide" ? MaskFrom::Black : a.text("from") == "reveal" ? MaskFrom::White : MaskFrom::Selection); }},
+        {{"mask.add", "Add Layer Mask"}, [](D d, A a) { return d.addMask(a.text("from") == "hide" ? MaskFrom::Black : a.text("from") == "reveal" ? MaskFrom::White : a.text("from") == "notSelection" ? MaskFrom::NotSelection : a.text("from") == "transparency" ? MaskFrom::Transparency : MaskFrom::Selection); }},
         {{"mask.delete", "Delete Layer Mask"}, [](D d, A) { return d.removeMask(false); }},
         {{"mask.apply", "Apply Layer Mask"}, [](D d, A) { return d.removeMask(true); }},
         {{"adjust.new", "New Adjustment Layer"}, [](D d, A a) -> Result<void> {
@@ -323,6 +313,14 @@ const std::vector<Command>& table() {
              if (!adjustmentType(a.text("type"))) return makeError("unknown adjustment \"" + a.text("type") + "\"");
              return d.applyAdjustment(adjustmentFrom(a, {}));
          }},
+        {{"image.auto", "Auto Tone"}, [](D d, A a) { return d.autoTone(a.text("how") == "contrast" ? AutoTone::Contrast : a.text("how") == "colour" ? AutoTone::Colour : AutoTone::Tone); }},
+        {{"image.desaturate", "Desaturate"}, [](D d, A) {
+             Adjustment grey;
+             grey.type = "hue";
+             grey.set("saturation", -100);
+             return d.applyAdjustment(grey);
+         }},
+        {{"image.equalize", "Equalize"}, [](D d, A) { return d.equalize(); }},
         {{"text.new", "New Text"}, [](D d, A a) { return done(d.addText(textFrom(a, {}), a.point())); }},
         {{"text.set", "Edit Text"}, [](D d, A a) -> Result<void> {
              const Layer* l = d.find(idOf(d, a));
@@ -358,7 +356,19 @@ const std::vector<Command>& table() {
         {{"select.similar", "Magic Wand"}, [](D d, A a) { return d.selectSimilar(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.flag("allLayers"), a.combine()); }},
         {{"select.modify", "Modify Selection"}, [](D d, A a) { return d.modifySelection(a.text("how"), a.f("amount", 5)); }},
         {{"select.layer", "Load Selection"}, [](D d, A a) { return d.selectFromLayer(idOf(d, a)); }},
-        {{"edit.fill", "Fill"}, [](D d, A a) { return d.fillWith(a.colour("colour")); }},
+        {{"select.grow", "Grow"}, [](D d, A a) { return d.growSelection(std::clamp(a.i("tolerance", 32), 0, 255), false, a.flag("allLayers")); }},
+        {{"select.alike", "Similar"}, [](D d, A a) { return d.growSelection(std::clamp(a.i("tolerance", 32), 0, 255), true, a.flag("allLayers")); }},
+        {{"edit.fill", "Fill"}, [](D d, A a) {
+             Colour c = a.colour("colour");
+             if (a.has("opacity")) c[3] = static_cast<uint8_t>(std::lround(c[3] * std::clamp(a.f("opacity"), 0.0f, 1.0f)));
+             return d.fillWith(c, a.flag("keepClear"));
+         }},
+        {{"edit.stroke", "Stroke"}, [](D d, A a) {
+             Colour c = a.colour("colour");
+             if (a.has("opacity")) c[3] = static_cast<uint8_t>(std::lround(c[3] * std::clamp(a.f("opacity"), 0.0f, 1.0f)));
+             const std::string side = a.text("side");
+             return d.strokeSelection(a.f("width", 1), c, side == "inside" ? ShapeSpec::Side::Inside : side == "outside" ? ShapeSpec::Side::Outside : ShapeSpec::Side::Center);
+         }},
         {{"edit.clear", "Clear"}, [](D d, A) { return d.clearPixels(); }},
         {{"edit.bucket", "Paint Bucket"}, [](D d, A a) { return d.bucket(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.colour("colour")); }},
         {{"edit.gradient", "Gradient"}, [](D d, A a) { return d.drawGradient(a.text("kind") == "radial" ? GradientKind::Radial : GradientKind::Linear, a.point("x0", "y0"), a.point("x1", "y1"), a.colour("from"), a.colour("to", {255, 255, 255, 255})); }},
@@ -369,6 +379,9 @@ const std::vector<Command>& table() {
              if (d.selectionBox().empty()) return makeError("nothing is selected");
              return d.crop(d.selectionBox(), false);
          }},
+        {{"image.trim", "Trim"}, [](D d, A a) { return d.trim(a.text("by") == "topLeft" ? TrimBy::TopLeft : a.text("by") == "bottomRight" ? TrimBy::BottomRight : TrimBy::Transparent, a.flag("top", true), a.flag("bottom", true), a.flag("left", true), a.flag("right", true)); }},
+        {{"image.reveal", "Reveal All"}, [](D d, A) { return d.revealAll(); }},
+        {{"image.turn", "Rotate Canvas"}, [](D d, A a) { return d.turnBy(a.num("degrees")); }},
         {{"image.size", "Image Size"}, [](D d, A a) { return d.resizeImage(a.i("w"), a.i("h")); }},
         {{"image.canvas", "Canvas Size"}, [](D d, A a) { return d.resizeCanvas(a.i("w"), a.i("h"), std::clamp(a.f("anchorX", 0.5), 0.0f, 1.0f), std::clamp(a.f("anchorY", 0.5), 0.0f, 1.0f)); }},
         {{"image.rotate", "Rotate Canvas"}, [](D d, A a) { return d.turn(a.i("quarters", 1)); }},
@@ -390,6 +403,7 @@ std::string labelFor(const Command& c, const Args& a) {
         for (const auto& [key, label] : what)
             if (a.has(key)) return label;
     }
+    if (c.info.name == "image.auto" && a.text("how") != "tone") return a.text("how") == "contrast" ? "Auto Contrast" : "Auto Color";
     if (c.info.name == "effect.set" || c.info.name == "effect.remove") {
         const Json all = describeEffects();
         for (const Json& e : all.asArray()) if (e.at("id").asString() == a.text("effect")) return e.at("label").asString();

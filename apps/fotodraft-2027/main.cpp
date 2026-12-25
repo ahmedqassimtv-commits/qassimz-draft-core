@@ -204,6 +204,23 @@ public:
         return out;
     }
     void quit() override { PostMessageW(m_window, WM_CLOSE, 0, 0); }
+    void setFullScreen(bool on) override {
+        if (!m_window || !m_shot.empty() || on == m_full) return;
+        m_full = on;
+        const LONG_PTR style = GetWindowLongPtrW(m_window, GWL_STYLE);
+        if (on) {
+            GetWindowPlacement(m_window, &m_placement);
+            MONITORINFO to{};
+            to.cbSize = sizeof to;
+            GetMonitorInfoW(MonitorFromWindow(m_window, MONITOR_DEFAULTTONEAREST), &to);
+            SetWindowLongPtrW(m_window, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+            SetWindowPos(m_window, HWND_TOP, to.rcMonitor.left, to.rcMonitor.top, to.rcMonitor.right - to.rcMonitor.left, to.rcMonitor.bottom - to.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        } else {
+            SetWindowLongPtrW(m_window, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+            SetWindowPlacement(m_window, &m_placement);
+            SetWindowPos(m_window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+    }
 
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -256,6 +273,8 @@ private:
     }
 
     HWND m_window = nullptr;
+    bool m_full = false;  // over the whole monitor
+    WINDOWPLACEMENT m_placement{sizeof(WINDOWPLACEMENT)};  // where it was before
     std::unique_ptr<Canvas> m_canvas;
     std::unique_ptr<foto::Editor> m_editor;
     HWND m_first = nullptr;  // the opening screen, while the program loads

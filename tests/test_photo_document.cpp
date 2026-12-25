@@ -795,3 +795,183 @@ PTEST(photo_effects_travel_in_psd_files) {
     PCHECK(key == "lmfx");
     for (size_t n = 0; n < block.size(); n += 7) { std::vector<std::string> notes; (void)effectsFromPsd(std::span(block).first(n), 120, 30, notes); }
 }
+
+// ---------------------------------------------------------------- the menus' commands on several layers and the page
+
+namespace {
+LayerId box(Document& d, const Rect& r, Px c) {
+    std::vector<uint8_t> px;
+    for (int i = 0; i < r.w * r.h; ++i) px.insert(px.end(), c.begin(), c.end());
+    const LayerId id = d.addPixels("box", r, px.data());
+    d.commit("box");
+    return id;
+}
+void choose(Document& d, std::vector<LayerId> ids) { (void)d.select(std::move(ids)); }
+} // namespace
+
+PTEST(photo_merge_visible_keeps_what_is_hidden) {
+    Document d = page(40, 30);
+    const LayerId a = box(d, {2, 2, 10, 10}, kRed), h = box(d, {20, 2, 5, 5}, kBlue), b = box(d, {8, 8, 10, 10}, kBlue);
+    PCHECK(did(d, "layer.set", R"({"opacity":0.5})"));
+    choose(d, {h});
+    PCHECK(did(d, "layer.set", R"({"visible":false})"));
+    choose(d, {a, b});
+    PCHECK(did(d, "layer.group"));
+    const LayerId deep = [&] { choose(d, {a}); PCHECK(did(d, "layer.duplicate")); PCHECK(did(d, "layer.set", R"({"visible":false})")); return d.active()->id; }();
+    const auto before = d.flat(d.area());
+    PCHECK(did(d, "layer.mergeVisible"));
+    PCHECK(d.flat(d.area()) == before);
+    PCHECK(d.layerCount() == 3 && d.find(h) && !d.find(h)->visible && d.find(deep) && !d.find(deep)->visible);
+    PCHECK(d.active()->name == "Background");
+    PCHECK(!did(d, "layer.mergeVisible"));  // one is all there is
+    PCHECK(d.undo() && d.flat(d.area()) == before && d.layerCount() == 6);
+}
+
+PTEST(photo_layers_line_up_and_spread) {
+    Document d = page(100, 60);
+    const LayerId a = box(d, {5, 5, 10, 10}, kRed), b = box(d, {20, 30, 20, 10}, kBlue), c = box(d, {81, 12, 10, 20}, kRed);
+    choose(d, {a, b, c});
+    PCHECK(did(d, "layer.align", R"({"to":"top"})"));  // to each other, not to the page
+    PCHECK(d.bounds(a).y == 5 && d.bounds(b).y == 5 && d.bounds(c).y == 5);
+    PCHECK(did(d, "layer.distribute", R"({"to":"horizontal"})"));  // 15..81 holds one of 20: two gaps of 23
+    PCHECK(d.bounds(a).x == 5 && d.bounds(b).x == 38 && d.bounds(c).x == 81);
+    PCHECK(did(d, "layer.distribute", R"({"to":"left"})"));
+    PCHECK(d.bounds(a).x == 5 && d.bounds(b).x == 43 && d.bounds(c).x == 81);
+    PCHECK(did(d, "layer.reverse"));
+    PCHECK(d.state().layers[1].id == c && d.state().layers[2].id == b && d.state().layers[3].id == a);
+    choose(d, {a});
+    PCHECK(did(d, "layer.align", R"({"to":"center"})") && d.bounds(a).x == 45);  // one alone: to the page
+    PCHECK(!did(d, "layer.reverse") && !did(d, "layer.distribute", R"({"to":"left"})"));
+    PCHECK(!did(d, "layer.align", R"({"to":"sideways"})"));
+    PCHECK(did(d, "layer.all") && d.state().selected.size() == 4);
+    PCHECK(did(d, "layer.none") && !d.active() && !did(d, "layer.align", R"({"to":"top"})"));
+}
+
+PTEST(photo_the_page_trims_grows_and_turns) {
+    Document d = page(50, 40, {0, 0, 0, 0});
+    box(d, {10, 8, 20, 12}, kRed);
+    PCHECK(did(d, "image.trim", R"({"by":"transparent","left":false})"));
+    PCHECK(d.width() == 30 && d.height() == 12 && at(d, 9, 0)[3] == 0 && at(d, 10, 0) == kRed && at(d, 29, 11) == kRed);
+    PCHECK(!did(d, "image.trim", R"({"left":false})"));  // nothing more on the other sides
+    PCHECK(did(d, "layer.nudge", R"({"dx":-15,"dy":4})"));
+    PCHECK(did(d, "image.reveal") && d.width() == 35 && d.height() == 16 && at(d, 0, 4) == kRed && !did(d, "image.reveal"));
+
+    Document w = page(30, 20);
+    box(w, {4, 6, 10, 5}, kBlue);
+    PCHECK(did(w, "image.trim", R"({"by":"topLeft"})") && w.width() == 10 && w.height() == 5 && at(w, 0, 0) == kBlue && at(w, 9, 4) == kBlue);
+    PCHECK(!did(w, "image.trim", R"({"by":"topLeft"})"));  // it would leave nothing
+
+    Document t = page(40, 20, kRed);
+    PCHECK(did(t, "image.turn", R"({"degrees":30})"));
+    PCHECK(t.width() == 45 && t.height() == 38);  // 40 cos + 20 sin, 40 sin + 20 cos, rounded up
+    PCHECK(near(at(t, 22, 19), kRed) && at(t, 0, 0)[3] == 0 && at(t, 44, 0)[3] == 0);
+    Document q = page(40, 20, kRed);
+    PCHECK(did(q, "image.turn", R"({"degrees":-90})") && q.width() == 20 && q.height() == 40 && at(q, 0, 0) == kRed);
+    PCHECK(!did(q, "image.turn", R"({"degrees":0})"));
+}
+
+PTEST(photo_auto_tone_spreads_what_is_there) {
+    const auto ramp = [](int lo, int hi, std::array<int, 3> cast) {
+        Document d = page(100, 10);
+        std::vector<uint8_t> px;
+        for (int y = 0; y < 10; ++y)
+            for (int x = 0; x < 100; ++x) for (int c = 0; c < 4; ++c) px.push_back(static_cast<uint8_t>(c == 3 ? 255 : lo + (hi - lo) * x / 99 + cast[static_cast<size_t>(c)]));
+        d.addPixels("ramp", {0, 0, 100, 10}, px.data());
+        d.commit("ramp");
+        return d;
+    };
+    Document c = ramp(60, 180, {20, 0, 0});
+    PCHECK(did(c, "image.auto", R"({"how":"contrast"})"));
+    PCHECK(at(c, 0, 0)[1] == 0 && at(c, 99, 0)[0] == 255 && at(c, 50, 0)[0] - at(c, 50, 0)[1] > 20);  // the cast stays
+    PCHECK(c.historyLabels().back() == "Auto Contrast");
+    Document t = ramp(60, 180, {20, 0, -10});
+    PCHECK(did(t, "image.auto", R"({"how":"tone"})"));
+    PCHECK(at(t, 0, 0) == Px({0, 0, 0, 255}) && at(t, 99, 0) == kWhite && near(at(t, 50, 0), {129, 129, 129, 255}, 2));
+    Document flat = page(20, 20, {90, 90, 90, 255});
+    PCHECK(did(flat, "image.auto", R"({"how":"tone"})") && at(flat, 3, 3) == Px({90, 90, 90, 255}));  // one tone has nothing to spread
+    PCHECK(!did(flat, "image.equalize"));
+
+    Document e = ramp(100, 140, {0, 0, 0});
+    PCHECK(did(e, "image.equalize") && at(e, 0, 0)[0] == 0 && at(e, 99, 0)[0] == 255 && std::abs(at(e, 50, 0)[0] - 128) < 8);
+    Document g = page(10, 10, {200, 40, 90, 255});
+    PCHECK(did(g, "image.desaturate") && near(at(g, 5, 5), {120, 120, 120, 255}));  // halfway between its least and most
+    // Only what is selected, and the layer keeps the rest.
+    Document s = ramp(60, 180, {0, 0, 0});
+    PCHECK(did(s, "select.rectangle", R"({"x":0,"y":0,"w":50,"h":10})") && did(s, "image.auto", R"({"how":"tone"})"));
+    PCHECK(at(s, 49, 0)[0] == 255 && at(s, 99, 0)[0] == 180);
+}
+
+PTEST(photo_selections_grow_by_colour) {
+    Document d = page(60, 20);
+    box(d, {0, 0, 10, 20}, kRed);
+    PCHECK(did(d, "layer.set", R"({"name":"one"})"));
+    PCHECK(did(d, "select.rectangle", R"({"x":2,"y":2,"w":3,"h":3})"));
+    PCHECK(did(d, "select.grow", R"({"tolerance":10,"allLayers":true})") && d.selectionBox() == Rect({0, 0, 10, 20}));
+    Document e = page(60, 20);
+    box(e, {0, 0, 10, 20}, kRed);
+    PCHECK(did(e, "layer.mergeDown"));
+    box(e, {40, 5, 6, 6}, {250, 4, 0, 255});
+    PCHECK(did(e, "layer.mergeDown") && did(e, "select.rectangle", R"({"x":2,"y":2,"w":3,"h":3})"));
+    PCHECK(did(e, "select.grow", R"({"tolerance":10})") && e.selectionBox() == Rect({0, 0, 10, 20}));
+    PCHECK(did(e, "select.alike", R"({"tolerance":10})") && e.selectionBox() == Rect({0, 0, 46, 20}));
+    PCHECK(did(e, "select.none") && !did(e, "select.grow"));
+}
+
+PTEST(photo_strokes_and_fills_stay_where_they_are_told) {
+    const auto drawn = [](const char* args) {
+        Document d = page(40, 40);
+        PCHECK(did(d, "select.rectangle", R"({"x":10,"y":10,"w":20,"h":20})"));
+        PCHECK(did(d, "edit.stroke", args));
+        PCHECK(d.selectionBox() == Rect({10, 10, 20, 20}));  // the selection is what it was
+        return d;
+    };
+    Document in = drawn(R"({"width":3,"colour":"#FF0000","side":"inside"})"), out = drawn(R"({"width":3,"colour":"#FF0000","side":"outside"})");
+    PCHECK(at(in, 20, 10) == kRed && at(in, 20, 12) == kRed && at(in, 20, 13) == kWhite && at(in, 20, 9) == kWhite);
+    PCHECK(at(out, 20, 9) == kRed && at(out, 20, 7) == kRed && at(out, 20, 6) == kWhite && at(out, 20, 10) == kWhite);
+    Document all = drawn(R"({"width":30,"colour":"#FF0000","side":"inside"})");
+    PCHECK(at(all, 20, 20) == kRed && at(all, 9, 20) == kWhite);
+    Document half = page(10, 10);
+    PCHECK(did(half, "edit.fill", R"({"colour":"#000000","opacity":0.5})") && near(at(half, 5, 5), {127, 127, 127, 255}));
+    Document keep = page(20, 20, {0, 0, 0, 0});
+    box(keep, {5, 5, 5, 5}, kRed);
+    PCHECK(did(keep, "edit.fill", R"({"colour":"#0000FF","keepClear":true})") && at(keep, 6, 6) == kBlue && at(keep, 2, 2)[3] == 0);
+    PCHECK(did(keep, "edit.stroke", R"({"width":2,"colour":"#FF0000","side":"outside"})") && at(keep, 4, 7) == kRed && at(keep, 6, 6) == kBlue && keep.selectionBox().empty());
+}
+
+PTEST(photo_masks_come_from_outside_and_from_transparency) {
+    Document d = page(20, 20, kRed);
+    PCHECK(!did(d, "mask.add", R"({"from":"notSelection"})"));
+    PCHECK(did(d, "select.rectangle", R"({"x":5,"y":5,"w":5,"h":5})") && did(d, "mask.add", R"({"from":"notSelection"})"));
+    PCHECK(at(d, 7, 7)[3] == 0 && at(d, 2, 2) == kRed && at(d, 19, 19) == kRed);
+    Document t = page(20, 20, {0, 0, 0, 0});
+    box(t, {3, 3, 8, 8}, {0, 0, 255, 100});
+    const auto before = t.flat(t.area());
+    PCHECK(did(t, "mask.add", R"({"from":"transparency"})") && t.flat(t.area()) == before);
+    PCHECK(did(t, "layer.set", R"({"maskEnabled":false})") && at(t, 5, 5) == kBlue);  // the layer is solid, the mask holds the rest
+}
+
+PTEST(photo_cut_out_edges_are_cleaned) {
+    // A red disc's edge that was blended with black, and with white: half as solid, and half the colour of what lay behind.
+    for (const bool black : {true, false}) {
+        Document d = page(20, 20, {0, 0, 0, 0});
+        box(d, {5, 5, 6, 6}, black ? Px{127, 0, 0, 128} : Px{255, 127, 127, 128});
+        PCHECK(did(d, "layer.matte", black ? R"({"from":"black"})" : R"({"from":"white"})"));
+        PCHECK(near(at(d, 7, 7), {255, 0, 0, 128}, 2));
+    }
+    Document f = page(20, 20, {0, 0, 0, 0});
+    box(f, {4, 4, 12, 12}, kBlue);
+    box(f, {5, 5, 10, 10}, kRed);
+    PCHECK(did(f, "layer.mergeDown"));
+    PCHECK(did(f, "layer.defringe", R"({"width":1})") && at(f, 4, 9) == kRed && at(f, 9, 15) == kRed && at(f, 4, 4) == kRed && at(f, 3, 9)[3] == 0);
+    PCHECK(!did(f, "layer.defringe", R"({"width":30})"));  // nothing lies further in than that
+}
+
+PTEST(photo_hidden_layers_are_deleted_together) {
+    Document d = page(20, 20);
+    const LayerId a = box(d, {1, 1, 3, 3}, kRed), b = box(d, {5, 5, 3, 3}, kBlue);
+    PCHECK(!did(d, "layer.deleteHidden"));
+    choose(d, {a});
+    PCHECK(did(d, "layer.set", R"({"visible":false})"));
+    choose(d, {b});
+    PCHECK(did(d, "layer.deleteHidden") && !d.find(a) && d.active()->id == b && d.layerCount() == 2);
+}
