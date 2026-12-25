@@ -211,30 +211,50 @@ void Editor::paintEffects(const Rect& b) {
     };
 }
 
-// An effect in the hand is seen in the hand, by its sign and its name, and so is the clip it would go on.
+// An item in the hand (effect, media, sequence, or Source monitor range) is seen beside the pointer, highlighting when over a valid drop target.
 void Editor::paintCarriedEffect(float w, float h) {
-    if (!m_drag || m_carried != Carried::Effect || m_carriedName.empty()) return;
+    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return;
     bool lands = false;
-    if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {
-        const double at = xToTime(m_mouse.x);
-        for (const auto& c : m_clips) {
-            const TrackView& t = m_tracks[c.track];
-            const float ty = m_tlArea.y + t.y;
-            if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
-            const float x0 = std::max(m_tlArea.x, float(timeToX(c.start))), x1 = std::min(m_tlArea.right(), float(timeToX(c.start + c.duration)));
-            const Rect r{x0, std::max(m_tlArea.y, ty + 1), std::max(2.f, x1 - x0), t.h - 2};
-            const Color a = T(C::accent);
-            m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
-            m_c->strokeRoundRect(r, 2, 2, a);
-            lands = true;
+    const bool inTlDrop = here("timeline") && m_mouse.x >= m_tlArea.x && m_mouse.x < m_tlArea.right() &&
+                          m_mouse.y >= m_tlArea.y - 18.f && m_mouse.y < m_tlArea.bottom();
+    if (m_carried == Carried::Effect) {
+        if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {
+            const double at = xToTime(m_mouse.x);
+            for (const auto& c : m_clips) {
+                const TrackView& t = m_tracks[c.track];
+                const float ty = m_tlArea.y + t.y;
+                if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
+                const float x0 = std::max(m_tlArea.x, float(timeToX(c.start))), x1 = std::min(m_tlArea.right(), float(timeToX(c.start + c.duration)));
+                const Rect r{x0, std::max(m_tlArea.y, ty + 1), std::max(2.f, x1 - x0), t.h - 2};
+                const Color a = T(C::accent);
+                m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
+                m_c->strokeRoundRect(r, 2, 2, a);
+                lands = true;
+            }
         }
+    } else if (m_carried == Carried::Media) {
+        lands = (m_seq ? inTlDrop : (here("timeline") && inside(m_tlDropArea, m_mouse.x, m_mouse.y))) ||
+                (here("source") && inside(m_srcDropArea, m_mouse.x, m_mouse.y));
+        if (!lands && here("project")) {
+            const float px = m_rtl ? m_w - m_mouse.x : m_mouse.x;
+            for (const auto& place : m_binPlaces)
+                if (inside(place.second, px, m_mouse.y)) { lands = true; break; }
+        }
+    } else if (m_carried == Carried::Sequence) {
+        lands = m_seq && inTlDrop;
+    } else if (m_carried == Carried::SourceBoth || m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio) {
+        lands = m_seq ? inTlDrop : (here("timeline") && inside(m_tlDropArea, m_mouse.x, m_mouse.y));
     }
-    const float wide = measure(shownText(m_carriedName), 12, 600) + 40;
-    const Rect tag{std::min(m_mouse.x + 14, w - wide - 6), std::min(m_mouse.y + 16, h - 32), wide, 26};
+    const std::string label = m_carried == Carried::Effect ? shownText(m_carriedName) : m_carriedName;
+    const float wide = std::min(w - 16, measure(label, 12, 600) + 40);
+    const Rect tag{std::clamp(m_mouse.x + 14, 6.f, std::max(6.f, w - wide - 6)), std::clamp(m_mouse.y + 16, 6.f, std::max(6.f, h - 32)), wide, 26};
     m_c->fillRoundRect({tag.x, tag.y + 2, tag.w, tag.h}, 5, rgba(0x00000066));
     m_c->fillRoundRect(tag, 5, T(lands ? C::accent : C::controlRaised));
-    icon(m_carriedIcon, {tag.x + 9, tag.y + 6, 14, 14}, lands ? C::onAccent : C::accent);
-    text(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
+    icon(m_carriedIcon.empty() ? "film" : m_carriedIcon, {tag.x + 9, tag.y + 6, 14, 14}, lands ? C::onAccent : C::accent);
+    if (m_carried == Carried::Effect)
+        text(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
+    else
+        ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
 }
 
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {

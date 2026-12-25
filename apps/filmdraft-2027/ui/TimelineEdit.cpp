@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include "../../shared/Waveform.h"
 #include "Editor.h"
@@ -47,9 +48,11 @@ void Editor::stepView() {
 
 // A drag held at the edge of the view brings more of the timeline in, for as long as it is held there.
 bool Editor::edgeScroll(double seconds) {
-    if (!m_drag || !m_tlArea.w || !((m_gesture.on && m_gesture.moved) || m_scrubbing || m_carried == Carried::Media || m_carried == Carried::Sequence)) return false;
+    const bool carryingTimeline = m_carried == Carried::Media || m_carried == Carried::Sequence ||
+                                  m_carried == Carried::SourceBoth || m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio;
+    if (!m_drag || !m_tlArea.w || !((m_gesture.on && m_gesture.moved) || m_scrubbing || carryingTimeline)) return false;
     if (!here("timeline")) return false;
-    if ((m_carried == Carried::Media || m_carried == Carried::Sequence) && (m_mouse.y < m_tlArea.y || m_mouse.y > m_tlArea.bottom() || m_mouse.x < m_tlArea.x || m_mouse.x > m_tlArea.right())) return false;
+    if (carryingTimeline && (m_mouse.y < m_tlArea.y || m_mouse.y > m_tlArea.bottom() || m_mouse.x < m_tlArea.x || m_mouse.x > m_tlArea.right())) return false;
     const double by = timeline::edgeSpeed(m_mouse.x, m_tlArea.x, m_tlArea.right()) * seconds / m_pxPerSec;
     const double to = std::max(0.0, m_scrollSec + by);
     if (to == m_scrollSec) return false;
@@ -351,12 +354,27 @@ void Editor::moveGesture(const Mouse& m) {
         m_snapLine.reset();
     }
     g.delta = onFrame(d);
-    if (g.edit == E::Move) {  // up and down: the tracks of the clip's own kind
+    if (g.edit == E::Move) {  // up and down: the tracks of the clip's own kind, or a new track past the outermost one
         g.trackShift = 0;
+        g.newTrack = 0;
+        bool matched = false;
+        float topVideoY = 1e9f, bottomAudioY = -1e9f;
         for (std::size_t i = 0; i < m_tracks.size() && c.track < m_tracks.size(); ++i) {
             const TrackView& t = m_tracks[i];
             const float ry = m_tlTracks.y + t.y;
-            if (onTrack(t, m.y) && t.video == m_tracks[c.track].video && !t.locked) g.trackShift = int(i) - int(c.track);
+            if (t.video) topVideoY = std::min(topVideoY, ry);
+            else bottomAudioY = std::max(bottomAudioY, ry + t.h);
+            if (onTrack(t, m.y) && t.video == m_tracks[c.track].video && !t.locked) {
+                g.trackShift = int(i) - int(c.track);
+                matched = true;
+            }
+        }
+        if (!matched && c.track < m_tracks.size()) {
+            const bool isVid = m_tracks[c.track].video;
+            if (isVid && topVideoY < 1e8f && m.y >= m_tlArea.y - 18.f && m.y < topVideoY)
+                g.newTrack = 1;
+            else if (!isVid && m.y >= m_audioLanes.y && m.y < m_audioLanes.bottom() && bottomAudioY > -1e8f && m.y >= bottomAudioY)
+                g.newTrack = -1;
         }
     }
 }
@@ -413,7 +431,7 @@ void Editor::endGesture() {
     const Gesture g = m_gesture;
     m_gesture = {};
     m_snapLine.reset();
-    if (!g.moved || (std::fabs(g.delta) < 1e-9 && g.trackShift == 0)) return;
+    if (!g.moved || (std::fabs(g.delta) < 1e-9 && g.trackShift == 0 && g.newTrack == 0)) return;
     const qd_id id = g.clip.id;
     const double d = g.delta;
     int ok = 1;
@@ -421,15 +439,24 @@ void Editor::endGesture() {
     switch (g.edit) {
     case E::Move: {
         what = g.insert ? "Insert" : g.copy ? "Copy" : "Move";
+        Step step(*this);
+        qd_id createdTrack = 0;
+        if (g.newTrack != 0) createdTrack = addTrack(m_seq, g.newTrack > 0);
         std::vector<qd_id> ids, tracks;
         std::vector<double> starts;
         for (const auto& c : m_clips) {
             if (!g.clips.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].locked) continue;
-            const int to = int(c.track) + g.trackShift;
-            const bool shift = g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video &&
-                               g.clip.track < m_tracks.size() && m_tracks[c.track].video == m_tracks[g.clip.track].video;
+            qd_id targetTrack = 0;
+            if (createdTrack && g.clip.track < m_tracks.size() && m_tracks[c.track].video == m_tracks[g.clip.track].video) {
+                targetTrack = createdTrack;
+            } else {
+                const int to = int(c.track) + g.trackShift;
+                const bool shift = g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video &&
+                                   g.clip.track < m_tracks.size() && m_tracks[c.track].video == m_tracks[g.clip.track].video;
+                if (shift) targetTrack = m_tracks[std::size_t(to)].id;
+            }
             ids.push_back(c.id);
-            tracks.push_back(shift ? m_tracks[std::size_t(to)].id : 0);
+            tracks.push_back(targetTrack);
             starts.push_back(std::max(0.0, c.start + d));
         }
         if (ids.empty()) return;
@@ -556,25 +583,56 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
             }
         }
     }
-    if (m_carried == Carried::Media || m_carried == Carried::Sequence) {  // a file or a sequence from the project: the place it would take, on both its tracks
+    const bool carrySourceNow = m_carried == Carried::SourceBoth || m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio;
+    if (m_carried == Carried::Media || m_carried == Carried::Sequence || carrySourceNow) {
         const auto line = m_snapLine;
-        if (const auto d = m_carried == Carried::Sequence ? sequenceDrop(m_mouse) : mediaDrop(m_selectedMedia, m_mouse)) {
+        const int srcMode = m_carried == Carried::SourceVideo ? 1 : m_carried == Carried::SourceAudio ? 2 : 0;
+        const auto d = m_carried == Carried::Sequence ? sequenceDrop(m_mouse)
+                     : carrySourceNow ? sourceDrop(srcMode, m_mouse)
+                     : mediaDrop(m_selectedMedia, m_mouse);
+        if (d) {
             const Color a = T(C::accent);
-            const float x0 = float(timeToX(d->at)), x1 = float(timeToX(d->at + d->length));
-            for (const TrackView& t : m_tracks) {
-                if (t.id != d->video && t.id != d->audio) continue;
-                const Rect r{x0, tracks.y + t.y + 1, std::max(2.f, x1 - x0), t.h - 2};
-                m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
-                m_c->strokeRoundRect(r, 2, 1.5f, a);
-            }
-            if (m_mouse.mods & ModCtrl) {
-                makesRoom(d->at, nullptr);
+            const auto drawGhost = [&](double from, double len, qd_id vid, qd_id aud, int newTrk) {
+                const float x0 = float(timeToX(from)), x1 = float(timeToX(from + len));
+                for (const TrackView& t : m_tracks) {
+                    if ((newTrk > 0 && t.video) || (newTrk < 0 && !t.video)) continue;
+                    if (t.id != vid && t.id != aud) continue;
+                    const Rect r{x0, tracks.y + t.y + 1, std::max(2.f, x1 - x0), t.h - 2};
+                    m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
+                    m_c->strokeRoundRect(r, 2, 1.5f, a);
+                }
+                if (newTrk != 0) {
+                    const float gh = std::min(30.f, S::trackHeight);
+                    const float gy = newTrk > 0 ? m_videoLanes.y + 2 : std::max(m_audioLanes.y + 2, m_audioLanes.bottom() - gh - 2);
+                    const Rect r{x0, gy, std::max(24.f, x1 - x0), gh - 2};
+                    m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x33u});
+                    m_c->strokeRoundRect(r, 2, 1.5f, a);
+                    text(newTrk > 0 ? "+ New Video Track" : "+ New Audio Track", {r.x + 6, r.y + (r.h - 12) / 2, std::max(0.f, r.w - 12), 12}, 10, C::white, 600);
+                }
+            };
+            std::vector<Covered::Part> places;
+            if (m_carried == Carried::Media) {
+                std::vector<int> items = pickedMedia();
+                if (items.empty() && m_selectedMedia >= 0) items.push_back(m_selectedMedia);
+                const double stillLen = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+                double at = d->at;
+                for (int idx : items) {
+                    if (idx < 0 || idx >= int(m_media.size())) continue;
+                    const MediaView& md = m_media[std::size_t(idx)];
+                    const double len = md.duration > 0 ? md.duration : stillLen;
+                    const qd_id vid = md.hasVideo ? d->video : 0, aud = md.hasAudio ? d->audio : 0;
+                    drawGhost(at, len, vid, aud, d->newTrack);
+                    for (std::size_t i = 0; i < m_tracks.size(); ++i)
+                        if (d->newTrack == 0 && (m_tracks[i].id == vid || m_tracks[i].id == aud)) places.push_back({i, at, at + len});
+                    at += len;
+                }
             } else {
-                std::vector<Covered::Part> places;
+                drawGhost(d->at, d->length, d->video, d->audio, d->newTrack);
                 for (std::size_t i = 0; i < m_tracks.size(); ++i)
-                    if (m_tracks[i].id == d->video || m_tracks[i].id == d->audio) places.push_back({i, d->at, d->at + d->length});
-                note(coveredBy(places, {}), 0);
+                    if (d->newTrack == 0 && (m_tracks[i].id == d->video || m_tracks[i].id == d->audio)) places.push_back({i, d->at, d->at + d->length});
             }
+            if (m_mouse.mods & ModCtrl) makesRoom(d->at, nullptr);
+            else note(coveredBy(places, {}), 0);
         }
         m_snapLine = line;
         return;
@@ -598,6 +656,17 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         text(s, tip, 11, rgb(0xF2F2F2), 600, 1, true);
     }
     if (!g.on || !g.moved) return;
+    if (g.edit == E::Move && g.newTrack != 0) {
+        const Color a = T(C::accent);
+        const float gh = std::min(30.f, S::trackHeight);
+        const float gy = g.newTrack > 0 ? m_videoLanes.y + 2 : std::max(m_audioLanes.y + 2, m_audioLanes.bottom() - gh - 2);
+        const float x0 = float(timeToX(std::max(0.0, g.clip.start + g.delta)));
+        const float x1 = float(timeToX(std::max(0.0, g.clip.start + g.delta) + g.clip.duration));
+        const Rect r{x0, gy, std::max(24.f, x1 - x0), gh - 2};
+        m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x38u});
+        m_c->strokeRoundRect(r, 2, 1.5f, a);
+        text(g.newTrack > 0 ? "+ New Video Track" : "+ New Audio Track", {r.x + 6, r.y + (r.h - 12) / 2, std::max(0.f, r.w - 12), 12}, 10, C::white, 600);
+    }
     if (g.insert && g.edit == E::Move) {
         double first = g.clip.start;
         std::set<std::size_t> onto;
@@ -608,7 +677,7 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
             }
         makesRoom(first + g.delta, g.swap ? &onto : nullptr);
     }
-    if (g.edit == E::Move && !g.insert) {
+    if (g.edit == E::Move && !g.insert && g.newTrack == 0) {
         std::vector<Covered::Part> places;
         std::set<qd_id> moving = g.copy ? std::set<qd_id>{} : g.clips;
         for (const auto& c : m_clips) {
@@ -646,25 +715,30 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
     float wide = area.h * 16 / 9;
     bool waiting = false;
     m_c->pushClip(area);
-    const auto draw = [&](double t, double within, float x, bool fromRight) {
+    const auto draw = [&](int slotIndex, double t, double within, float x, bool fromRight) {
         const std::uint8_t* px = nullptr;
         int w = 0, h = 0;
-        const int got = qd_stills_get(m_stills.get(), c.media.c_str(), source(t), within, high, &px, &w, &h);
+        const double st = source(t);
+        const int got = qd_stills_get(m_stills.get(), c.media.c_str(), st, within, high, &px, &w, &h);
         waiting = waiting || got == 0 || got == 2;
         if (got <= 0 || !px || w < 1 || h < 1) return;
         wide = area.h * float(w) / float(h);
-        m_c->drawImage(px, w, h, w * 4, {fromRight ? x - wide : x, area.y, wide, area.h});
+        const std::string slot = "still:" + std::to_string(c.id) + ":" + std::to_string(slotIndex);
+        const std::uint64_t stamp = (std::uint64_t(reinterpret_cast<std::uintptr_t>(px)) * 1315423911ULL) ^
+                                    (std::uint64_t(w) << 32) ^ std::uint64_t(h) ^
+                                    (std::uint64_t(std::llround(st * 100.0)) * 2654435761ULL);
+        m_c->drawImage(px, w, h, w * 4, {fromRight ? x - wide : x, area.y, wide, area.h}, slot.c_str(), stamp);
     };
-    draw(0, 0, area.x, false);
+    draw(0, 0, 0, area.x, false);
     const bool along = shows("Thumbnails Along the Clip", false) && !c.remapped;
     const double last = std::max(0.0, c.duration - frame);
     if (along) {
         // Times fall on a grid that halves as the view goes closer, so a zoom keeps half of what it has.
         const double span = wide / m_pxPerSec, step = std::exp2(std::floor(std::log2(std::max(span, frame))));
         for (int i = std::max(1, int(std::floor((left - area.x) / wide))); area.x + float(i) * wide < right; ++i)
-            draw(std::min(last, std::ceil(i * span / step - 1e-6) * step), span * 2, area.x + float(i) * wide, false);
+            draw(i, std::min(last, std::ceil(i * span / step - 1e-6) * step), span * 2, area.x + float(i) * wide, false);
     } else if (shows("Thumbnails at Both Ends", false) && area.w >= wide * 2 && !c.remapped) {
-        draw(last, 0, area.right(), true);
+        draw(-1, last, 0, area.right(), true);
     }
     if (!c.enabled) m_c->fillRect(area, rgba(0x1E1E1E99));  // switched off: as faint as the rest of the clip
     m_c->popClip();
@@ -672,14 +746,16 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
 }
 
 // A clip's sound, from the file: the waveform is measured in the background, kept on disk, and drawn for exactly the
-// pixels on screen, one lane for each channel.
+// pixels on screen, one lane for each channel. Rasterised buffers and GPU bitmaps are cached per clip channel so
+// playback and hovering never re-rasterise unchanged audio waveforms every paint frame.
 void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     if (c.media.empty() || c.remapped || wave.h < 6) return;
     auto& held = m_waves[c.media];
     if (!held) held.reset(qd_waveform_open(c.media.c_str(), (m_host.settingsDir() + "/Waveforms").c_str()));
     if (!held) return;
     int channels = 0;
-    const int state = qd_waveform_status(held.get(), nullptr, nullptr, &channels, nullptr);
+    double ready = 0;
+    const int state = qd_waveform_status(held.get(), nullptr, &ready, &channels, nullptr);
     if (state == 0) animatingFor(250);  // what has been measured so far is drawn, and more comes
     if (state < 0 || channels < 1) return;
     const float k = m_c->scale().factor(), x0 = std::max(wave.x, m_tlArea.x), x1 = std::min(wave.right(), m_tlArea.right());
@@ -697,6 +773,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     }
     // Standing on the floor, a few columns past each end are measured too: the drawing looks that far to either side.
     const bool standing = shows("Rectified Audio Waveforms");
+    const bool logScale = shows("Logarithmic Waveform Scaling");
     const double file = fileSeconds(c.media);  // the measuring is of the file as it is, not as it is interpreted
     from = (c.sourceIn + from) * file;
     to = (c.sourceIn + to) * file;
@@ -704,18 +781,43 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     const int reach = standing ? waveform::reachOf(each) : 0, all = columns + 2 * reach;
     from -= reach * each;
     to += reach * each;
-    m_waveColumns.assign(std::size_t(all), qd_peak{});
     const Color body = T(colour);
     for (int ch = 0; ch < lanes; ++ch) {
         // Audio Channels: the lane is the side of the file that is heard there.
         const int heard = lanes < 2 ? ch : c.channels == 1 ? 0 : c.channels == 2 ? 1 : c.channels == 3 ? 1 - ch : ch;
-        qd_waveform_columns(held.get(), heard, from, to, all, m_waveColumns.data());
-        if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
-        if (standing)
-            waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, shows("Logarithmic Waveform Scaling"), m_wavePixels);
-        else
-            waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
-        m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k});
+        WaveCacheEntry& entry = m_waveCache[{c.id, ch}];
+        const bool sameWave = !entry.pixels.empty() && entry.media == c.media &&
+                              std::fabs(entry.from - from) <= 1e-6 && std::fabs(entry.to - to) <= 1e-6 &&
+                              entry.columns == columns && entry.rows == rows && entry.heard == heard &&
+                              entry.state == state && std::fabs(entry.ready - ready) <= 1e-6 &&
+                              entry.standing == standing && entry.logScale == logScale &&
+                              entry.reverse == c.reverse && entry.colourRgba == body.rgba;
+        if (!sameWave) {
+            m_waveColumns.assign(std::size_t(all), qd_peak{});
+            qd_waveform_columns(held.get(), heard, from, to, all, m_waveColumns.data());
+            if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
+            if (standing)
+                waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, logScale, entry.pixels);
+            else
+                waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, entry.pixels);
+            entry.media = c.media;
+            entry.from = from;
+            entry.to = to;
+            entry.ready = ready;
+            entry.columns = columns;
+            entry.rows = rows;
+            entry.heard = heard;
+            entry.state = state;
+            entry.standing = standing;
+            entry.logScale = logScale;
+            entry.reverse = c.reverse;
+            entry.colourRgba = body.rgba;
+            entry.stamp = ++m_waveStamp;
+        }
+        const std::string slot = "wave:" + std::to_string(c.id) + ":" + std::to_string(ch);
+        m_c->drawImage(entry.pixels.data(), columns, rows, columns * 4,
+                       {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k},
+                       slot.c_str(), entry.stamp);
         if (lane > 22 && wave.w > 40) {  // which side it is, at the lane's foot
             const char* side = lanes < 2 ? "Ch. 1" : heard ? "R" : "L";
             const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, lanes < 2 ? 28.f : 11.f, 13};

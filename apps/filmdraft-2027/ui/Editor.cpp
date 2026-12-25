@@ -597,6 +597,28 @@ void Editor::refresh() {
                                "\",\"clip\":\"" + std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
         m_clipInfo = parse(qd_bridge_call(m_project, q.c_str(), "project.read")).at("result");
     }
+    ++m_uiRevision;
+    m_renderBar.clear();
+    m_renderBarRev = ~0ULL;
+    {
+        std::set<qd_id> liveClips;
+        for (const auto& c : m_clips) liveClips.insert(c.id);
+        for (auto it = m_waveCache.begin(); it != m_waveCache.end();)
+            it = liveClips.count(it->first.first) ? std::next(it) : m_waveCache.erase(it);
+    }
+    m_throughEdits.clear();
+    if (m_clips.size() > 1 && !m_tracks.empty()) {
+        std::vector<std::vector<const ClipView*>> perTrack(m_tracks.size());
+        for (const auto& c : m_clips)
+            if (c.track < m_tracks.size()) perTrack[c.track].push_back(&c);
+        for (std::size_t ti = 0; ti < perTrack.size(); ++ti) {
+            auto& row = perTrack[ti];
+            if (row.size() < 2) continue;
+            std::sort(row.begin(), row.end(), [](const ClipView* a, const ClipView* b) { return a->start < b->start; });
+            for (std::size_t k = 0; k + 1 < row.size(); ++k)
+                if (throughEdit(*row[k], *row[k + 1])) m_throughEdits.emplace_back(ti, row[k + 1]->start);
+        }
+    }
     m_host.invalidate();
 }
 
@@ -989,10 +1011,62 @@ void Editor::drainSandbox() {
     if (!accepted.empty()) {
         const std::size_t before = m_media.size();
         importFiles(accepted);
+        std::vector<int> droppedItems;
+        for (const std::string& p : accepted) {
+            int found = -1;
+            for (std::size_t k = before; k < m_media.size(); ++k)
+                if (m_media[k].path == p) { found = int(k); break; }
+            if (found < 0)
+                for (std::size_t k = 0; k < m_media.size(); ++k)
+                    if (m_media[k].path == p) { found = int(k); break; }
+            if (found >= 0 && std::find(droppedItems.begin(), droppedItems.end(), found) == droppedItems.end())
+                droppedItems.push_back(found);
+        }
         if (m_sandboxSelectFirst) {
             m_sandboxSelectFirst = false;
-            if (m_media.size() > before) m_selectedMedia = int(before);
+            if (!droppedItems.empty()) m_selectedMedia = droppedItems.front();
+            else if (m_media.size() > before) m_selectedMedia = int(before);
         }
+        if (m_pendingDrop && !droppedItems.empty()) {
+            PendingDrop pd = *m_pendingDrop;
+            if (pd.where == PendingDrop::Where::Source) {
+                openInSource(droppedItems.front());
+                m_pendingDrop.reset();  // open the first file only
+            } else if (pd.where == PendingDrop::Where::Timeline) {
+                const double stillLen = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+                double span = 0;
+                for (int idx : droppedItems)
+                    if (idx >= 0 && idx < int(m_media.size()))
+                        span += m_media[std::size_t(idx)].duration > 0 ? m_media[std::size_t(idx)].duration : stillLen;
+                if (!m_seq) {
+                    createSequenceForMedia(droppedItems);
+                    pd.at = span;
+                    pd.video = pd.audio = 0;
+                    pd.newTrack = 0;
+                } else {
+                    Drop d;
+                    d.at = pd.at;
+                    d.video = pd.video;
+                    d.audio = pd.audio;
+                    d.newTrack = pd.newTrack;
+                    placeMediaOnTimeline(droppedItems, d, pd.insert);
+                    pd.at += span;
+                    pd.newTrack = 0;
+                }
+                if (m_sandboxBusy) m_pendingDrop = pd;
+                else m_pendingDrop.reset();
+            } else if (pd.bin != 0) {
+                std::vector<qd_id> ids;
+                for (int idx : droppedItems)
+                    if (idx >= 0 && idx < int(m_media.size())) ids.push_back(m_media[std::size_t(idx)].id);
+                if (!ids.empty() && qd_panel_move(m_project, ids.data(), int(ids.size()), pd.bin) == 1) edited();
+                if (!m_sandboxBusy) m_pendingDrop.reset();
+            } else if (!m_sandboxBusy) {
+                m_pendingDrop.reset();
+            }
+        }
+    } else if (!m_sandboxBusy) {
+        m_pendingDrop.reset();
     }
     if (!refused.empty()) m_host.ask("Import", "Some files were not imported:" + refused, 1);
     if (!stopped.empty())
@@ -1001,11 +1075,38 @@ void Editor::drainSandbox() {
     m_host.invalidate();
 }
 
-void Editor::dropFiles(const std::vector<std::string>& paths, float, float) {
+void Editor::dropFiles(const std::vector<std::string>& paths, float x, float y) {
+    if (paths.empty()) return;
     if (!m_project && !newProject()) return;
+    const auto hitRect = [](const Rect& r, float px, float py) {
+        return r.w > 0 && r.h > 0 && px >= r.x && py >= r.y && px < r.right() && py < r.bottom();
+    };
     const std::size_t before = m_media.size();
-    m_focus = "project";
-    // The files are checked first, so the selection is made when they arrive rather than here.
+    PendingDrop pd;
+    pd.paths = paths;
+    if (hitRect(m_tlDropArea, x, y)) {
+        pd.where = PendingDrop::Where::Timeline;
+        m_focus = "timeline";
+        if (m_seq && hitRect(m_tlArea, x, y)) {
+            if (const auto d = timelineDropFor(true, true, 1.0, Mouse{x, y, 0})) {
+                pd.at = d->at;
+                pd.video = d->video;
+                pd.audio = d->audio;
+                pd.newTrack = d->newTrack;
+            }
+        }
+    } else if (hitRect(m_srcDropArea, x, y)) {
+        pd.where = PendingDrop::Where::Source;
+        m_focus = "source";
+    } else {
+        pd.where = PendingDrop::Where::Project;
+        m_focus = "project";
+        const float px = m_rtl ? m_w - x : x;
+        for (const auto& place : m_binPlaces)
+            if (hitRect(place.second, px, y)) { pd.bin = place.first; break; }
+    }
+    m_pendingDrop = std::move(pd);
+    // The files are checked first, so the selection and drop action run when they arrive rather than here.
     m_sandboxSelectFirst = true;
     m_sandboxSelectFrom = before;
     checkThenImport(paths);
@@ -1037,6 +1138,7 @@ void Editor::askThumb(const MediaView& m) {
             t.px = std::move(px);
             t.w = w;
             t.h = h;
+            t.stamp = ++m_thumbStamp;
         }
         m_host.post([this] { m_host.invalidate(); });
     });

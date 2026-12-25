@@ -220,7 +220,10 @@ std::string Editor::hintText() const {
                : m_gesture.insert ? "Let go to insert: what is here makes room."
                                   : "Let go to overwrite. Ctrl inserts, Alt copies, Ctrl+Alt swaps.";
     if (m_carried == Carried::Sequence) return m_nestDrops ? "Let go on a track to put the sequence in as one clip. Ctrl inserts." : "Let go on a track to put in the clips of the sequence. Ctrl inserts.";
-    if (m_carried == Carried::Media) return "Let go on a track to overwrite. Ctrl inserts, Alt on a clip replaces it.";
+    if (m_carried == Carried::Media) return "Let go on a track to overwrite, on Source to open, or on an empty timeline to create a sequence. Ctrl inserts, Alt replaces.";
+    if (m_carried == Carried::SourceBoth) return "Let go on a track to place Source In..Out (Video + Audio). Ctrl inserts.";
+    if (m_carried == Carried::SourceVideo) return "Let go on a video track to place Source video only. Ctrl inserts.";
+    if (m_carried == Carried::SourceAudio) return "Let go on an audio track to place Source audio only. Ctrl inserts.";
     if (m_hover == "tl:ruler") return "Drag to move the playhead; Shift goes from edit to edit.";
     if (m_hover != "tl:clips")
         return m_tool == "select" ? "Click to choose, or drag over empty space to choose several. Shift, Alt and Ctrl do more."

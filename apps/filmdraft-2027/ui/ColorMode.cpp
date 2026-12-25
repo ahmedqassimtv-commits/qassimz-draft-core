@@ -85,8 +85,13 @@ qd_id Editor::colourClip() const {
     return 0;
 }
 
-void Editor::readColour() {
+void Editor::readColour(bool force) {
     const qd_id clip = colourClip();
+    const long long frame = std::llround(m_position * std::max(1.0, m_fps));
+    const auto key = std::make_tuple(m_seq, clip, m_editStamp, frame, m_cm.sequence);
+    const bool needSuggested = clip != 0 && m_cm.suggested.empty() && !m_drag && !playing();
+    if (!force && key == m_colourReadKey && !needSuggested) return;
+    m_colourReadKey = key;
     if (clip != m_cm.clip) m_cm.effect = m_cm.mask = 0, m_cm.suggested.clear(), m_cm.clip = clip;
     m_cm.info = readClip(clip);
     if (!m_cm.info.isObject()) return;
