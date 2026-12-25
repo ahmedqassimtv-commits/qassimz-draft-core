@@ -2728,6 +2728,7 @@ static ExportJobRequest jobRequest(qd_id seq, const qd_export_options& o) {
     req.width = o.width;
     req.audioSampleRate = o.audio_sample_rate;
     req.audioChannels = o.audio_channels;
+    req.noAudio = o.no_audio != 0;
     return req;
 }
 namespace {
@@ -2935,7 +2936,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.encode.videoCodec = f->codec;
     eo.encode.container = f->container;
     eo.encode.audioCodec = audioCodec.empty() ? f->audioCodec : audioCodec;
-    eo.encode.withAudio = !eo.encode.audioCodec.empty();
+    eo.encode.withAudio = !eo.encode.audioCodec.empty() && !o->no_audio;
     eo.encode.hardware = o->hardware ? HardwareMode::Auto : HardwareMode::Off;
     eo.encode.allowGpl = o->allow_gpl != 0;
     // The row knows who writes it: the separate GPL encoder process (with a real quality setting) or this build's

@@ -52,11 +52,16 @@ struct FakeHost : fd::Host {
         ++paintNowCalls;
         return false;
     }
-    std::string popupMenu(const std::vector<draftui::MenuItem>&, float, float, int) override {
+    std::vector<std::string> opened;  // the pages asked for
+    void openUrl(const std::string& url) override { opened.push_back(url); }
+    std::string popupMenu(const std::vector<draftui::MenuItem>& items, float, float, int) override {
         if (answers.empty()) return {};
         std::string a = answers.front();
         answers.erase(answers.begin());
-        return a;
+        if (!a.starts_with('=')) return a;
+        for (const auto& it : items)  // "=Label": the row that says so
+            if (it.label == a.substr(1)) return it.command.empty() ? it.label : it.command;
+        return {};
     }
     void setCursor(fd::Cursor) override {}
     void capture(bool) override {}
@@ -192,6 +197,7 @@ struct Desk : Cut {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             paint();
         }
+        if (!ed.controlPoint(hit, &x, &y)) std::printf("  not there: %s\n", hit.c_str());
         FCHECK(ed.controlPoint(hit, &x, &y));
         return {x, y};
     }
@@ -1208,15 +1214,27 @@ FTEST(filmdraft_the_export_page_writes_what_it_shows) {
         FCHECK(shown(id) >= 0);
     };
     press("mode:Export");
-    FCHECK(shown("exp:preset") >= 0 && shown("exp:size") > shown("exp:preset"));
+    // Every section starts closed, all of them in sight; one opens from its own line.
+    FCHECK(shown("exp:preset") >= 0 && shown("exp:size") < 0 && shown("exp:section:general") > shown("exp:section:video"));
+    press("exp:section:video");
+    FCHECK(shown("exp:size") < 0 && shown("exp:follow:size") > shown("exp:preset"));  // it follows the source until its box is cleared
     press("exp:preset", "2");  // Adaptive Low Bitrate
+    press("exp:follow:size");
+    FCHECK(shown("exp:size") > shown("exp:preset"));
     press("exp:size", "1");    // the next size under the sequence's
+    reveal("exp:rest");
+    FCHECK(shown("exp:rate") < 0);
+    press("exp:rest");  // More
     reveal("exp:rate");
     press("exp:rate", "0");    // CBR: there is no maximum to set then
     reveal("exp:target");
     FCHECK(shown("exp:most") < 0);
+    reveal("exp:section:audio");
+    press("exp:section:audio");
     reveal("exp:channels");
     press("exp:channels", "1");
+    reveal("exp:section:general");
+    press("exp:section:general");
     reveal("exp:previews");
     // A section closes and opens again from its heading, and the fixed part is never covered by what has scrolled.
     FCHECK(shown("exp:preset") >= 0 && shown("exp:size") < 0);
@@ -1237,6 +1255,87 @@ FTEST(filmdraft_the_export_page_writes_what_it_shows) {
     FCHECK(none || qd_media_probe(file.c_str(), &info) == 1);
     FCHECK(none || (info.width == 1280 && info.height == 720));
     FCHECK(none || (info.channels == 1 && info.sample_rate == 48000));
+}
+
+// The switches of the page do what they say: a file without its sound, a file without its picture, up to the end as it was
+// moved on the page's own bar, and handed to the service that is switched on.
+FTEST(filmdraft_the_export_page_leaves_out_what_is_switched_off) {
+    Desk d("qd-hands-export-switches");
+    if (!d.ready) return;  // no drawing on this system
+    const auto press = [&](const std::string& id, const std::string& answer = {}, float by = 0) {
+        if (!answer.empty()) d.host.answers = {answer};
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        if (by != 0) d.ed.mouseMove(x + by, y, 0, true);
+        d.ed.mouseUp(x + by, y, 0);
+        d.paint();
+    };
+    const auto written = [&](const std::string& ext) {
+        for (const auto& e : fs::recursive_directory_iterator(d.host.dir))
+            if (e.path().extension() == ext) return e.path().string();
+        return std::string();
+    };
+    const double whole = qd_sequence_duration(d.ed.projectForTests(), d.seq);
+    press("mode:Export");
+    press("exp:format", "=QuickTime ProRes 422");  // written by the engine itself on every machine
+    press("exp:use:audio");
+    press("exp:range:out", {}, -560);
+    press("exp:dest:to:youtube");
+    d.host.queued = true;
+    press("exp:go");
+    FCHECK(workEnds(d));
+    qd_media_info info{};
+    FCHECK(qd_media_probe(written(".mov").c_str(), &info) == 1);
+    FCHECK(info.width > 0 && info.channels == 0);
+    FCHECK(info.duration > 0 && info.duration < whole - 0.1);
+    FCHECK(d.host.opened == std::vector<std::string>{"https://www.youtube.com/upload"} && d.host.revealed.size() == 1);
+    d.paint();  // the card of the export is gone
+    // The sound alone.
+    press("exp:dest:to:youtube");
+    press("exp:use:audio");
+    press("exp:use:video");
+    press("exp:go");
+    FCHECK(workEnds(d));
+    const std::string sound = written(".m4a").empty() ? written(".wav") : written(".m4a");
+    info = {};
+    FCHECK(qd_media_probe(sound.c_str(), &info) == 1);
+    FCHECK(info.width == 0 && info.channels == 2);
+    FCHECK(d.host.opened.size() == 1);
+    for (const auto& a : d.host.asks) std::printf("  %s\n", a.c_str());
+}
+
+// What the fields hold is kept under a name, comes back when it is chosen, and is gone when it is deleted.
+FTEST(filmdraft_the_export_page_keeps_a_preset) {
+    Desk d("qd-hands-export-preset");
+    if (!d.ready) return;  // no drawing on this system
+    const auto press = [&](const std::string& id, const std::string& answer = {}) {
+        if (!answer.empty()) d.host.answers = {answer};
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    const fs::path kept = fs::path(d.host.settingsDir()) / "Export Presets.json";
+    const auto presets = [&] {
+        std::ifstream in(kept, std::ios::binary);
+        const auto all = qd::Json::parse(std::string((std::istreambuf_iterator<char>(in)), {}));
+        return all && all.value().isArray() ? all.value() : qd::Json::array();
+    };
+    press("mode:Export");
+    press("exp:format", "=QuickTime ProRes 422");
+    press("exp:use:audio");
+    press("exp:more:preset", "save");
+    FCHECK(d.ed.dialogForTests() == "edit-text");
+    d.ed.key(13, 0);
+    d.paint();
+    FCHECK(presets().asArray().size() == 1);
+    FCHECK(presets().asArray().size() == 1 && presets().asArray()[0].at("format").asString() == "prores-mov" && !presets().asArray()[0].at("sound").asBool(true));
+    press("exp:preset", "0");
+    press("exp:preset", "=My preset");
+    press("exp:more:preset", "delete");
+    FCHECK(presets().asArray().empty());
 }
 
 // Add to Queue: the job is written behind the work with what the page shows, its panel opens, and closing asks while it runs.

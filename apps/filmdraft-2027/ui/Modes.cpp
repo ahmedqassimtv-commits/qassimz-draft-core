@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 #include "Editor.h"
 #include "Style.h"
@@ -73,9 +75,13 @@ const char* const kGroupNames[] = {"Video", "Audio only", "Image sequence", "Sti
 }  // namespace
 
 void Editor::toggleSwitch(const std::string& id, float x, float y, bool& value, bool enabled) {
-    // The board's switches: 26 x 14, radius 7, amber on, #444444 off.
-    m_c->fillRoundRect({x, y, 26, 14}, 7, T(!enabled ? C::control : value ? C::accent : C::sliderTrack));
-    m_c->fillRoundRect({value ? x + 14 : x + 2, y + 2, 10, 10}, 5, T(enabled ? (value ? C::onAccent : C::text) : C::textOff));
+    // 26 x 14: the knob is a dark disc in a ring, so on and off are told apart by the ring's side and the pill's colour.
+    const Color pill = !enabled ? C::control : value ? C::accent : C::sliderTrack;
+    m_c->fillRoundRect({x, y, 26, 14}, 7, T(pill));
+    const float k = value ? x + 12 : x;
+    m_c->fillRoundRect({k, y, 14, 14}, 7, T(!enabled ? C::textOff : value ? C::accent : C::textMuted));
+    if (value && enabled) m_c->fillRoundRect({k - 1, y, 1, 14}, 0, T(C::accent));
+    m_c->fillRoundRect({k + 2, y + 2, 10, 10}, 5, T(C::bar));
     if (enabled) hit({x - 2, y - 3, 30, 20}, id, Cursor::Hand).down = [&value](const Mouse&) { value = !value; };
 }
 
@@ -387,8 +393,90 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
     return rows;
 }
 
+// The formats this machine can write, by name as an editor looks for them: the plain name is the usual file, and one that
+// comes in several containers says which. The page and the export take the same list, so they mean the same row.
+static std::string formatName(const std::string& id, const std::string& label) {
+    static const std::map<std::string, std::string> names{
+        {"h264-mp4", "H.264"},              {"h264-mov", "H.264 QuickTime"},   {"h264-mkv", "H.264 Matroska"}, {"h264-ts", "H.264 MPEG-TS"},
+        {"h264-m4v", "H.264 M4V"},          {"h264-avi", "H.264 AVI"},         {"hevc-mp4", "HEVC (H.265)"},   {"hevc-mkv", "HEVC (H.265) Matroska"},
+        {"av1-mp4", "AV1"},                 {"av1-mkv", "AV1 Matroska"},       {"av1-webm", "AV1 WebM"},       {"vp9-webm", "VP9 WebM"},
+        {"vp9-mkv", "VP9 Matroska"},        {"prores-mov", "QuickTime ProRes 422"}, {"dnxhr-mxf", "DNxHR MXF"}, {"dnxhr-mov", "QuickTime DNxHR"},
+        {"cineform-mov", "QuickTime CineForm"}, {"mpeg4-avi", "AVI MPEG-4"},   {"gif", "Animated GIF"},        {"apng", "Animated PNG"},
+        {"mp3", "MP3"},                     {"wav", "Waveform Audio"},         {"m4a", "AAC Audio"},           {"flac", "FLAC"},
+        {"opus", "Opus"},                   {"aiff", "AIFF"},                  {"png", "PNG"},                 {"tiff", "TIFF"},
+        {"jpeg", "JPEG"},                   {"exr", "OpenEXR"},                {"still-png", "PNG, one frame"}, {"still-jpeg", "JPEG, one frame"},
+        {"still-tiff", "TIFF, one frame"},  {"still-exr", "OpenEXR, one frame"}, {"still-webp", "WebP, one frame"}, {"still-psd", "Photoshop, one frame"}};
+    const auto it = names.find(id);
+    return it != names.end() ? it->second : label;
+}
+std::vector<const Editor::ExportRow*> Editor::exportOffered() {
+    std::vector<const ExportRow*> out;
+    for (const auto& r : exportRows())
+        if (r.available) out.push_back(&r);
+    std::ranges::sort(out, [](const std::string& a, const std::string& b) {
+        return std::ranges::lexicographical_compare(a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
+    }, [](const ExportRow* r) { return formatName(r->id, r->label); });
+    if (!m_exportChoice.count("format")) {
+        const auto usual = std::ranges::find(out, "h264-mp4", &ExportRow::id);
+        m_exportChoice["format"] = usual == out.end() ? 0 : int(usual - out.begin());
+    }
+    return out;
+}
+
+constexpr const char* kPresetChoices[] = {"size", "rate", "encoding", "profile", "aformat", "abitrate", "arate", "channels"};
+constexpr const char* kPresetNumbers[] = {"target", "most", "distance"};
+constexpr const char* kPresetFlags[] = {"keys", "picture", "sound", "previews", "import", "follow:size", "follow:profile"};
+struct Service { const char* key; const char* page; };
+constexpr Service kServices[] = {{"to:behance", "https://www.behance.net/portfolio/editor"}, {"to:facebook", "https://www.facebook.com/"},
+                                 {"to:vimeo", "https://vimeo.com/upload"}, {"to:x", "https://x.com/compose/post"}, {"to:youtube", "https://www.youtube.com/upload"}};
+
+// A person's own presets: what the page's fields held when they were saved, kept beside the preferences.
+std::vector<Json>& Editor::exportPresets() {
+    if (!m_exportPresets) {
+        m_exportPresets.emplace();
+        std::ifstream in(u8p(m_host.settingsDir()) / "Export Presets.json", std::ios::binary);
+        const std::string saved((std::istreambuf_iterator<char>(in)), {});
+        if (auto all = Json::parse(saved); all && all.value().isArray())
+            for (const Json& p : all.value().asArray())
+                if (p.isObject() && p.at("name").isString()) m_exportPresets->push_back(p);
+    }
+    return *m_exportPresets;
+}
+void Editor::writeExportPresets() {
+    Json all = Json::array();
+    for (const Json& p : exportPresets()) all.push(p);
+    writeOwned(u8p(m_host.settingsDir()) / "Export Presets.json", all.dump(1), "the export presets");
+}
+void Editor::saveExportPreset(const std::string& name) {
+    if (name.empty()) return;
+    const auto offered = exportOffered();
+    Json p = Json::object();
+    p["name"] = name;
+    if (!offered.empty()) p["format"] = offered[std::size_t(std::clamp(m_exportChoice["format"], 0, int(offered.size()) - 1))]->id;
+    for (const char* key : kPresetChoices) p[key] = m_exportChoice[key];
+    for (const char* key : kPresetNumbers) p[key] = m_exportNumber[key];
+    for (const char* key : kPresetFlags) p[key] = m_exportFlags[key];
+    auto& all = exportPresets();
+    const auto same = std::ranges::find_if(all, [&](const Json& q) { return q.at("name").asString() == name; });
+    m_exportChoice["preset"] = int(std::size(kPresets)) + int(same - all.begin());
+    if (same == all.end()) all.push_back(std::move(p));
+    else *same = std::move(p);
+    writeExportPresets();
+}
+
 // The preset's numbers for this sequence, put in the fields; after that they are the person's to change.
 void Editor::applyExportPreset() {
+    if (const int own = m_exportChoice["preset"] - int(std::size(kPresets)); own >= 0 && own < int(exportPresets().size())) {
+        const Json& p = exportPresets()[std::size_t(own)];
+        const auto offered = exportOffered();
+        const auto format = std::ranges::find(offered, p.at("format").asString(), &ExportRow::id);
+        if (format != offered.end()) m_exportLastFormat = (*format)->id, m_exportChoice["format"] = int(format - offered.begin());
+        for (const char* key : kPresetChoices) m_exportChoice[key] = std::max(0, int(p.at(key).asNumber(0)));
+        for (const char* key : kPresetNumbers) m_exportNumber[key] = p.at(key).asNumber(m_exportNumber[key]);
+        for (const char* key : kPresetFlags) m_exportFlags[key] = p.at(key).asBool(false);
+        m_exportSize = {m_seqW, m_seqH};
+        return;
+    }
     const Preset& p = kPresets[std::size_t(std::clamp(m_exportChoice["preset"], 0, int(std::size(kPresets)) - 1))];
     const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
     int width = m_seqW;
@@ -400,78 +488,163 @@ void Editor::applyExportPreset() {
     const double k = p.height && p.height < 2160 ? 1.0 : std::max(0.1, load);
     m_exportNumber["target"] = std::clamp(std::round(p.target * k * 10) / 10, 0.2, 240.0);
     m_exportNumber["most"] = std::clamp(std::round(p.most * k * 10) / 10, 0.2, 240.0);
+    m_exportFlags["follow:size"] = m_exportChoice["size"] == 0;
     m_exportChoice["rate"] = 1;  // VBR, 1 pass
     m_exportFlags["keys"] = false;
     m_exportSize = {m_seqW, m_seqH};
 }
 
 void Editor::paintExportPage(const Rect& a) {
-    const float top = a.y;
-    // Destinations (260).
-    m_c->fillRect({0, top, 260, a.bottom() - top}, T(C::bar));
-    m_c->fillRect({259, top, 1, a.bottom() - top}, T(C::barBorder));
-    text("DESTINATIONS", {20, top + 15, 200, 13}, 11, C::textFaint, 600);
+    // The page as an editor knows it: where it goes on the left, how it is written in the middle, what it looks like and
+    // what comes of it on the right, and the one button that writes it under all three. Sizes: docs/UI_SIZES.md, Export.
+    constexpr float kRow = 40, kFoot = 62, kHead = 48;
+    const float top = a.y, foot = a.bottom() - kFoot;
+    const float destW = std::clamp(a.w * 0.196f, 210.f, 306.f), sx = destW, sw = std::clamp(a.w * 0.309f, 360.f, 480.f);
+    m_c->fillRect({0, top, a.right(), a.bottom() - top}, T(C::bar));
+    m_c->fillRect({destW - 1, top, 2, foot - top}, gutter());
+    m_c->fillRect({sx + sw - 1, top, 2, foot - top}, gutter());
+    m_c->fillRect({0, foot, a.right(), 2}, gutter());
+    m_c->fillRect({0, top + kHead, destW - 1, 2}, gutter());
+    const float from = 18 + measure("Source:", 13) + 12;
+    text("Source:", {18, top + 17, 60, 16}, 13, C::textStrong);
+    icon("sequence-color", {from, top + 16, 18, 18}, C::text);
+    text(m_seqName, {from + 27, top + 17, S::fit(destW - from - 37), 16}, 13, C::text);
+    text("Destinations", {18, top + 64, 200, 16}, 13, C::textStrong);
+    const auto more = [&](const char* id, float x, float my, const char* tip, std::function<void(float, float)> open) {
+        iconButton(id, "more", {x, my, 26, 22}, 18, C::textMuted, [open, x, my] { open(x, my + 24); });
+        m_nextHits.back().tip = tip;
+    };
+    const auto entry = [](const char* label, const char* command, bool enabled = true) {
+        MenuItem it;
+        it.label = label;
+        it.command = command;
+        it.enabled = enabled;
+        if (!enabled) it.reason = "The presets that come with the program stay.";
+        return it;
+    };
+    more("exp:more:dest", destW - 54, top + 63, "Destinations", [this, entry](float x, float my) {
+        const std::string c = menu({entry("Show all groups", "show"), entry("Turn all off", "off")}, x, my);
+        for (auto& [key, on] : m_exportFlags) {
+            if (c == "show" && key.starts_with("shut:dest:")) on = false;
+            if (c == "off" && (key == "media" || key == "thumb" || key.starts_with("to:"))) on = false;
+        }
+    });
     struct Dest { const char* label; const char* icon; const char* key; bool available; };
-    const Dest dests[] = {{"Media File", "film", "media", true},           {"Shorts · 9:16 version", "reframe", "shorts", false},
-                          {"Thumbnail image", "image", "thumb", true},     {"Audio stems", "wave-audio", "stems", false},
-                          {"Captions file", "captions", "captions", false}, {"Share for review", "review", "review", false}};
-    if (!m_exportFlags.count("media")) m_exportFlags["media"] = true;
-    float y = top + 42;
-    for (const auto& d : dests) {
-        const bool on = m_exportFlags[d.key];
-        if (std::string_view(d.key) == "media") m_c->fillRoundRect({10, y, 239, 36}, 4, T(C::control));
-        m_c->fillRoundRect({20, y + 6, 24, 24}, 4, T(rgb(0x222222)));
-        icon(d.icon, {25, y + 11, 14, 14}, d.available ? C::text : C::textOff);
-        text(d.label, {54, y + 11, 150, 14}, 12, d.available ? (on ? C::textStrong : C::text) : C::textOff);
-        toggleSwitch(std::string("exp:dest:") + d.key, 213, y + 11, m_exportFlags[d.key], d.available);
-        y += 40;
+    struct Kind { const char* title; const char* key; std::vector<Dest> dests; };
+    // A service is given the file by the person: once it is written, its folder opens and so does the service's own upload
+    // page. Nothing is signed in to from here.
+    const Kind kinds[] = {{"", "", {{"Media File", "file-out", "media", true}}},
+                          {"PUBLISH", "publish", {{"Behance", "service-behance", "to:behance", true}, {"Facebook", "service-facebook", "to:facebook", true},
+                                                  {"Vimeo", "service-vimeo", "to:vimeo", true}, {"X", "service-x", "to:x", true},
+                                                  {"YouTube", "service-youtube", "to:youtube", true}}},
+                          {"CLOUD", "cloud", {{"FTP", "file-up", "ftp", false}}},
+                          {"ALSO WRITE", "also", {{"Thumbnail image", "image", "thumb", true}, {"Shorts · 9:16 version", "reframe", "shorts", false},
+                                                  {"Audio stems", "wave-audio", "stems", false}, {"Captions file", "captions", "captions", false},
+                                                  {"Share for review", "review", "review", false}}}};
+    for (const char* on : {"media", "sound", "picture"})
+        if (!m_exportFlags.count(on)) m_exportFlags[on] = true;
+    std::vector<Dest> dests;
+    float y = top + 97;
+    for (const Kind& kind : kinds) {
+        bool open = true;
+        if (*kind.title) {
+            const std::string flag = std::string("shut:dest:") + kind.key;
+            open = !m_exportFlags[flag];
+            icon(open ? "chevron-down" : "chevron-right", {33, y + 9, 14, 14}, C::textMuted);
+            text(kind.title, {56, y + 10, destW - 70, 14}, 11.5f, C::textMuted);
+            hit({18, y + 4, destW - 32, 26}, std::string("exp:kind:") + kind.key, Cursor::Hand).down = [this, flag](const Mouse&) { m_exportFlags[flag] = !m_exportFlags[flag]; };
+            y += 39;
+        }
+        for (const Dest& d : kind.dests) {
+            dests.push_back(d);
+            if (!open) continue;
+            const std::string id = std::string("exp:dest:") + d.key;
+            const bool on = m_exportFlags[d.key];
+            const Rect line{18, y, destW - 32, 32};
+            if (std::string_view(d.key) == "media" || (d.available && hot(id))) m_c->fillRoundRect(line, 4, T(C::control));
+            icon(d.icon, {35, y + 7, 18, 18}, d.available ? C::text : C::textOff);
+            text(d.label, {68, y + 8, destW - 68 - 60, 16}, 13, d.available ? (on ? C::textStrong : C::text) : C::textOff);
+            toggleSwitch(id, destW - 55, y + 9, m_exportFlags[d.key], d.available);
+            if (d.available && std::string_view(d.key).starts_with("to:")) {
+                auto& h = m_nextHits.back();
+                h.tip = d.label;
+                h.tipBody = "When the file is written, its folder and the upload page open together.";
+            }
+            if (std::string_view(d.key) == "ftp") {
+                auto& h = hit({destW - 57, y + 6, 30, 20}, id, Cursor::Arrow);
+                h.tip = d.label;
+                h.tipWhy = "Sending to a server is not in this program yet.";
+            }
+            if (std::string_view(d.key) == "media")
+                more("exp:more:media", destW - 91, y + 5, "Media File", [this, entry](float x, float my) {
+                    const std::string c = menu({entry("Choose Location…", "where"), entry("Show in Folder", "show")}, x, my);
+                    if (c == "show") m_host.reveal(m_exportText["location"]);
+                    if (c != "where") return;
+                    if (const std::string f = m_host.chooseFolder("Export location", m_exportText["location"]); !f.empty()) m_exportText["location"] = f;
+                });
+            y += 36;
+        }
+        y += 6;
     }
-    // Settings (380).
-    const float sx = 260, sw = 380;
-    m_c->fillRect({sx, top, sw, a.bottom() - top}, T(C::bar));
-    m_c->fillRect({sx + sw - 1, top, 1, a.bottom() - top}, T(C::barBorder));
-    m_c->fillRect({sx, top + 40, sw, 1}, T(C::barBorder));
-    text("Media File", {sx + 12, top + 12, 200, 16}, 13, C::textStrong, 600);
+    // Settings.
+    text("Settings:", {sx + 16, top + 17, 80, 16}, 13, C::textStrong);
+    const float named = sx + 16 + measure("Settings:", 13) + 13;
+    icon("file-out", {named, top + 16, 18, 18}, C::textStrong);
+    text("Media File", {named + 27, top + 17, 200, 16}, 13, C::text);
     if (m_exportText["name"].empty()) m_exportText["name"] = m_projectName;
     if (m_exportText["location"].empty())
         m_exportText["location"] = m_projectPath.empty() ? u8s(u8p(m_host.documentsDir()) / "FilmDraft Pro" / "Exports")
                                                          : u8s(u8p(m_projectPath).parent_path() / "Exports");
-    const float lx = sx + 10, fx = sx + 104, fw = 265;
-    float ry = top + 51;
-    auto label = [&](const char* s) { text(s, {lx, ry + 5, 90, 14}, 12, C::textMuted); };
-    label("File name");
-    textField("exp:name", {fx, ry, fw, 24}, m_exportText["name"]);
-    ry += 28;
+    const float lx = sx + 35, fx = sx + sw * 0.27f, fw = sw - (fx - sx) - 56;
+    float ry = top + 62;
+    auto label = [&](const char* s) { text(s, {lx, ry + 6, fx - lx - 4, 14}, 12, C::text); };
+    label("File Name");
+    textField("exp:name", {fx, ry - 2, fw, 31}, m_exportText["name"]);
+    ry += 42;
     label("Location");
-    textField("exp:location", {fx, ry, fw - 30, 24}, m_exportText["location"]);
-    iconButton("exp:browse", "folder", {fx + fw - 26, ry, 26, 24}, 14, C::text, [this] {
-        const std::string f = m_host.chooseFolder("Export location", m_exportText["location"]);
-        if (!f.empty()) m_exportText["location"] = f;
-    });
-    ry += 28;
+    {  // the folder as a link: a press chooses another one
+        const std::string where = m_exportText["location"];
+        const float w = std::min(measure(where, 12), fw);
+        const Rect link{fx, ry + 5, w, 16};
+        text(where, link, 12, hot("exp:browse") ? C::textStrong : C::accent);
+        m_c->fillRect({fx, ry + 20, w, 1}, T(hot("exp:browse") ? C::textStrong : C::accent));
+        auto& h = hit({fx - 2, ry, w + 4, 26}, "exp:browse", Cursor::Hand);
+        h.tip = "Location";
+        h.tipBody = where;
+        h.down = [this](const Mouse&) {
+            const std::string f = m_host.chooseFolder("Export location", m_exportText["location"]);
+            if (!f.empty()) m_exportText["location"] = f;
+        };
+    }
+    ry += 43;
     std::vector<std::string> presets;
     for (const auto& p : kPresets) presets.push_back(p.label);
+    for (const Json& p : exportPresets()) presets.push_back(p.at("name").asString());
     if (!m_exportNumber.count("target") || m_exportSize != std::pair{m_seqW, m_seqH}) applyExportPreset();
     label("Preset");
-    choiceField("exp:preset", {fx, ry, fw, 24}, presets, m_exportChoice["preset"], [this](int i) {
+    choiceField("exp:preset", {fx, ry - 2, fw, 31}, presets, m_exportChoice["preset"], [this](int i) {
         m_exportChoice["preset"] = i;
         applyExportPreset();
     });
-    ry += 28;
-    // Format: the engine's list, grouped video / audio-only / image sequence / still, with the extension each one
-    // writes. A format this machine cannot run is not offered; the line under the field says which ones and why,
-    // so nothing is picked that would only fail at the encoder.
-    const auto& rows = exportRows();
-    std::vector<std::string> formats, keys;
-    std::vector<const ExportRow*> offered;
-    for (std::size_t gi = 0; gi < std::size(kGroupOrder); ++gi) {
-        for (const auto& r : rows) {
-            if (!r.available || r.group != kGroupOrder[gi]) continue;
-            formats.push_back(std::string(kGroupNames[gi]) + " · " + r.label + " (." + r.extension + ")");
-            keys.push_back(r.id);
-            offered.push_back(&r);
+    more("exp:more:preset", fx + fw + 10, ry + 3, "Preset", [this, entry](float x, float my) {
+        const int own = m_exportChoice["preset"] - int(std::size(kPresets));
+        const std::string c = menu({entry("Save Preset…", "save"), entry("Delete Preset", "delete", own >= 0)}, x, my);
+        if (c == "save") askText("Save Preset", "My preset", [this](const std::string& name) { saveExportPreset(name); });
+        if (c == "delete" && own >= 0) {
+            auto& all = exportPresets();
+            if (own < int(all.size())) all.erase(all.begin() + own);
+            writeExportPresets();
+            m_exportChoice["preset"] = 0;
+            applyExportPreset();
         }
-    }
+    });
+    ry += 46;
+    // Format: what the engine can write on this machine, by name. One it cannot run is not offered; its reason is in the
+    // field's tooltip, so nothing is picked that would only fail at the encoder.
+    const auto& rows = exportRows();
+    const std::vector<const ExportRow*> offered = exportOffered();
+    std::vector<std::string> formats;
+    for (const ExportRow* r : offered) formats.push_back(formatName(r->id, r->label));
     if (formats.empty()) formats.push_back("No format this machine can write");
     const int chosen = std::clamp(m_exportChoice["format"], 0, int(formats.size()) - 1);
     m_exportChoice["format"] = chosen;
@@ -484,77 +657,98 @@ void Editor::paintExportPage(const Rect& a) {
         m_exportChoice["aformat"] = 0;
         m_exportChoice["abitrate"] = 0;  // 320 kbps, as Premiere's presets have it
     }
-    // A field the engine cannot honour: drawn like a field, muted, with no hit area and the reason under it.
-    auto fixedField = [&](float y, const std::string& shown, const std::string& why) {
-        m_c->fillRoundRect({fx, y, fw, 24}, 4, T(C::control));
-        m_c->strokeRoundRect({fx, y, fw, 24}, 4, 1, T(C::fieldRing));
-        text(shown, {fx + 8, y + 5, fw - 60, 14}, 12, C::textMuted);
-        if (!why.empty()) text(why, {fx + 8, y + 25, fw, 12}, 10.5f, C::textFaint);
-    };
     label("Format");
-    choiceField("exp:format", {fx, ry, fw, 24}, formats, m_exportChoice["format"]);
-    ry += 26;
+    choiceField("exp:format", {fx, ry - 2, fw, 31}, formats, m_exportChoice["format"]);
     {
-        // What the file will be called, then what this machine cannot run and why - never a choice that would only
-        // fail at the encoder. One line each: a long reason is ellipsized rather than drawn over the sections below.
-        const std::string id = chosen < int(keys.size()) ? keys[std::size_t(chosen)] : std::string();
-        std::string ext;
+        auto& h = m_nextHits.back();
+        h.tip = "Format";
+        if (row) h.tipBody = "Writes " + (m_exportText["name"].empty() ? m_projectName : m_exportText["name"]) + "." + row->extension;
+        std::string names, why;
         for (const auto& r : rows)
-            if (r.id == id) ext = r.extension;
-        if (!ext.empty())
-            text("Writes " + (m_exportText["name"].empty() ? m_projectName : m_exportText["name"]) + "." + ext,
-                 {fx, ry, fw, 13}, 11, C::textMuted);
-        ry += 15;
-        std::string names, firstReason;
-        int missing = 0;
-        for (const auto& r : rows) {
-            if (r.available) continue;
-            ++missing;
-            if (missing <= 3) names += (names.empty() ? "" : ", ") + r.label;
-            if (firstReason.empty()) firstReason = r.reason;
-        }
-        if (missing > 0) {
-            text("Not on this machine (" + std::to_string(missing) + "): " + names, {lx, ry, sw - 24, 13}, 10.5f, C::textFaint);
-            text(firstReason, {lx, ry + 13, sw - 24, 13}, 10.5f, C::textFaint);
-            ry += 26;
-        }
+            if (!r.available) {
+                names += (names.empty() ? "" : ", ") + formatName(r.id, r.label);
+                if (why.empty()) why = r.reason;
+            }
+        if (!names.empty()) h.tipWhy = "Not on this machine: " + names + ". " + why;
     }
-    ry += 13;
+    ry = top + 253;
     // From here down the settings are longer than the window: they scroll, in the order and with the names Premiere
     // gives them, so a person who knows that page knows this one. What cannot be done here stays visible and says why.
     const float listTop = ry - 6;
-    const Rect list{sx, listTop, sw - 1, a.bottom() - listTop};
+    const Rect list{sx, listTop, sw - 1, foot - listTop};
     m_c->fillRect({sx, listTop, sw, 1}, T(C::barBorder));
     m_c->pushClip(list);
     const std::size_t firstHit = m_nextHits.size();
     ry = listTop + 6 - m_exportScroll;
     const float startY = ry;
-    auto section = [&](const char* s, const char* key, bool can = true) {
-        const bool open = can && !m_exportFlags[std::string("shut:") + key];
-        icon(open ? "chevron-down" : "chevron-right", {lx + 2, ry + 3, 10, 10}, C::textMuted);
-        text(s, {sx + 27, ry, 200, 14}, 12, can ? C::textStrong : C::textOff, 600);
-        if (can) hit({sx, ry - 4, sw - 16, 24}, std::string("exp:section:") + key, Cursor::Hand).down = [this, k = std::string("shut:") + key](const Mouse&) { m_exportFlags[k] = !m_exportFlags[k]; };
-        ry += 28;
+    // A section is one line: its name, and at the end a switch where the file can go without what is in it. Closed until
+    // it is wanted, so all of them are seen at once.
+    const auto section = [&](const char* s, const char* key, bool can, bool* use, const char* why = "") {
+        const std::string flag = std::string("open:") + key, id = std::string("exp:section:") + key;
+        const bool open = can && m_exportFlags[flag];
+        const Rect line{sx + 1, ry - 6, sw - 2, kRow - 1};
+        if (can && hot(id)) m_c->fillRect(line, T(C::control));
+        icon(open ? "chevron-down" : "chevron-right", {sx + 13, ry + 7, 14, 14}, can ? C::text : C::textOff);
+        text(s, {lx, ry + 6, sw - 120, 15}, 12, can ? C::textStrong : C::textOff);
+        auto& h = hit(line, id, can ? Cursor::Hand : Cursor::Arrow);
+        if (can) h.down = [this, flag](const Mouse&) { m_exportFlags[flag] = !m_exportFlags[flag]; };
+        else if (*why) h.tip = s, h.tipWhy = why;
+        if (use) toggleSwitch(std::string("exp:use:") + key, sx + sw - 42, ry + 7, *use, can);
+        ry += open ? kRow : kRow - 6;
         return open;
     };
+    // Under a section: a heading, then rows of one field each, 48 apart. A field that follows the source is drawn quiet
+    // with its box ticked; the box is what frees it.
+    const float boxX = fx + fw + 17;
     auto heading = [&](const char* s) {
-        text(s, {lx, ry + 2, 250, 14}, 11.5f, C::textStrong);
-        ry += 22;
+        ry += 8;
+        text(s, {sx + 16, ry + 1, 300, 16}, 13, C::textStrong);
+        ry += 32;
+    };
+    auto quiet = [&](const std::string& shown, const char* why) {
+        const Rect at{fx, ry - 2, fw, 31};
+        m_c->fillRoundRect(at, 4, T(C::control));
+        text(shown, {at.x + 12, at.y + 8, at.w - 44, 15}, 12.5f, C::textOff);
+        icon("chevron-down", {at.right() - 25, at.y + 8, 14, 14}, C::textOff);
+        auto& h = hit(at, std::string("exp:quiet:") + shown, Cursor::Arrow);
+        h.tip = shown;
+        h.tipWhy = why;
+    };
+    auto fixedRow = [&](const char* name, const std::string& shown, const char* why, bool box) {
+        label(name);
+        quiet(shown, why);
+        bool yes = true;
+        if (box) checkBox(std::string("exp:own:") + name, boxX, ry + 6, yes, "", false);
+        ry += 48;
+    };
+    auto choiceRow = [&](const char* name, const char* id, const std::vector<std::string>& of, const char* key) {
+        label(name);
+        choiceField(id, {fx, ry - 2, fw, 31}, of, m_exportChoice[key]);
+        ry += 48;
+    };
+    auto matchedRow = [&](const char* name, const char* id, const std::vector<std::string>& of, const char* key) {
+        const std::string flag = std::string("follow:") + key;
+        if (!m_exportFlags.count(flag)) m_exportFlags[flag] = true;
+        label(name);
+        if (m_exportFlags[flag]) m_exportChoice[key] = 0, quiet(of.empty() ? std::string() : of.front(), "It follows the source. Clear the box beside it to choose another.");
+        else choiceField(id, {fx, ry - 2, fw, 31}, of, m_exportChoice[key]);
+        checkBox(std::string("exp:follow:") + key, boxX, ry + 6, m_exportFlags[flag], "", true);
+        ry += 48;
     };
     auto divider = [&] {
+        m_c->fillRect({sx + 1, ry, sw - 2, 1}, gutter());
         ry += 6;
-        m_c->fillRect({sx, ry, sw, 1}, T(C::barBorder));
-        ry += 12;
     };
     auto number = [&](const char* name, const char* key, double lo, double hi, bool whole) {
         const double v = m_exportNumber[key];
         char shown[24];
         std::snprintf(shown, sizeof shown, whole ? "%.0f" : "%.1f", v);
-        text(name, {lx, ry + 1, 160, 14}, 12, C::textMuted);
+        text(name, {lx, ry - 3, fx - lx - 6, 14}, 12, C::text);
+        if (!whole) text("[Mbps]", {lx, ry + 14, fx - lx - 6, 14}, 12, C::text);
         // The low end is where the choices are, so the track is spread by its square root.
-        sliderRow(std::string("exp:") + key, {lx + 150, ry, fx + fw - lx - 150 + 14, 20}, "", std::sqrt(v), std::sqrt(lo), std::sqrt(hi), shown,
-                  [this, key = std::string(key), whole](double r) { m_exportNumber[key] = whole ? std::round(r * r) : std::round(r * r * 10) / 10; }, nullptr, true, lx + 156, 150);
-        ry += 26;
+        sliderRow(std::string("exp:") + key, {fx, ry + 3, fw + 2, 20}, "", std::sqrt(v), std::sqrt(lo), std::sqrt(hi), shown,
+                  [this, key = std::string(key), whole](double r) { m_exportNumber[key] = whole ? std::round(r * r) : std::round(r * r * 10) / 10; }, nullptr, true, fx, fw - 54);
+        ry += 48;
     };
     const bool moving = row && row->group == "video";
     const bool byProfile = moving && (row->codec == "prores_ks" || row->codec == "dnxhd");
@@ -563,68 +757,67 @@ void Editor::paintExportPage(const Rect& a) {
     m_exportChoice["size"] = std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1);
     // What the file will take, whether or not its section is open.
     const double mbps = !moving ? 0 : byProfile ? 147.0 * m_seqW * m_seqH / (1920.0 * 1080.0) * m_fps / 24.0 : m_exportNumber["target"];
-    if (section("Video", "video", moving)) {
+    if (section("VIDEO", "video", moving, moving ? &m_exportFlags["picture"] : nullptr, "This format has no moving picture.")) {
         heading("Basic Video Settings");
-        const Rect match{fx + fw - 104, ry - 24, 104, 22};
-        m_c->fillRoundRect(match, 11, T(hot("exp:match") ? C::controlRaised : C::control));
-        text("Match Source", match, 11.5f, C::textStrong, 400, 1);
-        hit(match, "exp:match", Cursor::Hand).down = [this](const Mouse&) { m_exportChoice["size"] = 0; };
-        label("Frame Size");
+        const Rect match{fx + fw - 90, ry - 1, 90, 31};
+        m_c->fillRoundRect(match, 4, T(hot("exp:match") ? C::control : C::bar));
+        m_c->strokeRoundRect(match, 4, 1, T(C::fieldRing));
+        text("Match Source", match, 12.5f, C::textStrong, 400, 1);
+        hit(match, "exp:match", Cursor::Hand).down = [this](const Mouse&) {
+            m_exportFlags["follow:size"] = true;
+            m_exportFlags["follow:profile"] = true;
+        };
+        ry += 48;
         std::vector<std::string> sizes;
         for (const int w : widths) sizes.push_back(std::to_string(w) + " x " + std::to_string(std::lround(double(w) * m_seqH / m_seqW)));
-        choiceField("exp:size", {fx, ry, fw, 24}, sizes, m_exportChoice["size"]);
-        ry += 28;
+        matchedRow("Frame Size", "exp:size", sizes, "size");
         char fr[64];
         std::snprintf(fr, sizeof fr, "%.5g", m_fps);
-        label("Frame Rate");
-        fixedField(ry, fr, "the sequence's");
-        ry += 40;
-        label("Field Order");
-        fixedField(ry, "Progressive", "");
-        ry += 28;
-        label("Aspect");
-        fixedField(ry, "Square Pixels (1.0)", "");
-        ry += 32;
-        bool maxDepth = false;
-        checkBox("exp:depth", lx, ry, maxDepth, "Render at Maximum Depth", false);
-        text("this format is written with 8 bits a channel", {lx + 24, ry + 17, sw - 40, 12}, 10.5f, C::textFaint);
-        ry += 38;
-        heading("Encoding Settings");
-        label("Performance");
-        choiceField("exp:encoding", {fx, ry, fw, 24}, {"Hardware Encoding", "Software Encoding"}, m_exportChoice["encoding"]);
-        ry += 28;
-        if (h264) {
-            label("Profile");
-            choiceField("exp:profile", {fx, ry, fw, 24}, {"High", "Main", "Baseline"}, m_exportChoice["profile"]);
-            ry += 28;
-            label("Level");
-            fixedField(ry, "Set by the size and the bitrate", "");
-            ry += 34;
-        } else {
-            ry += 6;
-        }
-        heading("Bitrate Settings");
-        if (byProfile) {
-            label("Bitrate");
-            fixedField(ry, "Set by the format's profile", "");
-            ry += 34;
-        } else {
-            text("Bitrate Encoding", {lx, ry + 5, 100, 14}, 12, C::textMuted);
-            choiceField("exp:rate", {fx, ry, fw, 24}, {"CBR", "VBR, 1 pass"}, m_exportChoice["rate"]);
-            text("VBR, 2 pass is not in this program yet", {fx, ry + 26, fw, 12}, 10.5f, C::textFaint);
-            ry += 46;
-            number("Target Bitrate [Mbps]", "target", 0.2, 240, false);
-            if (m_exportChoice["rate"] == 1) {
-                m_exportNumber["most"] = std::max(m_exportNumber["most"], m_exportNumber["target"]);
-                number("Maximum Bitrate [Mbps]", "most", 0.2, 240, false);
+        fixedRow("Frame Rate", fr, "The file keeps the sequence's rate.", true);
+        fixedRow("Field Order", "Progressive", "Every file is written in whole frames.", true);
+        fixedRow("Aspect", "Square Pixels (1.0)", "Every file is written with square pixels.", true);
+        // The rest waits behind one button, so the section opens on what is changed most.
+        bool& all = m_exportFlags["open:video:more"];
+        const char* const word = all ? "Less" : "More";
+        const Rect rest{sx + 16, ry - 2, measure(word, 12.5f) + 39, 31};
+        m_c->fillRoundRect(rest, 4, T(hot("exp:rest") ? C::control : C::bar));
+        m_c->strokeRoundRect(rest, 4, 1, T(C::fieldRing));
+        icon("more", {rest.x + 7, rest.y + 7, 17, 17}, C::textMuted);
+        text(word, {rest.x + 28, rest.y + 8, 60, 15}, 12.5f, C::textStrong);
+        hit(rest, "exp:rest", Cursor::Hand).down = [&all](const Mouse&) { all = !all; };
+        ry += 46;
+        if (all) {
+            bool maxDepth = false;
+            checkBox("exp:depth", lx, ry, maxDepth, "Render at Maximum Depth", false);
+            auto& deep = hit({lx, ry - 3, 180, 20}, "exp:depth", Cursor::Arrow);
+            deep.tip = "Render at Maximum Depth";
+            deep.tipWhy = "This format is written with 8 bits a channel.";
+            ry += 40;
+            fixedRow("Interpolation", "Frame Sampling", "Set for each clip in its Speed and Duration window.", false);
+            heading("Encoding Settings");
+            choiceRow("Performance", "exp:encoding", {"Hardware Encoding", "Software Encoding"}, "encoding");
+            if (h264) {
+                matchedRow("Profile", "exp:profile", {"High", "Main", "Baseline"}, "profile");
+                fixedRow("Level", "Automatic", "Set by the size and the bitrate.", true);
             }
-            ry += 6;
-            heading("Advanced Settings");
-            checkBox("exp:keys", lx, ry, m_exportFlags["keys"], "Key Frame Distance", true);
-            ry += 26;
-            if (m_exportFlags["keys"]) {
-                if (!m_exportNumber.count("distance")) m_exportNumber["distance"] = std::round(m_fps * 2);
-                number("Frames", "distance", 1, 300, true);
+            fixedRow("Color Space", "Rec. 709", "Files are written in Rec. 709.", false);
+            heading("Bitrate Settings");
+            if (byProfile) {
+                fixedRow("Bitrate", "Set by the profile", "This format's profile sets its bitrate.", false);
+            } else {
+                choiceRow("Encoding", "exp:rate", {"CBR", "VBR, 1 pass"}, "rate");
+                number("Target Bitrate", "target", 0.2, 240, false);
+                if (m_exportChoice["rate"] == 1) {
+                    m_exportNumber["most"] = std::max(m_exportNumber["most"], m_exportNumber["target"]);
+                    number("Maximum", "most", 0.2, 240, false);
+                }
+                heading("Advanced Settings");
+                checkBox("exp:keys", lx, ry, m_exportFlags["keys"], "Key Frame Distance", true);
+                ry += 40;
+                if (m_exportFlags["keys"]) {
+                    if (!m_exportNumber.count("distance")) m_exportNumber["distance"] = std::round(m_fps * 2);
+                    number("Frames", "distance", 1, 300, true);
+                }
             }
         }
     }
@@ -643,47 +836,48 @@ void Editor::paintExportPage(const Rect& a) {
     // A lossless coding carries the samples themselves: a bit rate means nothing to it, so it is not offered.
     const std::string audioCodec = hasSound ? audioCodecs[std::size_t(m_exportChoice["aformat"])] : std::string();
     const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" || audioCodec == "libvorbis";
-    const double kbps = !hasSound ? 0 : lossy ? kAudioKbps[std::size_t(m_exportChoice["abitrate"])] : 1536;
-    if (section("Audio", "audio", hasSound)) {
-        heading("Audio Format Settings");
-        label("Audio Format");
-        choiceField("exp:aformat", {fx, ry, fw, 24}, audioLabels, m_exportChoice["aformat"]);
-        ry += 32;
+    const double kbps = !hasSound || (moving && !m_exportFlags["sound"]) ? 0 : lossy ? kAudioKbps[std::size_t(m_exportChoice["abitrate"])] : 1536;
+    const bool opened = section("AUDIO", "audio", hasSound, moving && hasSound ? &m_exportFlags["sound"] : nullptr, "This format carries no sound.");
+    if (opened) {
         heading("Basic Audio Settings");
-        label("Sample Rate");
-        if (audioCodec == "libopus") fixedField(ry, "48000 Hz", "");
-        else choiceField("exp:arate", {fx, ry, fw, 24}, {"48000 Hz", "44100 Hz", "32000 Hz"}, m_exportChoice["arate"]);
-        ry += 28;
-        label("Channels");
-        choiceField("exp:channels", {fx, ry, fw, 24}, {"Stereo", "Mono"}, m_exportChoice["channels"]);
-        ry += 32;
+        choiceRow("Audio Codec", "exp:aformat", audioLabels, "aformat");
+        if (audioCodec == "libopus") fixedRow("Sample Rate", "48000 Hz", "Opus is always written at 48000 Hz.", false);
+        else choiceRow("Sample Rate", "exp:arate", {"48000 Hz", "44100 Hz", "32000 Hz"}, "arate");
+        choiceRow("Channels", "exp:channels", {"Stereo", "Mono"}, "channels");
         heading("Bitrate Settings");
-        label("Bitrate [kbps]");
         if (lossy) {
             std::vector<std::string> rates;
             for (const int r : kAudioKbps) rates.push_back(std::to_string(r));
-            choiceField("exp:abitrate", {fx, ry, fw, 24}, rates, m_exportChoice["abitrate"]);
+            choiceRow("Bitrate [kbps]", "exp:abitrate", rates, "abitrate");
         } else {
-            fixedField(ry, "Uncompressed", "");
+            fixedRow("Bitrate [kbps]", "Uncompressed", "This coding carries every sample.", false);
         }
-        ry += 28;
     }
     divider();
-    for (const char* name : {"Multiplexer", "Captions", "Effects", "Metadata"}) {
-        (void)section(name, name, false);
-        ry -= 6;
-        divider();
+    if (section("MULTIPLEXER", "multiplexer", moving, nullptr, "This format is written without a container of its own.")) {
+        heading("Basic Settings");
+        std::string box = row->extension;
+        std::ranges::transform(box, box.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+        fixedRow("Multiplexer", box, "The format sets it.", false);
     }
-    if (section("General", "general")) {
-        checkBox("exp:import", lx, ry, m_exportFlags["import"], "Import Into Project", true);
-        ry += 24;
+    divider();
+    bool unused = false;
+    (void)section("CAPTIONS", "captions", false, &unused, "Captions are written into the picture; a file of their own is not in this program yet.");
+    divider();
+    (void)section("EFFECTS", "effects", false, &unused, "Effects for the export alone are not in this program yet.");
+    divider();
+    (void)section("METADATA", "metadata", false, &unused, "Choosing what is written about the file is not in this program yet.");
+    divider();
+    if (section("GENERAL", "general", true, nullptr)) {
+        checkBox("exp:import", lx, ry, m_exportFlags["import"], "Import into Project", true);
+        ry += 40;
         checkBox("exp:previews", lx, ry, m_exportFlags["previews"], "Use Previews", true);
-        ry += 24;
+        ry += 40;
         bool proxies = false;
         checkBox("exp:useproxies", lx, ry, proxies, "Use Proxies", false);
-        text("an export always reads the original media", {lx + 24, ry + 17, sw - 40, 12}, 10.5f, C::textFaint);
-        ry += 36;
+        ry += 40;
     }
+    divider();
     m_c->popClip();
     const float content = ry - startY + 12;
     m_exportScroll = std::clamp(m_exportScroll, 0.f, std::max(0.f, content - list.h));
@@ -703,22 +897,12 @@ void Editor::paintExportPage(const Rect& a) {
     under.wheel = roll;
     under.mirrored = m_mirrored;
     m_nextHits.insert(m_nextHits.begin() + std::ptrdiff_t(firstHit), std::move(under));  // under the fields, not over them
-    // Preview (the rest): range and scaling, the picture at the preview time, its scrub bar.
-    const Rect pv{sx + sw, top, a.right() - sx - sw, a.bottom() - top};
-    m_c->fillRect(pv, T(rgb(0x161616)));
-    m_c->fillRect({pv.x, top + 40, pv.w, 1}, T(C::barBorder));
-    // Narrower, the title goes first and then the words beside the lists, which say what they are themselves.
-    const bool words = pv.w >= 420;
-    const float rangeW = words ? 150.f : (pv.w - 40) / 2, scaleW = words ? 130.f : (pv.w - 40) / 2;
-    if (pv.w >= 500) text("Preview", {pv.x + 16, top + 12, 80, 16}, 13, C::textStrong, 600);
-    if (words) {
-        text("Range", {pv.right() - 401, top + 13, 44, 14}, 12, C::textMuted);
-        text("Scaling", {pv.right() - 196, top + 13, 48, 14}, 12, C::textMuted);
-    }
-    choiceField("exp:range", {words ? pv.right() - 356 : pv.x + 16, top + 8, rangeW, 24}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
-    choiceField("exp:scaling", {pv.right() - 16 - scaleW, top + 8, scaleW, 24}, {"Scale to fit"}, m_exportChoice["scaling"]);
-    const Rect picture{pv.x + 20, top + 60, pv.w - 40, pv.h - 60 - 65 - 46};
-    m_c->fillRect(picture, T(C::pasteboard));
+    // Preview (the rest): the picture, its ruler, the range and the keys that go over it, and what goes in and comes out.
+    if (m_pb) takePicture(true);
+    const Rect pv{sx + sw + 1, top, a.right() - sx - sw - 1, foot - top};
+    text("Preview", {pv.x + 17, top + 17, 120, 16}, 13, C::textStrong);
+    const float sumH = pv.h >= 620 ? 219.f : 120.f;
+    const Rect picture{pv.x + 26, top + kHead, pv.w - 52, std::max(80.f, pv.h - kHead - sumH - 130)};
     {
         const double aspect = double(m_seqW) / std::max(1, m_seqH);
         float w = picture.w, h = float(w / aspect);
@@ -726,45 +910,147 @@ void Editor::paintExportPage(const Rect& a) {
         m_c->fillRect({picture.x + (picture.w - w) / 2, picture.y + (picture.h - h) / 2, w, h}, T(C::black));
         if (!m_frame.empty() && m_frameIndex >= 0) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, picture);
     }
-    const float by = pv.bottom() - 65 - 30;
-    text(tc(m_position, m_fps), {pv.x + 20, by - 5, 100, 14}, 12, C::accent, 400, 0, true);
-    const Rect bar{pv.x + 124, by, pv.w - 248, 3};
-    m_c->fillRoundRect(bar, 2, T(C::sliderTrack));
+    const float ty = picture.bottom() + 4;
+    text(tc(m_position, m_fps), {pv.x + 30, ty, 110, 15}, 13, C::accent, 400, 0, true);
+    text(tc(m_duration, m_fps), {pv.right() - 140, ty, 110, 15}, 13, C::text, 400, 2, true);
+    const Rect bar{pv.x + 26, ty + 28, pv.w - 52, 24};
+    for (int i = 0; bar.x + float(i) * 8 <= bar.right(); ++i) m_c->fillRect({std::round(bar.x + float(i) * 8), bar.y + (i % 14 ? 8.f : 2.f), 1, i % 14 ? 6.f : 12.f}, T(C::textFaint));
+    m_c->fillRoundRect({bar.x + 4, bar.y + 17, bar.w - 8, 6}, 3, T(C::sliderTrack));
     const float k = m_duration > 0 ? float(std::clamp(m_position / m_duration, 0.0, 1.0)) : 0;
-    m_c->fillRect({bar.x, bar.y, bar.w * k, 3}, T(C::accent));
-    text(tc(m_duration, m_fps), {pv.right() - 120, by - 5, 100, 14}, 12, C::textMuted, 400, 2, true);
-    hit({bar.x, by - 8, bar.w, 19}, "exp:scrub", Cursor::Hand).down = [this, bar](const Mouse& m) {
+    const auto along = [&](double at) { return bar.x + float(m_duration > 0 ? std::clamp(at / m_duration, 0.0, 1.0) : 0) * bar.w; };
+    const auto [rangeIn, rangeOut] = exportRange();
+    if (rangeIn > 0 || rangeOut < m_duration) m_c->fillRoundRect({along(rangeIn), bar.y + 17, along(rangeOut) - along(rangeIn), 6}, 3, T(C::accent));
+    {  // the playhead's head: square above, a point on the ruler
+        const float hx = std::round(bar.x + bar.w * k);
+        m_c->fillPolygon({{hx - 5.5f, bar.y - 2}, {hx + 5.5f, bar.y - 2}, {hx + 5.5f, bar.y + 6}, {hx, bar.y + 11}, {hx - 5.5f, bar.y + 6}}, T(C::accent));
+    }
+    hit({bar.x - 5, bar.y - 6, bar.w + 10, bar.h + 10}, "exp:scrub", Cursor::Hand).down = [this, bar](const Mouse& m) {
         auto go = [this, bar](const Mouse& mm) { seek(std::clamp((mm.x - bar.x) / bar.w, 0.f, 1.f) * m_duration); };
         go(m);
         startDrag(go, nullptr, Cursor::Hand);
     };
-    // Footer: estimated size, what is written, Export.
-    const float fy = pv.bottom() - 65;
-    m_c->fillRect({pv.x, fy, pv.w, 65}, T(C::bar));
-    m_c->fillRect({pv.x, fy, pv.w, 1}, T(C::barBorder));
-    const double range = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in ? m_out - m_in : m_duration;
-    text("Estimated File Size", {pv.x + 20, fy + 18, 120, 14}, 11.5f, C::textFaint);
-    text(m_duration > 0 ? bytes((mbps + kbps / 1000) * 1e6 / 8 * range) : "—", {pv.x + 20, fy + 33, 120, 16}, 13, C::textStrong);
+    // The two ends of what is written: moved along the bar, the range becomes what is between them.
+    for (const bool end : {false, true}) {
+        const float ex = along(end ? rangeOut : rangeIn), ey = bar.y + 20;
+        const std::string id = end ? "exp:range:out" : "exp:range:in";
+        m_c->fillRoundRect({ex - 5, ey - 5, 10, 10}, 5, T(hot(id) ? C::textStrong : C::text));
+        m_c->fillRoundRect({ex - 3, ey - 3, 6, 6}, 3, T(C::bar));
+        auto& h = hit({ex - 7, ey - 7, 14, 14}, id, Cursor::SizeWE);
+        h.tip = end ? "Source Out" : "Source In";
+        h.down = [this, bar, end](const Mouse&) {
+            startDrag([this, bar](const Mouse& mm) { seek(std::clamp((mm.x - bar.x) / bar.w, 0.f, 1.f) * m_duration); },
+                      [this, end](const Mouse&) {
+                          markIn(true, end);
+                          m_exportChoice["range"] = 1;
+                      }, Cursor::SizeWE);
+        };
+    }
+    // Narrower, the words beside the lists go first: the lists say what they are themselves.
+    const float ky = bar.bottom() + 16, keys = 5 * 39;
+    const bool words = pv.w >= 640;
+    const float listW = std::min(191.f, (pv.w - 40 - keys - (words ? 96.f : 0.f)) / 2);
+    if (words) text("Range", {pv.x + 26, ky + 6, 42, 14}, 12, C::textMuted);
+    choiceField("exp:range", {pv.x + 26 + (words ? 42.f : 0.f), ky - 2, listW, 31}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
+    if (words) text("Scaling", {pv.right() - 26 - listW - 52, ky + 6, 48, 14}, 12, C::textMuted, 400, 2);
+    choiceField("exp:scaling", {pv.right() - 26 - listW, ky - 2, listW, 31}, {"Scale to fit"}, m_exportChoice["scaling"]);
+    {
+        const bool playing = m_pb && qd_playback_is_playing(m_pb);
+        const std::tuple<const char*, const char*, std::function<void()>> keysOf[] = {
+            {"mark-in", "Mark In", [this] { markIn(true, false); }},
+            {"step-back", "Step Back 1 Frame", [this] { m_sourceActive = false; step(-1); }},
+            {playing ? "pause" : "play", "Play-Stop Toggle", [this] { m_sourceActive = false; togglePlay(); }},
+            {"step-fwd", "Step Forward 1 Frame", [this] { m_sourceActive = false; step(1); }},
+            {"mark-out", "Mark Out", [this] { markIn(true, true); }}};
+        float kx = pv.x + (pv.w - keys) / 2 + 6;
+        for (const auto& [ic, name, act] : keysOf) {
+            iconButton(std::string("exp:key:") + name, ic, {kx, ky, 27, 26}, 24, C::textMuted, act);
+            m_nextHits.back().tip = name;
+            kx += 39;
+        }
+    }
+    const float sy = foot - sumH;
+    m_c->fillRect({pv.x, sy, pv.w, 2}, gutter());
+    const double range = m_exportChoice["range"] == 1 ? rangeOut - rangeIn : m_duration;
     std::string outs;
     for (const auto& d : dests)
         if (d.available && m_exportFlags[d.key]) outs += (outs.empty() ? "" : " · ") + std::string(d.label);
-    text("Outputs", {pv.x + 129, fy + 18, 80, 14}, 11.5f, C::textFaint);
-    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 129 - (m_exporting ? 300 : 254)), 16}, 13, C::textStrong);
+    {
+        // What goes in, and what comes out of it: the facts one after another, onto the next line where they do not fit.
+        const auto facts = [&](float x, float& fy, float w, const char* name, const std::vector<std::string>& list) {
+            text(name, {x + 10, fy, 60, 15}, 12, C::text);
+            const float at = x + 10 + measure(name, 12) + 12;
+            float fx2 = at;
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const float fw2 = measure(list[i], 12);
+                if (fx2 > at && fx2 + fw2 > x + w) {
+                    fx2 = at;
+                    fy += 21;
+                }
+                text(list[i], {fx2, fy, std::min(fw2 + 2, x + w - fx2), 15}, 12, C::text);
+                fx2 += fw2 + 6;
+                if (i + 1 < list.size()) m_c->fillRect({fx2, fy + 2, 1, 11}, T(C::textFaint));
+                fx2 += 7;
+            }
+            fy += 31;
+        };
+        char fps[24], rate[24];
+        std::snprintf(fps, sizeof fps, "%.5g fps", m_fps);
+        std::snprintf(rate, sizeof rate, "Target %.2f Mbps", mbps);
+        const float half = pv.x + 26 + (pv.w - 52) * 0.515f, leftW = half - pv.x - 40, rightW = pv.right() - 20 - half;
+        float ly = sy + 23, oy = sy + 20;
+        text("Source:", {pv.x + 26, ly, 60, 16}, 13, C::textStrong);
+        const float nx = pv.x + 26 + measure("Source:", 13) + 12;
+        icon("sequence-color", {nx, ly - 1, 18, 18}, C::text);
+        text(m_seqName, {nx + 24, ly, S::fit(pv.x + 26 + leftW - nx - 24), 16}, 13, C::text);
+        ly += 34;
+        facts(pv.x + 26, ly, leftW, "Video:", {std::to_string(m_seqW) + "x" + std::to_string(m_seqH) + " (1.0)", fps, "Progressive", tc(m_duration, m_fps)});
+        facts(pv.x + 26, ly, leftW, "Audio:", {std::to_string(m_seqRate) + " Hz", "Stereo"});
+        text("Output", {half, oy, 120, 16}, 13, C::textStrong);
+        oy += 31;
+        if (row && m_exportFlags["media"]) {
+            const int w = moving ? widths[std::size_t(m_exportChoice["size"])] : m_seqW;
+            std::vector<std::string> video{formatName(row->id, row->label), std::to_string(w) + "x" + std::to_string(std::lround(double(w) * m_seqH / std::max(1, m_seqW))) + " (1.0)"};
+            if (row->group != "still") video.push_back(fps);
+            if (moving) {
+                video.push_back("Progressive");
+                video.push_back(m_exportChoice["encoding"] == 0 ? "Hardware Encoding" : "Software Encoding");
+                video.push_back(tc(range, m_fps));
+                if (byProfile) video.push_back("Bitrate set by the profile");
+                else video.push_back(m_exportChoice["rate"] == 0 ? "CBR" : "VBR, 1 pass"), video.push_back(rate);
+            }
+            if (row->group != "audio" && (!moving || m_exportFlags["picture"])) facts(half, oy, rightW, "Video:", video);
+            if (hasSound && !(moving && !m_exportFlags["sound"])) {
+                static constexpr const char* kRates[] = {"48 kHz", "44.1 kHz", "32 kHz"};
+                facts(half, oy, rightW, "Audio:", {audioLabels[std::size_t(m_exportChoice["aformat"])], lossy ? std::to_string(kAudioKbps[std::size_t(m_exportChoice["abitrate"])]) + " kbps" : std::string("Uncompressed"),
+                                                   audioCodec == "libopus" ? "48 kHz" : kRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))], m_exportChoice["channels"] == 1 ? "Mono" : "Stereo"});
+            }
+            text("Estimated File Size:", {half + 10, oy, 130, 15}, 12, C::text);
+            text(m_duration > 0 ? bytes((mbps + kbps / 1000) * 1e6 / 8 * range) : "—", {half + 10 + measure("Estimated File Size:", 12) + 12, oy, 110, 15}, 12, C::text);
+        } else {
+            text("Nothing chosen", {half + 10, oy, rightW - 10, 15}, 12, C::textMuted);
+        }
+    }
+    // The foot: how far it is, or the two ways to begin.
+    const float fy = foot + 15;
     if (m_exporting) {
-        const Rect prog{pv.right() - 280, fy + 28, 180, 6};
+        const Rect prog{a.right() - 280, fy + 13, 180, 6};
         m_c->fillRoundRect(prog, 3, T(C::sliderTrack));
         m_c->fillRoundRect({prog.x, prog.y, prog.w * float(m_exportProgress), 6}, 3, T(C::accent));
-        text(std::to_string(int(m_exportProgress * 100)) + " %", {prog.right() + 8, fy + 24, 60, 14}, 12, C::text);
+        text(std::to_string(int(m_exportProgress * 100)) + " %", {prog.right() + 8, fy + 9, 60, 14}, 12, C::text);
         return;
     }
-    const Rect ex{pv.right() - 105, fy + 17, 85, 32};
+    const Rect ex{a.right() - 88, fy, 72, 32};
     const bool can = m_duration > 0 && !outs.empty();
     m_c->fillRoundRect(ex, 16, T(can ? (hot("exp:go") ? rgb(0xF5B366) : C::accent) : C::control));
     text("Export", ex, 13, can ? C::onAccent : C::textOff, 600, 1);
     if (can) hit(ex, "exp:go").down = [this](const Mouse&) { exportFromPage(); };
-    const Rect later{ex.x - 12 - 118, ex.y, 118, 32};
+    // The queue is DraftEncoder's work: it writes the file behind the edit, and its panel shows every job.
+    const char* const send = "Send to DraftEncoder";
+    const float sendW = measure(send, 13) + 60;
+    const Rect later{ex.x - 20 - sendW, ex.y, sendW, 32};
     m_c->fillRoundRect(later, 16, T(can && hot("exp:queue") ? C::controlRaised : C::control));
-    text("Add to Queue", later, 13, can ? C::text : C::textOff, 400, 1);
+    icon("app-draftencoder", {later.x + 17, later.y + 7, 18, 18}, can ? C::text : C::textOff);
+    text(send, {later.x + 43, later.y + 8, sendW - 50, 16}, 13, can ? C::text : C::textOff);
     if (can) hit(later, "exp:queue").down = [this](const Mouse&) { exportFromPage(true); };
 }
 
@@ -791,24 +1077,50 @@ void Editor::watchExportQueue() {
                 if (row.state == "done") importFiles({it->second});
                 m_queueImports.erase(it);
             }
+            if (const auto it = m_queueSends.find(row.id); it != m_queueSends.end()) {
+                if (row.state == "done") (void)sendToServices(it->second);
+                m_queueSends.erase(it);
+            }
         }
     }
     m_queueOpen = std::move(open);
+}
+
+// What the In and Out points leave: one that is not set is the sequence's own end, and two that cross are none.
+std::pair<double, double> Editor::exportRange() const {
+    const double in = std::clamp(m_in, 0.0, m_duration), out = m_out >= 0 ? std::min(m_out, m_duration) : m_duration;
+    return out > in ? std::pair{in, out} : std::pair{0.0, m_duration};
+}
+
+// The services that are switched on: the file is shown in its folder and each one's own upload page opens, so it is dropped
+// there by the person who is signed in.
+bool Editor::sendToServices(const std::string& path) {
+    bool any = false;
+    for (const Service& t : kServices)
+        if (m_exportFlags[t.key]) {
+            m_host.openUrl(t.page);
+            any = true;
+        }
+    if (any) m_host.reveal(path);
+    return any;
 }
 
 void Editor::exportFromPage(bool queued) {
     if (m_exporting || !m_project) return;
     // The format the page shows: the engine's list, filtered the same way the field filtered it.
     const auto& rows = exportRows();
-    std::vector<const ExportRow*> offered;
-    for (std::size_t gi = 0; gi < std::size(kGroupOrder); ++gi)
-        for (const auto& r : rows)
-            if (r.available && r.group == kGroupOrder[gi]) offered.push_back(&r);
+    const std::vector<const ExportRow*> offered = exportOffered();
     if (offered.empty()) {
         m_host.ask("Export", "This build has no export format it can write on this machine.", 1);
         return;
     }
-    const ExportRow& f = *offered[std::size_t(std::clamp(m_exportChoice["format"], 0, int(offered.size()) - 1))];
+    const ExportRow* chosen = offered[std::size_t(std::clamp(m_exportChoice["format"], 0, int(offered.size()) - 1))];
+    if (chosen->group == "video" && m_exportFlags.count("picture") && !m_exportFlags["picture"]) {
+        // Without its picture a video file is a sound file, and is written as one.
+        for (const char* sound : {"m4a", "wav"})
+            if (const auto it = std::ranges::find(offered, sound, &ExportRow::id); chosen->group == "video" && it != offered.end()) chosen = *it;
+    }
+    const ExportRow& f = *chosen;
     if (!m_exportNumber.count("target") || m_exportSize != std::pair{m_seqW, m_seqH}) applyExportPreset();
     const int crf = kPresets[std::size_t(std::clamp(m_exportChoice["preset"], 0, int(std::size(kPresets)) - 1))].crf;
     const fs::path dir = u8p(m_exportText["location"]);
@@ -851,7 +1163,7 @@ void Editor::exportFromPage(bool queued) {
     }
     const int audioBitrate = 1000 * kAudioKbps[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, int(std::size(kAudioKbps)) - 1))];
     // The rest of what the page shows, as the engine takes it.
-    struct Rest { int rate = 0; double target = 0, most = 0; int keys = 0, width = 0, sampleRate = 0, channels = 0, previews = 0; std::string profile; } rest;
+    struct Rest { int rate = 0; double target = 0, most = 0; int silent = 0, keys = 0, width = 0, sampleRate = 0, channels = 0, previews = 0; std::string profile; } rest;
     if (f.group == "video") {
         const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
         rest.width = widths[std::size_t(std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1))];
@@ -863,13 +1175,15 @@ void Editor::exportFromPage(bool queued) {
         }
         if (f.codec == "h264") rest.profile = kProfiles[std::size_t(std::clamp(m_exportChoice["profile"], 0, 2))];
         rest.previews = m_exportFlags["previews"] ? 1 : 0;
+        rest.silent = !m_exportFlags.count("sound") || m_exportFlags["sound"] ? 0 : 1;
     }
     if (audioCodec != "libopus") rest.sampleRate = kSampleRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))];
     rest.channels = m_exportChoice["channels"] == 1 ? 1 : 2;
     const bool addToProject = m_exportFlags["import"] && !sequence;
-    const bool inOut = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in;
-    const double from = inOut ? m_in : 0.0;
-    const double to = inOut ? m_out : 0.0;
+    const auto [rangeIn, rangeOut] = exportRange();
+    const bool inOut = m_exportChoice["range"] == 1 && (rangeIn > 0 || rangeOut < m_duration);
+    const double from = inOut ? rangeIn : 0.0;
+    const double to = inOut ? rangeOut : 0.0;
     // Points into the strings it was made from, which stay where they are for as long as it is used.
     const auto options = [](const std::string& path, const std::string& name, const std::string& id, const std::string& audioCodec, const Rest& rest,
                             int crf, int hardware, int audioBitrate, double from, double to) {
@@ -897,6 +1211,7 @@ void Editor::exportFromPage(bool queued) {
         o.audio_sample_rate = rest.sampleRate;
         o.audio_channels = rest.channels;
         o.use_previews = rest.previews;
+        o.no_audio = rest.silent;
         return o;
     };
     if (queued) {
@@ -908,6 +1223,7 @@ void Editor::exportFromPage(bool queued) {
         }
         m_queueOpen.insert(job);
         if (addToProject) m_queueImports[job] = path;
+        if (std::ranges::any_of(kServices, [&](const Service& t) { return m_exportFlags[t.key]; })) m_queueSends[job] = path;
         logEvent("Added to the export queue", u8s(u8p(path).filename()));
         m_mode = "edit";  // the work goes on; the queue's panel is there to be seen
         if (checked("Export Queue")) workspaceCall("workspace.activate", "\"panel\":\"export_queue\"");
@@ -941,6 +1257,7 @@ void Editor::exportFromPage(bool queued) {
             if (err.empty() && addToProject) importFiles({path});
             logEvent(err.empty() ? "Export finished" : "Export failed", err.empty() ? u8s(u8p(path).filename()) : err);
             if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
+            else if (sendToServices(path)) return;
             else if (m_host.ask("Export", "Exported:\n" + path + "\n\nShow it in its folder?", 2, {"Show", "Close"}) == 0) m_host.reveal(path);
         });
     });
