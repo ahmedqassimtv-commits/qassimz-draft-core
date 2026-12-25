@@ -220,9 +220,44 @@ void halfToFloat(const uint16_t* src, float* dst, size_t n) {
 
 struct ExpandParams { int w, h, stride, pad; };
 struct PackParams { int w, h, pad0, pad1; };
+struct PlanesParams { int w, h, yStride, cStride, uAt, vAt, step, pad; float yFrom, yScale, rv, gu, gv, bu; };
 } // namespace
 
+TexturePtr Device::uploadFilled(size_t bytes, const std::function<void(uint8_t*)>& fill) {
+    std::vector<uint8_t> whole(bytes);
+    fill(whole.data());
+    return uploadBytes(whole.data(), bytes);
+}
+
+TexturePtr Device::uploadPlanes(const Image::Planes& f, int w, int h) {
+    const bool together = f.data[2] == nullptr;  // U and V side by side
+    const int cw = (w + 1) / 2, ch = (h + 1) / 2, rowOf = together ? cw * 2 : cw;
+    const size_t y = size_t(w) * size_t(h), c = size_t(rowOf) * size_t(ch);
+    auto packed = uploadFilled(y + c * (together ? 1 : 2), [&](uint8_t* to) {
+        const auto plane = [&](int i, int row, int rows) {
+            for (int r = 0; r < rows; ++r, to += row) std::memcpy(to, f.data[size_t(i)] + ptrdiff_t(r) * f.stride[size_t(i)], size_t(row));
+        };
+        plane(0, w, h);
+        plane(1, rowOf, ch);
+        if (!together) plane(2, rowOf, ch);
+    });
+    auto out = create(w, h);
+    const auto& table = rgba8ToFloatTable();
+    PlanesParams p{w, h, w, rowOf, int(y), int(together ? y + 1 : y + c), together ? 2 : 1, 0, f.yFrom, f.yScale, f.rv, f.gu, f.gv, f.bu};
+    Dispatch d;
+    d.kernel = "yuv_expand";
+    d.textures = {out.get(), packed.get()};
+    d.params = &p;
+    d.paramsSize = sizeof p;
+    d.table = std::span<const float>(table.data(), table.size());
+    d.groupsX = (w + 15) / 16;
+    d.groupsY = (h + 15) / 16;
+    dispatch(d);
+    return out;
+}
+
 TexturePtr Device::uploadImage(const Image& img) {
+    if (const auto frame = img.planes()) return uploadPlanes(*frame, img.width(), img.height());
     const auto src = img.srgb8Source();
     if (!src || src->stride % 4 != 0 || src->bytes.size() < size_t(src->stride) * size_t(img.height())) return upload(img);
     auto packed = uploadBytes(src->bytes.data(), size_t(src->stride) * size_t(img.height()));

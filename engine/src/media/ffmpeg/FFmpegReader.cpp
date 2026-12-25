@@ -311,6 +311,66 @@ private:
 
     std::unique_ptr<SwsContext, Free> m_ctx;
     Key m_key;
+
+public:
+    // What prepare() would set the converter to, for a frame that goes to the graphics card as it is.
+    static void colours(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info, Image::Planes& to) {
+        const AVColorRange range = f.color_range != AVCOL_RANGE_UNSPECIFIED ? f.color_range : file.color_range;
+        const bool full = range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
+        double kr = 0.299, kb = 0.114;
+        switch (matrixOf(f, file, info)) {
+            case SWS_CS_ITU709: kr = 0.2126, kb = 0.0722; break;
+            case SWS_CS_SMPTE240M: kr = 0.212, kb = 0.087; break;
+            case SWS_CS_FCC: kr = 0.30, kb = 0.11; break;
+            case SWS_CS_BT2020: kr = 0.2627, kb = 0.0593; break;
+            default: break;
+        }
+        const double kg = 1 - kr - kb, c = full ? 1.0 : 255.0 / 224.0;
+        to.yFrom = full ? 0.0f : 16.0f;
+        to.yScale = full ? 1.0f : float(255.0 / 219.0);
+        to.rv = float(2 * (1 - kr) * c);
+        to.bu = float(2 * (1 - kb) * c);
+        to.gu = float(-2 * kb * (1 - kb) / kg * c);
+        to.gv = float(-2 * kr * (1 - kr) / kg * c);
+    }
+};
+
+// A decoded frame on its way to the card. Whoever wants its pixels here after all has them converted as ever.
+class FramePlanes final : public Image::Planes {
+public:
+    FramePlanes(std::shared_ptr<AVFrame> frame, const AVCodecParameters& file, const MediaInfo& info) : m_frame(std::move(frame)) {
+        m_space = file.color_space;
+        m_range = file.color_range;
+        m_info.colorPrimaries = info.colorPrimaries;
+        m_info.colorTransfer = info.colorTransfer;
+        const bool together = m_frame->format == AV_PIX_FMT_NV12;
+        for (std::size_t i = 0; i < (together ? 2u : 3u); ++i) data[i] = m_frame->data[i], stride[i] = m_frame->linesize[i];
+        FrameToRgb::colours(*m_frame, file, info, *this);
+    }
+    std::vector<uint8_t> pixels() const override {
+        perf::ScopedStage stage(perf::Stage::Convert);
+        AVCodecParameters file{};
+        file.color_space = m_space;
+        file.color_range = m_range;
+        const int w = m_frame->width, h = m_frame->height, row = ((w * 4 + 63) / 64) * 64;  // whole vectors are written
+        FrameToRgb toRgb;
+        SwsContext* sws = toRgb.prepare(*m_frame, file, m_info, AV_PIX_FMT_RGBA, w, h);
+        if (!sws) return {};
+        std::vector<uint8_t> px(size_t(row) * size_t(h) + 128);
+        uint8_t* dst[4] = {px.data(), nullptr, nullptr, nullptr};
+        int dstStride[4] = {row, 0, 0, 0};
+        sws_scale(sws, m_frame->data, m_frame->linesize, 0, h, dst, dstStride);
+        if (row != w * 4)
+            for (int y = 1; y < h; ++y) std::memmove(px.data() + size_t(y) * size_t(w) * 4, px.data() + size_t(y) * size_t(row), size_t(w) * 4);
+        px.resize(size_t(w) * size_t(h) * 4);
+        return px;
+    }
+
+private:
+    std::shared_ptr<AVFrame> m_frame;
+    AVColorSpace m_space;
+    AVColorRange m_range;
+    MediaInfo m_info;  // only what tells the colours
 };
 
 // How a file asks to be shown: turned or mirrored (a phone held upright records a sideways picture and says so), and
@@ -558,7 +618,8 @@ public:
             }
         }
         if (!toRgb) toRgb = std::make_unique<FrameToRgb>();
-        ConstImagePtr img = convert(frame.get(), *toRgb, width, height);
+        ConstImagePtr img = asCoded(frame, width);
+        if (!img) img = convert(frame.get(), *toRgb, width, height);
         {
             std::lock_guard lk(m_convertMutex);
             m_converters.push_back(std::move(toRgb));
@@ -819,6 +880,15 @@ private:
         return {};
     }
 
+    // Plain 8-bit video at its own size is handed on as it was decoded; anything that needs more done to it is not (null).
+    ConstImagePtr asCoded(const std::shared_ptr<AVFrame>& f, int width) const {
+        const bool plain = f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_NV12;
+        if (width || !plain || m_info.isStill || !m_presentation.asCoded() || f->linesize[0] <= 0 || f->linesize[1] <= 0 ||
+            av_frame_get_side_data(f.get(), AV_FRAME_DATA_ICC_PROFILE) || m_info.colorTransfer == "smpte2084" ||
+            m_info.colorTransfer == "arib-std-b67" || m_info.colorPrimaries == "bt2020")
+            return nullptr;
+        return std::make_shared<Image>(Image::fromPlanes(std::make_shared<FramePlanes>(f, *m_video->stream->codecpar, m_info), f->width, f->height));
+    }
     // The frame as linear light in the working space; nullptr when its pixel format cannot be converted.
     // width x height: the size it is wanted at, as it is shown; 0 for its own.
     ConstImagePtr convert(AVFrame* f, FrameToRgb& toRgb, int width, int height) {
