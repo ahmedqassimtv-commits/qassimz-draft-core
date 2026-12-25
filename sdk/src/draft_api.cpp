@@ -1783,6 +1783,26 @@ int qd_mask_take_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double box[4]) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !box) return 0;
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    Node* fx = clipNode(*c, effect);
+    if (!fx) return fail("effect not found");
+    RenderContext ctx;
+    ctx.time = secs(time) - c->start;
+    ctx.rate = s->frameRate;
+    ctx.width = s->width;
+    ctx.height = s->height;
+    const auto at = fx->drawnBox(ctx);
+    if (!at) return fail("nothing is written in it");
+    for (int i = 0; i < 4; ++i) box[i] = double((*at)[std::size_t(i)]);
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value) {
     try {
     auto s = seqOf(p, seq);
@@ -1844,6 +1864,9 @@ void qd_playback_set_shown_size(qd_playback* pb, int width, int height) { if (pb
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
 void qd_playback_set_paused_quality(qd_playback* pb, float q) { if (pb) pb->engine->setPausedQuality(q); }
 void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setTransparencyGrid(on != 0); }
+void qd_playback_hear(qd_playback* pb, int what) {
+    if (pb && what >= 0 && what <= 3) pb->engine->setHeard(static_cast<PlaybackEngine::Heard>(what));
+}
 void qd_playback_mute_effects(qd_playback* pb, int on) { if (pb) pb->engine->setMuteEffects(on != 0); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
 void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms) { if (pb) pb->engine->setUserAudioOffset(ms / 1000.0); }

@@ -166,7 +166,7 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
 
 bool Editor::dialogKey(int vk, unsigned mods) {
     if (!m_dialog && (m_editId.empty() || !m_editText)) return false;
-    if (m_typing && m_editId == m_typing->id && (vk == KeyUp || vk == KeyDown)) {  // a step up or down, seen at once
+    if (m_typing && m_editId == m_typing->id && m_typing->rate <= 0 && (vk == KeyUp || vk == KeyDown)) {  // a step up or down, seen at once
         char* end = nullptr;
         const double now = std::strtod(m_typing->text.c_str(), &end);
         if (end == m_typing->text.c_str() || !std::isfinite(now)) return true;
@@ -284,9 +284,9 @@ void Editor::openDialog(const std::string& kind) {
         d.choice["template"] = 0;
         for (std::size_t i = 0; i < std::size(kPresets); ++i)
             if (prefString("General", "Default sequence preset", "") == kPresets[i].name) d.choice["template"] = int(i);
-        d.choice["renderer"] = 0;
-        d.choice["display"] = 0;
-        d.choice["audio"] = 0;
+        d.choice["renderer"] = prefString("Graphics", "Renderer", "Automatic") == "Software only";
+        d.choice["display"] = int(timeShown());
+        d.choice["audio"] = prefString("Project", "Audio display", "Audio samples") == "Milliseconds";
         d.choice["proxy"] = 0;
         d.flag["proxies"] = false;
     } else if (kind == "new-sequence") {
@@ -601,7 +601,7 @@ void Editor::paintNewProject(const Rect& card) {
     choiceField("np:renderer", {fx, y, fw, 24}, {gpu, "Software only"}, d.choice["renderer"]);
     y += 32;
     label("Display format");
-    choiceField("np:display", {fx, y, fw, 24}, {"Timecode", "Frames", "Feet + Frames"}, d.choice["display"]);
+    choiceField("np:display", {fx, y, fw, 24}, {"Timecode", "Feet + Frames 16mm", "Feet + Frames 35mm", "Frames"}, d.choice["display"]);
     y += 32;
     label("Audio display");
     choiceField("np:audio", {fx, y, fw, 24}, {"Audio samples", "Milliseconds"}, d.choice["audio"]);
@@ -668,6 +668,13 @@ void Editor::acceptNewProject() {
     qd_history_clear(m_project);
     if (dd.flag["proxies"] && !proxyIds.empty())
         qd_proxies_configure(m_project, u8s(dir / "Proxies").c_str(), proxyIds[std::size_t(std::clamp(dd.choice["proxy"], 0, int(proxyIds.size()) - 1))].c_str(), 1);
+    m_prefs[prefKey("Project", "Display format")] = std::to_string(dd.choice["display"]);
+    m_prefs[prefKey("Project", "Audio display")] = std::string(dd.choice["audio"] == 1 ? "Milliseconds" : "Audio samples");
+    if ((dd.choice["renderer"] == 1) != (prefString("Graphics", "Renderer", "Automatic") == "Software only")) {
+        m_prefs[prefKey("Graphics", "Renderer")] = std::string(dd.choice["renderer"] == 1 ? "Software only" : "Automatic");
+        applyRenderBackend();
+    }
+    savePrefs();
     m_projectName = name;
     if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) == 1) {

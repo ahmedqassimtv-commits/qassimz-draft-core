@@ -428,6 +428,12 @@ size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
         std::lock_guard ml(m_meterMutex);
         m_meter.add(b);
     }
+    if (const Heard what = m_ears.load(std::memory_order_relaxed); what != Heard::All) {
+        const std::size_t ch = std::size_t(m_opt.audio.channels), kept = what == Heard::Left ? 0 : what == Heard::Right ? 1 : ch;
+        for (std::size_t i = 0; i < frames; ++i)
+            for (std::size_t c = 0; c < ch; ++c)
+                if (c != kept) out[i * ch + c] = 0;
+    }
     return frames;
 }
 

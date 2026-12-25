@@ -5,6 +5,8 @@
 // composition, and filters in the photo editor are all Nodes. Clip effect stacks are
 // simply chains of single-input nodes; compositions are full graphs (NodeGraph).
 #include <functional>
+#include <array>
+#include <optional>
 #include <map>
 #include <memory>
 #include <span>
@@ -83,6 +85,10 @@ public:
 
     // Produce the output image. `inputs` has inputCount() entries (may be null if unconnected).
     virtual ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> inputs) = 0;
+
+    // Where in the frame what this node draws lies, as {left, top, right, bottom} in the authoring size's pixels; nothing
+    // when it fills the frame or does not know. It lets a title be aligned by its letters.
+    virtual std::optional<std::array<float, 4>> drawnBox(const RenderContext& /*ctx*/) { return std::nullopt; }
 
     // Optional GPU implementation. Nodes without one run on the CPU and the renderer
     // moves the image between GPU and CPU automatically (results are identical).

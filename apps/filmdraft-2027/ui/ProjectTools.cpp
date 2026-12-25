@@ -36,6 +36,15 @@ bool has(const std::string& text, const std::string& words) { return lower(text)
 struct Rate { const char* name; int num, den; };
 constexpr Rate kRates[] = {{"23.976 fps", 24000, 1001}, {"24 fps", 24, 1}, {"25 fps", 25, 1}, {"29.97 fps", 30000, 1001}, {"30 fps", 30, 1},
                            {"50 fps", 50, 1}, {"59.94 fps", 60000, 1001}, {"60 fps", 60, 1}, {"120 fps", 120, 1}};
+Json parse(const char* text) {
+    auto r = Json::parse(text ? text : "{}");
+    return r ? r.value() : Json::object();
+}
+std::filesystem::path u8path(const std::string& s) { return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size())); }
+std::string u8str(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+}
 constexpr int kSound[] = {32000, 44100, 48000, 88200, 96000};
 constexpr const char* kChannels[] = {"As Recorded", "Left on Both Sides", "Right on Both Sides", "Swap Left and Right", "Mix to Mono"};
 }  // namespace
@@ -522,7 +531,7 @@ bool Editor::targeted(qd_id track) const {
 
 // ---------------------------------------------------------------- dialogs
 bool Editor::isToolDialog(std::string_view kind) {
-    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret", "transcribe", "pauses"})
+    for (const std::string_view k : {"seq-settings", "project-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret", "transcribe", "pauses"})
         if (k == kind) return true;
     return false;
 }
@@ -596,6 +605,23 @@ bool Editor::openToolDialog(const std::string& kind) {
         d.flag["cut"] = clip != 0;
         d.flag["mark"] = false;
         d.flag["subs"] = clip == 0;
+    } else if (kind == "project-settings") {
+        d.w = 470;
+        d.h = 372;
+        d.choice["display"] = int(timeShown());
+        d.choice["audio"] = prefString("Project", "Audio display", "Audio samples") == "Milliseconds";
+        d.choice["renderer"] = 0;
+        for (std::size_t i = 0; i < rendererChoices().size(); ++i)
+            if (rendererChoices()[i] == prefString("Graphics", "Renderer", rendererChoices().front())) d.choice["renderer"] = int(i);
+        d.text["action"] = prefString("Project", "Action safe", "10");
+        d.text["title"] = prefString("Project", "Title safe", "20");
+        const Json now = parse(qd_proxies_settings_json(m_project));
+        d.flag["proxies"] = now.at("automatic").isBool() ? now.at("automatic").asBool() : now.at("automatic").asNumber(0) != 0;
+        d.choice["proxy"] = 0;
+        const Json all = parse(qd_proxy_presets_json());
+        if (all.isArray())
+            for (std::size_t i = 0; i < all.size(); ++i)
+                if (all.asArray()[i].at("id").asString() == now.at("preset").asString()) d.choice["proxy"] = int(i);
     } else if (kind == "automate") {
         d.w = 400;
         d.h = 268;
@@ -687,6 +713,27 @@ void Editor::paintToolDialog(const Rect& card) {
         numericField("dlg:sense", {wide.x, sy, 70, 24}, d.text["sense"], 5, 0, 100, nullptr);
         text("%", {wide.x + 78, sy + 5, 20, 14}, 12, C::textFaint);
         ok = "Analyze";
+    } else if (d.kind == "project-settings") {
+        dialogFrame(card, "Project Settings");
+        label("Renderer", 0);
+        choiceField("dlg:renderer", field(0), rendererChoices(), d.choice["renderer"]);
+        label("Display format", 1);
+        choiceField("dlg:display", field(1), {"Timecode", "Feet + Frames 16mm", "Feet + Frames 35mm", "Frames"}, d.choice["display"]);
+        label("Audio display", 2);
+        choiceField("dlg:audio", field(2), {"Audio samples", "Milliseconds"}, d.choice["audio"]);
+        label("Title Safe Area", 3);
+        numericField("dlg:title", field(3, 70), d.text["title"], 1, 0, 90, nullptr);
+        text("%", {wide.x + 78, row(3) + 5, 20, 14}, 12, C::textFaint);
+        label("Action Safe Area", 4);
+        numericField("dlg:action", field(4, 70), d.text["action"], 1, 0, 90, nullptr);
+        text("%", {wide.x + 78, row(4) + 5, 20, 14}, 12, C::textFaint);
+        m_c->fillRect({x, row(5) + 2, card.w - 32, 1}, T(C::divider));
+        checkBox("dlg:proxies", x, row(5) + 16, d.flag["proxies"], "Make proxies on import");
+        std::vector<std::string> presets;
+        if (const Json all = parse(qd_proxy_presets_json()); all.isArray())
+            for (const Json& p : all.asArray()) presets.push_back(p.at("name").asString());
+        choiceField("dlg:proxy", {wide.x, row(6) + 10, wide.w, 24}, presets, d.choice["proxy"]);
+        text("Preset", {x, row(6) + 15, 110, 14}, 12, C::textMuted);
     } else if (d.kind == "automate") {
         dialogFrame(card, "Automate to Sequence");
         label("Order", 0);
@@ -750,6 +797,26 @@ bool Editor::acceptToolDialog() {
     };
     if (d.kind == "interpret") return acceptInterpret(d);
     if (d.kind == "transcribe") return acceptTranscribe(d);
+    if (d.kind == "project-settings") {
+        m_prefs[prefKey("Project", "Display format")] = std::to_string(d.choice.at("display"));
+        m_prefs[prefKey("Project", "Audio display")] = std::string(d.choice.at("audio") == 1 ? "Milliseconds" : "Audio samples");
+        m_prefs[prefKey("Project", "Title safe")] = d.text.at("title");
+        m_prefs[prefKey("Project", "Action safe")] = d.text.at("action");
+        const auto renderers = rendererChoices();
+        if (const std::string to = renderers[std::size_t(std::clamp(d.choice.at("renderer"), 0, int(renderers.size()) - 1))]; to != prefString("Graphics", "Renderer", renderers.front())) {
+            m_prefs[prefKey("Graphics", "Renderer")] = to;
+            applyRenderBackend();
+        }
+        savePrefs();
+        const Json all = parse(qd_proxy_presets_json()), now = parse(qd_proxies_settings_json(m_project));
+        if (all.isArray() && all.size() > 0) {
+            std::string dir = now.at("directory").asString();
+            if (dir.empty()) dir = m_projectPath.empty() ? m_host.documentsDir() + "/FilmDraft Pro/Proxies" : u8str(u8path(m_projectPath).parent_path() / "Proxies");
+            qd_proxies_configure(m_project, dir.c_str(), all.asArray()[std::size_t(std::clamp(d.choice.at("proxy"), 0, int(all.size()) - 1))].at("id").asString().c_str(), d.flag.at("proxies"));
+        }
+        close();
+        return true;
+    }
     if (d.kind == "seq-settings") {
         const int i = d.choice.at("rate");
         const int num = i < 0 ? std::atoi(d.text.at("num").c_str()) : kRates[std::size_t(i)].num, den = i < 0 ? std::atoi(d.text.at("den").c_str()) : kRates[std::size_t(i)].den;

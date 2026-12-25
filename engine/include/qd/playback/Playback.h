@@ -112,6 +112,9 @@ public:
     uint64_t picture();
     // Audio device callback: fills `frames` interleaved float frames (silence when paused/underrun).
     size_t pullAudio(float* interleaved, size_t frames);
+    // What reaches the ears, and nothing else: the meters, the mix and an export go on as they are.
+    enum class Heard { All, Left, Right, Nothing };
+    void setHeard(Heard what) { m_ears.store(what, std::memory_order_relaxed); }
     // Blocks until the frame at the playhead is rendered (for tests, exports of a still, thumbnails).
     bool waitForFrame(int64_t frameIndex, int timeoutMs);
 
@@ -127,6 +130,7 @@ private:
     void audioLoop();
     void scoutLoop();  // goes ahead to the next cuts, so the first picture after one is at hand
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
+    std::atomic<Heard> m_ears{Heard::All};
     size_t pullScrubLocked(float* out, size_t frames);
     double clockSecondsLocked();       // m_mutex held
     double heardSecondsLocked();       // the sound's place, going evenly between the device's calls

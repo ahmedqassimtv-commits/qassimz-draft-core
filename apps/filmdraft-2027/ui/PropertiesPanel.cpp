@@ -36,11 +36,83 @@ void Editor::commitTyping() {
     m_typing.reset();
     m_editId.clear();
     m_editText = nullptr;
+    if (t.rate > 0) {
+        if (const auto at = readTime(t.text, t.rate, t.from)) t.set(std::clamp(*at, t.lo, t.hi));
+        return;  // where one looks is not an edit
+    }
     char* end = nullptr;
     const double v = std::strtod(t.text.c_str(), &end);
     if (end == t.text.c_str() || !std::isfinite(v)) return;  // not a number: the value stays what it was
     t.set(std::clamp(v, t.lo, t.hi));
     if (!m_dialog || m_dialog->kind != "preferences") edited();  // a preference is not the project's
+}
+
+// Read from the right: pictures, seconds, minutes, hours, two figures each, whatever stands between them or nothing at
+// all; a sign goes on from where it is.
+std::optional<double> Editor::typedTime(const std::string& typed, double rate, double from) {
+    std::string s;
+    for (const char c : typed)
+        if (c != ' ') s += c;
+    const int way = s.empty() ? 0 : s[0] == '+' ? 1 : s[0] == '-' ? -1 : 0;
+    if (way) s.erase(0, 1);
+    if (s.empty() || rate <= 0) return std::nullopt;
+    std::vector<long long> parts{0};
+    if (s.find_first_of(":;.,") == std::string::npos) {
+        if (s.find_first_not_of("0123456789") != std::string::npos || s.size() > 12) return std::nullopt;
+        parts.clear();
+        for (std::size_t end = s.size(); end > 0;) {
+            const std::size_t begin = parts.size() == 3 || end < 2 ? 0 : end - 2;
+            parts.push_back(std::atoll(s.substr(begin, end - begin).c_str()));
+            end = begin;
+        }
+        std::ranges::reverse(parts);
+    } else {
+        for (const char c : s) {
+            if (c >= '0' && c <= '9') parts.back() = std::min(parts.back() * 10 + (c - '0'), 1000000LL);
+            else if (std::string_view(":;.,").find(c) != std::string_view::npos) parts.push_back(0);
+            else return std::nullopt;
+        }
+        if (parts.size() > 4) return std::nullopt;
+    }
+    double seconds = double(parts.back()) / rate, unit = 1;
+    for (std::size_t i = parts.size() - 1; i-- > 0; unit *= 60) seconds += double(parts[i]) * unit;
+    return way ? from + way * seconds : seconds;
+}
+
+float Editor::timeCell(const std::string& id, float x, float cy, float size, const std::string& shown, double seconds, double most, double rate, std::function<void(double)> set) {
+    const float w = measure(shown, size, 400, true), high = size + 7;
+    if (m_typing && m_typing->id == id && m_editId == id) {
+        const Rect f{x - 5, cy - high / 2 - 1, w + 14, high + 2};
+        m_c->fillRoundRect(f, 3, T(C::field));
+        m_c->strokeRoundRect(f, 3, 1.5f, T(C::accent));
+        fieldLine(id, m_typing->text, {x, cy - size / 2 - 1.5f, f.w - 9, size + 3}, f, size, C::text);
+        return f.right();
+    }
+    text(shown, {x, cy - size / 2 - 1.5f, w + 5, size + 3}, size, C::accent, 400, 0, true);
+    auto& h = hit({x - 3, cy - high / 2 - 1, w + 6, high + 2}, id, Cursor::Number);
+    h.tip = shownText("Drag to move, click to type a time");
+    h.tipBody = shownText("1000 is ten seconds, +100 is one second on. Ctrl+click changes how it is written");
+    const auto type = [this, id, shown, seconds, most, rate, set] {
+        m_typing = Typing{id, shown, 0, most, set, rate, seconds};
+        typeInto(id, m_typing->text);
+    };
+    h.dbl = [type](const Mouse&) { type(); };
+    h.down = [this, type, seconds, most, rate, set](const Mouse& m) {
+        if (m.mods & ModCtrl) return nextTimeShown();
+        struct Pull { double at; long long sent; float pressed, last; bool moved = false; };
+        const auto p = std::make_shared<Pull>(Pull{seconds * rate, std::llround(seconds * rate), m.x, m.x});
+        startDrag([p, set, most, rate](const Mouse& mm) {
+            if (!p->moved && std::fabs(mm.x - p->pressed) < 3) return;
+            p->moved = true;
+            p->at = std::clamp(p->at + (mm.x - p->last) * (mm.mods & ModShift ? 10 : mm.mods & ModCtrl ? 0.1 : 1), 0.0, most * rate);
+            p->last = mm.x;
+            if (const long long to = std::llround(p->at); to != p->sent) set(double(p->sent = to) / rate);
+        }, [p, type](const Mouse&) {
+            if (!p->moved) type();
+        }, Cursor::Number);
+        m_drag->paced = m_drag->endless = true;
+    };
+    return x + w;
 }
 
 // A number that is pulled or typed, with its unit after it. Returns where it ends.

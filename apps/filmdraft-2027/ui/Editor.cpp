@@ -773,6 +773,7 @@ void Editor::stopPlayback() {
         openerOwnsPlayback = slot->opening;
         if (!openerOwnsPlayback) slot->pb = nullptr;
     }
+    closeComparison();
     if (m_pb && !openerOwnsPlayback) qd_playback_free(m_pb);
     m_pb = nullptr;
     m_frameIndex = -2;
@@ -880,6 +881,7 @@ void Editor::importFiles(const std::vector<std::string>& paths) {
     std::vector<const char*> ptrs;
     for (const auto& p : paths) ptrs.push_back(p.c_str());
     const Json r = parse(qd_media_import(m_project, ptrs.data(), int(ptrs.size()), 0));
+    rememberMedia(paths);
     std::string failed;
     for (const Json& f : r.at("failed").isArray() ? r.at("failed").asArray() : Json::Array{})
     {
@@ -1277,16 +1279,27 @@ void Editor::sourceSeek(double t) {
     m_host.invalidate();
 }
 
+// Where the Source clip's picture, or its sound, goes: to the track it was dragged beside, or the first targeted one.
+std::size_t Editor::patchTrack(bool video) const {
+    std::size_t first = m_tracks.size();
+    for (std::size_t i = 0; i < m_tracks.size(); ++i) {
+        const TrackView& t = m_tracks[i];
+        if (t.video != video) continue;
+        if (t.id == m_patchTo[video ? 0 : 1]) return i;
+        if (t.target && first == m_tracks.size()) first = i;
+    }
+    return first;
+}
+
 void Editor::edit(bool insert) {
     if (!m_project || m_src.path.empty() || m_opening || m_exporting) return;
     qd_id v = 0, a = 0;
-    for (const auto& t : m_tracks) {
-        if (t.target && t.video && !v) v = t.id;
-        if (t.target && !t.video && !a) a = t.id;
-    }
+    if (const std::size_t t = patchTrack(true); t < m_tracks.size()) v = m_tracks[t].id;
+    if (const std::size_t t = patchTrack(false); t < m_tracks.size()) a = m_tracks[t].id;
     if (!m_patch[0]) v = 0;
     if (!m_patch[1]) a = 0;
     const double in = m_src.in >= 0 ? m_src.in : 0, out = m_src.out > in ? m_src.out : m_src.duration;
+    if (v && a && m_src.hasVideo && m_src.hasAudio && std::ranges::any_of(m_src.split, [](double t) { return t >= 0; })) return editSplit(insert, v, a, in, out);
     qd_id ids[8];
     const int n = insert ? qd_edit_insert(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, m_position, m_src.hasVideo ? v : 0,
                                           m_src.hasAudio ? a : 0, ids, 8)
@@ -1319,6 +1332,7 @@ void Editor::markIn(bool program, bool out) {
         if (m_pb) qd_playback_set_range(m_pb, m_in, m_out);
     } else {
         (out ? m_src.out : m_src.in) = m_src.position;
+        m_src.split[out ? 1 : 0] = m_src.split[out ? 3 : 2] = -1;  // one point for both again
     }
     m_host.invalidate();
 }
@@ -1710,6 +1724,8 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Comparison View" || cmd == "compare") return m_compare.on;
+    if (cmd.starts_with("more:")) return moreChecked(cmd);
     if (cmd == "Loop") return shows("Loop", false);
     if (cmd == "Multi-Camera Record On/Off") return m_multicam.record;
     if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
@@ -2008,7 +2024,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Clear In") { if (m_sourceActive) m_src.in = -1; else m_in = -1; if (m_pb) qd_playback_set_range(m_pb, m_in, m_out); m_host.invalidate(); return; }
     if (cmd == "Clear Out") { if (m_sourceActive) m_src.out = -1; else m_out = -1; if (m_pb) qd_playback_set_range(m_pb, m_in, m_out); m_host.invalidate(); return; }
     if (cmd == "Clear In and Out") {
-        if (m_sourceActive) m_src.in = m_src.out = -1;
+        if (m_sourceActive) { m_src.in = m_src.out = -1; std::ranges::fill(m_src.split, -1.0); }
         else m_in = m_out = -1;
         if (m_pb) qd_playback_set_range(m_pb, -1, -1);
         m_host.invalidate();
@@ -2357,12 +2373,15 @@ void Editor::tick() {
     // While it plays, the playhead and the meters move with every tick and the picture only with every frame. Painting the
     // window for each of them took the processor the next frames needed, so they wait for the picture, or for a thirtieth
     // of a second when none comes.
+    for (qd_playback* pb : {m_pb, m_src.pb})
+        if (pb) qd_playback_hear(pb, m_quiet ? 3 : m_hear);
     bool moved = false;
     const bool playing = m_pb && qd_playback_is_playing(m_pb);
     if (m_pb) {
         const double p = qd_playback_position(m_pb);
         int fw = 0, fh = 0;
         const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);
+        if (m_compare.on && m_compare.pb && qd_playback_picture(m_compare.pb) != m_compare.picture) repaint = true;
         const unsigned long long picture = qd_playback_picture(m_pb);  // the same frame after an edit counts too
         if (p != m_position || idx != m_frameIndex || picture != m_seenPicture) {
             (picture != m_seenPicture || !playing ? repaint : moved) = true;

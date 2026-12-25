@@ -398,7 +398,8 @@ void Editor::bind(std::vector<MenuItem>& items) {
                     it.items.push_back(sep);
                 }
                 for (std::size_t i = 0; i < angles.size(); ++i) it.items.push_back(row("Select Camera " + std::to_string(i + 1)));
-            }
+            } else
+                it.items = submenuRows(it.label);
         }
         if (it.submenu) {
             bind(it.items);
@@ -444,8 +445,8 @@ void Editor::paintHeader(float w) {
         };
         x += tw + 20;
     }
-    // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
-    const char* icons[] = {"bell", "review", "export", "search"};
+    // Right: the whole screen, what is heard, notifications, export, search (36 apart), a divider, the workspaces and their menu.
+    const char* icons[] = {"fullscreen", "speaker", "bell", "export", "search"};
     float ix = w - 30;
     for (const char* ic : icons) {
         const std::string id = std::string("hdr:") + ic;
@@ -455,9 +456,11 @@ void Editor::paintHeader(float w) {
         if (what == "export") act = [this] { m_mode = "export"; };
         else if (what == "bell") act = [this] { m_mode = "edit"; command("Events"); };
         else if (what == "search" && m_project) act = [this] { m_mode = "edit"; command("Find…"); };
-        iconButton(id, ic, {ix - 6, y0 + 6, 28, 28}, 16, act ? C::text : C::textOff, act);
-        m_nextHits.back().tip = what == "bell" ? "Events" : what == "search" ? "Find…" : what == "export" ? "Export" : "Comments";
-        if (what == "review") m_nextHits.back().tipWhy = shownText("Comments need a review link, and there is no review service yet.");
+        else if (what == "speaker") act = [this] { m_quiet = !m_quiet; m_host.invalidate(); };
+        else if (what == "fullscreen" && m_seq) act = [this] { command("Toggle Full Screen"); };
+        iconButton(id, what == "speaker" && m_quiet ? "speaker-off" : ic, {ix - 6, y0 + 6, 28, 28}, 16, !act ? C::textOff : what == "speaker" && m_quiet ? C::accent : C::text, act);
+        m_nextHits.back().tip = shownText(what == "bell" ? "Events" : what == "search" ? "Find…" : what == "export" ? "Export" : what == "speaker" ? m_quiet ? "Sound is off: click to hear again" : "Turn the sound off" : "Full Screen");
+        if (!act) m_nextHits.back().tipWhy = shownText(what == "fullscreen" ? "open a sequence first" : "open or make a project first");
         ix -= 36;
     }
     m_c->fillRect({ix + 15, y0 + 12, 1, 16}, T(C::divider));

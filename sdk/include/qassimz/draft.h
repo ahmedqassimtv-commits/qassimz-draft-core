@@ -420,6 +420,9 @@ QD_API int qd_mask_take_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect
 
 /* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
 QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);
+/* Where the letters of a text lie in the frame at `time` (the sequence's), as {left, top, right, bottom} in the sequence's
+ * pixels: what aligning a title needs. 1, or 0 when the effect draws no such thing or has nothing written in it. */
+QD_API int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double box[4]);
 QD_API int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value);
 
 /* ---- real-time playback (program monitor). Video renders ahead on its own thread; audio is mixed
@@ -441,6 +444,8 @@ QD_API void qd_playback_set_paused_quality(qd_playback* pb, float quality); /* s
 QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
 QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
+/* What reaches the ears: 0 everything, 1 the left channel alone, 2 the right, 3 nothing. The meters and exports are as they were. */
+QD_API void qd_playback_hear(qd_playback* pb, int what);
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
 /* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
    positive when the sound is heard later than the device says, so the picture waits for it. Playback only, never

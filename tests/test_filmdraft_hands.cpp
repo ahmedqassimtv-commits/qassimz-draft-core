@@ -3231,3 +3231,188 @@ FTEST(filmdraft_a_number_follows_the_hand) {
     d.ed.key('Z', kCtrl);
     FCHECK(near(scale(), 91));  // the whole pull is one step
 }
+
+// Comparison View: another moment beside the playhead's, the same frame before its effects, three ways to lay them out.
+FTEST(filmdraft_two_pictures_are_compared) {
+    Desk d("fd_hand_compare");
+    if (!d.ready) return;
+    d.ed.command("Comparison View");
+    const auto settle = [&] {
+        for (int i = 0; i < 100; ++i) {
+            d.paint();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            d.ed.tick();
+        }
+    };
+    settle();
+    const double at = d.ed.positionForTests();
+    const auto [x, y] = d.spot("cmp:time");
+    d.drag(x, y, x + 30, y);
+    FCHECK(near(d.ed.positionForTests(), at));  // the playhead stays: only the reference is chosen
+    FCHECK(d.ed.pressControl("cmp:prev"));
+    d.paint();
+    FCHECK(d.ed.pressControl("cmp:layout:1"));
+    d.paint();
+    const auto [cx, cy] = d.spot("cmp:cut");
+    d.drag(cx, cy, cx - 40, cy);
+    const auto [nx, ny] = d.spot("cmp:cut");
+    FCHECK(std::fabs(nx - (cx - 40)) < 2 && std::fabs(ny - cy) < 2);
+    FCHECK(d.ed.pressControl("cmp:swap"));
+    FCHECK(d.ed.pressControl("cmp:layout:2"));
+    d.paint();
+    FCHECK(d.ed.pressControl("cmp:what"));
+    d.paint();
+    bool picks = false;
+    for (const auto& [id, r] : d.ed.hitPlacesForTests()) picks = picks || id == "cmp:time";
+    FCHECK(!picks);  // the frame at the playhead against itself: there is nothing to choose
+    d.ed.command("Comparison View");
+    d.paint();
+    FCHECK(!d.ed.pressControl("cmp:swap"));
+}
+
+// A time is typed as it is said: from the right, with or without what stands between the figures, or on from where it is.
+FTEST(filmdraft_a_time_is_typed_and_pulled) {
+    const auto at = [](const char* s, double from = 0) { return fd::Editor::typedTimeForTests(s, 25, from); };
+    FCHECK(near(at("1000"), 10) && near(at("5"), 0.2) && near(at("10203"), 62.12) && near(at("1:00:00"), 60) && near(at("01:00:00:00"), 3600) && near(at("2."), 2));
+    FCHECK(near(at("+100", 5), 6) && near(at("-10", 5), 4.6) && at("ten") == -1 && at("") == -1 && at("1:2:3:4:5") == -1);
+    Desk d("fd_hand_time");
+    if (!d.ready) return;
+    d.paint();
+    for (const char* id : {"tl:time", "pgm:time"}) {
+        d.ed.seekForTests(0);
+        d.paint();
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.ed.key('A', kCtrl);
+        for (const char c : {'2', '0', '0'}) d.ed.character(std::uint32_t(c));
+        d.ed.key(fd::KeyEnter, 0);
+        d.paint();
+        FCHECK(near(d.ed.positionForTests(), 2));
+        d.drag(x, y, x + 20, y);
+        FCHECK(d.ed.positionForTests() > 2.3);
+    }
+}
+
+// The Source clip's V1 is dragged beside another track, and Overwrite puts the picture there.
+FTEST(filmdraft_the_source_is_patched_to_another_track) {
+    const std::string shot = twoShots("qd-patch.mp4", 320, 180);
+    Desk d("fd_hand_patch");
+    if (!d.ready || shot.empty()) return;
+    d.ed.importFilesForTests({shot});
+    d.ed.openInSourceForTests(0);
+    d.paint();
+    const auto [x, y] = d.spot("trk:patch:V1");
+    const auto [tx, ty] = d.spot("trk:target:V2");
+    d.drag(x, y, x, ty);
+    const auto [nx, ny] = d.spot("trk:patch:V1");
+    FCHECK(std::fabs(ny - ty) < 2 && std::fabs(nx - x) < 1);
+    FCHECK(d.ed.pressControl("meters:solo:L"));
+    d.paint();
+    FCHECK(d.ed.pressControl("hdr:speaker"));
+    d.paint();
+}
+
+// The submenus that follow the project have their rows, and the rows do what they say.
+FTEST(filmdraft_the_submenus_are_not_empty) {
+    Desk d("fd_hand_submenus");
+    if (!d.ready) return;
+    for (const char* name : {"Get Properties for", "Video Options", "Modify", "Go to Gap", "Display Mode", "Magnification", "Guide Templates", "Panel Group Settings"})
+        FCHECK(d.ed.submenuForTests(name).size() >= 2);
+    d.ed.command("more:guides:thirds");
+    FCHECK(d.ed.guidesForTests().size() == 4);
+    d.ed.command("more:size:50");
+    d.paint();
+    bool half = false;
+    for (const auto& row : d.ed.submenuForTests("Magnification")) half = half || (row.label == "50%" && row.checked);
+    FCHECK(half);
+    d.ed.seekForTests(0);
+    const double from = d.ed.positionForTests();
+    d.ed.command("more:gap:next");
+    FCHECK(d.ed.positionForTests() >= from);
+}
+
+// A title is brought to the edges of the frame by its letters, and over and under what lies with it.
+FTEST(filmdraft_a_title_is_aligned_and_arranged) {
+    Desk d("fd_hand_align");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id made = d.ed.addTitleForTests("Hello");
+    FCHECK(made != 0);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({made});
+    const auto box = [&] {
+        std::array<double, 4> b{};
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(made) + "\",\"time\":0}}";
+        const auto r = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+        for (const auto& n : r.value().at("result").at("generator").asArray())
+            if (n.at("type").asString() == "fx.generate.text") qd_effect_box(p, d.seq, made, std::stoull(n.at("id").asString()), 0.1, b.data());
+        return b;
+    };
+    d.ed.command("more:align:Left");
+    FCHECK(std::fabs(box()[0]) < 1 && box()[2] > 50);
+    d.ed.command("more:align:Bottom");
+    const auto [w, h] = d.ed.sequenceSize();
+    FCHECK(std::fabs(box()[3] - h) < 1);
+    d.ed.command("more:align:Center Horizontally");
+    FCHECK(std::fabs(box()[0] + box()[2] - w) < 2);
+    d.ed.command("more:arrange:Bring to Front");  // nothing is in front of it: it stays
+    FCHECK(!d.ed.submenuForTests("Arrange").empty() && d.ed.submenuForTests("Arrange")[0].enabled);
+}
+
+// Times are written, and read, as the project says: timecode, feet and frames, frames.
+FTEST(filmdraft_times_are_written_as_the_project_says) {
+    Desk d("fd_hand_times");
+    if (!d.ready) return;
+    const double fps = d.ed.fpsForTests();
+    FCHECK(d.ed.shownTimeForTests(1.0) == "00:00:01:00");
+    for (int i = 0; i < 3; ++i) d.ed.nextTimeShownForTests();
+    FCHECK(d.ed.shownTimeForTests(2.0) == std::to_string(std::llround(2 * fps)));
+    FCHECK(std::fabs(d.ed.readTimeForTests("48") - 48 / fps) < 1e-9);
+    d.ed.nextTimeShownForTests();
+    d.ed.nextTimeShownForTests();
+    FCHECK(std::fabs(d.ed.readTimeForTests("2+08") - 88 / fps) < 1e-9);
+    d.ed.command("more:project-settings");
+    d.paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    d.paint();
+    (void)d.spot("dlg:title");
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    d.paint();
+}
+
+// Mark Split: the sound begins before the picture, and the two keep their places against each other.
+FTEST(filmdraft_a_split_edit_leads_with_the_sound) {
+    const std::string shot = twoShots("qd-split.mp4", 320, 180);
+    Desk d("fd_hand_split");
+    if (!d.ready || shot.empty()) return;
+    d.ed.importFilesForTests({shot});
+    d.ed.openInSourceForTests(0);
+    d.paint();
+    d.ed.sourceSeekForTests(1.0);
+    d.ed.command("Mark Out");
+    d.ed.sourceSeekForTests(0.4);
+    d.ed.command("more:split:0");
+    d.ed.sourceSeekForTests(0.2);
+    d.ed.command("more:split:2");
+    for (const char* way : {"Overwrite", "Insert"}) {
+        const std::size_t before = d.ed.clipCountForTests();
+        std::set<qd_id> old;
+        for (const auto& c : d.ed.placedForTests()) old.insert(c.id);
+        d.ed.seekForTests(10);
+        d.ed.command(way);
+        FCHECK(d.ed.clipCountForTests() == before + 2);
+        double v = -1, a = -1, end[2] = {-1, -2};
+        for (const auto& c : d.ed.placedForTests())
+            if (!old.count(c.id)) {
+                (c.picture ? v : a) = c.start;
+                end[c.picture] = c.end;
+            }
+        if (std::fabs(v - a - 0.2) >= 0.05) std::printf("  %s: picture %.3f, sound %.3f, ends %.3f %.3f\n", way, v, a, end[1], end[0]);
+        FCHECK(std::fabs(v - a - 0.2) < 0.05);
+        FCHECK(std::fabs(end[0] - end[1]) < 0.05);
+        d.ed.command("Undo");
+        d.ed.command("Undo");
+        d.ed.command("Undo");
+    }
+}

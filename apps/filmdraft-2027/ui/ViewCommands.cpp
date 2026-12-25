@@ -165,6 +165,7 @@ void Editor::addMarkerOf(const char* type, const char* colour) {
 
 // The commands of this file; false: not one of them.
 bool Editor::viewCommand(const std::string& cmd) {
+    if (moreCommand(cmd)) return true;
     const auto flip = [this](const char* what, bool now) {
         m_prefs[prefKey("Timeline view", what)] = !now;
         savePrefs();
@@ -173,6 +174,11 @@ bool Editor::viewCommand(const std::string& cmd) {
     if (cmd == "Show Rulers") flip("Show Rulers", rulersShown());
     else if (cmd == "Show Guides") flip("Show Guides", guidesShown());
     else if (cmd == "Lock Guides") flip("Lock Guides", guidesLocked());
+    else if (cmd == "Comparison View" || cmd == "compare") {
+        m_compare.on = !m_compare.on;
+        if (!m_compare.on) closeComparison();
+        m_host.invalidate();
+    }
     else if (cmd == "Loop") {
         flip("Loop", shows("Loop", false));
         for (qd_playback* pb : {m_pb, m_src.pb})
@@ -205,8 +211,11 @@ bool Editor::viewCommand(const std::string& cmd) {
 
 // Whether one of them can be done now; no value: not one of them.
 std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
+    if (const auto known = moreEnabled(cmd)) return known;
     const bool idle = !m_exporting;
-    if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop") return m_seq != 0;
+    if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop" || cmd == "Comparison View" ||
+        cmd == "compare")
+        return m_seq != 0;
     if (cmd == "Clear Guides") return m_seq != 0 && !guides().empty();
     if (cmd == "Workspaces Bar" || cmd == "Show Logs" || cmd == "Copy System Info" || cmd == "FilmDraft Pro Help…" || cmd == "Learn" ||
         cmd == "What's New in 2027" || cmd == "Release Notes" || cmd == "Updates…" || cmd == "Send Feedback…")
@@ -226,6 +235,7 @@ std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
 
 std::string Editor::viewDisabledReason(const std::string& cmd) const {
     if (!viewEnabled(cmd)) return {};
+    if (moreEnabled(cmd)) return moreDisabledReason(cmd);
     if (toolEnabled(cmd)) return toolDisabledReason(cmd);
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";

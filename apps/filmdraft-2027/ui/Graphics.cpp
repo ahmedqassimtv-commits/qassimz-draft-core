@@ -98,6 +98,32 @@ std::vector<Editor::TextLayer> Editor::textLayers() {
     return out;
 }
 
+// Graphics and Titles > Align To: by the letters themselves, to the frame.
+void Editor::alignText(const std::string& way) {
+    const auto it = std::ranges::find_if(m_clips, [&](const ClipView& c) { return m_selected.count(c.id) && c.kind == "generator"; });
+    if (it == m_clips.end()) return;
+    for (const TextLayer& t : textLayers()) {
+        if (t.clip != it->id) continue;
+        const double at = std::clamp(m_position, it->start, it->start + it->duration - 0.5 / std::max(1.0, m_fps));
+        double box[4]{};
+        if (qd_effect_box(m_project, m_seq, t.clip, t.node, at, box) != 1) return say(shownText("Nothing is written in it"));
+        const auto [w, h] = sequenceSize();
+        const double dx = way == "Left" ? -box[0] : way == "Right" ? w - box[2] : way == "Center Horizontally" ? w / 2.0 - (box[0] + box[2]) / 2 : 0;
+        const double dy = way == "Top" ? -box[1] : way == "Bottom" ? h - box[3] : way == "Center Vertically" ? h / 2.0 - (box[1] + box[3]) / 2 : 0;
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" + std::to_string(t.clip) +
+                              "\",\"time\":" + std::to_string(at) + "}}";
+        const auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
+        const Json* node = r ? textNode(r.value().at("result")) : nullptr;
+        const Json* p = node ? paramOf(*node, "position") : nullptr;
+        if (!p || !p->at("value").isArray() || p->at("value").size() < 2) return;
+        const double to[2] = {p->at("value").asArray()[0].asNumber() + dx, p->at("value").asArray()[1].asNumber() + dy};
+        if (qd_effect_set(m_project, m_seq, t.clip, t.node, "position", to, 2, -1) != 1) say(qd_last_error());
+        edited();
+        return;
+    }
+    say(shownText("Only a title can be aligned"));
+}
+
 std::vector<std::string> Editor::textLayerTexts() {
     std::vector<std::string> out;
     for (const auto& t : textLayers()) out.push_back(t.text);

@@ -52,6 +52,21 @@ public:
         return out;
     }
 
+    std::optional<std::array<float, 4>> drawnBox(const RenderContext& ctx) override {
+        const text::TextStyle st = style(ctx);
+        const auto block = st.text.empty() ? nullptr : measured(keyOf(st), st);
+        if (!block) return std::nullopt;
+        const float s = getFloat("scale", ctx.time);
+        const Vec2 half(float(block->width - 2 * block->pad) * 0.5f, float(block->height - 2 * block->pad) * 0.5f);
+        const Mat3 place = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", ctx.time))) * Mat3::scale({s, s});
+        std::array<float, 4> box{1e30f, 1e30f, -1e30f, -1e30f};
+        for (const Vec2 corner : {Vec2(-half.x, -half.y), Vec2(half.x, -half.y), Vec2(-half.x, half.y), half}) {
+            const Vec2 at = place.apply(corner);
+            box = {std::min(box[0], at.x), std::min(box[1], at.y), std::max(box[2], at.x), std::max(box[3], at.y)};
+        }
+        return box;
+    }
+
     bool supportsGpu() const override { return true; }
 
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {

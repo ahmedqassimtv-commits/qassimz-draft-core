@@ -359,8 +359,15 @@ public:
         return all;
     }
     std::size_t clipCountForTests() const { return m_clips.size(); }
+    struct PlacedClip { qd_id id; bool picture; double start, end; };
+    std::vector<PlacedClip> placedForTests() const {
+        std::vector<PlacedClip> out;
+        for (const auto& c : m_clips) out.push_back({c.id, m_tracks[c.track].video, c.start, c.start + c.duration});
+        return out;
+    }
     qd_id clipIdAtForTests(std::size_t i) const { return i < m_clips.size() ? m_clips[i].id : 0; }
     void seekForTests(double t) { seek(t); }
+    static double typedTimeForTests(const char* typed, double rate, double from) { return typedTime(typed, rate, from).value_or(-1); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }
     // What the pressed look would be drawn on: empty when the press is not on a control.
@@ -590,6 +597,15 @@ public:
         return items;
     }
     double positionForTests() const { return m_position; }
+    double fpsForTests() const { return m_fps; }
+    void nextTimeShownForTests() { nextTimeShown(); }
+    qd_id addTitleForTests(const std::string& t) { return addTextLayer(t, false); }
+    double readTimeForTests(const char* typed) const { return readTime(typed, m_fps, 0).value_or(-1); }
+    std::vector<draftui::MenuItem> submenuForTests(const std::string& label) {
+        auto rows = submenuRows(label);
+        bind(rows);
+        return rows;
+    }
     bool playingForTests() const { return playing(); }
     std::string shownTimeForTests(double t) const { return shownTime(t); }
     std::string searchForTests() const { return m_search; }
@@ -808,6 +824,7 @@ private:
     struct SourceMonitor {
         std::string path, name;
         double duration = 0, position = 0, in = -1, out = -1, fps = 25;
+        double split[4] = {-1, -1, -1, -1};  // the picture's own in and out, the sound's own in and out (Mark Split); -1: none
         double base = 0;  // where in the file it begins: a subclip's start
         qd_project* project = nullptr;
         qd_id seq = 0;
@@ -1353,6 +1370,46 @@ private:
         std::vector<RefImage> images;
     };
     ReferenceState m_ref;
+    // Comparison View (Comparison.cpp)
+    struct Compare {
+        bool on = false, effects = false, swapped = false;  // effects: the same frame before and after them, in place of two moments
+        int layout = 0;                                     // side by side, cut upright, cut across
+        float at = 0.5f;                                    // where the cut is
+        double time = 0;                                    // the reference's
+        qd_playback* pb = nullptr;
+        double asked = -1;
+        unsigned stamp = 0;
+        bool muted = false;
+        unsigned long long picture = 0;
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0;
+    };
+    Compare m_compare;
+    void closeComparison();
+    // The rows of the submenus that follow the project (MenuRows.cpp)
+    std::vector<draftui::MenuItem> submenuRows(const std::string& label);
+    bool moreCommand(const std::string& cmd);
+    std::optional<bool> moreEnabled(const std::string& command) const;
+    std::string moreDisabledReason(const std::string& command) const;
+    bool moreChecked(const std::string& command) const;
+    std::vector<std::string> recentMedia() const;
+    void rememberMedia(const std::vector<std::string>& paths);
+    qd::Json guideTemplates() const;
+    std::optional<double> gapFrom(bool next, bool oneTrack) const;
+    void showProperties(const std::vector<std::string>& paths);
+    void editSplit(bool insert, qd_id video, qd_id audio, double in, double out);  // the picture and the sound begin or end apart
+    void alignText(const std::string& way);                                        // Graphics.cpp
+    void arrangeGraphic(const std::string& way);
+    bool oneGraphic() const;
+    enum class TimeShown { Timecode, Feet16, Feet35, Frames };
+    TimeShown timeShown() const;
+    static std::vector<std::string> rendererChoices() { return {"Automatic", "GPU", "Software only"}; }
+    void nextTimeShown();  // Ctrl+click on a time
+    std::optional<double> readTime(const std::string& typed, double rate, double from) const;
+    bool headerShows(const char* what) const;  // a button of the track headers (Customize)
+    bool takeComparison(int wide, int high);
+    void compareAtCut(bool next);
+    void paintComparison(const Rect& pic, const Rect& row);
     void paintReferenceMonitor(const Rect& b);
     void referenceMenu(float x, float y);
     // TrimMode.cpp (board TrimMode)
@@ -1977,7 +2034,7 @@ private:
     std::optional<bool> itemEnabled(const std::string& cmd) const;
     bool itemChecked(const std::string& cmd) const;
     void scrubTo(double t, bool program);
-    std::string shownTime(double seconds) const;
+    std::string shownTime(double seconds, double rate = 0) const;
     int m_seqRate = 48000;  // samples of the sequence in a second
     bool m_effectsMuted = false;  // Global FX Mute: the Program monitor without effects; never saved, never exported
     std::string itemDisabledReason(const std::string& cmd) const;
@@ -2037,6 +2094,10 @@ private:
     bool hasPicture(bool program) const;
     bool drawPicture(bool program, const Rect& r);      // the one takePicture took
     const std::vector<std::uint8_t>& pictureBytes(bool program);  // its pixels, fetched when they are not here yet
+    int m_hear = 0;         // a channel heard alone: 1 left, 2 right
+    bool m_quiet = false;   // nothing is heard, whatever plays
+    qd_id m_patchTo[2] = {0, 0};  // the track the Source clip's picture (sound) goes to; 0: the first that is targeted
+    std::size_t patchTrack(bool video) const;
     bool m_patch[2] = {true, true};  // the Source clip's picture and sound go to the timeline
     bool m_freeView = false;         // Freeform View of the Project panel
     Rect m_projectArea{};
@@ -2382,9 +2443,14 @@ private:
         std::string id, text;
         double lo = 0, hi = 0;
         std::function<void(double)> set;
+        double rate = 0;  // a time: pictures in a second. It is typed as 1000 for ten seconds, or +100 from where it stands
+        double from = 0;
     };
     std::optional<Typing> m_typing;
     void commitTyping();
+    // A time that is pulled by pictures and typed in; `set` takes seconds. Returns where it ends.
+    float timeCell(const std::string& id, float x, float cy, float size, const std::string& shown, double seconds, double most, double rate, std::function<void(double)> set);
+    static std::optional<double> typedTime(const std::string& typed, double rate, double from);
     float valueCell(const std::string& id, float x, float cy, double value, const char* unit, double lo, double hi, double perPx, bool on,
                     std::function<void(double)> set);
     float m_propScroll = 0, m_propLength = 0;
