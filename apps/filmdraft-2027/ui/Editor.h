@@ -189,6 +189,11 @@ public:
     static const std::vector<AccentChoice>& accentChoices();
     // The colours for a window that is not painted here (a menu, a question); empty: the boards' own colours.
     const std::function<Color(Color)>& palette() const { return m_colors; }
+    static constexpr const char* kFromStart = "At playback end, return to beginning when restarting playback";
+    static constexpr const char* kPlayRendered = "Play after rendering previews";
+    static constexpr const char* kFocusEdits = "Set focus on the Timeline when performing Insert or Overwrite edits";
+    static constexpr const char* kRestoreTabs = "Restore open sequences when opening projects";
+    void openAtStart();  // Preferences > General > Show: Home, or the project worked on last
     bool lightTheme() const { return m_theme == "light"; }
     Color pictureAccent() const { return m_pictureAccent; }  // what the program's own pictures are drawn in; alpha 0: as they are
     // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
@@ -724,6 +729,7 @@ private:
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
         bool reverse = false, remapped = false;
         qd_id group = 0;
+        qd_id link = 0;  // what its picture and its sound share
         int label = 0;  // its own colour, 1..16
         double volumeDb = 0;
         double opacity = 1;
@@ -1774,6 +1780,11 @@ private:
     static constexpr float kOpenTrack = 1.6f;  // of a track: room for its buttons, its name and its keyframes, and for a picture and a waveform that can be read
     static constexpr float kMixRow = 26;
     float m_videoHeight = kOpenTrack, m_audioHeight = kOpenTrack;
+    void markSync();
+    std::map<qd_id, double> m_outOfSync;  // how late a clip runs against the picture or sound it came with, in seconds
+    std::string cacheDir() const;  // Preferences > Media Cache > Cache files
+    void tidyCache(bool all = false);
+    int manyFrames(const char* page, const char* label) const;
     void keepTrackHeights();  // as the person left them, the next time too
     void paintMixRow(const Rect& row);
     qd::Json m_mixStrip;  // the mix as the mixer has it, read again when the project changed
@@ -1788,6 +1799,8 @@ private:
     };
     std::vector<OpenSequence> m_openSeqs;
     void leaveSequence();
+    void keepOpenSequences();     // beside the project's path, when it is saved
+    void restoreOpenSequences();  // Preferences > Timeline > Restore open sequences
     void closeSequence(qd_id seq);
     Color sequenceColour() const;  // of its label in the project
     struct StillsCloser { void operator()(qd_stills* s) const { qd_stills_free(s); } };

@@ -1258,8 +1258,8 @@ FTEST(filmdraft2027_home_has_no_menu_bar) {
 FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     // The user found the whole Text section of Preferences > Graphics inert: five controls that stored a value nothing
     // read. This is the rule that keeps it from coming back, applied to the page he found: every control there is
-    // either read by the program or drawn disabled with the reason, and no control is both. The other pages are
-    // listed by the same test so the ones still undecided are named rather than assumed.
+    // either read by the program or drawn disabled with the reason, and no control is both. The other pages have
+    // kept it since the owner found Brightness doing nothing as well.
     FakeHost host(freshDir("fd2027_prefs_wired"));
     fd::Editor ed(host, paths());
     std::string err;
@@ -1281,8 +1281,11 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
             const std::string key = std::string(page) + "/" + label;
             const std::string why = fd::prefWhyNot(key);
             FCHECK(why.empty() || !fd::prefReadByCode(key));  // never both: a wired control has no excuse
-            if (std::string(page) != "Graphics") continue;
-            ++graphics;
+            if (std::getenv("QD_DUMP_PREFS") && why.empty() && !fd::prefReadByCode(key)) std::printf("undecided %s | %s\n", page, row.c_str());
+            // Capture and Collaboration are greyed as a whole (prefPageWhy), and Labels is drawn by its own code.
+            const std::string on = page;
+            if (kind == "swatch" || on == "Capture" || on == "Collaboration" || on == "Labels") continue;
+            graphics += on == "Graphics";
             FCHECK(!why.empty() || fd::prefReadByCode(key));
         }
     }

@@ -1605,7 +1605,8 @@ void Editor::paintTimeline(const Rect& b) {
         const auto to = [this](const Mouse& mm) {  // Shift: from edit to edit and marker to marker
             double at = xToTime(mm.x), s = 0;
             m_snapLine.reset();
-            if ((mm.mods & ModShift) && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
+            const bool snaps = (mm.mods & ModShift) || (m_snap && prefBool("Timeline", "Snap playhead in Timeline when Snap is enabled", false));
+            if (snaps && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
             scrubTo(at, true);
         };
         to(m);
@@ -1618,7 +1619,7 @@ void Editor::paintTimeline(const Rect& b) {
     rh.wheel = [this](float n, unsigned mods) {
         // Alt zooms about the moment under the pointer, Ctrl goes through the tracks, Shift goes further.
         if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
-        else if (mods & ModCtrl) scrollTracks(m_mouse.y < m_audioLanes.y, n * 40);
+        else if (((mods & ModCtrl) != 0) != (prefString("Timeline", "Mouse scrolling", "Horizontal") == "Vertical")) scrollTracks(m_mouse.y < m_audioLanes.y, n * 40);
         else viewTo(zoomGoal(), std::max(0.0, scrollGoal() - n * (mods & ModShift ? 300 : 90) / zoomGoal()));
     };
 
@@ -1850,6 +1851,14 @@ void Editor::paintTimeline(const Rect& b) {
             // Always there: faint while the clip is as it came, as clear as its name once something was put on it or changed.
             const Color ink = dim(nameColor);
             icon("fx-clip", {r.right() - 18, r.y + 1, 13, 13}, c.fx || c.changed ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
+        }
+        if (const auto late = m_outOfSync.find(c.id); !shadow && late != m_outOfSync.end() && r.w > 60) {
+            // How far it has moved against what it came with, on red (Premiere).
+            const std::string by = (late->second > 0 ? "+" : "-") + timecode(std::fabs(late->second), m_fps);
+            const float wide = measure(by, 9.5f, 400, true) + 8;
+            const Rect tag{r.x + 3, r.y + (expanded ? 15.f : 2.f), std::min(wide, r.w - 6), 13};
+            m_c->fillRoundRect(tag, 2, rgb(0xC93A34));
+            text(by, {tag.x + 4, tag.y, tag.w - 4, 13}, 9.5f, C::white, 400, 0, true);
         }
         const bool sel = m_selected.count(c.id) > 0;
         if (shadow) {

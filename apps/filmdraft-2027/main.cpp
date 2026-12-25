@@ -885,7 +885,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
                              int(screen.rcWork.top) + std::max(0, (freeH - winH) / 2),
                              winW, winH, nullptr, nullptr, inst, nullptr);
     if (!m_hwnd) return stopped("The program's window could not be opened (Windows error " + std::to_string(GetLastError()) + ").");
-    const BOOL dark = TRUE;
+    const BOOL dark = !m_editor || !m_editor->lightTheme();
     DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
     m_scale = scaleFor(GetDpiForWindow(m_hwnd));
     auto c = Canvas::createForWindow(m_hwnd, m_scale, true);
@@ -896,6 +896,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         if (!stage("project", "Opening the project…")) return false;
         m_editor->openProject(utf8(openPath));
     }
+    if (openPath.empty() && seamVar(L"FILMDRAFT_SCRIPT").empty()) m_editor->openAtStart();
     if (!stage("workspace", "Preparing the workspace…")) return false;
     if (const std::wstring theme = seamVar(L"FILMDRAFT_THEME"); !theme.empty()) m_editor->setTheme(utf8(theme));
     if (const std::wstring script = seamVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {

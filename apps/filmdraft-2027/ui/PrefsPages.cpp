@@ -207,7 +207,68 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
 }
 
 // The key a control's value is stored under: page/label, exactly as the board writes the row.
-std::string Editor::prefKey(const std::string& page, const std::string& label) const { return page + "/" + label; }
+std::string Editor::prefKey(const std::string& page, const std::string& label) const {
+    if (label == "Rectify audio waveforms") return "Timeline view/Rectified Audio Waveforms";  // the one the timeline's own menu has
+    return page + "/" + label;
+}
+
+// Where a board's sample is not what the program does when nobody has chosen.
+namespace {
+std::filesystem::path pathOf(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+std::string utf8Of(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return {s.begin(), s.end()};
+}
+bool checkDefault(const std::string& key, bool board) {
+    static const std::set<std::string, std::less<>> off{"Timeline/Snap playhead in Timeline when Snap is enabled",
+                                                        "Timeline/Display out of sync indicators for unlinked clips",
+                                                        "Trim/Allow selection tool to choose Roll and Ripple trims without modifier key"};
+    return board && !off.count(key);
+}
+}  // namespace
+
+int Editor::manyFrames(const char* page, const char* label) const { return std::clamp(std::atoi(prefString(page, label, "5").c_str()), 1, 1000); }
+
+std::string Editor::cacheDir() const {
+    const std::string own = prefString("Media Cache", "Cache files", "");
+    return own.empty() || own == utf8Of(pathOf(m_host.settingsDir()) / "Media Cache") ? utf8Of(pathOf(m_host.settingsDir()) / "Media Cache") : own;
+}
+
+// Preferences > Media Cache: what nobody has used for so many days goes, or the oldest until the rest is a tenth of the
+// disk. Only what the program itself measured into its own folder, and all of it can be measured again.
+void Editor::tidyCache(bool all) {
+    const std::string rule = prefString("Media Cache", "radio@286", "Delete cache files older than");
+    if (!all && rule == "Do not delete cache files automatically") return;
+    const double days = std::max(1.0, std::atof(prefString("Media Cache", "Field 7", "90").c_str()));
+    m_background.run([dir = pathOf(cacheDir()) / "Waveforms", all, days, bySize = rule.rfind("Delete oldest", 0) == 0] {
+        namespace fs = std::filesystem;
+        struct File { fs::path path; fs::file_time_type at; std::uintmax_t bytes; };
+        std::vector<File> files;
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code each;
+            if (it->path().extension() == ".edpeak" && it->is_regular_file(each)) files.push_back({it->path(), it->last_write_time(each), it->file_size(each)});
+        }
+        std::ranges::sort(files, {}, &File::at);
+        const auto old = fs::file_time_type::clock::now() - std::chrono::hours(std::int64_t(days * 24));
+        std::uintmax_t total = 0;
+        for (const File& f : files) total += f.bytes;
+        const auto disk = fs::space(dir, ec);
+        const std::uintmax_t most = ec ? 0 : disk.capacity / 10;
+        for (const File& f : files) {
+            if (!(all || (bySize ? most > 0 && total > most : f.at < old))) break;  // oldest first: the rest stay
+            if (std::error_code gone; fs::remove(f.path, gone)) total -= f.bytes;
+        }
+    });
+}
+
+void Editor::openAtStart() {
+    tidyCache();
+    if (prefString("General", "Show", "Home") != "Most recent project" || !m_home) return;
+    const auto known = recent();
+    std::error_code ec;
+    if (!known.empty() && std::filesystem::exists(pathOf(known.front()), ec)) openProject(known.front());
+}
 
 // A preference control is either read by the program, or it states why it cannot be used. Nothing on a Preferences
 // page is left looking live and doing nothing: the user found the whole Text section of Graphics inert.
@@ -218,6 +279,26 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Audio/Play audio while scrubbing",
     "Transcription/Caption line length",
     "Transcription/Language",
+    "General/Show",
+    "General/When opening a project",
+    "Audio/Automatch time",
+    "Audio/Large volume adjustment",
+    "Playback/Preroll",
+    "Playback/Postroll",
+    "Playback/Step forward / back many frames",
+    "Timeline/Audio transition",
+    "Timeline/Mouse scrolling",
+    "Timeline/Snap playhead in Timeline when Snap is enabled",
+    "Timeline/Show clip mismatch warning dialog",
+    "Timeline/Display out of sync indicators for unlinked clips",
+    "Timeline/Rectify audio waveforms",
+    "Trim/Large trim offset",
+    "Trim/Allow selection tool to choose Roll and Ripple trims without modifier key",
+    "Trim/Play around edit after trim",
+    "Media Cache/Do not delete cache files automatically",
+    "Media Cache/Delete cache files older than",
+    "Media Cache/Field 7",
+    "Media Cache/Delete oldest cache files when cache exceeds",
     "Appearance/Brightness",
     "Appearance/Interactive controls",
     "Appearance/Focus indicators",
@@ -253,6 +334,39 @@ const std::set<std::string, std::less<>> kReadByCode{
 
 // Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
 const std::map<std::string, const char*, std::less<>> kWhyNot{
+    {"General/Double-click", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
+    {"General/+ Ctrl", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
+    {"General/+ Alt", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
+    {"General/Show events indicator", "The bell in the header is always there and opens the Events panel."},
+    {"General/Render audio when rendering video", "Rendering makes the picture's previews. The sound is always mixed as it plays, so it has nothing to render."},
+    {"General/Display colour management settings", "The colour settings of a sequence are always shown in Sequence Settings."},
+    {"Audio/5.1 mixdown type", "The engine mixes in stereo, so there is no 5.1 sound to fold down."},
+    {"Audio/Mute input during timeline recording", "The microphone is never played back while it records, so there is nothing to mute."},
+    {"Audio/Maintain pitch while shuttling", "At other speeds than its own the sound goes up and down with the speed."},
+    {"Audio/Audio editor", "Sound is edited here, in Essential Sound and the mixer. No other program is started."},
+    {"Auto Save/Save backup project to cloud", "Projects are kept on this computer. There is no cloud folder to save to yet."},
+    {"Media/Indeterminate media timebase", "Every kind of file the program reads says its own rate."},
+    {"Media/Timecode", "The Source monitor counts from the file's first frame."},
+    {"Media/Frame count", "Frames are counted from 0."},
+    {"Media/Write XMP ID to files on import", "The program never writes into the files you import."},
+    {"Media/Enable clip and XMP metadata linking", "The program never writes into the files you import."},
+    {"Media/Include captions on import", "Captions come in from their own file: File > Import."},
+    {"Media/Allow duration to change on refresh", "A file that got shorter or longer is read again as it is now."},
+    {"Media/Enable accelerated Intel H.264 decoding", "The program takes the fastest decoder the computer has by itself, whoever made it."},
+    {"Media Cache/Database", "What is in the cache is read from the cache folder itself; there is no second file."},
+    {"Memory/Optimise rendering for", "The engine measures the free memory and decides by itself how much to keep."},
+    {"Playback/Pause media encoder queue during playback", "An export runs on its own and gives way to playback by itself."},
+    {"Playback/Use frame-accurate scrubbing", "Scrubbing always shows the frame under the playhead."},
+    {"Playback/Disable video output when in background", "There is no separate video device the picture is sent to."},
+    {"Playback/Transmit to", "There is no separate video device the picture is sent to."},
+    {"Playback/Audio device", "The sound device is chosen in Audio Hardware."},
+    {"Trim/Audio large trim offset", "Trims go by whole frames of the sequence, sound included."},
+    {"Trim/Show trim view in Program monitor while trimming", "Trim Edit opens from Sequence > Trim Edit."},
+    {"Transcription/Transcribe on import", "Text comes from the words only when you ask for it, in the Text panel."},
+    {"Transcription/Recognise different speakers", "The speech model writes the words, not who said them."},
+    {"Transcription/Processing", "Speech is always read on this computer, and nothing is sent anywhere."},
+    {"Transcription/Caption duration", "A caption lasts as long as its words are spoken."},
+    {"Transcription/Mark filler words", "The speech model writes the words, not which of them are fillers."},
     {"Graphics/Text engine",
      "The engine has one text engine: FriBidi shaping with DirectWrite (fontconfig on Linux). There is nothing to "
      "choose between."},
@@ -487,6 +601,8 @@ std::string Editor::prefDefault(const std::string& page, const std::string& labe
     if (label == "Default input") return "Default microphone";
     if (page == "Media Cache" && label == "Cache files") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache").string();
     if (page == "Media Cache" && label == "Database") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache" / "DB").string();
+    if (label == "Large volume adjustment") return "6";
+    if (label == "Step forward / back many frames") return "5";
     if (page == "Auto Save" && label == "Location") return (std::filesystem::path(m_host.documentsDir()) / "FilmDraft Pro" / "Auto Save").string();
     return boardValue;
 }
@@ -794,6 +910,15 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     const auto drawnHere = [&](const PrefWidget& w) {
         return page == "Appearance" && (w.kind == PrefWidget::Swatch || (w.kind == PrefWidget::Text && w.r.y > 220 && w.r.y < 240));
     };
+    if (page == "Timeline") {  // rows the board has no place for, under its last one
+        float y = 457 + oy;
+        for (const auto& [label, start] : {std::pair{kFromStart, true}, std::pair{kPlayRendered, false}, std::pair{kFocusEdits, false}, std::pair{kRestoreTabs, true}}) {
+            const std::string key = prefKey(page, label);
+            bool on = prefBool(page, label, start);
+            checkBox("pref:" + key, 286 + ox, y, on, label, true, [this, key](bool to) { m_prefs[key] = to; });
+            y += 29;
+        }
+    }
     if (page == "Appearance") {
         const float cx = 514 + ox, labelW = cx - card.x - 212;
         text("Color Theme", {card.x + 206, 238 + oy, labelW, 14}, 12, C::text);
@@ -866,6 +991,15 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             break;
         }
         case PrefWidget::Field: {
+            if (const std::string why = prefWhyNot(key); !why.empty()) {
+                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textOff);
+                m_c->strokeRoundRect(r, kSmall.radius, kFieldBorder, T(ControlInk::border));
+                text(prefString(page, w.label, prefDefault(page, w.label, w.value)), {r.x + kSmall.edge, r.y + 5, r.w - 2 * kSmall.edge, 14}, 12, C::textOff);
+                auto& h = hit(r, "pref:" + key);
+                h.tip = w.label;
+                h.tipWhy = why;
+                break;
+            }
             if (w.label.rfind("Label ", 0) != 0 && w.label.rfind("Field ", 0) != 0)
                 text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
             auto it = d.text.find(key);
@@ -875,7 +1009,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             break;
         }
         case PrefWidget::Check: {
-            bool v = prefBool(page, w.label, w.on);
+            bool v = prefBool(page, w.label, checkDefault(key, w.on));
             const std::string why = prefWhyNot(key);
             if (!why.empty()) {
                 checkBox("pref:" + key, r.x, r.y, v, w.label, false, nullptr);
@@ -884,7 +1018,10 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
                 h.tipWhy = why;
                 break;
             }
-            checkBox("pref:" + key, r.x, r.y, v, w.label, true, [this, key](bool on) { m_prefs[key] = on; });
+            checkBox("pref:" + key, r.x, r.y, v, w.label, true, [this, key](bool on) {
+                m_prefs[key] = on;
+                if (key == "Timeline/Display out of sync indicators for unlinked clips") markSync();
+            });
             break;
         }
         case PrefWidget::Radio: {
@@ -945,6 +1082,12 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
                             m_prefs[fieldKey] = folder;
                         }
                     };
+            } else if (w.value == "Delete…" && page == "Media Cache") {
+                act = [this] {
+                    if (m_host.ask("Delete Media Cache Files", "The waveforms are measured again the next time they are shown. Delete them now?", 2, {"Delete", "Cancel"}) != 0) return;
+                    m_waves.clear();
+                    tidyCache(true);
+                };
             } else if (w.value == "Play test tone") {
                 act = [] { std::thread([] { (void)qd_audio_sync_measure_json(1.0, 0); }).detach(); };
             }

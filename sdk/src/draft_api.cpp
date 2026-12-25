@@ -3925,6 +3925,7 @@ Json timelineJson(const Sequence& s) {
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
                 if (c->group) cj["group"] = Json(c->group);
+                if (c->linkGroup) cj["link"] = Json(c->linkGroup);
                 if (c->label) cj["label"] = c->label;
                 cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
                 cj["volumeAnimated"] = c->volumeDb.isAnimated();

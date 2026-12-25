@@ -107,7 +107,12 @@ E Editor::editAt(const Mouse& m) const {
     if (m.mods & ModShift) mods |= pointer::Shift;
     if (m.mods & ModCtrl) mods |= pointer::Ctrl;
     if (m.mods & ModAlt) mods |= pointer::Alt;
-    return pointer::pointerAt(m_tool, mods, p);
+    const E edit = pointer::pointerAt(m_tool, mods, p);
+    // Preferences > Trim: the selection tool ripples and rolls by itself, and Ctrl gives the plain trim.
+    const bool edge = edit == E::TrimIn || edit == E::TrimOut || edit == E::RippleIn || edit == E::RippleOut || edit == E::Roll;
+    if (edge && m_tool == "select" && prefBool("Trim", "Allow selection tool to choose Roll and Ripple trims without modifier key", false))
+        return pointer::pointerAt(m_tool, mods ^ unsigned(pointer::Ctrl), p);
+    return edit;
 }
 
 void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
@@ -493,6 +498,42 @@ void Editor::endGesture() {
     }
     if (ok != 1) m_host.ask(what, qd_last_error(), 1);
     edited();
+    const bool trimmed = ok == 1 && g.edit != E::Move && g.edit != E::Slip && g.edit != E::Slide && g.edit != E::StretchIn && g.edit != E::StretchOut;
+    if (trimmed && prefBool("Trim", "Play around edit after trim", false)) {
+        const bool in = g.edit == E::TrimIn || g.edit == E::RippleIn || g.edit == E::Roll;
+        seek(in ? g.clip.start + (g.edit == E::RippleIn ? 0 : d) : g.clip.start + g.clip.duration + d);
+        command("Play Around");
+    }
+}
+
+// A picture and the sound that came with it that no longer stand as they did: each says by how much. Those that are
+// linked always do; others that only share their file when Preferences > Timeline asks for it.
+void Editor::markSync() {
+    m_outOfSync.clear();
+    const bool loose = prefBool("Timeline", "Display out of sync indicators for unlinked clips", false);
+    const auto zero = [](const ClipView& c) { return c.start - c.sourceIn / (std::fabs(c.speed) > 1e-9 ? std::fabs(c.speed) : 1.0); };
+    std::unordered_map<std::string_view, std::vector<const ClipView*>> pictures;
+    const auto plain = [this](const ClipView& c) { return !c.media.empty() && !c.reverse && !c.remapped && c.track < m_tracks.size(); };
+    for (const ClipView& c : m_clips)
+        if (plain(c) && m_tracks[c.track].video && (c.link || loose)) pictures[c.media].push_back(&c);
+    if (pictures.empty()) return;
+    for (const ClipView& s : m_clips) {
+        if (!plain(s) || m_tracks[s.track].video) continue;
+        const auto same = pictures.find(s.media);
+        if (same == pictures.end()) continue;
+        const ClipView* with = nullptr;
+        for (const ClipView* v : same->second) {
+            if (std::fabs(v->speed - s.speed) > 1e-9) continue;
+            if (s.link && v->link == s.link) { with = v; break; }
+            const double both = std::min(v->start + v->duration, s.start + s.duration) - std::max(v->start, s.start);
+            if (loose && !s.link && !v->link && !with && both > 0.5 * std::min(v->duration, s.duration)) with = v;
+        }
+        if (!with) continue;
+        const double late = zero(s) - zero(*with);
+        if (std::fabs(late) < 0.5 / std::max(1.0, m_fps)) continue;
+        m_outOfSync[s.id] = late;
+        m_outOfSync[with->id] = -late;
+    }
 }
 
 Editor::Covered Editor::coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const {
@@ -762,7 +803,7 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
 void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     if (c.media.empty() || c.remapped || wave.h < 6) return;
     auto& held = m_waves[c.media];
-    if (!held) held.reset(qd_waveform_open(c.media.c_str(), (m_host.settingsDir() + "/Waveforms").c_str()));
+    if (!held) held.reset(qd_waveform_open(c.media.c_str(), (cacheDir() + "/Waveforms").c_str()));
     if (!held) return;
     int channels = 0;
     double ready = 0;

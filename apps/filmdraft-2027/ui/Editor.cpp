@@ -367,6 +367,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_home = false;
     m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
+    restoreOpenSequences();
     startPlayback();
     zoomToSequence();
     if (std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; })) openLinkMedia();  // board Relink
@@ -432,6 +433,7 @@ void Editor::save(bool as) {
     }
     m_projectPath = path;
     m_projectName = u8str(u8path(path).stem());
+    keepOpenSequences();
     qd_project_set_name(m_project, m_projectName.c_str());
     rememberRecent(path);
     m_dirty = false;
@@ -551,6 +553,7 @@ void Editor::refresh() {
                 v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
                 v.remapped = c.at("timeRemapped").isBool() && c.at("timeRemapped").asBool();
                 v.group = c.at("group").isNull() ? 0 : idOf(c.at("group"));
+                v.link = c.at("link").isNull() ? 0 : idOf(c.at("link"));
                 v.label = int(c.at("label").asNumber(0));
                 v.volumeDb = c.at("volumeDb").asNumber(0);
                 v.opacity = c.at("opacity").asNumber(1);
@@ -635,6 +638,7 @@ void Editor::refresh() {
     ++m_uiRevision;
     m_renderBar.clear();
     m_renderBarRev = ~0ULL;
+    markSync();
     m_throughEdits.clear();
     if (m_clips.size() > 1 && !m_tracks.empty()) {
         std::vector<std::vector<const ClipView*>> perTrack(m_tracks.size());
@@ -808,7 +812,7 @@ void Editor::togglePlay() {
     if (qd_playback_is_playing(m_pb)) qd_playback_pause(m_pb);
     else {
         if (m_src.pb) qd_playback_pause(m_src.pb);
-        if (m_position >= m_duration - 1e-3) seek(0);
+        if (m_position >= m_duration - 1e-3 && prefBool("Timeline", kFromStart, true)) seek(0);
         qd_playback_play(m_pb, 1.0);
     }
 }
@@ -1295,7 +1299,10 @@ void Editor::edit(bool insert) {
                          : qd_edit_overwrite(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, m_position, m_src.hasVideo ? v : 0,
                                              m_src.hasAudio ? a : 0, ids, 8);
     if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + lastError(), 1);
-    else m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
+    else {
+        m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
+        if (prefBool("Timeline", kFocusEdits, false)) m_focus = "timeline", m_sourceActive = false;
+    }
     edited();
 }
 
@@ -1354,14 +1361,18 @@ void Editor::renderPreviews(double from, double to, bool redOnly) {
                                      });
                                  },
                                  &ctx);
-        m_host.post([this] {
+        m_host.post([this, from] {
             // A host that runs the post inline would be joining this very thread: only join from another one.
             if (m_renderThread.joinable() && m_renderThread.get_id() != std::this_thread::get_id())
                 m_renderThread.join();
             m_rendering = false;
             m_renderProgress = 1.f;
-            (void)endWork();  // what was rendered before a cancel stays and plays, as green on the ruler
+            const bool whole = endWork() == WorkEnd::Finished;  // what was rendered before a cancel stays and plays, as green on the ruler
             m_host.invalidate();
+            if (whole && m_pb && prefBool("Timeline", kPlayRendered, false)) {
+                seek(from);
+                qd_playback_play(m_pb, 1.0);
+            }
         });
     });
 }
@@ -1863,7 +1874,11 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Project…") { openDialog("new-project"); return; }
     if (cmd == "Sequence…") { openDialog("new-sequence"); return; }
     if (cmd.rfind("prefs:", 0) == 0) { openDialog("preferences"); m_dialog->page = cmd.substr(6); return; }
-    if (cmd == "Open Project…") { openDialog(); return; }
+    if (cmd == "Open Project…") {
+        if (prefString("General", "When opening a project", "") == "Show Home") m_home = true, m_host.invalidate();
+        else openDialog();
+        return;
+    }
     if (cmd == "Close Project") {
         if (canClose()) {
             closeSource();

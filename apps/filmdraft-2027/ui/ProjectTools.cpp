@@ -8,7 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <thread>
 
 #include "Editor.h"
@@ -202,7 +204,10 @@ void Editor::openSequence(qd_id seq) {
         m_videoScroll = was.videoScroll;
         m_audioScroll = was.audioScroll;
         seek(was.position);
-    } else zoomToSequence();
+    } else {
+        zoomToSequence();
+        keepOpenSequences();
+    }
     m_host.invalidate();
 }
 
@@ -211,12 +216,55 @@ void Editor::leaveSequence() {
     if (m_seq && it != m_openSeqs.end()) *it = {m_seq, true, m_position, m_scrollSec, m_pxPerSec, m_in, m_out, m_videoScroll, m_audioScroll};
 }
 
+// timelines.json: for each project's path, the sequences that had a tab when it was saved, in their order. The last fifty
+// projects, so that it does not grow for ever.
+namespace {
+std::filesystem::path timelinesFile(const std::string& settings) { return std::filesystem::path(std::u8string(settings.begin(), settings.end())) / "timelines.json"; }
+}  // namespace
+void Editor::keepOpenSequences() {
+    if (m_projectPath.empty()) return;
+    const auto file = timelinesFile(m_host.settingsDir());
+    std::ifstream in(file, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const auto had = Json::parse(ss.str());
+    Json all = Json::array(), mine = Json::object(), open = Json::array();
+    for (const OpenSequence& o : m_openSeqs) open.push(Json(o.id));
+    mine["project"] = m_projectPath;
+    mine["open"] = open;
+    all.push(mine);
+    if (had && had.value().isArray())
+        for (const Json& one : had.value().asArray())
+            if (one.at("project").asString() != m_projectPath && all.size() < 50) all.push(one);
+    in.close();
+    writeOwned(file, all.dump(1) + "\n", "which sequences are open");
+}
+
+void Editor::restoreOpenSequences() {
+    if (m_projectPath.empty() || !prefBool("Timeline", kRestoreTabs, true)) return;
+    std::ifstream in(timelinesFile(m_host.settingsDir()), std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const auto all = Json::parse(ss.str());
+    if (!all || !all.value().isArray()) return;
+    for (const Json& one : all.value().asArray()) {
+        if (one.at("project").asString() != m_projectPath || !one.at("open").isArray()) continue;
+        std::vector<OpenSequence> open;
+        for (const Json& id : one.at("open").asArray())
+            if (std::ranges::find(m_sequences, qd_id(id.asU64(0)), &SequenceView::id) != m_sequences.end()) open.push_back({.id = qd_id(id.asU64(0))});
+        if (std::ranges::find(open, m_seq, &OpenSequence::id) == open.end()) open.push_back({.id = m_seq});
+        m_openSeqs = std::move(open);
+        return;
+    }
+}
+
 // Its tab goes; the sequence stays in the project. The last one leaves the timeline empty.
 void Editor::closeSequence(qd_id seq) {
     const auto it = std::ranges::find(m_openSeqs, seq, &OpenSequence::id);
     if (it == m_openSeqs.end()) return;
     const std::size_t at = std::size_t(it - m_openSeqs.begin());
     m_openSeqs.erase(it);
+    keepOpenSequences();
     if (seq == m_seq) {
         if (!m_openSeqs.empty()) {
             openSequence(m_openSeqs[std::min(at, m_openSeqs.size() - 1)].id);

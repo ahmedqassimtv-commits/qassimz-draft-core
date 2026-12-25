@@ -727,7 +727,7 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
 }
 
 void Editor::fitToFirst(int width, int height, double fps) {
-    if (!m_project || !m_seq || width < 16 || height < 16 || !m_clips.empty()) return;
+    if (!m_project || !m_seq || width < 16 || height < 16 || !m_clips.empty() || !prefBool("Timeline", "Show clip mismatch warning dialog", true)) return;
     int w = 0, h = 0, num = 0, den = 1, rate = 0;
     if (qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate) != 1 || den <= 0) return;
     const auto [n, d] = rateOf(fps > 0 ? fps : double(num) / den);

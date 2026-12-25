@@ -521,7 +521,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd.rfind("Trim Backward", 0) == 0 || cmd.rfind("Trim Forward", 0) == 0) {
         if (!m_trim.active) logEvent(cmd, "open Trim Edit first");
-        else trimBy((cmd.rfind("Trim Forward", 0) == 0 ? 1 : -1) * (cmd.find("Many") != std::string::npos ? 5 : 1), m_trim.side);
+        else trimBy((cmd.rfind("Trim Forward", 0) == 0 ? 1 : -1) * (cmd.find("Many") != std::string::npos ? manyFrames("Trim", "Large trim offset") : 1), m_trim.side);
         return true;
     }
     if (cmd == "Select Next Clip" || cmd == "Select Previous Clip") {
@@ -665,8 +665,8 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Shuttle Left") { shuttle(-1.0); return true; }
     if (cmd == "Step Back 1 Frame") { step(-1); return true; }
     if (cmd == "Step Forward 1 Frame") { step(1); return true; }
-    if (cmd == "Step Back Five Frames") { step(-5); return true; }
-    if (cmd == "Step Forward Five Frames") { step(5); return true; }
+    if (cmd == "Step Back Five Frames") { step(-manyFrames("Playback", "Step forward / back many frames")); return true; }
+    if (cmd == "Step Forward Five Frames") { step(manyFrames("Playback", "Step forward / back many frames")); return true; }
     if (cmd == "Go to Sequence Start") { if (m_sourceActive) sourceSeek(0); else seek(0); return true; }
     if (cmd == "Go to Sequence End") { if (m_sourceActive) sourceSeek(m_src.duration); else seek(m_duration); return true; }
     if (cmd.rfind("Go to Previous Edit", 0) == 0 || cmd.rfind("Go to Next Edit", 0) == 0) {
@@ -725,7 +725,7 @@ bool Editor::runShortcut(const std::string& cmd) {
         return true;
     }
     if (cmd.rfind("Decrease Clip Volume", 0) == 0 || cmd.rfind("Increase Clip Volume", 0) == 0) {
-        const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? 6 : 1);
+        const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? std::clamp(std::atof(prefString("Audio", "Large volume adjustment", "6").c_str()), 0.1, 60.0) : 1);
         for (qd_id c : m_selected) addVolume(c, d);
         if (!m_selected.empty()) edited();
         return true;

@@ -379,6 +379,34 @@ FTEST(filmdraft_the_zoom_handles_keep_the_other_end) {
     FCHECK(std::fabs(d.ed.trackHeightForTests(d.v) - 2 * t0) < 2);
 }
 
+// The settings of Preferences that nobody read until now: each changes what the hand does.
+FTEST(filmdraft_preferences_change_what_the_hand_does) {
+    Desk d("fd_hand_prefs_act");
+    if (!d.ready) return;
+    const auto prefs = [&](const std::string& text) {
+        std::ofstream(fs::path(d.host.settingsDir()) / "preferences.json") << text;
+        d.ed.reloadPrefsForTests();
+        d.paint();
+    };
+    prefs(R"({"Playback/Step forward / back many frames": "7", "General/First run": "done"})");
+    d.ed.seekForTests(1);
+    d.ed.key(fd::KeyRight, fd::ModShift);
+    d.ed.tick();
+    FCHECK(std::fabs(d.ed.positionForTests() - 1 - 7 / 25.0) < 0.005);
+    // the edge of a clip ripples by itself, and Ctrl gives the plain trim
+    prefs(R"({"Trim/Allow selection tool to choose Roll and Ripple trims without modifier key": true, "General/First run": "done"})");
+    const double after = d.at(d.b).start;
+    const float x = d.ed.timeXForTests(d.at(d.a).start + d.at(d.a).length) - 4, y = d.ed.clipPointForTests(d.a).second;
+    d.drag(x, y, x - 40, y);
+    FCHECK(d.at(d.b).start < after - 0.05);
+    // the wheel goes through the tracks, and Ctrl with it through the time
+    prefs(R"({"Timeline/Mouse scrolling": "Vertical", "General/First run": "done"})");
+    const float zero = d.ed.timeXForTests(0);
+    d.ed.wheel(d.ed.timeXForTests(1), y, -1, 0);
+    d.paint();
+    FCHECK(std::fabs(d.ed.timeXForTests(0) - zero) < 1);
+}
+
 // Every open sequence has a tab and is as it was left; closing the last one leaves an empty timeline to come back from.
 FTEST(filmdraft_open_sequences_have_a_tab_each) {
     Desk d("fd_hand_sequences");
@@ -404,6 +432,13 @@ FTEST(filmdraft_open_sequences_have_a_tab_each) {
     FCHECK(d.ed.sequenceForTests() == one);
     FCHECK(std::fabs(d.ed.positionForTests() - 1) < 1e-6);
     FCHECK(std::fabs(d.ed.timeXForTests(1) - d.ed.timeXForTests(0) - second) < 0.01f);
+    // saved and opened again, the same tabs are there
+    const std::string file = (fs::path(d.host.settingsDir()) / "tabs.fdproj").string();
+    d.host.saveTo = file;
+    d.ed.command("Save As…");
+    FCHECK(d.ed.openProject(file));
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == one && d.ed.controlPoint("tab:seq:" + std::to_string(two), &x, &y));
     for (const qd_id gone : {one, two}) {
         const auto [cx, cy] = d.spot("tab:close:" + std::to_string(gone));
         d.ed.mouseDown(cx, cy, 0, false, 0);

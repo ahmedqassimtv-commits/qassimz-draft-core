@@ -482,8 +482,13 @@ void Editor::paintHeader(float w) {
     for (const char* ic : icons) {
         const std::string id = std::string("hdr:") + ic;
         std::function<void()> act;
-        if (std::string_view(ic) == "export") act = [this] { m_mode = "export"; };
-        iconButton(id, ic, {ix - 6, y0 + 6, 28, 28}, 16, C::text, act);
+        const std::string_view what = ic;
+        if (what == "export") act = [this] { m_mode = "export"; };
+        else if (what == "bell") act = [this] { m_mode = "edit"; command("Events"); };
+        else if (what == "search" && m_project) act = [this] { m_mode = "edit"; command("Find…"); };
+        iconButton(id, ic, {ix - 6, y0 + 6, 28, 28}, 16, act ? C::text : C::textOff, act);
+        m_nextHits.back().tip = what == "bell" ? "Events" : what == "search" ? "Find…" : what == "export" ? "Export" : "Comments";
+        if (what == "review") m_nextHits.back().tipWhy = shownText("Comments need a review link, and there is no review service yet.");
         ix -= 36;
     }
     m_c->fillRect({ix + 15, y0 + 12, 1, 16}, T(C::divider));
