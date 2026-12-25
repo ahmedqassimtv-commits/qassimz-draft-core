@@ -600,12 +600,6 @@ FTEST(filmdraft_sizes_come_from_the_design_file) {
     FCHECK(near(tools.x - project.right(), fd::S::panelGutter) && near(tl.x - tools.right(), fd::S::panelGutter));
     const auto [x, y] = d.spot("tool:blade");
     FCHECK(std::fabs(x - (tools.x + tools.w / 2)) < 1);
-    // Its edges move it: the panel on the far side gives or takes the room.
-    d.drag(tools.right() + 2, tools.y + 200, tools.right() + 62, tools.y + 200);
-    const auto after = d.group("tools");
-    FCHECK(near(after.w, tools.w) && std::fabs(after.x - tools.x - 60) < 3 && std::fabs(d.group("project").w - project.w - 60) < 3);
-    d.drag(after.x - 2, after.y + 200, after.x - 42, after.y + 200);
-    FCHECK(near(d.group("tools").w, tools.w) && std::fabs(d.group("tools").x - after.x + 40) < 3);
 }
 
 // Properties: a number is pulled or typed, the diamond puts a keyframe, Crop puts its effect on, and each is one undo.
@@ -1336,6 +1330,34 @@ FTEST(filmdraft_the_export_page_keeps_a_preset) {
     press("exp:preset", "=My preset");
     press("exp:more:preset", "delete");
     FCHECK(presets().asArray().empty());
+}
+
+// The tool strip is pulled wider and its tools take the room, column after column up to one row; pulled back it is one
+// column again, and what the rest of the window had is still there.
+FTEST(filmdraft_the_tools_spread_out_as_their_strip_is_pulled) {
+    Desk d("qd-hands-tools-wide");
+    if (!d.ready) return;  // no drawing on this system
+    const auto place = [&](const std::string& id) {
+        const auto all = d.ed.hitPlacesForTests();
+        const auto at = std::find_if(all.begin(), all.end(), [&](const auto& h) { return h.first == id; });
+        return at == all.end() ? draftui::Rect{} : at->second;
+    };
+    const auto pull = [&](float by) {  // the edge between the tools and the timeline
+        const draftui::Rect g = d.group("tools");
+        d.drag(g.right() + 2, g.y + g.h / 2, g.right() + 2 + by, g.y + g.h / 2);
+        d.paint();
+    };
+    const draftui::Rect before = d.group("tools"), project = d.group("project"), line = d.group("timeline");
+    FCHECK(place("tool:select").x == place("tool:track").x && place("tool:select").y < place("tool:track").y);
+    pull(72);
+    FCHECK(std::abs(d.group("tools").w - before.w - 72) <= 2);
+    FCHECK(place("tool:ripple").y == place("tool:select").y && place("tool:blade").y > place("tool:select").y);  // three in a row
+    pull(300);
+    FCHECK(place("tool:type").y == place("tool:select").y && place("tool:type").x > place("tool:hand").x);  // all in one
+    FCHECK(std::abs(d.group("project").w - project.w) <= 2);  // the timeline gave the room, nobody else
+    pull(-600);  // past one column: it stays one, and the strip is pushed along
+    FCHECK(std::abs(d.group("tools").w - before.w) <= 2 && place("tool:select").x == place("tool:track").x);
+    FCHECK(d.group("project").w < project.w && d.group("timeline").w > line.w);
 }
 
 // Add to Queue: the job is written behind the work with what the page shows, its panel opens, and closing asks while it runs.

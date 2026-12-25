@@ -288,6 +288,31 @@ bool prefReadByCode(const std::string& key) {
 
 
 // The renderer choice reaches the engine: 0 automatic, 1 software only, 2 GPU (the C API's own numbers).
+void Editor::paintThemeCard(const Rect& r, const std::string& theme) {
+    auto& colours = m_themeCards[theme + "/" + accentId()];
+    if (!colours) {
+        const auto t = ThemeTokens::load(m_paths.tokens);
+        if (!t || !t.value().hasTheme(theme)) return;
+        colours = t.value().boardColors(theme, accentId());
+    }
+    const auto put = [&](float x, float y, float w, float h, Color c) { m_c->fillRect({r.x + x, r.y + y, w, h}, colours(c)); };
+    m_c->fillRoundRect(r, 2, colours(C::panel));
+    put(0, 0, r.w, 6, C::control);
+    for (int i = 0; i < 3; ++i) m_c->fillRoundRect({r.x + 4 + 4.f * float(i), r.y + 2, 2, 2}, 1, colours(C::text));
+    put(r.w - 12, 2, 8, 2, C::text);
+    put(0, 6, 8, r.h - 6, C::field);
+    put(2, 9, 3, 4, C::accent);
+    put(16, 14, 26, 17, C::textStrong);
+    put(48, 6, 16, r.h - 6, C::field);
+    for (const float y : {15.f, 21.f}) {
+        put(50, y, 5, 2, C::accent);
+        m_c->fillRoundRect({r.x + 57, r.y + y - 1, 4, 4}, 2, colours(C::textMuted));
+    }
+    put(8, 34, 40, 1, C::textFaint);
+    put(12, 37, 22, 3, C::accent);
+    m_c->strokeRoundRect(r, 2, 1, T(C::fieldRing));
+}
+
 void Editor::applyRenderBackend() {
     if (!m_project) return;
     const std::string v = prefString("Graphics", "Renderer", "Automatic");
@@ -560,7 +585,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     }
     // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
     // by one row on this page only. Nothing else on the page moves.
-    const float themeShift = page == "Appearance" ? 62.f : 0.f;
+    const float themeShift = page == "Appearance" ? 106.f : 0.f;
     // Graphics gains the renderer choice the design has no row for, above the page's own rows; those move down one row
     // and nothing else on the page moves.
     const float renderShift = page == "Graphics" ? 31.f : 0.f;
@@ -594,30 +619,33 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     };
     if (page == "Appearance") {
         const float cx = 514 + ox, labelW = cx - card.x - 212;
-        text("Theme", {card.x + 206, 227 + oy, labelW, 14}, 12, C::textMuted);
+        text("Color Theme", {card.x + 206, 238 + oy, labelW, 14}, 12, C::text);
         float sx = cx;
         for (const auto& [name, id] : {std::pair{"Darkest", "darkest"}, std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
             const bool on = m_theme == id;
-            const Rect seg{sx, 222 + oy, 74, 24};
-            m_c->fillRoundRect(seg, 4, T(on ? C::accent : C::control));
-            text(name, {seg.x, seg.y + 5, seg.w, 14}, 12, on ? C::onAccent : C::text, on ? 600 : 400, 1);
-            hit(seg, std::string("pref:theme:") + id, Cursor::Hand).down = [this, id = std::string(id)](const Mouse&) { setTheme(id); };
-            sx += seg.w + 6;
+            // The program itself in small, in that theme's own colours: it is picked by its look, not by its name.
+            const Rect seg{sx, 222 + oy, 64, 46};
+            paintThemeCard(seg, id);
+            const std::string hitId = std::string("pref:theme:") + id;
+            if (on || hot(hitId)) m_c->strokeRoundRect({seg.x - 4, seg.y - 4, seg.w + 8, seg.h + 8}, 3, 2, T(on ? C::accent : C::pillRing));
+            text(name, {seg.x - 8, seg.bottom() + 9, seg.w + 16, 14}, 12, on ? C::textStrong : C::text, 400, 1);
+            hit({seg.x - 4, seg.y - 4, seg.w + 8, seg.h + 30}, hitId, Cursor::Hand).down = [this, id = std::string(id)](const Mouse&) { setTheme(id); };
+            sx += seg.w + 18;
         }
         const std::string key = prefKey(page, "Accent colour"), now = prefString(page, "Accent colour", accentChoices().front().label);
         std::vector<std::string> opts;
         for (const auto& c : accentChoices()) opts.push_back(c.label);
         const auto at0 = std::find(opts.begin(), opts.end(), now);
-        text("Accent colour", {card.x + 206, 258 + oy, labelW, 14}, 12, C::textMuted);
+        text("Accent colour", {card.x + 206, 302 + oy, labelW, 14}, 12, C::textMuted);
         int shown = at0 == opts.end() ? 0 : int(at0 - opts.begin());
-        choiceField("pref:" + key, {cx, 253 + oy, 370, 24}, opts, shown, [this, key, opts](int i) {
+        choiceField("pref:" + key, {cx, 297 + oy, 370, 24}, opts, shown, [this, key, opts](int i) {
             if (i < 0 || i >= int(opts.size())) return;
             m_prefs[key] = opts[std::size_t(i)];
             applyAccent();
         });
         const std::string soft = prefKey(page, "Reduce Contrast");
         bool softer = prefBool(page, "Reduce Contrast", false);
-        checkBox("pref:" + soft, cx, 289 + oy, softer, "Reduce Contrast", true, [this, soft](bool on) { m_prefs[soft] = on; });
+        checkBox("pref:" + soft, cx, 333 + oy, softer, "Reduce Contrast", true, [this, soft](bool on) { m_prefs[soft] = on; });
     }
     Dialog& d = *m_dialog;
     (void)d;

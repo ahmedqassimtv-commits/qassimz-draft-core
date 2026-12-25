@@ -2125,7 +2125,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     m_mouseIn = true;
     if (m_drag) {
         if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
-        if (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit)) m_host.setCursor(m_drag->cursor);
+        if (!holdPointer() && (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit))) m_host.setCursor(m_drag->cursor);
         m_host.invalidate();
         return;
     }

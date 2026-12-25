@@ -249,6 +249,12 @@ void Editor::paintCarriedMedia(float w, float h, bool lands) {
     }
 }
 
+// While something is carried the pointer is a closed hand, and says where it cannot be let go.
+bool Editor::holdPointer() {
+    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel) return false;
+    return m_host.setEditPointer(m_carriedLands ? pointer::Edit::Hold : pointer::Edit::HoldNo);
+}
+
 // An item in the hand (effect, media, sequence, or Source monitor range) is seen beside the pointer, highlighting when over a valid drop target.
 void Editor::paintCarriedEffect(float w, float h) {
     if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return;
@@ -291,17 +297,15 @@ void Editor::paintCarriedEffect(float w, float h) {
     } else if (m_carried == Carried::SourceBoth || m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio) {
         lands = m_seq ? inTlDrop : (here("timeline") && inside(m_tlDropArea, m_mouse.x, m_mouse.y));
     }
+    if (std::exchange(m_carriedLands, lands) != lands) holdPointer();
+    if (m_carried == Carried::Effect) return;  // the closed hand and the clip that lights up say it all
     if (m_carried == Carried::Media || m_carried == Carried::Sequence) return paintCarriedMedia(w, h, lands);
-    const std::string label = m_carried == Carried::Effect ? shownText(m_carriedName) : m_carriedName;
-    const float wide = std::min(w - 16, measure(label, 12, 600) + 40);
+    const float wide = std::min(w - 16, measure(m_carriedName, 12, 600) + 40);
     const Rect tag{std::clamp(m_mouse.x + 14, 6.f, std::max(6.f, w - wide - 6)), std::clamp(m_mouse.y + 16, 6.f, std::max(6.f, h - 32)), wide, 26};
     m_c->fillRoundRect({tag.x, tag.y + 2, tag.w, tag.h}, 5, rgba(0x00000066));
     m_c->fillRoundRect(tag, 5, T(lands ? C::accent : C::controlRaised));
     icon(m_carriedIcon.empty() ? "film" : m_carriedIcon, {tag.x + 9, tag.y + 6, 14, 14}, lands ? C::onAccent : C::accent);
-    if (m_carried == Carried::Effect)
-        text(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
-    else
-        ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
+    ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
 }
 
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
