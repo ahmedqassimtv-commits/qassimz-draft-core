@@ -15,6 +15,8 @@
 #include <vector>
 
 namespace foto {
+using draftui::MenuStyle;
+namespace motion = draftui::motion;
 using qd::Json;
 
 // ---------------------------------------------------------------- small helpers
@@ -86,10 +88,24 @@ bool Editor::load(std::string& error) {
     for (std::size_t g = 0; g < m_spec.tools.size(); ++g)
         if (!m_spec.tools[g].empty()) m_groupTool[static_cast<int>(g)] = m_spec.tools[g][0].id;
     m_info = Json::object();
+    if (auto t = draftui::ThemeTokens::load(m_paths.tokens)) {
+        S::take(*t);
+        m_tokens = std::move(*t);
+    }
     workspace("Essentials");
     recall();
+    setTheme(m_theme, m_accent);
     m_keepIn = 0;
     return true;
+}
+
+void Editor::setTheme(const std::string& theme, const std::string& accent) {
+    // Without the tokens file the interface is DraftUI's own dark one, which is what the colours are written in.
+    if (m_tokens && m_tokens->hasTheme(theme) && theme != "amber") m_theme = theme;
+    if (accent == "blue" || accent == "amber") m_accent = accent;
+    m_painter.colours(m_tokens ? m_tokens->boardColors(m_theme, m_accent) : std::function<Color(Color)>());
+    remind();
+    redraw();
 }
 
 // ---------------------------------------------------------------- documents
@@ -420,6 +436,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("view.extras")) m_extras = !m_extras;
     else if (is("view.rulers")) { m_rulers = !m_rulers; remind(); }
     else if (is("view.panels")) m_panels = !m_panels;
+    else if (is("app.theme")) setTheme(args.contains("theme") ? arg("theme") : m_theme, args.contains("accent") ? arg("accent") : m_accent);
     else if (is("search")) { for (const Hit& h : m_hits) if (h.id == "search") { const auto down = h.down; down(m_mouse); break; } }
     else if (is("help.keys")) keysForm();
     else if (is("help.about")) { m_about.emplace(openingLook(m_paths)); m_aboutBorn = m_clock; }
@@ -563,7 +580,7 @@ bool Editor::key(int vk, unsigned mods) {
             if (p.hover >= 0) {
                 const Row r = p.rows[static_cast<std::size_t>(p.hover)];
                 if (!r.items.empty()) {
-                    const float x = p.r.right() - 4, y = p.r.y + p.tops[static_cast<std::size_t>(p.hover)] - 4;
+                    const float x = p.r.right(), y = p.r.y + p.layout.rowTop[static_cast<std::size_t>(p.hover)] - MenuStyle::pad;
                     Popup sub;
                     sub.rows = r.items;
                     sub.x = x;
@@ -715,9 +732,9 @@ void Editor::tick(double ms) {
     ++m_ticks;
     m_clock += std::clamp(ms, 0.0, 50.0);  // after a long frame motion goes on from where it was seen, it does not jump
     glide();
-    if (!m_leaving.empty() && m_clock - m_menusLeft > 90) { m_leaving.clear(); redraw(); }
-    if (m_formLeaving && m_clock - m_formLeft > 100) { m_formLeaving.reset(); redraw(); }
-    if (!m_toastLeaving.empty() && m_clock - m_toastGone > 140) { m_toastLeaving.clear(); redraw(); }
+    if (!m_leaving.empty() && m_clock - m_menusLeft > motion::closeMs) { m_leaving.clear(); redraw(); }
+    if (m_formLeaving && m_clock - m_formLeft > motion::closeMs) { m_formLeaving.reset(); redraw(); }
+    if (!m_toastLeaving.empty() && m_clock - m_toastGone > motion::closeMs) { m_toastLeaving.clear(); redraw(); }
     if (m_keepIn > 0 && --m_keepIn == 0) keep();
     if (m_about && m_motion && m_ticks % 2 == 0) redraw();
     if (std::exchange(m_again, false)) redraw();

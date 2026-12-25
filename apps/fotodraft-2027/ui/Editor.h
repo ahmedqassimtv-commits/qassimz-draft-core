@@ -20,7 +20,14 @@
 #include "Opening.h"
 #include "Painter.h"
 #include "Spec.h"
+#include "draftui/BoardColors.h"
 #include "draftui/Canvas.h"
+#include "draftui/Component.h"
+#include "draftui/Controls.h"
+#include "draftui/Flow.h"
+#include "draftui/Layout.h"
+#include "draftui/Menu.h"
+#include "draftui/Theme.h"
 #include "qassimz/draft.h"
 #include "qd/core/Json.h"
 
@@ -64,17 +71,15 @@ struct Paths {
     std::string fonts, icons, spec, logo;
     std::string mark, wordmark;  // FotoDraft's sign and EffectDraft's, as .svg
     std::string settings;  // the file the arrangement and the recent pictures are kept in; "" = not kept
+    std::string tokens;    // DraftUI's md_tokens.json: every colour of every theme, and the distances
 };
 
-// The interface's colours and sizes, measured on the approved design (design/effectdraft-suite-2027, fotodraft.jpg).
-struct Look {
-    static constexpr Color back = draftui::rgb(0x111111), bar = draftui::rgb(0x1B1B1B), panel = draftui::rgb(0x222222);
-    static constexpr Color paste = draftui::rgb(0x171717), line = draftui::rgb(0x3B3B3B), field = draftui::rgb(0x111111);
-    static constexpr Color fieldRing = draftui::rgb(0x363636), button = draftui::rgb(0x303030), buttonRing = draftui::rgb(0x454545);
-    static constexpr Color hover = draftui::rgba(0xFFFFFF14), pressed = draftui::rgb(0x353535), popup = draftui::rgb(0x2B2B2B);
-    static constexpr Color text = draftui::rgb(0xDBDBDB), strong = draftui::rgb(0xF5F5F5), muted = draftui::rgb(0xA6A6A6), faint = draftui::rgb(0x8A8A8A), off = draftui::rgb(0x6A6A6A);
-    static constexpr Color accent = draftui::rgb(0x3D6BFC), accentHover = draftui::rgb(0x5580FF), accentPressed = draftui::rgb(0x2F57D6), row = draftui::rgb(0x0E2074), onAccent = draftui::rgb(0xFFFFFF);
-    static constexpr float gap = 4, radius = 8, top = 40, options = 36, tools = 44, strip = 36, dock = 300, tabs = 32, status = 26, ruler = 18;
+// Colours are DraftUI's by name (BoardColors, ControlInk) and go through the theme when they are drawn (Painter); what a
+// control measures is in Component.h, how it moves in Motion.h. Here is only what no other program has.
+using C = draftui::BoardColors;
+struct S : draftui::Layout {
+    static constexpr float top = 40, options = 36, strip = 36, dock = 300, status = 26, ruler = 18;
+    static float tools() { return control + 2 * stripInset; }
 };
 
 // The opening screen in FotoDraft's colour; About shows it too.
@@ -96,6 +101,9 @@ public:
     void keyUp(int vk);
     void character(std::uint32_t c);
     void tick(double ms = 16);  // about 60 times a second, with the time since the last
+    void setTheme(const std::string& theme, const std::string& accent);  // "dark", "darkest", "light"; "blue", "amber"
+    const std::string& theme() const { return m_theme; }
+    Color shown(Color c) const { return m_painter.tone(c); }  // a colour by its name, as the theme draws it
     void setMotion(bool on) { m_motion = on; if (!on) land(); }  // off: everything is in its place at once
     bool canClose();
 
@@ -171,7 +179,8 @@ private:
         int hover = -1, bar = -1;  // bar: which menu of the bar
         std::function<void(const Row&)> pick;
         Rect r;
-        std::vector<float> tops;
+        std::vector<draftui::MenuItem> items;  // the rows as DraftUI draws them
+        draftui::MenuLayout layout;
         std::vector<std::string> why;  // per row, what keeps it off
         double born = -1e9;
     };
@@ -184,7 +193,6 @@ private:
     };
     struct Spot { double zoom = 1, x = 0, y = 0; };
     struct Glide { Spot from, to; double born = 0; double ms = 0; };
-    struct Glow { float value = 0; double at = 0; bool on = false; };
     struct Group { std::vector<std::string> tabs; std::string front; bool open = true; float share = 0; };  // share: 0 = as it comes
     struct TabDrag { std::string id; float x = 0, y = 0; };
     struct Drop { int group = -1, index = -1; bool before = false; };
@@ -209,6 +217,17 @@ private:
     void editing(const Rect& inner, float size, bool mono, int align);
     void swatch(const Rect& r, const std::string& colour, float radius);
     void lit(const Rect& r, float radius, const std::string& id, bool can = true);  // the light under the pointer
+    Color ink(const std::string& id, Color there, Color rest, bool can = true) { return draftui::blend(m_painter.tone(rest), m_painter.tone(there), can ? over(id) : 0.0f); }  // toned: drawn with Painter::plain
+    void fieldBox(const std::string& id, const Rect& r, bool typing);
+    void card(const Rect& r, const std::string& title);  // what a dialog stands on
+    // A control goes back into the screen while it is held (motion::pressedScale).
+    struct Pressed {
+        Pressed(Editor& e, const std::string& id, const Rect& r);
+        ~Pressed() { if (c) c->popMoved(); }
+        Pressed(const Pressed&) = delete;
+        Pressed& operator=(const Pressed&) = delete;
+        draftui::Canvas* c = nullptr;
+    };
     void scrollbar(const std::string& id, const Rect& area, float content, float& at);
 
     // ---- the parts of the window
@@ -253,7 +272,10 @@ private:
 
     // ---- motion (Motion.cpp)
     float since(double born, float ms);  // 0..1, slowing down; asks for the next frame until it is there
-    float glow(const std::string& id, bool on);
+    float flow(const std::string& key, float target, float ms = draftui::motion::hoverMs) { return m_motion ? m_flow.to(key, target, ms) : target; }
+    Rect flow(const std::string& key, const Rect& target) { return m_motion ? m_flow.to(key, target) : target; }  // from place to place
+    float over(const std::string& id) { return flow(id + "/over", hot(id) ? 1.0f : 0.0f); }
+    float held(const std::string& id) { return flow(id + "/held", m_held && m_held->id == id ? 1.0f : 0.0f); }
     void ghost(double left, float ms, const std::function<void()>& draw);  // drawn once more while it fades
     Spot goal() const;
     void goTo(const Spot& to, float ms);
@@ -330,7 +352,9 @@ private:
     bool m_painting = false, m_again = false, m_trace = false;
     bool m_motion = true, m_ghost = false;
     double m_clock = 0;  // milliseconds, moved on by tick()
-    std::map<std::string, Glow> m_glow;
+    draftui::Flow m_flow;
+    std::optional<draftui::ThemeTokens> m_tokens;
+    std::string m_theme = "dark", m_accent = "blue";  // the approved design: the tokens' dark theme and its own accent
     std::optional<Glide> m_glide;
     std::vector<Popup> m_leaving;
     std::optional<Form> m_formLeaving;
@@ -365,7 +389,7 @@ private:
     bool m_extras = true, m_rulers = true, m_panels = true;
     std::vector<Group> m_groups;
     std::vector<float> m_groupH;
-    float m_dockW = Look::dock;
+    float m_dockW = S::dock;
     std::optional<TabDrag> m_tabDrag;
     Drop m_drop;
     Rect m_dropMark;

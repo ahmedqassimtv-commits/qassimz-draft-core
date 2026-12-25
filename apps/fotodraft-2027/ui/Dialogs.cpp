@@ -13,7 +13,6 @@
 namespace foto {
 using namespace draftui;
 using qd::Json;
-using L = Look;
 using Item = FormKind;
 
 double Editor::Form::number(const std::string& key) const { const FormItem* i = find(key); return i ? i->value : 0; }
@@ -47,18 +46,18 @@ void Editor::drawForm() {
     if (!m_form) {
         if (!m_formLeaving) return;
         std::swap(m_form, m_formLeaving);
-        ghost(m_formLeft, 100, [this] { drawForm(); });
+        ghost(m_formLeft, motion::closeMs, [this] { drawForm(); });
         std::swap(m_form, m_formLeaving);
         return;
     }
-    const float in = m_ghost ? 1.0f : since(m_form->born, 140);
+    const float in = m_ghost ? 1.0f : since(m_form->born, motion::openMs);
     if (!m_ghost) m_painter.place(in, 0);
     hit({0, 0, m_w, m_h}, "form.behind").down = [](const Mouse&) {};
     const bool preview = m_form->changed != nullptr && m_form->cancelled != nullptr;
-    if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000080));  // a preview keeps the picture as it is
+    if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000099));  // a preview keeps the picture as it is
     const float w = 360, pad = 20;
     const auto heightOf = [](const FormItem& i) { return i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
-    float h = 52 + 62;
+    float h = 52 + 58;
     for (const FormItem& i : m_form->items) h += heightOf(i);
     const bool list = m_form->items.size() > 12;  // the shortcuts: two columns of text
     if (list) h = std::min(m_h - 60, 620.0f);
@@ -67,12 +66,9 @@ void Editor::drawForm() {
     m_form->x = std::clamp(m_form->x, 6.0f, std::max(6.0f, m_w - wide - 6));
     m_form->y = std::clamp(m_form->y, 6.0f, std::max(6.0f, m_h - h - 6));
     const Rect r{m_form->x, m_form->y, wide, h};
-    if (!m_ghost) m_painter.place(in, (1 - in) * 8);
-    m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 6}, 13, rgba(0x00000080));
-    m_c->fillRoundRect(r, 12, rgb(0x262626));
-    m_c->strokeRoundRect(r, 12, 1, L::line);
+    if (!m_ghost) m_painter.place(in, (1 - in) * motion::openRise);
+    card(r, m_form->title);
     hit(r, "form");
-    text(m_form->title, {r.x + pad, r.y + 14, r.w - 2 * pad, 24}, 15, L::strong, 600);
     Hit& t = hit({r.x, r.y, r.w, 46}, "form.title", Cursor::Arrow);
     t.down = [this](const Mouse& m) { m_drag.sx = m.x - m_form->x; m_drag.sy = m.y - m_form->y; };
     t.drag = [this](const Mouse& m) { m_form->x = m.x - m_drag.sx; m_form->y = std::max(6.0f, m.y - m_drag.sy); };
@@ -86,15 +82,15 @@ void Editor::drawForm() {
         for (int k = 0; k < 2 * per && first + k < static_cast<int>(m_form->items.size()); ++k) {
             const FormItem& i = m_form->items[static_cast<std::size_t>(first + k)];
             const float x = r.x + pad + static_cast<float>(k / per) * (col + 24), yy = y + static_cast<float>(k % per) * rowH;
-            text(i.label, {x, yy, col - 130, rowH}, 12, i.text.empty() ? L::strong : L::text, i.text.empty() ? 600 : 400);
-            text(i.text, {x + col - 130, yy, 130, rowH}, 11, L::muted, 400, 2, true);
+            text(i.label, {x, yy, col - 130, rowH}, 12, i.text.empty() ? C::textStrong : C::text, i.text.empty() ? 600 : 400);
+            text(i.text, {x + col - 130, yy, 130, rowH}, 11, C::textMuted, 400, 2, true);
         }
         if (pages > 1) {
-            iconButton("form.back", "chevron-left", {r.x + pad, r.bottom() - 46, 28, 28}, "Earlier", [this] { m_propScroll = std::max(0.0f, m_propScroll - 1); });
-            text(std::to_string(static_cast<int>(m_propScroll) + 1) + " / " + std::to_string(pages), {r.x + pad + 34, r.bottom() - 46, 50, 28}, 12, L::muted, 400, 1);
-            iconButton("form.more", "chevron-right", {r.x + pad + 90, r.bottom() - 46, 28, 28}, "Later", [this, pages] { m_propScroll = std::min(static_cast<float>(pages - 1), m_propScroll + 1); });
+            iconButton("form.back", "chevron-left", {r.x + pad, r.bottom() - 39, 28, 28}, "Earlier", [this] { m_propScroll = std::max(0.0f, m_propScroll - 1); });
+            text(std::to_string(static_cast<int>(m_propScroll) + 1) + " / " + std::to_string(pages), {r.x + pad + 34, r.bottom() - 39, 50, 28}, 12, C::textMuted, 400, 1);
+            iconButton("form.more", "chevron-right", {r.x + pad + 90, r.bottom() - 39, 28, 28}, "Later", [this, pages] { m_propScroll = std::min(static_cast<float>(pages - 1), m_propScroll + 1); });
         }
-        button("form.ok", "Close", {r.right() - pad - 84, r.bottom() - 48, 84, 30}, [this] { m_propScroll = 0; closeForm(true); }, true);
+        button("form.ok", "Close", {r.right() - pad - 84, r.bottom() - 37, 84, S::control}, [this] { m_propScroll = 0; closeForm(true); }, true);
         if (!m_ghost) m_painter.place(1, 0);
         return;
     }
@@ -105,7 +101,7 @@ void Editor::drawForm() {
         switch (i.kind) {
         case Item::Number: {
             const bool slides = heightOf(i) > 50, fine = i.max - i.min <= 45 || i.unit == "fine";
-            text(i.label, {q.x, q.y, q.w - 108, slides ? 24.0f : 28.0f}, 12.5f, L::text);
+            text(i.label, {q.x, q.y, q.w - 108, slides ? 24.0f : 28.0f}, 12.5f, C::text);
             const auto set = [this, n, touched, fine](double v, bool) { m_form->items[n].value = fine ? std::round(v * 100) / 100 : std::round(v); touched(m_form->items[n].key); };
             number(id, "", {q.right() - 100, q.y, 100, slides ? 24.0f : 28.0f}, i.value, i.min, i.max, fine ? 0.1 : 1, i.unit == "fine" ? "" : i.unit, set, fine ? 2 : 0);
             if (slides) slider(id + ".s", {q.x - 6, q.y + 26, q.w + 12, 18}, i.value, i.min, i.max, set);
@@ -113,12 +109,12 @@ void Editor::drawForm() {
         }
         case Item::Check: checkbox(id, i.label, q.x, q.y, 26, i.value >= 0.5, [this, n, touched] { m_form->items[n].value = m_form->items[n].value >= 0.5 ? 0 : 1; touched(m_form->items[n].key); }); break;
         case Item::Colour:
-            text(i.label, {q.x, q.y, 110, q.h}, 12.5f, L::text);
+            text(i.label, {q.x, q.y, 110, q.h}, 12.5f, C::text);
             swatch({q.x + 112, q.y + 3, 36, 22}, i.text, 4);
             button(id, "Use foreground", {q.right() - 126, q.y, 126, 28}, [this, n, touched] { m_form->items[n].text = m_front; touched(m_form->items[n].key); });
             break;
         case Item::Choice: {
-            text(i.label, {q.x, q.y, 110, q.h}, 12.5f, L::text);
+            text(i.label, {q.x, q.y, 110, q.h}, 12.5f, C::text);
             std::string shown = i.text;
             for (const auto& [v, name] : i.choices) if (v == i.text) shown = name;
             dropdown(id, shown, {q.x + 112, q.y, q.w - 112, 28}, [this, n, q, touched, choices = i.choices] {
@@ -131,13 +127,13 @@ void Editor::drawForm() {
         case Item::Curve:
             curveBox(id, {q.x + (q.w - 200) / 2, q.y, 200, 200}, i.points, [this, n, touched](std::vector<std::array<float, 2>> p, bool) { m_form->items[n].points = std::move(p); touched(m_form->items[n].key); });
             break;
-        case Item::Text: text(i.label, {q.x, q.y - 4, q.w, 22}, 12, L::muted); break;
+        case Item::Text: text(i.label, {q.x, q.y - 4, q.w, 22}, 12, C::textMuted); break;
         }
         y += heightOf(i);
     }
     const float ow = std::max(84.0f, measure(m_form->ok, 12, 500) + 28);
-    button("form.ok", m_form->ok, {r.right() - pad - ow, r.bottom() - 48, ow, 30}, [this] { closeForm(true); }, true);
-    button("form.cancel", "Cancel", {r.right() - pad - ow - 8 - 84, r.bottom() - 48, 84, 30}, [this] { closeForm(false); });
+    button("form.ok", m_form->ok, {r.right() - pad - ow, r.bottom() - 37, ow, S::control}, [this] { closeForm(true); }, true);
+    button("form.cancel", "Cancel", {r.right() - pad - ow - 8 - 84, r.bottom() - 37, 84, S::control}, [this] { closeForm(false); });
     if (!m_ghost) m_painter.place(1, 0);
 }
 

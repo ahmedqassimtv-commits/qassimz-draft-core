@@ -397,6 +397,18 @@
         {"en": "Properties", "ar": "الخصائص", "ui": "panel.properties", "check": "panel.properties"},
         {"en": "Swatches", "ar": "العينات", "ui": "panel.swatches", "check": "panel.swatches"},
         "-",
+        {
+          "en": "Appearance",
+          "ar": "المظهر",
+          "items": [
+            {"en": "Dark", "ar": "غامق", "ui": "app.theme", "args": {"theme": "dark"}, "check": "theme.dark"},
+            {"en": "Darkest", "ar": "أغمق", "ui": "app.theme", "args": {"theme": "darkest"}, "check": "theme.darkest"},
+            {"en": "Light", "ar": "فاتح", "ui": "app.theme", "args": {"theme": "light"}, "check": "theme.light"},
+            "-",
+            {"en": "Blue Accent", "ar": "لون أزرق", "ui": "app.theme", "args": {"accent": "blue"}, "check": "accent.blue"},
+            {"en": "Amber Accent", "ar": "لون كهرماني", "ui": "app.theme", "args": {"accent": "amber"}, "check": "accent.amber"}
+          ]
+        },
         {"en": "Hide or Show Panels", "ar": "إخفاء أو إظهار اللوحات", "ui": "view.panels", "key": "Tab"}
       ]
     },

@@ -18,7 +18,6 @@
 namespace foto {
 using namespace draftui;
 using qd::Json;
-using L = Look;
 
 namespace {
 constexpr float kNarrow = 268, kWide = 480;
@@ -49,7 +48,7 @@ void Editor::workspace(const std::string& name) {
     m_groups = {{{"color", "swatches", "gradients"}, name == "Painting" ? "swatches" : "color", name != "Photography", 0},
                 {{"properties", "adjustments", "history"}, name == "Photography" ? "adjustments" : "properties", true, 0},
                 {{"layers", "channels", "paths"}, "layers", true, 0}};
-    m_dockW = L::dock;
+    m_dockW = S::dock;
     m_panels = true;
     remind();
 }
@@ -92,7 +91,7 @@ std::vector<float> Editor::groupHeights(float room) const {
     int open = 0;
     for (const Group& g : m_groups) open += g.open;
     if (!open) return h;
-    room -= static_cast<float>(open - 1) * L::gap;
+    room -= static_cast<float>(open - 1) * S::panelGutter;
     const bool dragged = std::ranges::any_of(m_groups, [](const Group& g) { return g.open && g.share > 0; });
     const auto has = [](const Group& g, std::string_view p) { return std::ranges::find(g.tabs, p) != g.tabs.end(); };
     // As it comes: the colour keeps its height, and the layers get the larger part of what is left.
@@ -132,23 +131,30 @@ void Editor::keepHeights() {
 Rect Editor::tabHeader(const Rect& r, std::size_t at) {
     Group& g = m_groups[at];
     panel(r);
-    m_c->fillRect({r.x, r.y + L::tabs, r.w, 1}, L::line);
     std::vector<float> w;
     float all = 0;
-    for (const std::string& id : g.tabs) { w.push_back(measure(known(id)->name, 12.5f, g.front == id ? 600 : 400) + 14); all += w.back() + 3; }
-    const float room = r.w - 6 - 34, squeeze = std::min(1.0f, room / all);  // many tabs in one group get shorter names
-    float x = r.x + 6;
+    for (const std::string& id : g.tabs) { w.push_back(measure(known(id)->name, 12) + S::tabGap); all += w.back(); }
+    const float room = r.w - S::tabX - 30, squeeze = std::min(1.0f, room / all);  // many tabs in one group get shorter names
+    float x = r.x + S::tabX;
     for (std::size_t i = 0; i < g.tabs.size(); ++i) {
         const std::string id = g.tabs[i], key = "tab." + id;
         const Known& k = *known(id);
         const bool on = g.front == id, off = *k.later != 0;
         const float tw = w[i] * squeeze;
-        const Rect b{x, r.y, tw, L::tabs};
-        text(k.name, {b.x + 2, b.y, b.w - 4, b.h}, 12.5f, off ? L::off : on ? L::strong : hot(key) ? L::text : L::muted, on ? 600 : 400, squeeze < 1 ? 0 : 1);
-        if (on) m_c->fillRoundRect({x + 5, r.y + L::tabs - 1, tw - 10, 2}, 1, L::accent);
-        if (m_tabDrag && m_tabDrag->y >= r.y && m_tabDrag->y < r.y + L::tabs && m_tabDrag->x >= r.x && m_tabDrag->x < r.right()) {
-            if (m_tabDrag->x < x + tw / 2 && m_drop.group != static_cast<int>(at)) { m_drop = {static_cast<int>(at), static_cast<int>(i), false}; m_dropMark = {x - 2, r.y + 5, 3, L::tabs - 10}; }
-            else if (i + 1 == g.tabs.size() && m_drop.group != static_cast<int>(at)) { m_drop = {static_cast<int>(at), static_cast<int>(i) + 1, false}; m_dropMark = {x + tw, r.y + 5, 3, L::tabs - 10}; }
+        const Rect b{x - S::tabGap / 2, r.y, tw, S::tabRow};
+        const float words = tw - S::tabGap * squeeze;
+        {
+            const Color c = off ? m_painter.tone(C::textOff) : on ? m_painter.tone(C::textStrong) : ink(key, C::textStrong, C::textMuted);
+            const Painter::Plain plain(m_painter);
+            text(k.name, {x, r.y + S::tabTextY, words + 1, 14}, 12, c);
+        }
+        if (on) {  // the line goes from the tab that was to the tab that is
+            const Rect line = flow("tabline:" + g.tabs.front(), Rect{x - r.x, S::tabUnderlineY, words, 1});
+            m_c->fillRect({r.x + line.x, r.y + line.y, line.w, line.h}, C::accent);
+        }
+        if (m_tabDrag && m_tabDrag->y >= r.y && m_tabDrag->y < r.y + S::tabRow && m_tabDrag->x >= r.x && m_tabDrag->x < r.right()) {
+            if (m_tabDrag->x < x + tw / 2 && m_drop.group != static_cast<int>(at)) { m_drop = {static_cast<int>(at), static_cast<int>(i), false}; m_dropMark = {x - 2, r.y + 5, 3, S::tabRow - 10}; }
+            else if (i + 1 == g.tabs.size() && m_drop.group != static_cast<int>(at)) { m_drop = {static_cast<int>(at), static_cast<int>(i) + 1, false}; m_dropMark = {x + tw, r.y + 5, 3, S::tabRow - 10}; }
         }
         Hit& h = hit(b, key);
         h.tip = off ? std::string(k.name) + ": " + k.later : squeeze < 0.8f ? std::string(k.name) : std::string();
@@ -159,10 +165,10 @@ Rect Editor::tabHeader(const Rect& r, std::size_t at) {
         };
         h.drag = [this, id](const Mouse& m) { if (m_tabDrag || std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) > 6) m_tabDrag = TabDrag{id, m.x, m.y}; };
         h.up = [this](const Mouse&) { if (m_tabDrag) dropTab(); };
-        x += tw + 3 * squeeze;
+        x += tw;
     }
-    iconButton("fold:" + g.front, "close", {r.right() - 28, r.y + 6, 20, 20}, "Close this group (Window menu brings it back)", [this, front = g.front] { if (Group* q = groupOf(front)) q->open = false; remind(); }, false, {}, 11);
-    return {r.x, r.y + L::tabs + 1, r.w, r.h - L::tabs - 1};
+    iconButton("fold:" + g.front, "close", {r.right() - 26, r.y + 5, 20, 20}, "Close this group (Window menu brings it back)", [this, front = g.front] { if (Group* q = groupOf(front)) q->open = false; remind(); }, false, {}, 11);
+    return {r.x, r.y + S::tabRow, r.w, r.h - S::tabRow};
 }
 
 void Editor::drawDock(const Rect& r) {
@@ -177,7 +183,7 @@ void Editor::drawDock(const Rect& r) {
         const Rect q = tabHeader(b, i);
         const std::string front = m_groups[i].front;
         m_c->pushClip(q);
-        if (*known(front)->later) text(known(front)->later, {q.x + 12, q.y + 10, q.w - 24, 20}, 12, L::faint);
+        if (*known(front)->later) text(known(front)->later, {q.x + 12, q.y + 10, q.w - 24, 20}, 12, C::textFaint);
         else if (front == "color") drawColour(q);
         else if (front == "swatches") drawSwatches(q);
         else if (front == "adjustments") drawAdjustments(q);
@@ -200,21 +206,21 @@ void Editor::drawDock(const Rect& r) {
                 m_groups[i].share = static_cast<float>(two - by);
             };
             s.up = [this](const Mouse& m) { if (m.twice) for (Group& g : m_groups) g.share = 0; remind(); };
-            if (hot(s.id) || (m_held && m_held->id == s.id)) m_c->fillRoundRect({r.x + 8, y - 3, r.w - 16, 2}, 1, L::accent);
+            if (hot(s.id) || (m_held && m_held->id == s.id)) m_c->fillRoundRect({r.x + 8, y - 3, r.w - 16, 2}, 1, C::accent);
         }
         before = static_cast<int>(i);
-        y += b.h + L::gap;
+        y += b.h + S::panelGutter;
     }
     // The dock's edge: drag it for width, twice for the width it came with.
-    Hit& e = hit({r.x - L::gap - 1, r.y, 7, r.h}, "dock.edge", Cursor::SizeWE);
+    Hit& e = hit({r.x - S::panelGutter - 1, r.y, 7, r.h}, "dock.edge", Cursor::SizeWE);
     e.down = [this](const Mouse& m) { m_drag.sx = m.x; m_drag.viewX = m_dockW; };
     e.drag = [this](const Mouse& m) { m_dockW = std::clamp(static_cast<float>(m_drag.viewX) - (m.x - m_drag.sx), kNarrow, kWide); };
-    e.up = [this](const Mouse& m) { if (m.twice) m_dockW = L::dock; remind(); };
-    if (hot("dock.edge") || (m_held && m_held->id == "dock.edge")) m_c->fillRoundRect({r.x - 3, r.y + 8, 2, r.h - 16}, 1, L::accent);
+    e.up = [this](const Mouse& m) { if (m.twice) m_dockW = S::dock; remind(); };
+    if (hot("dock.edge") || (m_held && m_held->id == "dock.edge")) m_c->fillRoundRect({r.x - 3, r.y + 8, 2, r.h - 16}, 1, C::accent);
     if (!m_tabDrag) return;
     if (m_drop.group >= 0) {
-        if (m_drop.index < 0) { m_c->fillRoundRect(m_dropMark, L::radius, rgba(0x3D6BFC4D)); m_c->strokeRoundRect(m_dropMark, L::radius, 1, L::accent); }
-        else m_c->fillRoundRect(m_dropMark, 1.5f, L::accent);
+        if (m_drop.index < 0) { m_c->fillRoundRect(m_dropMark, S::panelRadius, C::dropFill); m_c->strokeRoundRect(m_dropMark, S::panelRadius, 1, C::accent); }
+        else m_c->fillRoundRect(m_dropMark, 1.5f, C::accent);
     }
 }
 
@@ -223,10 +229,10 @@ void Editor::drawTabDrag() {  // the tab in the hand, over everything
     const char* name = known(m_tabDrag->id)->name;
     const float w = measure(name, 12.5f, 600) + 24;
     const Rect b{m_tabDrag->x + 10, m_tabDrag->y + 8, w, 28};
-    m_c->fillRoundRect({b.x - 1, b.y - 1, b.w + 2, b.h + 4}, 7, rgba(0x00000070));
-    m_c->fillRoundRect(b, 6, L::popup);
-    m_c->strokeRoundRect(b, 6, 1, L::accent);
-    text(name, b, 12.5f, L::strong, 600, 1);
+    m_c->fillRoundRect({b.x - 1, b.y - 1, b.w + 2, b.h + 4}, kSmall.radius + 1, rgba(0x00000070));
+    m_c->fillRoundRect(b, kSmall.radius, ControlInk::popover);
+    m_c->strokeRoundRect(b, kSmall.radius, 1, C::accent);
+    text(name, b, 12.5f, C::textStrong, 600, 1);
 }
 
 void Editor::dropTab() {
@@ -270,10 +276,12 @@ void Editor::recall() {
     if (j->contains("recent") && j->at("recent").isArray())
         for (const Json& p : j->at("recent").asArray())
             if (p.isString() && !p.asString().empty() && m_recent.size() < 10) m_recent.push_back(p.asString());
+    if (j->contains("theme")) m_theme = j->at("theme").asString() == "light" || j->at("theme").asString() == draftui::kDarkest ? j->at("theme").asString() : "dark";
+    if (j->contains("accent") && j->at("accent").asString() == "amber") m_accent = "amber";
     if (j->contains("rulers")) m_rulers = j->at("rulers").asBool();
     if (!j->contains("dock") || !j->at("dock").isObject()) return;
     const Json& d = j->at("dock");
-    m_dockW = std::clamp(static_cast<float>(d.at("width").asNumber(L::dock)), kNarrow, kWide);
+    m_dockW = std::clamp(static_cast<float>(d.at("width").asNumber(S::dock)), kNarrow, kWide);
     if (!d.contains("groups") || !d.at("groups").isArray()) return;
     std::vector<Group> groups;
     std::vector<std::string> seen;
@@ -306,7 +314,7 @@ void Editor::keep() {
         for (const std::string& t : g.tabs) tabs.push(Json(t));
         groups.push(object({{"tabs", tabs}, {"front", Json(g.front)}, {"open", Json(g.open)}, {"share", Json(static_cast<double>(g.share))}}));
     }
-    const Json all = object({{"version", Json(1)}, {"recent", recent}, {"rulers", Json(m_rulers)}, {"dock", object({{"width", Json(static_cast<double>(m_dockW))}, {"groups", groups}})}});
+    const Json all = object({{"version", Json(1)}, {"recent", recent}, {"rulers", Json(m_rulers)}, {"theme", Json(m_theme)}, {"accent", Json(m_accent)}, {"dock", object({{"width", Json(static_cast<double>(m_dockW))}, {"groups", groups}})}});
     const std::filesystem::path to = fileAt(m_paths.settings);
     std::filesystem::path half = to;
     half += ".new";

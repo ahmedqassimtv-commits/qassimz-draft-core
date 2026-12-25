@@ -1,6 +1,8 @@
 // FotoDraft 2027's interface: that interface.json promises nothing the engine cannot do, that keys and tools do what
 // they say, and - where there is a canvas (Windows) - a whole job done with the pointer.
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -60,7 +62,7 @@ struct Com {
     bool ok;
 #endif
 };
-foto::Paths paths(std::string settings = {}) { return {QD_DRAFTUI_FONTS, kApp + "icons", kApp + "interface.json", kApp + "assets/logo.png", kApp + "assets/mark.svg", kApp + "../shared/effectdraft-wordmark.svg", std::move(settings)}; }
+foto::Paths paths(std::string settings = {}) { return {QD_DRAFTUI_FONTS, kApp + "icons", kApp + "interface.json", kApp + "assets/logo.png", kApp + "assets/mark.svg", kApp + "../shared/effectdraft-wordmark.svg", std::move(settings), kApp + "../../draftui/tokens/md_tokens.json"}; }
 
 void eachRow(const std::vector<foto::Row>& rows, const std::function<void(const foto::Row&)>& fn) {
     for (const foto::Row& r : rows) {
@@ -234,6 +236,51 @@ FTEST(fotodraft_the_arrangement_is_kept) {
     std::filesystem::remove_all(file.parent_path());
 }
 
+FTEST(fotodraft_is_drawn_with_the_tokens_of_draftui) {
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "fotodraft-theme" / "settings.json";
+    std::filesystem::remove_all(file.parent_path());
+    using draftui::BoardColors;
+    TestHost host;
+    std::string error;
+    auto tokens = draftui::ThemeTokens::load(paths().tokens);
+    FCHECK(tokens.ok());
+    if (!tokens) return;
+    {
+        foto::Editor e(host, paths(file.string()));
+        FCHECK(e.load(error) && e.theme() == "dark");
+        // The accent and the grounds are the file's own values, not ones like them.
+        FCHECK(e.shown(BoardColors::accent) == tokens->color("dark", "accent-background-color-default") && e.shown(BoardColors::accent) == draftui::rgb(0x4069FD));
+        FCHECK(e.shown(draftui::ControlInk::popover) == tokens->color("dark", "background-elevated-color") && e.shown(BoardColors::text) == tokens->color("dark", "color-gray-800"));
+        FCHECK(e.shown(draftui::rgba(0x00000080)) == draftui::rgba(0x00000080));
+        FCHECK(steps(e, R"([["act","app.theme",{"theme":"light"}]])").empty() && e.shown(BoardColors::text) == tokens->color("light", "color-gray-800"));
+        FCHECK(steps(e, R"([["act","app.theme",{"accent":"amber"}]])").empty() && e.theme() == "light" && e.shown(BoardColors::accent) == BoardColors::accent);
+        FCHECK(steps(e, R"([["act","app.theme",{"theme":"nonsense","accent":"nonsense"}]])").empty() && e.theme() == "light" && e.shown(BoardColors::accent) == BoardColors::accent);
+        for (int i = 0; i < 60; ++i) e.tick();
+    }
+    {
+        foto::Editor e(host, paths(file.string()));  // and it is as it was left
+        FCHECK(e.load(error) && e.theme() == "light" && e.shown(BoardColors::accent) == BoardColors::accent);
+    }
+    std::filesystem::remove_all(file.parent_path());
+    // No file of the interface spells a colour of its own: a shadow, what lies on the photograph and the opening
+    // screen's artwork apart.
+    for (const auto& f : std::filesystem::directory_iterator(kApp + "ui")) {
+        std::ifstream in(f.path());
+        int n = 0;
+        for (std::string line; std::getline(in, line);) {
+            ++n;
+            for (const char* call : {"rgb(0x", "rgba(0x"})
+                for (std::size_t at = line.find(call); at != std::string::npos; at = line.find(call, at + 1)) {
+                    if (at && std::isalnum(static_cast<unsigned char>(line[at - 1]))) continue;
+                    const std::string rest = line.substr(at);
+                    const bool shadow = rest.starts_with("rgba(0x000000"), photo = rest.starts_with("rgba(0x111111E6)") || rest.starts_with("rgba(0xFFFFFF55)"), opening = line.starts_with("    k.");
+                    FCHECK(shadow || photo || opening);
+                    if (!(shadow || photo || opening)) std::fprintf(stderr, "%s:%d: %s\n", f.path().filename().string().c_str(), n, line.c_str());
+                }
+        }
+    }
+}
+
 FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
     Stage s;
     if (!s.ok) return;
@@ -243,14 +290,16 @@ FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
     s.frame();
     FCHECK(s.e.moving());
     const int shown = s.rest();
-    FCHECK(shown >= 5 && shown < 12);
+    // As long as DraftUI says a menu and a dialog take, and the light on the row that comes under the pointer.
+    const auto frames = [](float ms) { return static_cast<int>(std::ceil(ms / 16)) + 3; };
+    FCHECK(shown >= 5 && shown <= frames(draftui::motion::overlayMs));
     FCHECK(s.e.key(27, 0) && s.e.moving() && s.rest() < 12);  // and out
     s.click(171, 24);
     s.frame();
     s.click(180, 60);  // New..., long before the menu is all there
     FCHECK(s.e.moving());
     const int in = s.rest();
-    FCHECK(in >= 5 && in < 14);
+    FCHECK(in >= 5 && in <= frames(draftui::motion::openMs));
     FCHECK(s.e.key(13, 0) && s.rest() < 14 && number(s.e, "width") == 1920);
     // About is the opening screen, and Escape or a click beside it closes it.
     FCHECK(s.run(R"([["act","help.about"]])").empty() && s.e.key(27, 0) && s.rest() < 5);
@@ -279,7 +328,7 @@ FTEST(fotodraft_the_wheel_zooms_about_the_pointer) {
     FCHECK(std::ranges::is_sorted(way) && way.size() > 4);    // and it only ever comes closer
     const auto c1 = s.e.corner();
     const double k = s.e.zoom() / z, px = (c1[0] - k * c0[0]) / (1 - k), py = (c1[1] - k * c0[1]) / (1 - k);
-    FCHECK(std::fabs(px - 429) < 1 && std::fabs(py - 260) < 1);     // the pointer, from the view's corner
+    FCHECK(std::fabs(px - 425) < 1 && std::fabs(py - 262) < 1);     // the pointer, from the view's corner
     FCHECK(std::fabs(at(px, py)[0] - (px - c0[0]) / z) < 1e-6);
     // A touchpad's small steps are followed as they are; a turn without a key moves the picture.
     const auto c2 = s.e.corner();

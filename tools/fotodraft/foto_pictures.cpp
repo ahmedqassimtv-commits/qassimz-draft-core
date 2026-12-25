@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
 
     Host host;
     foto::Editor editor(host, {fonts, app + "icons", app + "interface.json", app + "assets/logo.png", app + "assets/mark.svg",
-                               app + "../shared/effectdraft-wordmark.svg", {}});
+                               app + "../shared/effectdraft-wordmark.svg", {}, app + "../../draftui/tokens/md_tokens.json"});
     if (std::string why; !editor.load(why)) return stop(why);
     auto made = draftui::Canvas::create(width, height, draftui::Scale(scale));
     if (!made) return stop("no canvas of that size");

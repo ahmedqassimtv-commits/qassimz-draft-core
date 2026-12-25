@@ -51,6 +51,7 @@ target_compile_options(FotoDraft2027 PRIVATE /W4 /utf-8)
 add_custom_command(TARGET FotoDraft2027 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_APP_FONTS_DIR} $<TARGET_FILE_DIR:FotoDraft2027>/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft/icons
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FotoDraft2027>/tokens
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/interface.json ${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png
     ${CMAKE_CURRENT_SOURCE_DIR}/assets/mark.svg ${CMAKE_CURRENT_SOURCE_DIR}/../shared/effectdraft-wordmark.svg
     $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft)

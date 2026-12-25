@@ -17,7 +17,6 @@
 namespace foto {
 using namespace draftui;
 using qd::Json;
-using L = Look;
 
 namespace {
 // The blend modes as every photo editor lists them: the key a .psd holds, the name; an empty key is a divider.
@@ -82,24 +81,31 @@ void Editor::drawColour(const Rect& r) {
             p[3] = 255;
         }
     m_c->drawImage(px.data(), w, h, w * 4, sq);
-    m_c->strokeRect(sq, 1, rgba(0xFFFFFF1A));
+    m_c->strokeRect(sq, 1, C::pillRing);
     const float cx = sq.x + static_cast<float>(m_hsb[1]) * sq.w, cy = sq.y + static_cast<float>(1 - m_hsb[2]) * sq.h;
-    m_c->pushClip({sq.x - 7, sq.y - 7, sq.w + 14, sq.h + 14});
-    m_c->fillRoundRect({cx - 7, cy - 7, 14, 14}, 7, rgba(0x000000AA));
-    m_c->fillRoundRect({cx - 6, cy - 6, 12, 12}, 6, L::onAccent);
-    swatch({cx - 4, cy - 4, 8, 8}, m_front, 4);
-    m_c->popClip();
+    {
+        const Painter::Plain plain(m_painter);
+        m_c->pushClip({sq.x - 7, sq.y - 7, sq.w + 14, sq.h + 14});
+        m_c->fillRoundRect({cx - 7, cy - 7, 14, 14}, 7, rgba(0x000000AA));
+        m_c->fillRoundRect({cx - 6, cy - 6, 12, 12}, 6, C::white);
+        swatch({cx - 4, cy - 4, 8, 8}, m_front, 4);
+        m_c->popClip();
+    }
     Hit& q = hit(sq, "colour.square", Cursor::Cross);
     q.down = q.drag = [this, sq](const Mouse& m) { setHsb(m_hsb[0], (m.x - sq.x) / sq.w, 1 - (m.y - sq.y) / sq.h); };
 
     const Rect bar{sq.right() + 10, sq.y, 12, sq.h};
     for (int y = 0; y < static_cast<int>(bar.h); ++y) {
+        const Painter::Plain plain(m_painter);
         const auto [a, b, c] = rgbOf(hexOfHsb(360.0 * (1 - y / static_cast<double>(bar.h)), 1, 1));
         m_c->fillRect({bar.x, bar.y + static_cast<float>(y), bar.w, 1}, rgb(static_cast<std::uint32_t>(a << 16 | b << 8 | c)));
     }
     const float hy = bar.y + static_cast<float>(1 - m_hsb[0] / 360) * bar.h;
-    m_c->fillRoundRect({bar.x - 3, hy - 3, bar.w + 6, 6}, 3, L::onAccent);
-    m_c->strokeRoundRect({bar.x - 3, hy - 3, bar.w + 6, 6}, 3, 1, L::field);
+    {
+        const Painter::Plain plain(m_painter);
+        m_c->fillRoundRect({bar.x - 3, hy - 3, bar.w + 6, 6}, 3, C::white);
+        m_c->strokeRoundRect({bar.x - 3, hy - 3, bar.w + 6, 6}, 3, 1, rgba(0x000000AA));
+    }
     Hit& s = hit({bar.x - 4, bar.y, bar.w + 8, bar.h}, "colour.hue", Cursor::SizeNS);
     s.down = s.drag = [this, bar](const Mouse& m) { setHsb(360.0 * (1 - std::clamp((m.y - bar.y) / bar.h, 0.0f, 1.0f)), m_hsb[1], m_hsb[2]); };
 
@@ -129,7 +135,7 @@ void Editor::drawSwatches(const Rect& r) {
         if (b.bottom() > r.bottom() - 4) break;
         const std::string id = "swatch:" + std::to_string(i);
         swatch(b, all[i], 4);
-        if (hot(id) || m_front == all[i]) m_c->strokeRoundRect({b.x - 2, b.y - 2, b.w + 4, b.h + 4}, 6, 1.5f, m_front == all[i] ? L::accent : L::muted);
+        if (hot(id) || m_front == all[i]) m_c->strokeRoundRect({b.x - 2, b.y - 2, b.w + 4, b.h + 4}, 6, 1.5f, m_front == all[i] ? C::accent : C::textMuted);
         Hit& h = hit(b, id);
         h.tip = all[i];
         h.down = [this, c = all[i]](const Mouse& m) { setColour(c, m.button == 1 || (m.mods & ModCtrl)); };
@@ -138,13 +144,13 @@ void Editor::drawSwatches(const Rect& r) {
 
 // ---------------------------------------------------------------- properties
 void Editor::curveBox(const std::string& id, const Rect& r, const std::vector<std::array<float, 2>>& points, std::function<void(std::vector<std::array<float, 2>>, bool)> set) {
-    m_c->fillRoundRect(r, 5, L::field);
+    m_c->fillRoundRect(r, 5, ControlInk::field);
     for (int i = 1; i < 4; ++i) {
         const float t = static_cast<float>(i) / 4;
-        m_c->line({r.x + r.w * t, r.y}, {r.x + r.w * t, r.bottom()}, 1, rgba(0xFFFFFF14));
-        m_c->line({r.x, r.y + r.h * t}, {r.right(), r.y + r.h * t}, 1, rgba(0xFFFFFF14));
+        m_c->line({r.x + r.w * t, r.y}, {r.x + r.w * t, r.bottom()}, 1, C::fieldRing);
+        m_c->line({r.x, r.y + r.h * t}, {r.right(), r.y + r.h * t}, 1, C::fieldRing);
     }
-    m_c->polyline({{r.x, r.bottom()}, {r.right(), r.y}}, 1, rgba(0xFFFFFF26));
+    m_c->polyline({{r.x, r.bottom()}, {r.right(), r.y}}, 1, C::trackSplit);
     // The same curve the engine runs: a natural cubic through the points, flat past the ends.
     const std::size_t n = points.size();
     std::vector<double> m(n, 0), u(n, 0);
@@ -168,11 +174,11 @@ void Editor::curveBox(const std::string& id, const Rect& r, const std::vector<st
         const double v = i * 255 / 64.0;
         line.push_back({r.x + static_cast<float>(v / 255) * r.w, r.bottom() - static_cast<float>(std::clamp(curve(v), 0.0, 255.0) / 255) * r.h});
     }
-    m_c->polyline(line, 1.6f, L::strong);
+    m_c->polyline(line, 1.6f, C::textStrong);
     for (const auto& [x, y] : points) {
         const float px = r.x + x / 255 * r.w, py = r.bottom() - y / 255 * r.h;
-        m_c->fillRoundRect({px - 4, py - 4, 8, 8}, 4, L::accent);
-        m_c->fillRoundRect({px - 2.5f, py - 2.5f, 5, 5}, 2.5f, L::onAccent);
+        m_c->fillRoundRect({px - 4, py - 4, 8, 8}, 4, C::accent);
+        m_c->fillRoundRect({px - 2.5f, py - 2.5f, 5, 5}, 2.5f, C::onAccent);
     }
     const auto value = [r](const Mouse& k) { return std::array<float, 2>{std::clamp((k.x - r.x) / r.w * 255, 0.0f, 255.0f), std::clamp((r.bottom() - k.y) / r.h * 255, 0.0f, 255.0f)}; };
     Hit& h = hit({r.x - 6, r.y - 6, r.w + 12, r.h + 12}, id, Cursor::Cross);
@@ -207,17 +213,17 @@ void Editor::curveBox(const std::string& id, const Rect& r, const std::vector<st
 
 void Editor::drawProperties(const Rect& r) {
     const Json* a = activeLayer();
-    if (!a) { text("Open a picture to see its properties.", {r.x + 12, r.y + 12, r.w - 24, 20}, 12, L::faint); return; }
+    if (!a) { text("Open a picture to see its properties.", {r.x + 12, r.y + 12, r.w - 24, 20}, 12, C::textFaint); return; }
     const std::string kind = a->at("kind").asString();
     const auto id = static_cast<double>(a->at("id").asNumber());
     const float x = r.x + 12, w = r.w - 24, start = r.y + 10 - m_propScroll;
     float y = start;
     const auto title = [&](std::string_view iconName, std::string_view s) {
-        icon(iconName, {x, y + 3, 16, 16}, L::text);
-        text(s, {x + 24, y, w - 24, 22}, 12.5f, L::strong, 500);
+        icon(iconName, {x, y + 3, 16, 16}, C::text);
+        text(s, {x + 24, y, w - 24, 22}, 12.5f, C::textStrong, 500);
         y += 30;
     };
-    const auto head = [&](std::string_view s) { text(s, {x, y, w, 20}, 12, L::text, 600); y += 25; };
+    const auto head = [&](std::string_view s) { text(s, {x, y, w, 20}, 12, C::text, 600); y += 25; };
     const auto pair = [&](auto&& left, auto&& right) { const float half = (w - 8) / 2; left(Rect{x, y, half, 26}); right(Rect{x + half + 8, y, half, 26}); y += 33; };
 
     if (kind == "adjustment") {
@@ -243,7 +249,7 @@ void Editor::drawProperties(const Rect& r) {
             const double now = a->at("adjust").at(name).asNumber(), lo = v.at("min").asNumber(), hi = v.at("max").asNumber();
             if (unit == "on") { checkbox("adj:" + name, v.at("label").asString(), x, y, 22, now >= 0.5, [send, name, now] { send(name, Json(now >= 0.5 ? 0 : 1), false); }); y += 30; continue; }
             const bool fine = hi - lo <= 45;
-            text(v.at("label").asString(), {x, y, w - 74, 22}, 12, L::muted);
+            text(v.at("label").asString(), {x, y, w - 74, 22}, 12, C::textMuted);
             number("adj:" + name, "", {x + w - 66, y, 66, 22}, now, lo, hi, fine ? 0.1 : 1, unit, [send, name](double k, bool live) { send(name, Json(k), live); }, fine ? 2 : 0);
             slider("adjs:" + name, {x - 6, y + 23, w + 12, 18}, now, lo, hi, [send, name, fine](double k, bool live) { send(name, Json(fine ? std::round(k * 100) / 100 : std::round(k)), live); });
             y += 46;
@@ -252,7 +258,7 @@ void Editor::drawProperties(const Rect& r) {
         for (int i = 0; i < colours; ++i) {
             const char* key = colours == 2 && i == 0 ? "dark" : "light";
             const std::string c = a->at("adjust").at(key).asString();
-            text(colours == 1 ? "Colour" : i ? "Highlights" : "Shadows", {x, y, 90, 26}, 12, L::muted);
+            text(colours == 1 ? "Colour" : i ? "Highlights" : "Shadows", {x, y, 90, 26}, 12, C::textMuted);
             swatch({x + 90, y + 2, 34, 22}, c, 4);
             button(std::string("adjc:") + key, "Use foreground", {x + w - 118, y, 118, 26}, [this, send, k = std::string(key)] { send(k, Json(m_front), false); });
             y += 34;
@@ -301,7 +307,7 @@ void Editor::drawProperties(const Rect& r) {
         title(what == "ellipse" ? "ellipse" : what == "line" ? "line" : "rect", what == "ellipse" ? "Ellipse" : what == "line" ? "Line" : what == "path" ? "Shape" : "Rectangle");
         const auto send = [this, id](const std::string& key, Json v, bool live) { Json j = object({{"id", Json(id)}}); j[key] = std::move(v); if (live) j["live"] = Json(true); run("shape.set", j); };
         const auto colour = [&](const char* key, const char* name, const Rect& b) {
-            text(name, {b.x, b.y, 50, b.h}, 12, L::muted);
+            text(name, {b.x, b.y, 50, b.h}, 12, C::textMuted);
             const Rect q{b.x + 52, b.y + 2, b.w - 52, 22};
             swatch(q, s.at(key).asString(), 4);
             Hit& h = hit(q, std::string("shape.") + key);
@@ -333,7 +339,7 @@ void Editor::drawProperties(const Rect& r) {
     if (a->contains("mask")) {
         head("Mask");
         const double d = a->at("mask").at("density").asNumber() * 100;
-        text("Density", {x, y, 70, 22}, 12, L::muted);
+        text("Density", {x, y, 70, 22}, 12, C::textMuted);
         number("mask.density", "", {x + w - 66, y, 66, 22}, d, 0, 100, 1, "%", [this](double v, bool live) { setLayer("maskDensity", Json(v / 100), live); });
         slider("mask.slider", {x - 6, y + 23, w + 12, 18}, d, 0, 100, [this](double v, bool live) { setLayer("maskDensity", Json(std::round(v) / 100), live); });
         y += 48;
@@ -349,7 +355,7 @@ void Editor::drawProperties(const Rect& r) {
 }
 
 void Editor::drawAdjustments(const Rect& r) {
-    text("Add an adjustment layer", {r.x + 12, r.y + 8, r.w - 24, 22}, 12, L::muted);
+    text("Add an adjustment layer", {r.x + 12, r.y + 8, r.w - 24, 22}, 12, C::textMuted);
     const Json::Array& all = adjustTypes().asArray();
     const float gap = 6, w = (r.w - 24 - gap) / 2;
     const auto rows = static_cast<float>((all.size() + 1) / 2);
@@ -361,9 +367,10 @@ void Editor::drawAdjustments(const Rect& r) {
         const std::string id = all[i].at("id").asString(), key = "new:" + id;
         const Rect b{r.x + 12 + static_cast<float>(i % 2) * (w + gap), r.y + 36 + static_cast<float>(i / 2) * (h + gap) - m_propScroll, w, h};
         if (b.bottom() < body.y || b.y > body.bottom()) continue;
-        m_c->fillRoundRect(b, 6, hot(key) && photo() ? L::buttonRing : L::button);
-        icon(iconOf(id), {b.x + 9, b.y + (h - 16) / 2, 16, 16}, photo() ? L::text : L::off);
-        text(all[i].at("label").asString(), {b.x + 32, b.y, b.w - 36, b.h}, 12, photo() ? L::text : L::off);
+        const Pressed press(*this, photo() ? key : std::string(), b);
+        m_c->fillRoundRect(b, controlSize(h).radius, hot(key) && photo() ? ControlInk::groundOver : ControlInk::ground);
+        icon(iconOf(id), {b.x + 9, b.y + (h - 16) / 2, 16, 16}, photo() ? C::text : C::textOff);
+        text(all[i].at("label").asString(), {b.x + 32, b.y, b.w - 36, b.h}, 12, photo() ? C::text : C::textOff);
         hit(b, key).down = [this, id](const Mouse&) { if (run("adjust.new", object({{"type", Json(id)}}))) { show("properties"); } };
     }
     m_c->popClip();
@@ -383,10 +390,10 @@ void Editor::drawHistory(const Rect& r) {
         if (b.bottom() < r.y || b.y > r.bottom()) continue;
         const std::string id = "history:" + std::to_string(i);
         const bool now = static_cast<int>(i) == at, later = static_cast<int>(i) > at;
-        if (now) m_c->fillRoundRect(b, 5, L::row);
-        else if (hot(id)) m_c->fillRoundRect(b, 5, L::hover);
-        icon(i == 0 ? "image" : "history", {b.x + 8, b.y + 6, 14, 14}, later ? L::off : L::muted);
-        text(all[i].asString(), {b.x + 30, b.y, b.w - 36, b.h}, 12, later ? L::off : L::text);
+        if (now) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft);
+        else lit(b, kSmall.radius, id);
+        icon(i == 0 ? "image" : "history", {b.x + 8, b.y + 6, 14, 14}, later ? C::textOff : C::textMuted);
+        text(all[i].asString(), {b.x + 30, b.y, b.w - 36, b.h}, 12, later ? C::textOff : C::text);
         hit(b, id).down = [this, i](const Mouse&) { finishTool(true); run("history.go", object({{"index", Json(static_cast<int>(i))}})); };
     }
     m_c->popClip();
@@ -409,14 +416,14 @@ void Editor::drawLayers(const Rect& r) {
     }, locked);
     number("opacity", "Opacity", {x + w - 108, y, 108, 26}, a ? a->at("opacity").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("opacity", Json(v / 100), live); });
     y += 34;
-    text("Lock", {x, y, 32, 24}, 12, L::muted);
+    text("Lock", {x, y, 32, 24}, 12, C::textMuted);
     float ix = x + 36;
     const bool la = a && a->at("lockAlpha").asBool(), lk = a && a->at("locked").asBool();
     iconButton("lock.alpha", "quick-mask", {ix, y, 26, 24}, "Lock transparent pixels", [this, la] { if (photo()) setLayer("lockAlpha", Json(!la)); }, la, {}, 15);
     iconButton("lock.all", "lock", {ix + 30, y, 26, 24}, "Lock the layer  (Ctrl+/)", [this, lk] { if (photo()) setLayer("locked", Json(!lk)); }, lk, {}, 15);
     number("fill", "Fill", {x + w - 108, y - 1, 108, 26}, a ? a->at("fill").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("fill", Json(v / 100), live); });
     y += 33;
-    m_c->fillRect({r.x, y, r.w, 1}, L::line);
+    m_c->fillRect({r.x, y, r.w, 1}, C::divider);
     y += 1;
 
     const float foot = 36, rowH = 38;
@@ -446,8 +453,8 @@ void Editor::drawLayers(const Rect& r) {
         if (b.bottom() + under < list.y || b.y > list.bottom()) continue;
         const std::string id = "layer:" + std::to_string(q.id);
         const bool on = std::ranges::find(chosen, q.id) != chosen.end(), visible = l.at("visible").asBool();
-        if (on) { m_c->fillRoundRect(b, 6, L::row); m_c->strokeRoundRect(b, 6, 1, L::accent); }
-        else if (m_hot == id || m_hot.starts_with(id + ".")) m_c->fillRoundRect(b, 6, L::hover);  // its eye, mask and name are the row too
+        if (on) { m_c->fillRoundRect(b, kSmall.radius, C::accentSoft); m_c->strokeRoundRect(b, kSmall.radius, 1, C::accent); }
+        else if (m_hot == id || m_hot.starts_with(id + ".")) m_c->fillRoundRect(b, kSmall.radius, C::hoverFill);  // its eye, mask and name are the row too
 
         Hit& h = hit(b, id);
         h.down = [this, k = q.id](const Mouse& m) {
@@ -481,18 +488,18 @@ void Editor::drawLayers(const Rect& r) {
 
         iconButton(id + ".eye", visible ? "eye" : "eye-off", {b.x + 3, b.y + 6, 24, 24}, visible ? "Hide the layer" : "Show the layer", [this, k = q.id, visible] { run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"visible", Json(!visible)}})); }, false, {}, 15);
         float cx = b.x + 32 + static_cast<float>(q.depth) * 14;
-        if (l.at("clipped").asBool()) { icon("clip", {cx, b.y + 11, 14, 14}, L::muted); cx += 18; }
+        if (l.at("clipped").asBool()) { icon("clip", {cx, b.y + 11, 14, 14}, C::textMuted); cx += 18; }
         const std::string kind = l.at("kind").asString();
         if (kind == "group") {
             const bool open = l.at("open").asBool();
             iconButton(id + ".open", open ? "chevron-down" : "chevron-right", {cx - 2, b.y + 9, 18, 18}, open ? "Close the group" : "Open the group", [this, k = q.id, open] { run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"open", Json(!open)}})); }, false, {}, 12);
-            icon("group", {cx + 19, b.y + 10, 16, 16}, visible ? L::text : L::off);
+            icon("group", {cx + 19, b.y + 10, 16, 16}, visible ? C::text : C::textOff);
             cx += 42;
         } else if (kind == "adjustment" || kind == "text") {
             const Rect t{cx, b.y + 5, 34, 26};
-            m_c->fillRoundRect(t, 4, L::field);
-            m_c->strokeRoundRect(t, 4, 1, L::fieldRing);
-            icon(kind == "text" ? "type" : iconOf(l.at("adjust").at("type").asString()), {t.x + 9, t.y + 5, 16, 16}, visible ? L::text : L::off);
+            m_c->fillRoundRect(t, 4, ControlInk::field);
+            m_c->strokeRoundRect(t, 4, 1, ControlInk::border);
+            icon(kind == "text" ? "type" : iconOf(l.at("adjust").at("type").asString()), {t.x + 9, t.y + 5, 16, 16}, visible ? C::text : C::textOff);
             cx += 42;
         } else {
             Thumb& t = m_thumbs[{q.id, false}];
@@ -500,9 +507,9 @@ void Editor::drawLayers(const Rect& r) {
             const int tw = static_cast<int>(34 * f), th = static_cast<int>(26 * f);
             if (t.serial != m_serial || t.px.width != tw) { t = {m_serial, {tw, th, std::vector<std::uint8_t>(static_cast<std::size_t>(tw) * th * 4)}}; qd_photo_thumbnail(photo(), q.id, 0, tw, th, t.px.rgba.data()); }
             const Rect box{cx, b.y + 5, 34, 26};
-            m_c->fillRect(box, L::field);
+            m_c->fillRect(box, ControlInk::field);
             m_c->drawImage(t.px.rgba.data(), tw, th, tw * 4, box);
-            m_c->strokeRect(box, 1, on && !onMask && q.id == front ? L::onAccent : L::fieldRing);
+            m_c->strokeRect(box, 1, on && !onMask && q.id == front ? C::onAccent : ControlInk::border);
             cx += 42;
         }
         if (l.contains("mask")) {
@@ -511,10 +518,10 @@ void Editor::drawLayers(const Rect& r) {
             const int tw = static_cast<int>(26 * f);
             if (t.serial != m_serial || t.px.width != tw) { t = {m_serial, {tw, tw, std::vector<std::uint8_t>(static_cast<std::size_t>(tw) * tw * 4)}}; qd_photo_thumbnail(photo(), q.id, 1, tw, tw, t.px.rgba.data()); }
             const Rect box{cx, b.y + 5, 26, 26};
-            m_c->fillRect(box, L::field);
+            m_c->fillRect(box, ControlInk::field);
             m_c->drawImage(t.px.rgba.data(), tw, tw, tw * 4, box);
-            m_c->strokeRect(box, 1, onMask && q.id == front ? L::onAccent : L::fieldRing);
-            if (!l.at("mask").at("enabled").asBool()) m_c->polyline({{box.x + 4, box.y + 4}, {box.right() - 4, box.bottom() - 4}}, 2, rgb(0xE5484D));
+            m_c->strokeRect(box, 1, onMask && q.id == front ? C::onAccent : ControlInk::border);
+            if (!l.at("mask").at("enabled").asBool()) m_c->polyline({{box.x + 4, box.y + 4}, {box.right() - 4, box.bottom() - 4}}, 2, C::renderRed);
             Hit& mh = hit(box, id + ".mask");
             mh.tip = "The mask: click to paint on it, Shift+click to turn it off or on";
             mh.down = [this, k = q.id, en = l.at("mask").at("enabled").asBool()](const Mouse& m) {
@@ -527,7 +534,7 @@ void Editor::drawLayers(const Rect& r) {
         const Rect n{cx, b.y + 4, b.right() - cx - (l.at("locked").asBool() ? 26 : 8) - (styled ? 38 : 0), b.h - 8};
         if (m_field && m_field->id == key) textField(key, {n.x - 6, n.y + 2, n.w + 6, n.h - 4}, name, {});
         else {
-            text(name, n, 12.5f, visible ? on ? L::strong : L::text : L::off);
+            text(name, n, 12.5f, visible ? on ? C::textStrong : C::text : C::textOff);
             Hit& nh = hit({n.x, n.y, std::min(n.w, measure(name, 12.5f) + 6), n.h}, key);
             for (const Hit& back : m_nextHits)
                 if (back.id == id) { nh.down = back.down; nh.drag = back.drag; nh.up = back.up; break; }
@@ -537,10 +544,10 @@ void Editor::drawLayers(const Rect& r) {
             };
         }
         float rx = b.right() - 8;
-        if (l.at("locked").asBool()) { icon("lock", {rx - 14, b.y + 11, 14, 14}, L::muted); rx -= 20; }
+        if (l.at("locked").asBool()) { icon("lock", {rx - 14, b.y + 11, 14, 14}, C::textMuted); rx -= 20; }
         if (!styled) continue;
         iconButton(id + ".fold", folded ? "chevron-right" : "chevron-down", {rx - 16, b.y + 9, 18, 18}, folded ? "List the effects" : "Fold the effects", [this, k = q.id, folded] { if (folded) std::erase(m_fxFolded, k); else m_fxFolded.push_back(k); }, false, {}, 11);
-        icon("fx", {rx - 34, b.y + 11, 15, 15}, l.at("effects").at("on").asBool() && visible ? L::text : L::off);
+        icon("fx", {rx - 34, b.y + 11, 15, 15}, l.at("effects").at("on").asBool() && visible ? C::text : C::textOff);
         if (folded) continue;
         // Its effects under it: an eye for all of them, one for each, and a double click opens the one it is on.
         const Json::Array& fx = l.at("effects").at("list").asArray();
@@ -552,7 +559,7 @@ void Editor::drawLayers(const Rect& r) {
             const std::string kind = n ? fx[n - 1].at("effect").asString() : std::string(), key = id + ".fx" + std::to_string(n);
             const int nth = n ? seen[kind]++ : 0;
             const bool lit = n ? fx[n - 1].at("on").asBool() : all;
-            if (m_hot == key || m_hot == key + ".eye") m_c->fillRoundRect(f, 5, L::hover);
+            if (m_hot == key || m_hot == key + ".eye") m_c->fillRoundRect(f, 5, C::hoverFill);
             Hit& row = hit(f, key);
             row.down = [this, k = q.id, kind](const Mouse& m) {
                 if (static_cast<std::uint32_t>(m_info.at("active").asNumber()) != k) run("layer.select", object({{"id", Json(static_cast<double>(k))}}));
@@ -563,17 +570,17 @@ void Editor::drawLayers(const Rect& r) {
                 if (kind.empty()) run("effects.show", object({{"id", layer}, {"on", Json(!lit)}}));
                 else run("effect.set", object({{"id", layer}, {"effect", Json(kind)}, {"n", Json(nth)}, {"on", Json(!lit)}}));
             }, false, {}, 13);
-            text(n ? effectName(kind) : "Effects", {f.x + 28 + (n ? 14.0f : 0.0f), f.y, f.right() - f.x - 34, f.h}, 12, all && lit ? L::text : L::off);
+            text(n ? effectName(kind) : "Effects", {f.x + 28 + (n ? 14.0f : 0.0f), f.y, f.right() - f.x - 34, f.h}, 12, all && lit ? C::text : C::textOff);
         }
     }
-    if (dropLine >= 0) m_c->fillRoundRect({list.x + 8, dropLine, list.w - 24, 3}, 1.5f, L::accent);
+    if (dropLine >= 0) m_c->fillRoundRect({list.x + 8, dropLine, list.w - 24, 3}, 1.5f, C::accent);
     m_c->popClip();
     for (Hit& h : m_nextHits)
         if (h.id.rfind("layer:", 0) == 0) { h.wheel = [this](float t) { m_layerScroll -= t * 40; }; const float t = std::max(h.r.y, list.y), e = std::min(h.r.bottom(), list.bottom()); h.r.y = t; h.r.h = std::max(0.0f, e - t); }
     scrollbar("layers.scroll", {list.x, list.y + 2, list.w, list.h - 4}, next + m_layerScroll - list.y + 6, m_layerScroll);
 
     // What makes and removes layers.
-    m_c->fillRect({r.x, r.bottom() - foot, r.w, 1}, L::line);
+    m_c->fillRect({r.x, r.bottom() - foot, r.w, 1}, C::divider);
     const std::string none = photo() ? "" : "Open a picture first";
     const std::array<const char*, 7> names{"chain", "fx", "mask", "adjust", "group", "new-layer", "trash"};
     const std::array<const char*, 7> tips{"Link layers", "Layer effects", "Add a mask", "New adjustment layer", "New group", "New layer", "Delete the layer"};

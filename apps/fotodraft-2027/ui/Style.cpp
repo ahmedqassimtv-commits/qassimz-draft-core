@@ -13,7 +13,6 @@
 namespace foto {
 using namespace draftui;
 using qd::Json;
-using L = Look;
 
 namespace {
 const Json& kinds() {
@@ -115,9 +114,9 @@ void Editor::closeStyle(bool ok) {
 
 void Editor::drawStyle() {
     if (!m_style) return;
-    const float in = since(m_style->born, 140);
+    const float in = since(m_style->born, motion::openMs);
     hit({0, 0, m_w, m_h}, "style.behind").down = [](const Mouse&) {};
-    const float w = 640, h = 474, side = 196, pad = 20;
+    const float w = 640, h = 463, side = 196, pad = 20;
     if (m_style->x < 0) {  // in the corner where it covers least of the layer it changes; the dock may be covered
         float least = 1e9f;
         std::array<float, 4> box{};
@@ -135,29 +134,24 @@ void Editor::drawStyle() {
     m_style->x = std::clamp(m_style->x, 6.0f, std::max(6.0f, m_w - w - 6));
     m_style->y = std::clamp(m_style->y, 6.0f, std::max(6.0f, m_h - h - 6));
     const Rect r{m_style->x, m_style->y, w, h};
-    m_painter.place(in, (1 - in) * 8);
-    m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 6}, 13, rgba(0x00000080));
-    m_c->fillRoundRect(r, 12, rgb(0x262626));
-    m_c->strokeRoundRect(r, 12, 1, L::line);
+    m_painter.place(in, (1 - in) * motion::openRise);
+    card(r, "Layer Style");
     hit(r, "style");
     const Json* layer = layerById(m_style->id);
-    text("Layer Style", {r.x + pad, r.y + 12, 100, 26}, 15, L::strong, 600);
-    if (layer) text(layer->at("name").asString(), {r.x + pad + 100, r.y + 13, r.w - 2 * pad - 100, 26}, 12.5f, L::muted);
-    Hit& t = hit({r.x, r.y, r.w, 48}, "style.title");
+    if (layer) text(layer->at("name").asString(), {r.x + 104, r.y + 11, r.w - 120, 18}, 12, C::textMuted);
+    Hit& t = hit({r.x, r.y, r.w, 41}, "style.title");
     t.down = [this](const Mouse& m) { m_drag.sx = m.x - m_style->x; m_drag.sy = m.y - m_style->y; };
     t.drag = [this](const Mouse& m) { m_style->x = m.x - m_drag.sx; m_style->y = std::max(6.0f, m.y - m_drag.sy); };
-    m_c->fillRect({r.x, r.y + 48, r.w, 1}, L::line);
-    m_c->fillRect({r.x + side, r.y + 48, 1, r.h - 48 - 60}, L::line);
-    m_c->fillRect({r.x, r.bottom() - 60, r.w, 1}, L::line);
+    m_c->fillRect({r.x + side, r.y + 41, 1, r.h - 41 - 49}, C::divider);
 
     // The effects: a row chooses, its box switches.
-    float y = r.y + 58;
+    float y = r.y + 51;
     for (const Json& k : kinds().asArray()) {
         const std::string id = k.at("id").asString(), key = "style." + id;
         const bool on = effectNow(id).at("on").asBool(), chosen = m_style->chosen == id;
         const Rect b{r.x + 10, y, side - 20, 32};
-        if (chosen) m_c->fillRoundRect(b, 6, L::row); else lit(b, 6, key);
-        text(k.at("label").asString(), {b.x + 34, b.y, b.w - 40, b.h}, 12.5f, chosen || on ? L::strong : L::text, chosen ? 600 : 400);
+        if (chosen) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft); else lit(b, kSmall.radius, key);
+        text(k.at("label").asString(), {b.x + 34, b.y, b.w - 40, b.h}, 12.5f, chosen || on ? C::textStrong : C::text, chosen ? 600 : 400);
         hit(b, key).down = [this, id](const Mouse&) { finishField(true); m_style->chosen = id; };
         checkbox(key + ".on", "", b.x + 10, b.y, b.h, on, [this, id, on] { finishField(true); m_style->chosen = id; styleSet("on", Json(!on)); });
         y += 34;
@@ -168,14 +162,14 @@ void Editor::drawStyle() {
     if (!k) { m_painter.place(1, 0); return; }
     const Json e = effectNow(m_style->chosen);
     const float x = r.x + side + pad, cw = r.right() - pad - x, half = (cw - 20) / 2;
-    y = r.y + 62;
+    y = r.y + 55;
     const auto blend = [&](const char* key, const Rect& b) {
         dropdown(std::string("style.v.") + key, blendName(e.at(key).asString()), b, [this, b, key = std::string(key), now = e.at(key).asString()] {
             openMenu(blendRows(now, false), b.x, b.bottom() + 4, [this, key](const Row& q) { styleSet(key, Json(q.ui)); });
         });
     };
     const auto colour = [&](const char* name, const std::string& hex, const Rect& b, const std::string& id, std::function<void(const std::string&)> set) {
-        if (*name) text(name, {b.x, b.y, 62, b.h}, 12, L::muted);
+        if (*name) text(name, {b.x, b.y, 62, b.h}, 12, C::textMuted);
         const float at = *name ? b.x + 64 : b.x;
         swatch({at, b.y + 2, 30, b.h - 4}, hex, 4);
         Hit& s = hit({at, b.y + 2, 30, b.h - 4}, id + ".pick");
@@ -188,18 +182,18 @@ void Editor::drawStyle() {
         }, {}, true);
     };
     const bool bevel = m_style->chosen == "bevel", gradient = m_style->chosen == "gradientOverlay" || (m_style->chosen == "stroke" && e.at("useGradient").asBool());
-    text(bevel ? "Highlight" : "Blend", {x, y, 62, 26}, 12, L::muted);
+    text(bevel ? "Highlight" : "Blend", {x, y, 62, 26}, 12, C::textMuted);
     blend("blend", {x + 64, y, half - 64, 26});
     if (!gradient) colour(bevel ? "" : "Colour", e.at("colour").asString(), {x + half + 20, y, half, 26}, "style.c.colour", [this](const std::string& c) { styleSet("colour", Json(c)); });
     y += 36;
     if (bevel) {
-        text("Shadow", {x, y, 62, 26}, 12, L::muted);
+        text("Shadow", {x, y, 62, 26}, 12, C::textMuted);
         blend("shadeBlend", {x + 64, y, half - 64, 26});
         colour("", e.at("shade").asString(), {x + half + 20, y, half, 26}, "style.c.shade", [this](const std::string& c) { styleSet("shade", Json(c)); });
         y += 36;
     }
     if (m_style->chosen == "stroke") {
-        text("Position", {x, y, 62, 26}, 12, L::muted);
+        text("Position", {x, y, 62, 26}, 12, C::textMuted);
         std::string shown;
         for (const auto& [v, name] : kSides) if (e.at("side").asString() == v) shown = name;
         const Rect b{x + 64, y, half - 64, 26};
@@ -215,7 +209,7 @@ void Editor::drawStyle() {
     const auto cell = [&] { const Rect b{x + static_cast<float>(column) * (half + 20), y, half, 46}; if (++column == 2) { column = 0; y += 50; } return b; };
     const auto value = [&](const std::string& id, const std::string& label, const std::string& unit, double now, double lo, double hi, double slideTo, const std::function<void(double)>& set) {
         const Rect b = cell();
-        text(label, {b.x, b.y, b.w - 74, 22}, 12, L::muted);
+        text(label, {b.x, b.y, b.w - 74, 22}, 12, C::textMuted);
         const auto give = [set](double v, bool) { set(std::round(v)); };
         number(id, "", {b.right() - 70, b.y, 70, 22}, now, lo, hi, 1, unit, give);
         slider(id + ".s", {b.x - 6, b.y + 23, b.w + 12, 18}, std::min(now, slideTo), lo, slideTo, give);
@@ -243,9 +237,10 @@ void Editor::drawStyle() {
             const auto one = rgbOf(stops[n ? n - 1 : 0].asArray()[1].asString()), two = rgbOf(stops[std::min(n, stops.size() - 1)].asArray()[1].asString());
             const double from = stops[n ? n - 1 : 0].asArray()[0].asNumber(), to = stops[std::min(n, stops.size() - 1)].asArray()[0].asNumber(), f = to > from ? (at - from) / (to - from) : 0;
             const auto mix = [&](std::size_t c) { return static_cast<std::uint32_t>(one[c] + (two[c] - one[c]) * f); };
+            const Painter::Plain plain(m_painter);
             m_c->fillRect({bar.x + static_cast<float>(i), bar.y, 1, bar.h}, rgb(mix(0) << 16 | mix(1) << 8 | mix(2)));
         }
-        m_c->strokeRect(bar, 1, L::buttonRing);
+        m_c->strokeRect(bar, 1, ControlInk::border);
         y += 30;
         const auto end = [&](const char* id, bool last, const Rect& b) {
             const std::size_t n = last ? stops.size() - 1 : 0;
@@ -258,7 +253,7 @@ void Editor::drawStyle() {
         end("style.g.from", false, {x, y, half, 26});
         end("style.g.to", true, {x + half + 20, y, half, 26});
         y += 36;
-        text("Style", {x, y, 62, 26}, 12, L::muted);
+        text("Style", {x, y, 62, 26}, 12, C::textMuted);
         std::string shown;
         for (const auto& [v, name] : kStyles) if (g.at("style").asString() == v) shown = name;
         const Rect b{x + 64, y, half - 64, 26};
@@ -280,9 +275,9 @@ void Editor::drawStyle() {
         sx += sw;
     }
 
-    button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 46, 84, 30}, [this] { closeStyle(true); }, true);
-    button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 46, 84, 30}, [this] { closeStyle(false); });
-    button("style.reset", "Reset", {r.x + side + pad, r.bottom() - 46, 72, 30}, [this, start = k->at("start")] {
+    button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 37, 84, S::control}, [this] { closeStyle(true); }, true);
+    button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 37, 84, S::control}, [this] { closeStyle(false); });
+    button("style.reset", "Reset", {r.x + side + pad, r.bottom() - 37, 72, S::control}, [this, start = k->at("start")] {
         for (const auto& [key, v] : start.asObject()) if (key != "effect" && key != "on") styleSet(key, v);
     });
     m_painter.place(1, 0);

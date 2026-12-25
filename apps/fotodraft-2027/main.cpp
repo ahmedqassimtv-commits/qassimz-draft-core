@@ -288,7 +288,7 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
     m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring()),
-               utf8((dir / L"fotodraft" / L"mark.svg").wstring()), utf8((dir / L"fotodraft" / L"effectdraft-wordmark.svg").wstring()), {}};
+               utf8((dir / L"fotodraft" / L"mark.svg").wstring()), utf8((dir / L"fotodraft" / L"effectdraft-wordmark.svg").wstring()), {}, utf8((dir / L"tokens" / L"md_tokens.json").wstring())};
     m_shot = seam(L"FOTODRAFT_SHOT");
     m_script = seam(L"FOTODRAFT_SCRIPT");
     if (m_shot.empty()) m_paths.settings = settingsFile();  // a picture shows the program as it comes, not as it was left here

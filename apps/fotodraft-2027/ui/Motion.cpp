@@ -1,8 +1,8 @@
 // FotoDraft 2027 - motion: things that open and close, controls under the pointer, the picture coming closer.
 //
-// Motion answers what was done and is over before the next thing is: 120 ms for a menu, 140 for a dialog, 160 for the
-// zoom. It never holds anything up - what is opening can be clicked at once, where it will stand - and what the hand
-// draws has none. With motion off in Windows everything is in its place from the first frame.
+// The times, the distances and the curves are DraftUI's (Motion.h), the same as in every program. Nothing here holds
+// anything up: what is opening can be clicked at once, where it will stand, and what the hand draws has no motion. With
+// motion off in Windows everything is in its place from the first frame.
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -17,30 +17,22 @@ float Editor::since(double born, float ms) {
     if (!m_motion || ms <= 0) return 1;
     const double t = std::clamp((m_clock - born) / ms, 0.0, 1.0);
     if (t < 1) m_again = true;
-    return static_cast<float>(1 - (1 - t) * (1 - t) * (1 - t));
-}
-
-float Editor::glow(const std::string& id, bool on) {
-    if (!m_motion) return on ? 1.0f : 0.0f;
-    auto it = m_glow.find(id);
-    if (it == m_glow.end()) {
-        if (!on) return 0;
-        it = m_glow.emplace(id, Glow{0, m_clock, true}).first;
-    }
-    Glow& g = it->second;
-    if (g.on != on) { g.on = on; g.at = m_clock; }  // turned round: from where it had got to
-    const double by = (m_clock - std::exchange(g.at, m_clock)) / (on ? 70 : 130);
-    g.value = static_cast<float>(std::clamp(g.value + (on ? by : -by), 0.0, 1.0));
-    if (!on && g.value <= 0) { m_glow.erase(it); return 0; }
-    if (g.value < 1 || !on) m_again = true;
-    return g.value;
+    return draftui::easeOut(static_cast<float>(t));
 }
 
 void Editor::lit(const Rect& r, float radius, const std::string& id, bool can) {
-    const float g = glow(id, can && hot(id));
+    const float g = can ? over(id) : 0;
     if (g <= 0) return;
-    const bool down = can && m_held && m_held->id == id;
-    m_c->fillRoundRect(r, radius, down ? Look::pressed : draftui::rgba(0xFFFFFF00u | static_cast<std::uint32_t>(std::lround(g * 5) * 4)));
+    Color c = C::hoverFill;
+    c.rgba = (c.rgba & 0xFFFFFF00u) | static_cast<std::uint32_t>(std::lround(c.a() * g));
+    m_c->fillRoundRect(r, radius, c);
+}
+
+Editor::Pressed::Pressed(Editor& e, const std::string& id, const Rect& r) {
+    const float t = e.held(id);
+    if (t <= 0) return;
+    c = &e.m_painter.canvas();
+    c->pushMoved({.about = r, .scale = 1 - (1 - draftui::motion::pressedScale(r.w, r.h)) * t});
 }
 
 void Editor::ghost(double left, float ms, const std::function<void()>& draw) {
@@ -79,7 +71,7 @@ void Editor::glide() {
     Doc* d = doc();
     if (!d) { m_glide.reset(); return; }
     const Glide g = *m_glide;
-    const double t = std::clamp((m_clock - g.born) / g.ms, 0.0, 1.0), k = 1 - (1 - t) * (1 - t) * (1 - t);
+    const double t = std::clamp((m_clock - g.born) / g.ms, 0.0, 1.0), k = draftui::easeOut(static_cast<float>(t));
     // The zoom goes in equal ratios, and the corner follows it in a line: so the point under the pointer stands still.
     const double z = g.from.zoom * std::pow(g.to.zoom / g.from.zoom, k), dz = g.to.zoom - g.from.zoom;
     const double way = std::fabs(dz) > 1e-9 * g.from.zoom ? (z - g.from.zoom) / dz : k;
@@ -100,7 +92,7 @@ void Editor::land() {
 void Editor::settle() {
     m_clock += 1000;
     land();
-    m_glow.clear();
+    m_flow.finish();
     m_leaving.clear();
     m_formLeaving.reset();
     m_toastLeaving.clear();
