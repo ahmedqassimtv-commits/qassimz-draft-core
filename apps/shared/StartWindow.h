@@ -46,6 +46,7 @@ private:
         const Progress* progress = nullptr;
         std::atomic<void*> hwnd{nullptr};
         std::atomic<const char*> doing{"starting"};
+        std::atomic<unsigned> message{0};  // the last one it was given
         std::atomic<bool> close{false}, softly{true}, givenUp{false}, over{false};
     };
     static void run(State& s);
