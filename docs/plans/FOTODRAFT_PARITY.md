@@ -20,14 +20,14 @@
 | Layer | 41 | 13 | 14 | 0 |
 | Type | 2 | 2 | 9 | 0 |
 | Select | 10 | 2 | 10 | 0 |
-| Filter | 1 | 2 | 21 | 1 |
+| Filter | 8 | 9 | 19 | 1 |
 | View | 8 | 3 | 8 | 0 |
 | Plugins وWindow وHelp | 5 | 7 | 16 | 1 |
 | الجديد في الإصدار 28 | 0 | 2 | 13 | 1 |
 | من فهرس دروس Tooltorial | 0 | 3 | 42 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **111** | **86** | **211** | **6** |
+| **المجموع** | **118** | **93** | **209** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -366,18 +366,30 @@
 | Liquify | `Liquify…` | ناقص | - | 6 |
 | Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
-| Blur > Motion Blur | `Blur > Motion Blur…` | ناقص | - | 6 |
-| Blur > Average, Blur, Blur More, Box, Lens, Radial, Shape, Smart, Surface | `Blur > Average`<br>`Blur > Box Blur…`<br>`Blur > Lens Blur…`<br>`Blur > Radial Blur…`<br>`Blur > Shape Blur…`<br>`Blur > Smart Blur…`<br>`Blur > Surface Blur…` | ناقص | - | 6 |
+| Blur: Motion Blur | `Blur > Motion Blur…` | شغال | - | - |
+| Blur: Average, Box Blur, Surface Blur | `Blur > Average`<br>`Blur > Box Blur…`<br>`Blur > Surface Blur…` | شغال | - | - |
+| Blur: Radial Blur, Smart Blur | `Blur > Radial Blur…`<br>`Blur > Smart Blur…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Blur: Lens Blur, Shape Blur | `Blur > Lens Blur…`<br>`Blur > Shape Blur…` | ناقص | - | 6 |
 | Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | ناقص | - | 6 |
-| Distort: Displace, Pinch, Polar Coordinates, Ripple, Shear, Spherize, Twirl, Wave, ZigZag | `Distort > Displace…`<br>`Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Ripple…`<br>`Distort > Shear…`<br>`Distort > Spherize…`<br>`Distort > Twirl…`<br>`Distort > Wave…`<br>`Distort > ZigZag…` | ناقص | - | 6 |
-| Noise: Add Noise, Despeckle, Dust & Scratches, Median, Reduce Noise | `Noise > Add Noise…`<br>`Noise > Despeckle`<br>`Noise > Dust & Scratches…`<br>`Noise > Median…`<br>`Noise > Reduce Noise…` | ناقص | - | 6 |
-| Pixelate: Color Halftone, Crystallize, Facet, Fragment, Mezzotint, Mosaic, Pointillize | `Pixelate > Color Halftone…`<br>`Pixelate > Crystallize…`<br>`Pixelate > Facet`<br>`Pixelate > Fragment`<br>`Pixelate > Mezzotint…`<br>`Pixelate > Mosaic…`<br>`Pixelate > Pointillize…` | ناقص | - | 6 |
-| Render: Clouds, Difference Clouds, Fibers, Lens Flare, Lighting Effects | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…`<br>`Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…`<br>`Render > Lens Flare…`<br>`Render > Lighting Effects…` | ناقص | - | 6 |
+| Distort: Pinch, Polar Coordinates, Spherize, Twirl | `Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Spherize…`<br>`Distort > Twirl…` | شغال | - | - |
+| Distort: Ripple, Wave, ZigZag | `Distort > Ripple…`<br>`Distort > Wave…`<br>`Distort > ZigZag…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Distort: Displace, Shear | `Distort > Displace…`<br>`Distort > Shear…` | ناقص | - | 6 |
+| Noise: Dust & Scratches, Median | `Noise > Dust & Scratches…`<br>`Noise > Median…` | شغال | - | - |
+| Noise: Add Noise, Despeckle | `Noise > Add Noise…`<br>`Noise > Despeckle` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Noise: Reduce Noise | `Noise > Reduce Noise…` | ناقص | - | 6 |
+| Pixelate: Color Halftone, Crystallize, Fragment, Mosaic | `Pixelate > Color Halftone…`<br>`Pixelate > Crystallize…`<br>`Pixelate > Fragment`<br>`Pixelate > Mosaic…` | شغال | - | - |
+| Pixelate: Facet, Mezzotint, Pointillize | `Pixelate > Facet`<br>`Pixelate > Mezzotint…`<br>`Pixelate > Pointillize…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Render: Clouds, Difference Clouds, Fibers | `Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Render: Flame, Picture Frame, Tree, Lens Flare, Lighting Effects | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…`<br>`Render > Lens Flare…`<br>`Render > Lighting Effects…` | ناقص | - | 6 |
 | Sharpen > Unsharp Mask | `Sharpen > Unsharp Mask…` | جزئي | Threshold، وبيوقف الواجهة | 1 |
 | Sharpen > Smart Sharpen | `Sharpen > Smart Sharpen…` | ناقص | - | 6 |
-| Sharpen, Sharpen More, Sharpen Edges | `Sharpen > Shake Reduction…`<br>`Sharpen > Sharpen Edges` | ناقص | - | 6 |
-| Stylize: Diffuse, Emboss, Extrude, Find Edges, Oil Paint, Solarize, Tiles, Trace Contour, Wind | `Stylize > Diffuse…`<br>`Stylize > Emboss…`<br>`Stylize > Extrude…`<br>`Stylize > Find Edges`<br>`Stylize > Oil Paint…`<br>`Stylize > Solarize`<br>`Stylize > Tiles…`<br>`Stylize > Trace Contour…`<br>`Stylize > Wind…` | ناقص | - | 6 |
-| Other: Custom, High Pass, Maximum, Minimum, Offset | `Other > Custom…`<br>`Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | ناقص | - | 6 |
+| Sharpen: Sharpen Edges | `Sharpen > Sharpen Edges` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Sharpen: Shake Reduction | `Sharpen > Shake Reduction…` | ناقص | - | 6 |
+| Stylize: Emboss, Find Edges, Solarize, Tiles, Trace Contour | `Stylize > Emboss…`<br>`Stylize > Find Edges`<br>`Stylize > Solarize`<br>`Stylize > Tiles…`<br>`Stylize > Trace Contour…` | شغال | - | - |
+| Stylize: Diffuse, Wind | `Stylize > Diffuse…`<br>`Stylize > Wind…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Stylize: Extrude, Oil Paint | `Stylize > Extrude…`<br>`Stylize > Oil Paint…` | ناقص | - | 6 |
+| Other: High Pass, Maximum, Minimum, Offset | `Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | شغال | - | - |
+| Other: Custom | `Other > Custom…` | ناقص | - | 6 |
 | Video: De-Interlace, NTSC Colors | `Video > De-Interlace…`<br>`Video > NTSC Colors` | ناقص | - | 6 |
 | Gallery > Artistic (13) | - | ناقص | - | 6 |
 | Gallery > Brush Strokes (8) | - | ناقص | - | 6 |
@@ -485,7 +497,7 @@
 
 المصدر: [فهرس الكورس](https://tooltorial.net/photoshop/)، 475 درس في 24 شابتر، طلب المالك 26 ديسمبر 2026. الفهرس كله اتقارن بالجرد ده، واللي هنا هو اللي ما كانش مكتوب فوق أو كان مجمّع في صف واحد. رقم الدرس جنب كل صف عشان يتقري وقت بناء الجزء بتاعه.
 
-اتقرت بالكامل: الدروس 1 و11 و15 و22 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
+اتقرت بالكامل: الدروس 1 و11 و15 و22 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
 
 **التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. خانات الأدوات كلها في مكانها بترتيب الدرس 11، واللي لسه مش معمول ظاهر ومعطّل.
 

@@ -320,7 +320,8 @@ private:
     void openForm(Form f);
     void closeForm(bool ok);
     void adjustForm(const std::string& type);
-    void filterForm(bool blur);
+    void sharpenForm();
+    void filterForm(const std::string& type);  // from the engine's own description of it
     void previewCommand(const std::string& command, const std::function<qd::Json(const Form&)>& args, Form f);
     void newForm();
     void fillForm();

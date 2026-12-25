@@ -12,6 +12,7 @@
 #include <iterator>
 #include <memory>
 #include <span>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -974,4 +975,112 @@ PTEST(photo_hidden_layers_are_deleted_together) {
     PCHECK(did(d, "layer.set", R"({"visible":false})"));
     choose(d, {b});
     PCHECK(did(d, "layer.deleteHidden") && !d.find(a) && d.active()->id == b && d.layerCount() == 2);
+}
+
+// ---------------------------------------------------------------- filters
+
+namespace {
+Document speckled(int w, int h) {  // a picture with something everywhere, the same every time
+    Document d = page(w, h);
+    std::vector<uint8_t> px;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) for (int c = 0; c < 4; ++c) px.push_back(static_cast<uint8_t>(c == 3 ? 255 : (x * (3 + c) + y * (7 - c) + (x / 9 + y / 7) % 2 * 90) % 256));
+    d.addPixels("speckled", {0, 0, w, h}, px.data());
+    d.commit("speckled");
+    return d;
+}
+std::string filterArgs(const FilterType& t, const std::string& more = {}) { return "{\"type\":\"" + std::string(t.id) + "\"" + more + "}"; }
+} // namespace
+
+PTEST(photo_every_filter_keeps_its_promises) {
+    for (const FilterType& t : filterTypes()) {
+        std::set<std::string_view> names;
+        for (const FilterValue& v : t.values) PCHECK(names.insert(v.name).second && !v.label.empty() && (!v.choices.empty() || (v.min < v.max && v.start >= v.min && v.start <= v.max)));
+        // It works as it comes, adds one step called by its name, leaves an opaque picture opaque, and gives the same again.
+        Document d = speckled(70, 50);
+        const auto before = d.flat(d.area());
+        PCHECK(did(d, "filter.run", filterArgs(t).c_str()));
+        const auto after = d.flat(d.area());
+        PCHECK(d.historyLabels().back() == t.label);
+        PCHECK((after != before) == (t.id != "offset"));  // which starts at no distance
+        bool solid = true;
+        for (size_t i = 3; i < after.size(); i += 4) solid = solid && after[i] == 255;
+        PCHECK(solid);
+        PCHECK(d.undo() && d.flat(d.area()) == before && did(d, "filter.run", filterArgs(t).c_str()) && d.flat(d.area()) == after);
+        // Only inside the selection.
+        Document s = speckled(70, 50);
+        PCHECK(did(s, "select.rectangle", R"({"x":20,"y":10,"w":25,"h":30})") && did(s, "filter.run", filterArgs(t).c_str()));
+        const auto part = s.flat(s.area());
+        bool kept = true;
+        for (int y = 0; y < 50; ++y)
+            for (int x = 0; x < 70; ++x)
+                if (x < 20 || x >= 45 || y < 10 || y >= 40) kept = kept && std::equal(part.begin() + (y * 70 + x) * 4, part.begin() + (y * 70 + x + 1) * 4, before.begin() + (y * 70 + x) * 4);
+        PCHECK(kept);
+        // The ends of every value, on a layer smaller than the page, and on a mask: nothing goes wrong.
+        for (const bool low : {true, false}) {
+            std::string more;
+            for (const FilterValue& v : t.values)
+                more += ",\"" + std::string(v.name) + "\":" + (v.choices.empty() ? std::to_string(low ? v.min : std::min(v.max, 300.0)) : "\"" + std::string(low ? v.choices.front().id : v.choices.back().id) + "\"");
+            Document e = page(40, 30, {0, 0, 0, 0});
+            box(e, {8, 6, 12, 9}, kRed);
+            PCHECK(did(e, "filter.run", filterArgs(t, more).c_str()));
+            Document m = speckled(40, 30);
+            PCHECK(did(m, "select.ellipse", R"({"x":5,"y":5,"w":25,"h":20})") && did(m, "mask.add", R"({"from":"selection"})") && did(m, "filter.run", filterArgs(t, more).c_str()));
+        }
+        Document none = page(20, 20, {0, 0, 0, 0});
+        PCHECK(did(none, "filter.run", filterArgs(t).c_str()) == t.page);  // clouds need nothing to start from, a blur does
+    }
+    Document d = speckled(10, 10);
+    PCHECK(!did(d, "filter.run", R"({"type":"no such filter"})"));
+}
+
+PTEST(photo_filters_do_what_their_names_say) {
+    const auto on = [](Document d, const char* args) { PCHECK(did(d, "filter.run", args)); return d; };
+    // A blur meets the page's edge without fading, and keeps a flat colour flat.
+    for (const char* f : {R"({"type":"gaussian","radius":9})", R"({"type":"box","radius":7})", R"({"type":"motion","distance":20,"angle":35})", R"({"type":"radial","amount":60})", R"({"type":"surface"})", R"({"type":"median","radius":4})", R"({"type":"twirl","angle":300})", R"({"type":"maximum","radius":5})"}) {
+        const Document d = on(page(40, 30, {120, 60, 200, 255}), f);
+        PCHECK(near(at(d, 0, 0), {120, 60, 200, 255}) && near(at(d, 39, 29), {120, 60, 200, 255}) && near(at(d, 20, 15), {120, 60, 200, 255}));
+    }
+    // One white pixel on black, spread as far as each says and no further.
+    const auto dot = [] { Document d = page(41, 41, {0, 0, 0, 255}); box(d, {20, 20, 1, 1}, kWhite); PCHECK(did(d, "layer.mergeDown")); return d; };
+    const Document b = on(dot(), R"({"type":"box","radius":2})");
+    PCHECK(at(b, 18, 22)[0] == 10 && at(b, 22, 18)[0] == 10 && at(b, 17, 20)[0] == 0);  // 255 / 25
+    const Document m = on(dot(), R"({"type":"motion","angle":0,"distance":10})");
+    PCHECK(at(m, 16, 20)[0] > 10 && at(m, 24, 20)[0] > 10 && at(m, 20, 19)[0] == 0 && at(m, 30, 20)[0] == 0);
+    const Document sq = on(dot(), R"({"type":"maximum","radius":3})"), ro = on(dot(), R"({"type":"maximum","radius":3,"keep":"round"})");
+    PCHECK(at(sq, 17, 17) == kWhite && at(sq, 16, 20)[0] == 0 && at(ro, 17, 17)[0] == 0 && at(ro, 17, 20) == kWhite);
+    PCHECK(at(on(dot(), R"({"type":"median"})"), 20, 20)[0] == 0 && at(on(dot(), R"({"type":"dust","threshold":255})"), 20, 20) == kWhite);
+
+    // A picture red on the left and blue on the right.
+    const auto halves = [] { Document d = page(60, 60, kBlue); box(d, {0, 0, 30, 60}, kRed); PCHECK(did(d, "layer.mergeDown")); return d; };
+    const Document w = on(halves(), R"({"type":"offset","across":10})"), c = on(halves(), R"({"type":"offset","across":10,"outside":"clear"})"), p = on(halves(), R"({"type":"offset","across":10,"outside":"repeat"})");
+    PCHECK(at(w, 5, 5) == kBlue && at(w, 35, 5) == kRed && at(w, 45, 5) == kBlue && at(c, 5, 5)[3] == 0 && at(p, 5, 5) == kRed);
+    const Document q = on(halves(), R"({"type":"mosaic","cell":20})");
+    PCHECK(at(q, 5, 5) == kRed && near(at(q, 25, 25), {128, 0, 128, 255}) && at(q, 45, 45) == kBlue);
+    PCHECK(at(on(page(4, 4, {200, 100, 20, 255}), R"({"type":"solarize"})"), 1, 1) == Px({55, 100, 20, 255}));
+    const Document t = on(halves(), R"({"type":"twirl","angle":180})");
+    PCHECK(at(t, 0, 0) == kRed && at(t, 32, 28) == kRed && at(t, 27, 31) == kBlue);  // the middle has turned half way round
+    // The top of a picture goes to the middle of the circle, and unrolling it brings it back.
+    Document band = page(80, 80, kBlue);
+    box(band, {0, 0, 80, 16}, kRed);
+    PCHECK(did(band, "layer.mergeDown") && did(band, "filter.run", R"({"type":"polar"})"));
+    PCHECK(at(band, 40, 40) == kRed && at(band, 40, 46) == kRed && at(band, 40, 52) == kBlue && at(band, 2, 2) == kBlue);
+    PCHECK(did(band, "filter.run", R"({"type":"polar","way":"toRectangle"})") && at(band, 20, 6) == kRed && at(band, 20, 24) == kBlue);
+    // The part that moves out grows, the part that is squeezed shrinks.
+    const auto disc = [](const char* args) {
+        Document d = page(80, 80, kBlue);
+        box(d, {30, 30, 20, 20}, kRed);
+        PCHECK(did(d, "layer.mergeDown") && did(d, "filter.run", args));
+        const auto px = d.flat(d.area());
+        int red = 0;
+        for (size_t i = 0; i < px.size(); i += 4) red += px[i] > 128;
+        return red;
+    };
+    PCHECK(disc(R"({"type":"spherize","amount":100})") > 600 && disc(R"({"type":"spherize","amount":-100})") < 260 && disc(R"({"type":"pinch","amount":60})") < 260 && disc(R"({"type":"pinch","amount":-60})") > 600);
+    // Half as dark covers half the paper.
+    const Document h = on(page(200, 200, {128, 128, 128, 255}), R"({"type":"halftone","radius":10})");
+    const auto px = h.flat(h.area());
+    double ink = 0;
+    for (size_t i = 0; i < px.size(); i += 4) ink += 1 - px[i] / 255.0;
+    PCHECK(std::fabs(ink / 40000 - 0.5) < 0.03);
 }

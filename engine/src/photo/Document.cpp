@@ -1129,11 +1129,63 @@ Rect filterArea(const Raster& on, const Limits& l, bool mask, const Rect& page, 
 }
 } // namespace
 
-Result<void> Document::applyBlur(float radius) {
+Result<void> Document::applyFilter(const Filter& f) {
+    const FilterType* type = filterType(f.type);
+    if (!type) return error("unknown filter \"" + f.type + "\"");
     auto t = target();
     if (!t) return t.error();
-    radius = std::clamp(radius, 0.1f, 1000.0f);
-    blur(*t->raster, filterArea(*t->raster, t->limits, t->mask, area(), m_now.selection.get(), radius), radius, t->limits);
+    const int dx = t->limits.dx, dy = t->limits.dy, reach = filterReach(f);
+    Rect ink = area();
+    if (!t->mask) {
+        ink = t->raster->inked();
+        if (!ink.empty()) { ink.x += dx; ink.y += dy; }
+    }
+    if (ink.empty() && !type->page) return error("there is nothing on this layer yet");
+    // The page and what the layer has beyond it: past that a filter meets the pixels at the edge again, so the side of a
+    // photograph does not fade or darken.
+    const Rect whole = unite(area(), ink), box = m_now.selection ? selectionBox() : Rect{};
+    const auto grown = [&](const Rect& r) { return intersect({r.x - reach, r.y - reach, r.w + 2 * reach, r.h + 2 * reach}, whole); };
+    Rect r = type->page ? area() : grown(ink);
+    if (m_now.selection) r = type->page ? box : intersect(r, box);
+    if (r.empty()) return error("the selection holds nothing of this layer");
+    const Rect have = grown(r);
+    const auto read = [&](const Rect& at) {
+        std::vector<uint8_t> px = t->raster->read({at.x - dx, at.y - dy, at.w, at.h});
+        if (!t->mask) return px;
+        std::vector<uint8_t> grey(px.size() * 4, 255);
+        for (size_t i = 0; i < px.size(); ++i) grey[i * 4] = grey[i * 4 + 1] = grey[i * 4 + 2] = px[i];
+        return grey;
+    };
+    std::vector<uint8_t> out(static_cast<size_t>(r.w) * r.h * 4);
+    {
+        const std::vector<uint8_t> px = read(have);
+        runFilter(f, {have, px}, r, out);
+    }
+    std::vector<uint8_t> sel;
+    if (m_now.selection) sel = m_now.selection->read(r);
+    t->raster->edit({r.x - dx, r.y - dy, r.w, r.h}, [&](const Rect& part, uint8_t* p, int stride) {
+        for (int y = 0; y < part.h; ++y) {
+            const size_t row = static_cast<size_t>(part.y + dy - r.y + y) * r.w + (part.x + dx - r.x);
+            uint8_t* o = p + static_cast<size_t>(y) * stride;
+            for (size_t x = 0; x < static_cast<size_t>(part.w); ++x) {
+                const uint8_t* n = out.data() + (row + x) * 4;
+                const float k = sel.empty() ? 1.0f : sel[row + x] / 255.0f;
+                if (k <= 0) continue;
+                const auto mix = [&](float a, float b) { return static_cast<uint8_t>(std::clamp(a + (b - a) * k, 0.0f, 255.0f) + 0.5f); };
+                if (t->mask) { o[x] = mix(o[x], 0.299f * n[0] + 0.587f * n[1] + 0.114f * n[2]); continue; }
+                uint8_t* q = o + x * 4;
+                if (t->limits.lockAlpha) {
+                    if (q[3] && n[3]) for (size_t c = 0; c < 3; ++c) q[c] = mix(q[c], n[c]);
+                    continue;
+                }
+                // Mixed as they cover, so a colour never comes out of clear pixels.
+                const float a = q[3] * (1 - k), b = n[3] * k, cover = a + b;
+                if (cover > 0) for (size_t c = 0; c < 3; ++c) q[c] = static_cast<uint8_t>(std::clamp((q[c] * a + n[c] * b) / cover, 0.0f, 255.0f) + 0.5f);
+                q[3] = static_cast<uint8_t>(std::clamp(cover, 0.0f, 255.0f) + 0.5f);
+            }
+        }
+    });
+    t->raster->prune();
     touchAll();
     return {};
 }

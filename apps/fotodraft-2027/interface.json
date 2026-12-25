@@ -688,15 +688,15 @@
      "en": "Blur",
      "ar": "تمويه",
      "items": [
-      {"en": "Average", "ar": "متوسط", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Box Blur…", "ar": "تمويه مربع…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Gaussian Blur…", "ar": "تمويه جاوس…", "ui": "dialog.blur", "needs": "pixels"},
+      {"en": "Average", "ar": "متوسط", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "average"}},
+      {"en": "Box Blur…", "ar": "تمويه مربع…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "box"}},
+      {"en": "Gaussian Blur…", "ar": "تمويه جاوس…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "gaussian"}},
       {"en": "Lens Blur…", "ar": "تمويه العدسة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Motion Blur…", "ar": "تمويه الحركة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Radial Blur…", "ar": "تمويه دائري…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Motion Blur…", "ar": "تمويه الحركة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "motion"}},
+      {"en": "Radial Blur…", "ar": "تمويه دائري…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "radial"}},
       {"en": "Shape Blur…", "ar": "تمويه بشكل…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Smart Blur…", "ar": "تمويه ذكي…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Surface Blur…", "ar": "تمويه السطح…", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Smart Blur…", "ar": "تمويه ذكي…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "smart"}},
+      {"en": "Surface Blur…", "ar": "تمويه السطح…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "surface"}}
      ]
     },
     {
@@ -715,24 +715,24 @@
      "ar": "تشويه",
      "items": [
       {"en": "Displace…", "ar": "إزاحة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Pinch…", "ar": "قرصة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Polar Coordinates…", "ar": "إحداثيات قطبية…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Ripple…", "ar": "تموّج…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Pinch…", "ar": "قرصة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "pinch"}},
+      {"en": "Polar Coordinates…", "ar": "إحداثيات قطبية…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "polar"}},
+      {"en": "Ripple…", "ar": "تموّج…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "ripple"}},
       {"en": "Shear…", "ar": "قص مائل…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Spherize…", "ar": "كروي…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Twirl…", "ar": "لف…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Wave…", "ar": "موجة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "ZigZag…", "ar": "زجزاج…", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Spherize…", "ar": "كروي…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "spherize"}},
+      {"en": "Twirl…", "ar": "لف…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "twirl"}},
+      {"en": "Wave…", "ar": "موجة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "wave"}},
+      {"en": "ZigZag…", "ar": "زجزاج…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "zigzag"}}
      ]
     },
     {
      "en": "Noise",
      "ar": "حبيبات",
      "items": [
-      {"en": "Add Noise…", "ar": "إضافة حبيبات…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Despeckle", "ar": "إزالة النقط", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Dust & Scratches…", "ar": "تراب وخدوش…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Median…", "ar": "وسيط…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Add Noise…", "ar": "إضافة حبيبات…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "addNoise"}},
+      {"en": "Despeckle", "ar": "إزالة النقط", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "despeckle"}},
+      {"en": "Dust & Scratches…", "ar": "تراب وخدوش…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "dust"}},
+      {"en": "Median…", "ar": "وسيط…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "median"}},
       {"en": "Reduce Noise…", "ar": "تقليل الحبيبات…", "later": "Not yet", "laterAr": "لسه"}
      ]
     },
@@ -740,13 +740,13 @@
      "en": "Pixelate",
      "ar": "بكسلة",
      "items": [
-      {"en": "Color Halftone…", "ar": "نقط طباعة ملونة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Crystallize…", "ar": "بلورات…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Facet", "ar": "أوجه", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Fragment", "ar": "تكرار مهزوز", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Mezzotint…", "ar": "حفر…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Mosaic…", "ar": "موزاييك…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Pointillize…", "ar": "تنقيط…", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Color Halftone…", "ar": "نقط طباعة ملونة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "halftone"}},
+      {"en": "Crystallize…", "ar": "بلورات…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "crystallize"}},
+      {"en": "Facet", "ar": "أوجه", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "facet"}},
+      {"en": "Fragment", "ar": "تكرار مهزوز", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "fragment"}},
+      {"en": "Mezzotint…", "ar": "حفر…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "mezzotint"}},
+      {"en": "Mosaic…", "ar": "موزاييك…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "mosaic"}},
+      {"en": "Pointillize…", "ar": "تنقيط…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "pointillize"}}
      ]
     },
     {
@@ -756,9 +756,9 @@
       {"en": "Flame…", "ar": "لهب…", "later": "Not yet", "laterAr": "لسه"},
       {"en": "Picture Frame…", "ar": "برواز…", "later": "Not yet", "laterAr": "لسه"},
       {"en": "Tree…", "ar": "شجرة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Clouds", "ar": "سحاب", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Difference Clouds", "ar": "سحاب بالفرق", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Fibers…", "ar": "ألياف…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Clouds", "ar": "سحاب", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "clouds"}},
+      {"en": "Difference Clouds", "ar": "سحاب بالفرق", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "differenceClouds"}},
+      {"en": "Fibers…", "ar": "ألياف…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "fibers"}},
       {"en": "Lens Flare…", "ar": "وهج العدسة…", "later": "Not yet", "laterAr": "لسه"},
       {"en": "Lighting Effects…", "ar": "إضاءة…", "later": "Not yet", "laterAr": "لسه"}
      ]
@@ -768,7 +768,7 @@
      "ar": "حدّة",
      "items": [
       {"en": "Shake Reduction…", "ar": "تقليل الاهتزاز…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Sharpen Edges", "ar": "حدّة الحواف", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Sharpen Edges", "ar": "حدّة الحواف", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "sharpenEdges"}},
       {"en": "Smart Sharpen…", "ar": "حدّة ذكية…", "later": "Not yet", "laterAr": "لسه"},
       {"en": "Unsharp Mask…", "ar": "حدّة…", "ui": "dialog.sharpen", "needs": "pixels"}
      ]
@@ -777,15 +777,15 @@
      "en": "Stylize",
      "ar": "أسلوب",
      "items": [
-      {"en": "Diffuse…", "ar": "بعثرة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Emboss…", "ar": "بروز…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Diffuse…", "ar": "بعثرة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "diffuse"}},
+      {"en": "Emboss…", "ar": "بروز…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "emboss"}},
       {"en": "Extrude…", "ar": "مجسمات…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Find Edges", "ar": "إيجاد الحواف", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Find Edges", "ar": "إيجاد الحواف", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "findEdges"}},
       {"en": "Oil Paint…", "ar": "رسم زيتي…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Solarize", "ar": "تشميس", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Tiles…", "ar": "بلاط…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Trace Contour…", "ar": "رسم الكنتور…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Wind…", "ar": "رياح…", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Solarize", "ar": "تشميس", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "solarize"}},
+      {"en": "Tiles…", "ar": "بلاط…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "tiles"}},
+      {"en": "Trace Contour…", "ar": "رسم الكنتور…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "contour"}},
+      {"en": "Wind…", "ar": "رياح…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "wind"}}
      ]
     },
     {
@@ -801,10 +801,10 @@
      "ar": "أخرى",
      "items": [
       {"en": "Custom…", "ar": "مخصص…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "High Pass…", "ar": "تمرير عالي…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Maximum…", "ar": "أقصى…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Minimum…", "ar": "أدنى…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Offset…", "ar": "إزاحة الصورة…", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "High Pass…", "ar": "تمرير عالي…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "highPass"}},
+      {"en": "Maximum…", "ar": "أقصى…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "maximum"}},
+      {"en": "Minimum…", "ar": "أدنى…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "minimum"}},
+      {"en": "Offset…", "ar": "إزاحة الصورة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "offset"}}
      ]
     }
    ]

@@ -212,14 +212,51 @@ void Editor::adjustForm(const std::string& type) {
     }
 }
 
-void Editor::filterForm(bool soft) {
+void Editor::sharpenForm() {
     Form f;
-    f.title = soft ? "Gaussian Blur" : "Unsharp Mask";
+    f.title = "Unsharp Mask";
     FormItem i;
-    if (!soft) { i.key = "amount"; i.label = "Amount"; i.unit = "%"; i.min = 1; i.max = 500; i.value = 100; f.items.push_back(i); }
-    i.key = "radius"; i.label = "Radius"; i.unit = "px"; i.min = 0.1; i.max = soft ? 250 : 40; i.value = soft ? 8 : 1.5;
-    f.items.push_back(i);
-    previewCommand(soft ? "filter.blur" : "filter.sharpen", [soft](const Form& k) { return soft ? object({{"radius", Json(k.number("radius"))}}) : object({{"radius", Json(k.number("radius"))}, {"amount", Json(k.number("amount") / 100)}}); }, std::move(f));
+    i.key = "amount"; i.label = "Amount"; i.unit = "%"; i.min = 1; i.max = 500; i.value = 100; f.items.push_back(i);
+    i.key = "radius"; i.label = "Radius"; i.unit = "px"; i.min = 0.1; i.max = 40; i.value = 1.5; f.items.push_back(i);
+    previewCommand("filter.sharpen", [](const Form& k) { return object({{"radius", Json(k.number("radius"))}, {"amount", Json(k.number("amount") / 100)}}); }, std::move(f));
+}
+
+void Editor::filterForm(const std::string& type) {
+    auto all = Json::parse(qd_photo_filters_json());
+    if (!all) return;
+    const auto& list = all->asArray();
+    const auto t = std::ranges::find_if(list, [&](const Json& k) { return k.at("id").asString() == type; });
+    if (t == list.end()) return;
+    // The same chances while its values are tried, and others the next time it is chosen.
+    const Json fixed = object({{"type", Json(type)}, {"front", Json(m_front)}, {"back", Json(m_back)}, {"seed", Json(1.0 + m_ticks % 100000)}});
+    Form f;
+    f.title = t->at("label").asString();
+    for (const Json& v : t->at("values").asArray()) {
+        FormItem i;
+        i.key = v.at("name").asString();
+        i.label = v.at("label").asString();
+        if (v.contains("choices")) {
+            i.kind = Item::Choice;
+            for (const Json& c : v.at("choices").asArray()) i.choices.emplace_back(c.asArray()[0].asString(), c.asArray()[1].asString());
+            i.text = i.choices.front().first;
+        } else {
+            i.unit = v.at("unit").asString();
+            i.kind = i.unit == "on" ? Item::Check : Item::Number;
+            i.min = v.at("min").asNumber();
+            i.max = v.at("max").asNumber();
+            i.value = v.at("start").asNumber();
+        }
+        f.items.push_back(std::move(i));
+    }
+    if (f.items.empty()) {  // nothing to ask
+        if (run("filter.run", fixed)) { m_lastFilter = "filter.run"; m_lastFilterArgs = fixed; }
+        return;
+    }
+    previewCommand("filter.run", [fixed](const Form& k) {
+        Json j = fixed;
+        for (const FormItem& i : k.items) j[i.key] = i.kind == Item::Choice ? Json(i.text) : i.kind == Item::Check ? Json(i.value >= 0.5) : Json(i.value);
+        return j;
+    }, std::move(f));
 }
 
 void Editor::newForm() {

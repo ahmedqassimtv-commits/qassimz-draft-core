@@ -529,8 +529,8 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("style.copy")) { if (const Json* a = activeLayer(); a && a->contains("effects")) { m_styleCopied = a->at("effects"); say("The layer style was copied"); } }
     else if (is("style.paste")) run("effects.set", m_styleCopied);
     else if (is("dialog.adjust")) adjustForm(arg("type"));
-    else if (is("dialog.blur")) filterForm(true);
-    else if (is("dialog.sharpen")) filterForm(false);
+    else if (is("dialog.filter")) filterForm(arg("type"));
+    else if (is("dialog.sharpen")) sharpenForm();
     else if (is("dialog.imageSize")) sizeForm(false);
     else if (is("dialog.canvasSize")) sizeForm(true);
     else if (is("dialog.selection")) selectionForm(arg("how"));

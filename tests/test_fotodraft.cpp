@@ -527,3 +527,36 @@ FTEST(fotodraft_the_commands_of_the_menus_work) {
     FCHECK(steps(e, R"([["act","file.closeOthers"]])").empty() && number(e, "width") == 50);
     FCHECK(steps(e, R"([["key","Ctrl+Alt+W"]])").empty() && !e.info().contains("width"));
 }
+
+FTEST(fotodraft_every_filter_in_the_menu_opens_and_works) {
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",60,40,"#336699"]])").empty());
+    auto spec = foto::Spec::load(kApp + "interface.json");
+    auto all = Json::parse(qd_photo_filters_json());
+    FCHECK(spec.ok() && all.ok());
+    std::map<std::string, bool> asks;  // by its name: whether it has something to ask
+    for (const Json& f : all->asArray()) asks[f.at("id").asString()] = f.at("values").size() > 0;
+    std::set<std::string> found;
+    for (const foto::Menu& m : spec->menus)
+        eachRow(m.items, [&](const foto::Row& r) {
+            if (r.ui != "dialog.filter") return;
+            const std::string type = r.args.at("type").asString();
+            FCHECK(asks.contains(type) && found.insert(type).second);
+            // An ellipsis promises a dialog. Escape leaves nothing behind, OK is one step.
+            FCHECK(r.label.ends_with("\u2026") == asks[type]);
+            const double before = number(e, "historyIndex");
+            if (asks[type]) {
+                e.act(r.ui, r.args);
+                e.tick();
+                FCHECK(e.key(27, 0) && number(e, "historyIndex") == before);
+                e.act(r.ui, r.args);
+                e.tick();
+                FCHECK(e.key(13, 0));
+            } else e.act(r.ui, r.args);
+            FCHECK(number(e, "historyIndex") == before + 1 && steps(e, R"([["key","Ctrl+Alt+F"]])").empty() && number(e, "historyIndex") == before + 2);
+            FCHECK(steps(e, R"([["do","history.go",{"index":0}]])").empty());
+        });
+    FCHECK(found.size() == asks.size());
+}

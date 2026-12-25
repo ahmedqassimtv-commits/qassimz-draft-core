@@ -19,6 +19,7 @@
 #include "qd/core/Result.h"
 #include "qd/photo/Compositor.h"
 #include "qd/photo/Effects.h"
+#include "qd/photo/Filters.h"
 #include "qd/photo/Geometry.h"
 #include "qd/photo/Paint.h"
 #include "qd/photo/Raster.h"
@@ -185,7 +186,7 @@ public:
     Result<void> bucket(Point at, int tolerance, bool contiguous, Colour colour);
     Result<void> drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b);
     Result<void> applyAdjustment(const Adjustment& a);
-    Result<void> applyBlur(float radius);
+    Result<void> applyFilter(const Filter& f);
     Result<void> applySharpen(float radius, float amount);
     // The selected pixels of the active layer, or of the picture as it looks: straight RGBA for `at`, for a clipboard.
     Result<std::vector<uint8_t>> copyPixels(bool merged, Rect& at) const;

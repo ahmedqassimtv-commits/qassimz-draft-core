@@ -372,7 +372,27 @@ const std::vector<Command>& table() {
         {{"edit.clear", "Clear"}, [](D d, A) { return d.clearPixels(); }},
         {{"edit.bucket", "Paint Bucket"}, [](D d, A a) { return d.bucket(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.colour("colour")); }},
         {{"edit.gradient", "Gradient"}, [](D d, A a) { return d.drawGradient(a.text("kind") == "radial" ? GradientKind::Radial : GradientKind::Linear, a.point("x0", "y0"), a.point("x1", "y1"), a.colour("from"), a.colour("to", {255, 255, 255, 255})); }},
-        {{"filter.blur", "Gaussian Blur"}, [](D d, A a) { return d.applyBlur(a.f("radius", 5)); }},
+        {{"filter.blur", "Gaussian Blur"}, [](D d, A a) {
+             Filter f;
+             f.type = "gaussian";
+             f.numbers["radius"] = a.num("radius", 5);
+             return d.applyFilter(f);
+         }},
+        {{"filter.run", "Filter"}, [](D d, A a) {
+             Filter f;
+             f.type = a.text("type");
+             if (const FilterType* t = filterType(f.type))
+                 for (const FilterValue& v : t->values) {
+                     const std::string name(v.name);
+                     if (!a.has(name.c_str())) continue;
+                     if (!v.choices.empty()) f.words[name] = a.text(name.c_str());
+                     else f.numbers[name] = a.j.at(name).isBool() ? a.flag(name.c_str()) : a.num(name.c_str());
+                 }
+             f.front = a.colour("front", f.front);
+             f.back = a.colour("back", f.back);
+             f.seed = static_cast<uint32_t>(std::clamp(a.num("seed", 1), 0.0, 4294967295.0));
+             return d.applyFilter(f);
+         }},
         {{"filter.sharpen", "Unsharp Mask"}, [](D d, A a) { return d.applySharpen(a.f("radius", 1.5), a.f("amount", 1)); }},
         {{"image.crop", "Crop"}, [](D d, A a) { return d.crop({a.i("x"), a.i("y"), a.i("w"), a.i("h")}, a.flag("delete")); }},
         {{"image.cropToSelection", "Crop"}, [](D d, A) -> Result<void> {
@@ -403,6 +423,7 @@ std::string labelFor(const Command& c, const Args& a) {
         for (const auto& [key, label] : what)
             if (a.has(key)) return label;
     }
+    if (c.info.name == "filter.run") if (const FilterType* t = filterType(a.text("type"))) return std::string(t->label);
     if (c.info.name == "image.auto" && a.text("how") != "tone") return a.text("how") == "contrast" ? "Auto Contrast" : "Auto Color";
     if (c.info.name == "effect.set" || c.info.name == "effect.remove") {
         const Json all = describeEffects();
@@ -563,6 +584,35 @@ Json describe(const Document& doc) {
     out["historyIndex"] = Json(static_cast<int>(doc.historyIndex()));
     out["dirty"] = Json(doc.dirty());
     return out;
+}
+
+Json describeFilters() {
+    Json all = Json::array();
+    for (const FilterType& t : filterTypes()) {
+        Json j = Json::object();
+        j["id"] = Json(std::string(t.id));
+        j["label"] = Json(std::string(t.label));
+        Json values = Json::array();
+        for (const FilterValue& v : t.values) {
+            Json k = Json::object();
+            k["name"] = Json(std::string(v.name));
+            k["label"] = Json(std::string(v.label));
+            if (v.choices.empty()) {
+                k["min"] = Json(v.min);
+                k["max"] = Json(v.max);
+                k["start"] = Json(v.start);
+                k["unit"] = Json(std::string(v.unit));
+            } else {
+                Json list = Json::array();
+                for (const auto& c : v.choices) list.push(Json(Json::Array{Json(std::string(c.id)), Json(std::string(c.label))}));
+                k["choices"] = std::move(list);
+            }
+            values.push(std::move(k));
+        }
+        j["values"] = std::move(values);
+        all.push(std::move(j));
+    }
+    return all;
 }
 
 Json describeAdjustments() {

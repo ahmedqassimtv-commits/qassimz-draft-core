@@ -29,6 +29,7 @@ Result<void> run(Document& doc, std::string_view name, const Json& args = {});
 Json describe(const Document& doc);
 // The adjustment types with their values and limits, for building panels.
 Json describeAdjustments();
+Json describeFilters();  // each with its values: a range and where it starts, or the choices there are
 
 // Layers with their settings but not their pixels; `rasters` receives each distinct raster once, in the order the
 // JSON numbers them. treeFromJson is given the same list back.
