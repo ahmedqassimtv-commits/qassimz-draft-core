@@ -126,7 +126,8 @@ public:
     Result<void> select(std::vector<LayerId> ids, bool onMask = false);
     Result<void> remove();          // the selected layers
     Result<void> duplicate();
-    Result<void> group();
+    LayerId addGroup();             // an empty one
+    Result<void> group();           // round the selected layers
     Result<void> ungroup();
     Result<void> place(LayerId id, LayerId parent, int index);  // parent 0: the top level; index from the bottom
     Result<void> shift(int by);     // the active layer up or down among its neighbours; +-1000 for the ends
@@ -148,6 +149,9 @@ public:
     Result<LayerId> addText(const TextSpec& spec, Point at);
     Result<LayerId> addShape(const ShapeSpec& spec, Point at);
     LayerId addPixels(std::string name, const Rect& r, const uint8_t* rgba);
+    // A picture put on a layer: seen only where that layer is (clipped to it, over what already is), or inside it when it
+    // is a group. A layer with nothing in it gives no shape to be seen in, so the picture goes just above. 0 = no such layer.
+    LayerId addOnto(LayerId on, std::string name, const Rect& r, const uint8_t* rgba);
 
     // ---- the selection (document coordinates)
     void setSelection(std::optional<Raster> grey, Combine how = Combine::New, float feather = 0);

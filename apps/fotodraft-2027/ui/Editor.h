@@ -101,6 +101,9 @@ public:
 
     bool newDocument(int w, int h, const std::string& background, const std::string& name);
     bool open(const std::string& path);
+    // Files let go over the window, in design pixels: on a layer's row they go onto that layer, on the picture above the
+    // active one where they fell, and anywhere else (or with nothing open) each opens in a tab of its own.
+    void drop(const std::vector<std::string>& paths, float x, float y);
     void act(const std::string& ui, const qd::Json& args = qd::Json::object());  // what a "ui" row does
     bool run(const std::string& command, const qd::Json& args = qd::Json::object());
     void setTool(const std::string& id);
@@ -273,6 +276,7 @@ private:
     void openMenu(std::vector<Row> rows, float x, float y, std::function<void(const Row&)> pick = {}, int bar = -1);
     void closeMenus();
     bool save(bool as, bool copy);
+    bool place(const std::string& path, std::uint32_t onto, std::optional<std::array<double, 2>> middle = {});
     bool closeDoc(std::size_t i);
     void fit(bool smooth = false);
     void zoomTo(double z, float sx, float sy, bool smooth = true);
@@ -398,6 +402,7 @@ private:
     std::optional<std::array<double, 2>> m_cloneFrom;  // the source; an offset once a stroke fixed it
     std::optional<std::array<double, 2>> m_cloneOffset;
     std::optional<Box> m_box;
+    bool m_placing = false;  // the box holds a picture that has no step in the history yet
     std::optional<std::array<double, 4>> m_crop;  // x, y, w, h
     struct Typing {
         std::uint32_t id = 0;

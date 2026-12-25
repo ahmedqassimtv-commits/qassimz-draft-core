@@ -299,9 +299,10 @@ LayerId Document::add(Layer layer) {
     return id;
 }
 
-LayerId Document::addPixels(std::string name, const Rect& r, const uint8_t* rgba) {
+namespace {
+Layer layerOf(std::string name, const Rect& r, const uint8_t* rgba) {
     Layer l;
-    l.name = name.empty() ? freeName("Layer") : std::move(name);
+    l.name = std::move(name);
     auto px = std::make_shared<Raster>(4);
     if (rgba && !r.empty()) {
         px->write({0, 0, r.w, r.h}, rgba);
@@ -310,7 +311,37 @@ LayerId Document::addPixels(std::string name, const Rect& r, const uint8_t* rgba
     l.pixels = std::move(px);
     l.x = r.x;
     l.y = r.y;
-    return add(std::move(l));
+    return l;
+}
+} // namespace
+
+LayerId Document::addPixels(std::string name, const Rect& r, const uint8_t* rgba) {
+    return add(layerOf(name.empty() ? freeName("Layer") : std::move(name), r, rgba));
+}
+
+LayerId Document::addOnto(LayerId on, std::string name, const Rect& r, const uint8_t* rgba) {
+    const Layer* base = find(on);
+    if (!base) return 0;
+    const bool group = base->kind == Kind::Group, shaped = !group && base->kind != Kind::Adjustment && !bounds(on).empty();
+    Layer l = layerOf(name.empty() ? freeName("Layer") : std::move(name), r, rgba);
+    const LayerId id = l.id = m_nextId++;
+    l.clipped = shaped;
+    walk(m_now.layers, [&](Layer& k, std::vector<Layer>& list, size_t i) {
+        if (k.id != on) return false;
+        if (group) {
+            k.children.push_back(std::move(l));
+            k.open = true;
+        } else {
+            size_t to = i + 1;
+            while (to < list.size() && list[to].clipped) ++to;  // over the pictures it already shows
+            list.insert(list.begin() + static_cast<std::ptrdiff_t>(to), std::move(l));
+        }
+        return true;
+    });
+    m_now.selected = {id};
+    m_now.onMask = false;
+    touchAll();
+    return id;
 }
 
 Result<void> Document::select(std::vector<LayerId> ids, bool onMask) {
@@ -382,16 +413,23 @@ Result<void> Document::duplicate() {
     return {};
 }
 
-Result<void> Document::group() {
-    const std::vector<LayerId> in = tops();
+LayerId Document::addGroup() {
     Layer g;
     g.kind = Kind::Group;
     g.blend = Blend::PassThrough;
     g.name = freeName("Group");
+    return add(std::move(g));
+}
+Result<void> Document::group() {
+    const std::vector<LayerId> in = tops();
     if (in.empty()) {
-        add(std::move(g));
+        addGroup();
         return {};
     }
+    Layer g;
+    g.kind = Kind::Group;
+    g.blend = Blend::PassThrough;
+    g.name = freeName("Group");
     g.id = m_nextId++;
     const LayerId id = g.id, top = in.back();
     // The group takes the place of the highest one; the marker keeps it while the others leave.

@@ -126,6 +126,66 @@ bool Editor::open(const std::string& path) {
     return true;
 }
 
+// The picture in a file as a layer in the box of Free Transform: Enter keeps it, as one step, and Escape takes it away.
+bool Editor::place(const std::string& path, std::uint32_t onto, std::optional<std::array<double, 2>> middle) {
+    if (!photo()) return open(path);
+    finishTool(true);
+    const std::unique_ptr<qd_photo, Free> other(qd_photo_open(path.c_str()));
+    if (!other) return fails();
+    auto j = Json::parse(qd_photo_json(other.get()));
+    if (!j) { say("The picture could not be read"); return false; }
+    const int w = static_cast<int>(j->at("width").asNumber()), h = static_cast<int>(j->at("height").asNumber());
+    std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4);
+    if (!qd_photo_pixels(other.get(), 0, 0, w, h, px.data())) return fails();
+    // What it should fill: the layer it is put on, or the page when it is larger than that.
+    std::array<double, 4> room{0, 0, m_info.at("width").asNumber(), m_info.at("height").asNumber()};
+    bool cover = false;
+    if (onto) {
+        run("layer.select", object({{"id", Json(static_cast<double>(onto))}}));
+        const Json* a = activeLayer();
+        const Json b = m_info.contains("bounds") ? m_info.at("bounds") : Json();
+        cover = a && a->at("kind").asString() != "group" && a->at("kind").asString() != "adjustment" && b.isArray() && b.asArray()[2].asNumber() > 0;
+        if (cover) for (std::size_t i = 0; i < 4; ++i) room[i] = b.asArray()[i].asNumber();
+    }
+    const double cx = middle ? (*middle)[0] : room[0] + room[2] / 2, cy = middle ? (*middle)[1] : room[1] + room[3] / 2;
+    if (!qd_photo_place(photo(), onto, stemOf(nameOf(path)).c_str(), px.data(), static_cast<int>(std::lround(cx - w / 2.0)), static_cast<int>(std::lround(cy - h / 2.0)), w, h)) return fails();
+    refresh();
+    setTool("move");
+    beginTransform();
+    if (!m_box) { run("history.revert"); return false; }  // a picture with nothing in it
+    m_placing = true;
+    const double wide = room[2] / w, high = room[3] / h, size = cover ? std::max(wide, high) : std::min({1.0, wide, high});
+    m_box->sx = m_box->sy = size;
+    // The box is round what is seen of the picture, which may not be its middle.
+    m_box->cx = cx + (m_box->cx - cx) * size;
+    m_box->cy = cy + (m_box->cy - cy) * size;
+    sendTransform();
+    return true;
+}
+
+void Editor::drop(const std::vector<std::string>& paths, float x, float y) {
+    if (m_about) m_about.reset();
+    if (m_form) closeForm(false);
+    if (m_style) closeStyle(false);
+    closeMenus();
+    std::uint32_t onto = 0;
+    bool view = false;
+    if (photo())
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (!inside(it->r, x, y)) continue;
+            if (it->id.starts_with("layer:")) onto = static_cast<std::uint32_t>(std::strtoul(it->id.c_str() + 6, nullptr, 10));
+            view = it->id == "view";
+            break;
+        }
+    const auto at = view ? toDoc(x, y) : std::array<double, 2>{};
+    for (const std::string& path : paths) {
+        if (onto) place(path, onto);
+        else if (view) place(path, 0, at);
+        else open(path);
+    }
+    redraw();
+}
+
 void Editor::remember(const std::string& path) {
     std::erase(m_recent, path);
     m_recent.insert(m_recent.begin(), path);
@@ -306,22 +366,12 @@ void Editor::act(const std::string& ui, const Json& args) {
         if (!path.empty()) { if (qd_photo_save(d->photo.get(), path.c_str(), 92)) say("Exported " + nameOf(path)); else fails(); }
     } else if (is("file.place")) {
         const std::string path = m_host.openFile();
-        if (path.empty() || !photo()) return;
-        const std::unique_ptr<qd_photo, Free> other(qd_photo_open(path.c_str()));
-        if (!other) { fails(); return; }
-        auto j = Json::parse(qd_photo_json(other.get()));
-        const int w = static_cast<int>(j->at("width").asNumber()), h = static_cast<int>(j->at("height").asNumber());
-        std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4);
-        qd_photo_pixels(other.get(), 0, 0, w, h, px.data());
-        const int dw = static_cast<int>(m_info.at("width").asNumber()), dh = static_cast<int>(m_info.at("height").asNumber());
-        if (!qd_photo_add_pixels(photo(), stemOf(nameOf(path)).c_str(), px.data(), (dw - w) / 2, (dh - h) / 2, w, h)) fails();
-        refresh();
-        setTool("move");
-        beginTransform();
-        if (m_box && (w > dw || h > dh)) {  // a picture larger than the page arrives fitted to it
-            m_box->sx = m_box->sy = std::min(double(dw) / w, double(dh) / h);
-            sendTransform();
-        }
+        if (!path.empty()) place(path, 0);
+    } else if (is("file.placeOnto")) {
+        const Json* a = activeLayer();
+        const auto onto = a ? static_cast<std::uint32_t>(a->at("id").asNumber()) : 0u;
+        const std::string path = a ? m_host.openFile() : std::string();
+        if (!path.empty()) place(path, onto);
     } else if (is("file.duplicate")) {
         const Doc* d = doc();
         const auto w = static_cast<int>(m_info.at("width").asNumber()), h = static_cast<int>(m_info.at("height").asNumber());
@@ -730,6 +780,16 @@ std::string Editor::script(const Json& steps) {
         else if (what == "do") ok = run(text(1), args(2));
         else if (what == "act") act(text(1), args(2));
         else if (what == "tool") { setTool(text(1)); ok = m_tool == text(1); }
+        else if (what == "drop") {  // a file, on a control by its name or at a point
+            float x = num(2), y = num(3);
+            if (a.size() == 3) {
+                const auto it = std::ranges::find(m_hits, text(2), &Hit::id);
+                if (it == m_hits.end()) return "step " + std::to_string(n) + ": there is no control called " + text(2);
+                x = it->r.x + it->r.w / 2;
+                y = it->r.y + it->r.h / 2;
+            }
+            drop({text(1)}, x, y);
+        }
         else if (what == "save") ok = photo() && qd_photo_save(photo(), text(1).c_str(), 92);
         else if (what == "key") { const Shortcut k = shortcut(text(1)); ok = key(k.key, k.mods); }
         else if (what == "type") { const std::string t = text(1); for (std::size_t i = 0; i < t.size();) { const std::size_t e = after(t, i); std::uint32_t c = static_cast<unsigned char>(t[i]); if (c >= 0xE0) c = (c & 15) << 12 | (static_cast<unsigned char>(t[i + 1]) & 63) << 6 | (static_cast<unsigned char>(t[i + 2]) & 63); else if (c >= 0xC0) c = (c & 31) << 6 | (static_cast<unsigned char>(t[i + 1]) & 63); character(c); i = e; } }

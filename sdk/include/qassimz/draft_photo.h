@@ -68,6 +68,11 @@ QD_API int qd_photo_mark_saved(qd_photo* doc);
 /* A new layer with these straight RGBA pixels (width * 4 bytes a row). One history step. */
 QD_API int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, int x, int y, int width, int height);
 
+/* The same without a history step, for a picture that is then moved and sized (qd_photo_transform_begin ... end, which
+ * makes the step; the command history.revert takes the picture away again). onto: a layer the picture is put on, seen
+ * only where that layer is, or inside it when it is a group; 0 = above the active one. Returns the new layer, 0 = not. */
+QD_API uint32_t qd_photo_place(qd_photo* doc, uint32_t onto, const char* name, const uint8_t* rgba, int x, int y, int width, int height);
+
 /* A stroke, from pointer down to pointer up; the history gets one step called `label`. For QD_INK_CLONE the colour
  * comes from (clone_dx, clone_dy) further away. */
 QD_API int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* brush, const char* colour, float x, float y, float pressure, float clone_dx, float clone_dy);

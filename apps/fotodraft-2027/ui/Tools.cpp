@@ -65,7 +65,9 @@ void Editor::finishTool(bool keep) {
     }
     if (m_box) {
         m_box.reset();
-        qd_photo_transform_end(photo(), keep, "Free Transform");
+        const bool placing = std::exchange(m_placing, false);
+        qd_photo_transform_end(photo(), keep, placing ? "Place" : "Free Transform");
+        if (placing && !keep) qd_photo_do(photo(), "history.revert", nullptr);  // the picture came with the box and goes with it
         refresh();
     }
     if (!m_polygon.empty()) {

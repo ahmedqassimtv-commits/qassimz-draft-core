@@ -590,11 +590,16 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_DROPFILES: {
         const HDROP drop = reinterpret_cast<HDROP>(w);
         const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        std::vector<std::string> paths;
         for (UINT i = 0; i < n; ++i) {
             wchar_t path[MAX_PATH * 4];
-            if (DragQueryFileW(drop, i, path, static_cast<UINT>(std::size(path)))) (void)m_editor->open(utf8(path));
+            if (DragQueryFileW(drop, i, path, static_cast<UINT>(std::size(path)))) paths.push_back(utf8(path));
         }
+        POINT at{};
+        DragQueryPoint(drop, &at);
         DragFinish(drop);
+        SetForegroundWindow(m_window);  // Enter and Escape then reach the picture that was put down
+        m_editor->drop(paths, static_cast<float>(at.x) / f(), static_cast<float>(at.y) / f());
         return 0;
     }
     case WM_CLOSE:

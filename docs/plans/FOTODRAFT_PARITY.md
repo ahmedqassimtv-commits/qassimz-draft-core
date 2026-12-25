@@ -14,7 +14,7 @@
 | القسم | شغال | جزئي | ناقص | مش عندنا |
 |---|---|---|---|---|
 | الأدوات | 5 | 20 | 37 | 0 |
-| File | 3 | 8 | 11 | 1 |
+| File | 3 | 9 | 11 | 1 |
 | Edit | 11 | 6 | 15 | 0 |
 | Image | 13 | 9 | 18 | 0 |
 | Layer | 32 | 13 | 15 | 0 |
@@ -23,9 +23,10 @@
 | Filter | 1 | 2 | 21 | 1 |
 | View | 6 | 1 | 9 | 0 |
 | Plugins وWindow وHelp | 2 | 9 | 14 | 1 |
+| الجديد في الإصدار 28 | 0 | 2 | 13 | 1 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **82** | **76** | **166** | **5** |
+| **المجموع** | **82** | **79** | **179** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -123,6 +124,7 @@
 | Export As… (JPEG, WebP, TIFF) | `Export > Export as JPEG…`<br>`Export > Export as WebP…`<br>`Export > Export as TIFF…` | جزئي | مقاسات ومعاينة وحجم الملف وجودة | 8 |
 | Export Layers / Layer Comps / Paths | - | ناقص | - | 8 |
 | Generate Image Assets | - | ناقص | - | 8 |
+| Place على طبقة أو Frame | `Place on Layer…` | جزئي | بتتقص على شكل الطبقة وتتحرك جواها. ناقص أداة Frame نفسها، وإبراز الصف وقت السحب | 7 |
 | Place Embedded / Place Linked | `Place…` | جزئي | بتدخل بكسلات مش Smart Object | 7 |
 | Package | - | ناقص | - | 7 |
 | Automate: Batch, Photomerge, HDR, Contact Sheet | - | ناقص | - | 9 |
@@ -378,7 +380,7 @@
 | Print Size / Fit Layer(s) | - | ناقص | - | 3 |
 | Proof Setup / Proof Colors / Gamut Warning | - | ناقص | - | 2 |
 | Pattern Preview | - | ناقص | - | 7 |
-| Quick Compare | - | ناقص | - | 3 |
+| Quick Compare | - | ناقص | تفاصيله في «الجديد في الإصدار 28» | 3 |
 | Screen Mode | - | ناقص | - | 3 |
 | Extras | `Extras` | شغال | - | - |
 | Show: Grid, Guides, Smart Guides, Edges | - | ناقص | - | 4 |
@@ -419,6 +421,41 @@
 | Arrange documents, Workspaces | - | جزئي | مساحات عمل ثابتة، من غير حفظ ولا مستندين جنب بعض | 3 |
 | Shortcuts help | `Keyboard Shortcuts…` | شغال | - | - |
 | About | `About FotoDraft` | شغال | - | - |
+
+## الجديد في الإصدار 28
+
+المصدر: [ملاحظات الإصدار الرسمية](https://helpx.adobe.com/photoshop/desktop/whats-new/photoshop-on-desktop-release-notes.html)، والسلوك بالتفصيل من مراجعات [PiXimperfect](https://www.piximperfect.com/blog/photoshop-2027-new-features) و[PhotoshopCAFE](https://photoshopcafe.com/photoshop-2027-new-features/) و[Glyn Dewis](https://glyndewis.com/blog/photoshop-facelift-2026).
+
+| Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
+|---|---|---|---|---|
+| الواجهة الجديدة: أركان مدوّرة، تباين أعلى، ومفتاح يرجّع القديم | - | جزئي | الأركان والتباين موجودين. ناقص اختيار الثيم ولون التمييز | 3 |
+| مجموعة الأداة تفتح بالوقوف عليها، ومفتاح لإيقافها | - | ناقص | دلوقتي بالضغط | 3 |
+| Quick Compare: يمين وشمال بخط يتسحب، فوق وتحت، أو تبديل بضغطة، والتكبير شغال جواه | - | ناقص | - | 3 |
+| منتقي الألوان: آخر الألوان تحت الحقل، مشتركة مع Swatches، وHSL، ولصق كود Hex | - | ناقص | كود Hex بيتكتب في لوحة Color، والباقي لسه | 3 |
+| قنوات Curves وألوان Hue/Saturation دواير ملوّنة بدل قايمة | - | ناقص | - | 6 |
+| Edit Rotation | - | ناقص | سلوكه ما اتوصفش في الصفحة الرسمية، يتراجع وقت بنائه | 4 |
+| Noise Gradient | - | ناقص | مع محرر التدرّج | 6 |
+| Copy / Paste Character Style | - | ناقص | - | 7 |
+| نص مؤقت من اختيارك بدل Lorem Ipsum | - | ناقص | - | 7 |
+| Layer Cleanup: مسح الطبقات الفاضية وتسمية الطبقات بمعاينة | - | ناقص | - | 4 |
+| فتح JPEG كطبقة عادية، ومستند جديد من غير Background | - | جزئي | الـ JPEG بيفتح طبقة عادية. ناقص الاختيار في Preferences | 3 |
+| Select Subject وRemove tool على الجهاز | - | ناقص | - | 10 |
+| ثلاث LUTs فوق بعض في Camera Raw، وGlow باتجاه، وترميم البشرة | - | ناقص | مع فلتر Camera Raw | 6 |
+| Timelapse: تسجيل الرسم كفيديو | - | ناقص | المحرك بيكتب فيديو، فالشغل في الواجهة | 9 |
+| Convert to Text Layers، Mockup | - | ناقص | في النسخة التجريبية عندهم | 10 |
+| Relight، Restyle، Recompose، Camera Angles، Prompt to edit | - | مش عندنا | بتشتغل على سيرفر وبرصيد مدفوع. الإضاءة على الجهاز تتبحث في المرحلة 10 | 10 |
+
+### اللي المستخدمين بيشتكوا منه، وإحنا نعمله إزاي
+
+| الشكوى | المصدر | عندنا |
+|---|---|---|
+| الفرشة بتبطأ مع الشغل، خصوصاً مع طبقات ضبط بماسك | [منتدى Adobe، 27.10](https://community.adobe.com/questions-712/photoshop-27-10-becomes-progressively-slower-during-normal-use-with-severe-brush-lag-and-masked-adjustment-layers-blinking-in-and-out-1639263) | الفرشة بترسم اللي لمسته بس، و`foto-bench` بيقيسها في كل PR |
+| سحب صورة على المستند وEnter بيوقّف البرنامج 10 إلى 15 ثانية | [منتدى Adobe، 27.10 لحد 28.0](https://community.adobe.com/questions-712/photoshop-27-10-and-27-11-have-a-10-15-second-delay-when-placing-an-image-by-drag-and-drop-and-pressing-enter-to-confirm-transform-1645251) | السحب بينزل الصورة طبقة عادية. لما Smart Objects تتبني، التجهيز يبقى في الخلفية |
+| مجموعة الأداة اللي بتفتح بالوقوف بتغطي الأداة اللي جنبها | [منتدى Adobe](https://community.adobe.com/questions-712/new-toolbar-flyouts-obscure-the-tool-next-to-it-1658258) | تفتح بعد وقفة قصيرة، بره عمود الأدوات، ومفتاح يقفلها |
+| مجموعة الأدوات بترجع لأول أداة بعد إعادة التشغيل | [Glyn Dewis](https://glyndewis.com/blog/photoshop-facelift-2026) | آخر أداة في كل مجموعة تتحفظ مع الترتيب |
+| منتقي الألوان الجديد: خطوات أكتر، والـ Hex كان بيطلع فاضي | [منتدى Adobe](https://community.adobe.com/questions-700/photoshop-beta-28-0-1-major-regression-in-color-picker-usability-1652454) | لون الطبقة يتغير بضغطة واحدة، والـ Hex دايماً ظاهر |
+| حدود الطبقة اللي بتظهر مع كل حركة ماوس مزعجة | [منتدى Adobe](https://community.adobe.com/questions-700/hover-layer-bounds-is-now-in-photoshop-beta-668826/index3.html) | مقفولة من الأول، واختيار في شريط أداة التحريك |
+| Quick Compare بيقارن ببداية الجلسة بس، فالملف اللي اتقفل وفتح ما يبانش فيه فرق | PiXimperfect وPhotoshopCAFE | نقارن بأي خطوة من History |
 
 ## الذكاء
 

@@ -563,6 +563,27 @@ PTEST(photo_psd_reads_every_compression_and_refuses_a_cut_one) {
             }
 }
 
+PTEST(photo_a_picture_put_on_a_layer_shows_only_where_the_layer_is) {
+    Document d = page(200, 150);
+    PCHECK(did(d, "shape.new", R"({"shape":"ellipse","x":50,"y":40,"w":80,"h":60})"));
+    const LayerId shape = d.active()->id;
+    const std::vector<uint8_t> red = [] { std::vector<uint8_t> v; for (int i = 0; i < 200 * 150; ++i) v.insert(v.end(), {255, 0, 0, 255}); return v; }();
+    const std::vector<uint8_t> blue = [] { std::vector<uint8_t> v; for (int i = 0; i < 20 * 20; ++i) v.insert(v.end(), {0, 0, 255, 255}); return v; }();
+    PCHECK(d.addOnto(shape, "photo", {0, 0, 200, 150}, red.data()) == d.active()->id);
+    PCHECK(d.active()->clipped && near(at(d, 90, 70), kRed) && near(at(d, 10, 10), kWhite) && near(at(d, 52, 42), kWhite));
+    // A second one goes over the first, not under it.
+    PCHECK(d.addOnto(shape, "second", {80, 60, 20, 20}, blue.data()) != 0);
+    PCHECK(near(at(d, 90, 70), kBlue) && near(at(d, 70, 70), kRed) && d.state().layers.size() == 4 && d.state().layers[1].id == shape);
+    // Into a group; just above a layer that has nothing in it, where being clipped would hide the picture.
+    PCHECK(did(d, "layer.newGroup"));
+    const LayerId group = d.active()->id;
+    PCHECK(d.active()->children.empty() && d.state().layers.size() == 5);  // a new group is empty; it does not take the layer that was chosen
+    PCHECK(d.addOnto(group, "in", {0, 0, 20, 20}, blue.data()) != 0 && d.find(group)->children.size() == 1 && !d.active()->clipped);
+    PCHECK(did(d, "layer.new"));
+    PCHECK(d.addOnto(d.active()->id, "on nothing", {0, 0, 20, 20}, blue.data()) != 0 && !d.active()->clipped && near(at(d, 5, 5), kBlue));
+    PCHECK(d.addOnto(9999, "nowhere", {0, 0, 20, 20}, blue.data()) == 0);
+}
+
 PTEST(photo_descriptor_reads_nested_values_and_refuses_damage) {
     std::vector<uint8_t> b;
     const auto u32 = [&](uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<uint8_t>(v >> s)); };

@@ -131,6 +131,16 @@ int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, in
     }, 0);
 }
 
+uint32_t qd_photo_place(qd_photo* doc, uint32_t onto, const char* name, const uint8_t* rgba, int x, int y, int width, int height) {
+    if (!doc) return static_cast<uint32_t>(failed(kNoDocument));
+    if (!rgba || width < 1 || height < 1 || width > 300000 || height > 300000) return static_cast<uint32_t>(failed("there is no picture to add"));
+    return guarded([&]() -> uint32_t {
+        const Rect r{x, y, width, height};
+        const LayerId id = onto ? doc->doc.addOnto(onto, text(name), r, rgba) : doc->doc.addPixels(text(name), r, rgba);
+        return id ? id : static_cast<uint32_t>(failed("no such layer"));
+    }, 0u);
+}
+
 int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b, const char* colour, float x, float y, float pressure, float dx, float dy) {
     if (!doc) return failed(kNoDocument);
     if (!b || ink < 0 || ink >= static_cast<int>(Ink::Count) || !finite({x, y, pressure, dx, dy, b->size, b->hardness, b->opacity, b->flow, b->spacing})) return failed("not a brush");

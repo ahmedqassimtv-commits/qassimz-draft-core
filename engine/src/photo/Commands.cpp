@@ -216,7 +216,7 @@ const std::vector<Command>& table() {
     using A = const Args&;
     static const std::vector<Command> all{
         {{"layer.new", "New Layer"}, [](D d, A a) -> Result<void> { d.addPixels(a.text("name"), {}, nullptr); return {}; }},
-        {{"layer.newGroup", "New Group"}, [](D d, A) -> Result<void> { (void)d.select({}); return d.group(); }},
+        {{"layer.newGroup", "New Group"}, [](D d, A) { return done(d.addGroup()); }},
         {{"layer.group", "Group Layers"}, [](D d, A) { return d.group(); }},
         {{"layer.ungroup", "Ungroup Layers"}, [](D d, A) { return d.ungroup(); }},
         {{"layer.duplicate", "Duplicate Layer"}, [](D d, A) { return d.duplicate(); }},

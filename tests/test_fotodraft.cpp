@@ -372,3 +372,35 @@ FTEST(fotodraft_layer_style_with_the_pointer) {
     FCHECK(s.run(("[[\"press\",\"" + id + ".fold\"]]").c_str()).empty() && !steps(s.e, ("[[\"press\",\"" + id + ".fx1.eye\"]]").c_str()).empty());
     FCHECK(s.rest() < 40);
 }
+
+FTEST(fotodraft_a_picture_is_dropped_on_a_layer) {
+    Stage s;
+    if (!s.ok) return;
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "fotodraft-drop";
+    std::filesystem::create_directories(dir);
+    const std::string file = (dir / "red.png").generic_string();
+    // A wide red picture, and a page with a tall shape on it.
+    FCHECK(s.run(("[[\"new\",400,100,\"#FF0000\"],[\"save\",\"" + file + "\"],[\"new\",600,500,\"#FFFFFF\"],[\"do\",\"shape.new\",{\"shape\":\"rectangle\",\"x\":100,\"y\":100,\"w\":80,\"h\":200,\"fillColour\":\"#0000FF\"}]]").c_str()).empty());
+    const auto layers = [&]() -> const Json& { return s.e.info().at("layers"); };
+    const auto steps = [&] { return s.e.info().at("history").size(); };
+    const auto drop = [&](const std::string& where) { return s.run(("[[\"drop\",\"" + file + "\"," + where + "]]").c_str()); };
+    const auto box = [&](std::size_t i) { return s.e.info().at("bounds").asArray()[i].asNumber(); };
+    const std::string shape = "\"layer:" + std::to_string(static_cast<int>(s.e.info().at("active").asNumber())) + "\"";
+    const std::size_t before = steps();
+
+    // On the row: clipped to the shape, as large as covers it, in the box. Escape takes it away and leaves no step.
+    FCHECK(drop(shape).empty() && layers().size() == 3 && layers().asArray()[0].at("clipped").asBool() && layers().asArray()[0].at("name").asString() == "red");
+    FCHECK(s.e.key(27, 0) && layers().size() == 2 && steps() == before);
+    // Enter keeps it, one step; the picture was 400 x 100 and the shape is 200 tall.
+    FCHECK(drop(shape).empty() && s.e.key(13, 0) && steps() == before + 1 && s.e.info().at("history").asArray().back().asString() == "Place");
+    FCHECK(box(3) == 200 && box(2) == 800 && std::fabs(box(0) + box(2) / 2 - 140) < 1 && box(1) == 100);
+    // It is still a picture of its own: moved, and taken back in one step each.
+    FCHECK(s.e.key(39, 0) && box(0) + box(2) / 2 > 140.5);
+    FCHECK(s.run(R"([["key","Ctrl+Z"],["key","Ctrl+Z"]])").empty() && layers().size() == 2);
+
+    // On the picture: a layer of its own where it fell, no larger than the page. Beside everything: a tab.
+    const double z = s.e.zoom();
+    FCHECK(z > 0 && drop("500,400").empty() && !layers().asArray()[0].at("clipped").asBool() && s.e.key(13, 0) && box(2) == 400 && box(3) == 100);
+    FCHECK(drop("700,3").empty() && layers().size() == 1 && number(s.e, "width") == 400);
+    std::filesystem::remove_all(dir);
+}

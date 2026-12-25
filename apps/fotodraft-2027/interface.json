@@ -103,6 +103,7 @@
           ]
         },
         {"en": "Place…", "ar": "إدراج صورة…", "ui": "file.place", "needs": "doc"},
+        {"en": "Place on Layer…", "ar": "إدراج صورة على الطبقة…", "ui": "file.placeOnto", "needs": "layer"},
         "-",
         {"en": "Print…", "ar": "طباعة…", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده", "key": "Ctrl+P"},
         "-",
