@@ -234,7 +234,7 @@ public:
     ColorBalanceFx() : PixelOpNode("fx.color.color_balance", gpu::OpColorBalance) {
         addWheels([this](const std::string& k, const std::string& l) { addFloat(k, l, 0, -100, 100); });
         addBool("preserveLuminosity", "Preserve Luminosity", false);
-        for (auto r : kRanges) addFloat(std::string(r) + "Luma", std::string(r) + " Luma", 0, -100, 100);
+        for (auto r : kRanges) addFloat(std::string(r) + "Luma", std::string(1, static_cast<char>(r[0] - 32)) + (r + 1) + "s Luma", 0, -100, 100);
     }
     void pack(Time t, float p[16], std::vector<float>&) override {
         packWheels([&](const std::string& k) { return getFloat(k, t); }, getFloat("preserveLuminosity", t) > 0.5f, p);
@@ -529,9 +529,11 @@ public:
         addFloat("denoise", "Denoise", 0, 0, 100);
         addFloat("blur", "Blur", 0, 0, 100);
         addFloat("sharpen", "Sharpen", 0, -100, 100);
-        for (const char* k : {"hueOff", "satOff", "lumaOff"}) addBool(k, k, false);
+        addBool("hueOff", "Leave Hue Out", false);
+        addBool("satOff", "Leave Saturation Out", false);
+        addBool("lumaOff", "Leave Luma Out", false);
         addWheels([this](const std::string& k, const std::string& l) { addFloat(k, l, 0, -100, 100); });
-        for (auto r : kRanges) addFloat(std::string(r) + "Luma", std::string(r) + " Luma", 0, -100, 100);
+        for (auto r : kRanges) addFloat(std::string(r) + "Luma", std::string(1, static_cast<char>(r[0] - 32)) + (r + 1) + "s Luma", 0, -100, 100);
     }
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         if (!in[0]) return nullptr;

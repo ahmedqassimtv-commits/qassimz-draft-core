@@ -448,11 +448,10 @@ void Editor::paintLumetri(const Rect& b) {
             if (!e) return;
             const double keep = 1;  // a wheel tints; it does not make the shot lighter or darker
             if (std::string_view(type) == kWheels) qd_effect_set(m_project, m_seq, clip, e, "preserveLuminosity", &keep, 1, -1);
-            for (const auto& k : ranges)
-                for (const auto& [c, v] : {std::pair{"Red", up * 200 / 3}, std::pair{"Green", (-up / 3 - x / 1.7320508) * 100}, std::pair{"Blue", (-up / 3 + x / 1.7320508) * 100}}) {
-                    const double one = v;
-                    qd_effect_set(m_project, m_seq, clip, e, (k + c).c_str(), &one, 1, -1);
-                }
+            const std::array<const char*, 3> channels{"Red", "Green", "Blue"};
+            const std::array<double, 3> values{up * 200 / 3, (-up / 3 - x / 1.7320508) * 100, (-up / 3 + x / 1.7320508) * 100};
+            for (const std::string& k : ranges)
+                for (std::size_t i = 0; i < 3; ++i) qd_effect_set(m_project, m_seq, clip, e, (k + channels[i]).c_str(), &values[i], 1, -1);
             reloadClip();
         });
         light(id + ":luma", slotX, w.y, w.h, effectParam(type, from + "Luma", 0), [this, type, ranges](double v) {
