@@ -14,6 +14,23 @@ else()
   target_compile_options(fotodraft2027_ui PRIVATE -Wall -Wextra)
 endif()
 
+# For developers: what the hand waits for, in numbers, and the interface as a picture without Windows (see
+# docs/plans/FOTODRAFT.md). Neither is part of a normal build.
+add_executable(foto-bench EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/fotodraft/foto_bench.cpp)
+target_link_libraries(foto-bench PRIVATE EffectDraftCore)
+target_include_directories(foto-bench PRIVATE ${PROJECT_SOURCE_DIR}/sdk/include)
+target_compile_features(foto-bench PRIVATE cxx_std_20)
+if(WIN32)
+  target_compile_definitions(foto-bench PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(foto-bench PRIVATE psapi)
+endif()
+if(QD_UI_PICTURES AND NOT WIN32)
+  add_executable(foto-ui-pictures EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/fotodraft/foto_pictures.cpp)
+  target_link_libraries(foto-ui-pictures PRIVATE fotodraft2027_ui qd_core EffectDraftCore)
+  target_include_directories(foto-ui-pictures PRIVATE ${PROJECT_SOURCE_DIR}/draftui/src)
+  target_compile_definitions(foto-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}" QD_DRAFTUI_FONTS="${DRAFTUI_FONTS_DIR}")
+endif()
+
 if(NOT (WIN32 AND MSVC AND QD_BUILD_APPS))
   return()
 endif()
