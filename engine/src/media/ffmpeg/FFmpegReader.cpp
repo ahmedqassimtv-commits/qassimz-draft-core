@@ -335,42 +335,43 @@ public:
     }
 };
 
-// A decoded frame on its way to the card. Whoever wants its pixels here after all has them converted as ever.
+// A decoded frame on its way to the card. Whoever wants its pixels here after all gets the card's own sums
+// (yuv_expand.comp), rounding included, so that a frame is one picture wherever it was turned into colour.
 class FramePlanes final : public Image::Planes {
 public:
     FramePlanes(std::shared_ptr<AVFrame> frame, const AVCodecParameters& file, const MediaInfo& info) : m_frame(std::move(frame)) {
-        m_space = file.color_space;
-        m_range = file.color_range;
-        m_info.colorPrimaries = info.colorPrimaries;
-        m_info.colorTransfer = info.colorTransfer;
         const bool together = m_frame->format == AV_PIX_FMT_NV12;
         for (std::size_t i = 0; i < (together ? 2u : 3u); ++i) data[i] = m_frame->data[i], stride[i] = m_frame->linesize[i];
         FrameToRgb::colours(*m_frame, file, info, *this);
     }
     std::vector<uint8_t> pixels() const override {
         perf::ScopedStage stage(perf::Stage::Convert);
-        AVCodecParameters file{};
-        file.color_space = m_space;
-        file.color_range = m_range;
-        const int w = m_frame->width, h = m_frame->height, row = ((w * 4 + 63) / 64) * 64;  // whole vectors are written
-        FrameToRgb toRgb;
-        SwsContext* sws = toRgb.prepare(*m_frame, file, m_info, AV_PIX_FMT_RGBA, w, h);
-        if (!sws) return {};
-        std::vector<uint8_t> px(size_t(row) * size_t(h) + 128);
-        uint8_t* dst[4] = {px.data(), nullptr, nullptr, nullptr};
-        int dstStride[4] = {row, 0, 0, 0};
-        sws_scale(sws, m_frame->data, m_frame->linesize, 0, h, dst, dstStride);
-        if (row != w * 4)
-            for (int y = 1; y < h; ++y) std::memmove(px.data() + size_t(y) * size_t(w) * 4, px.data() + size_t(y) * size_t(row), size_t(w) * 4);
-        px.resize(size_t(w) * size_t(h) * 4);
+        const std::size_t w = std::size_t(m_frame->width), h = std::size_t(m_frame->height), half = (w + 1) / 2;
+        const std::size_t step = data[2] ? 1 : 2;  // U and V apart, or side by side
+        std::vector<uint8_t> px(w * h * 4);
+        std::vector<float> red(half), green(half), blue(half);  // what a block's colour adds to its four pixels
+        const auto code = [](float v) { return uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f)); };
+        for (std::size_t y = 0; y < h; ++y) {
+            if (y % 2 == 0) {
+                const uint8_t* u = data[1] + (y / 2) * std::size_t(stride[1]);
+                const uint8_t* v = data[2] ? data[2] + (y / 2) * std::size_t(stride[2]) : u + 1;
+                for (std::size_t x = 0; x < half; ++x) {
+                    const float cu = float(u[x * step]) - 128.0f, cv = float(v[x * step]) - 128.0f;
+                    red[x] = rv * cv, green[x] = gu * cu + gv * cv, blue[x] = bu * cu;
+                }
+            }
+            const uint8_t* l = data[0] + y * std::size_t(stride[0]);
+            uint8_t* to = px.data() + y * w * 4;
+            for (std::size_t x = 0; x < w; ++x, to += 4) {
+                const float light = (float(l[x]) - yFrom) * yScale;
+                to[0] = code(light + red[x / 2]), to[1] = code(light + green[x / 2]), to[2] = code(light + blue[x / 2]), to[3] = 255;
+            }
+        }
         return px;
     }
 
 private:
     std::shared_ptr<AVFrame> m_frame;
-    AVColorSpace m_space;
-    AVColorRange m_range;
-    MediaInfo m_info;  // only what tells the colours
 };
 
 // How a file asks to be shown: turned or mirrored (a phone held upright records a sideways picture and says so), and

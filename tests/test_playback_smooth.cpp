@@ -426,6 +426,6 @@ PTEST(playback_video_turned_into_colour_on_the_card_is_the_same) {
         sum += off;
     }
     std::printf("  colour on the card: %d codes off at most, %.3f on average\n", worst, sum / double(size));
-    PCHECK(worst <= 3);
-    PCHECK(sum / double(size) < 1.0);  // the processor's converter cuts where this rounds
+    PCHECK(worst <= 1);
+    PCHECK(sum / double(size) < 0.01);
 }

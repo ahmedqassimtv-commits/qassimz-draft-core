@@ -1,7 +1,7 @@
 #version 450
 // A decoded 8-bit 4:2:0 frame -> float linear, by way of 8-bit sRGB codes and the CPU's own table (Image::fromRGBA8), so a
-// frame is the same whichever side turns it into colour, to the last code or two. A pixel takes the colour of its block of
-// four, as the CPU's converter does.
+// frame is the same whichever side turns it into colour (FramePlanes::pixels does these very sums). A pixel takes the colour
+// of its block of four.
 // Bindings: 0 out (w x h float RGBA), 1 the planes as bytes: rows of yStride, then of cStride from uAt (and vAt).
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(std430, binding = 0) buffer B0 { float d0[]; };
