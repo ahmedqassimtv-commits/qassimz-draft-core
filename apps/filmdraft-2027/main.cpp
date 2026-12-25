@@ -867,7 +867,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
     m_scale = scaleFor(GetDpiForWindow(m_hwnd));
-    auto c = Canvas::createForWindow(m_hwnd, m_scale);
+    auto c = Canvas::createForWindow(m_hwnd, m_scale, true);
     if (!c) return stopped(c.error().message);
     m_canvas = std::move(c.value());
     (void)m_canvas->loadFonts(m_paths.fonts);
@@ -1630,7 +1630,7 @@ void AppShell::paintFrame() {
     }
     m_painting = false;
     if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
-        if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
+        if (auto c = Canvas::createForWindow(m_hwnd, m_scale, true)) {
             m_canvas = std::move(c.value());
             (void)m_canvas->loadFonts(m_paths.fonts);
         }

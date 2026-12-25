@@ -266,9 +266,36 @@ std::mutex& expandLock(const void* image) {
 void Image::expand() const {
     std::lock_guard lock(expandLock(this));
     if (!m_unexpanded.get()) return;
+    fetchLocked();
     m_pixels.resize(pixelCount() * 4);
     expandRows(m_srgb8->bytes.data(), m_width, m_height, m_srgb8->stride, m_pixels.data());
     m_unexpanded.clear();
+}
+
+void Image::fetchLocked() const {
+    if (!m_onlyOnCard.get()) return;
+    auto s = std::make_shared<Srgb8>();
+    s->bytes = m_card->pixels();
+    s->bytes.resize(pixelCount() * 4);  // a card that is gone leaves black, not a read past the end
+    s->stride = m_width * 4;
+    m_srgb8 = std::move(s);
+    m_onlyOnCard.clear();
+}
+
+void Image::fetch() const {
+    std::lock_guard lock(expandLock(this));
+    fetchLocked();
+}
+
+Image Image::fromCard(std::shared_ptr<const OnCard> picture, int width, int height) {
+    Image img;
+    img.m_width = width;
+    img.m_height = height;
+    img.m_card = std::move(picture);
+    if (img.empty() || !img.m_card) return img;
+    img.m_unexpanded.set();
+    img.m_onlyOnCard.set();
+    return img;
 }
 
 Image::Image(const Image& other) { *this = other; }
@@ -279,12 +306,14 @@ Image& Image::operator=(const Image& other) {
     if (other.m_unexpanded.get()) lock.lock();  // another thread may be filling its floats right now
     m_width = other.m_width;
     m_height = other.m_height;
+    m_card = other.m_card;
     m_srgb8 = other.m_srgb8;
     m_srgb8Stale = other.m_srgb8Stale;
     const bool unexpanded = other.m_unexpanded.get();
     if (unexpanded) m_pixels.clear();
     else m_pixels = other.m_pixels;
     m_unexpanded = other.m_unexpanded;
+    m_onlyOnCard = other.m_onlyOnCard;
     return *this;
 }
 

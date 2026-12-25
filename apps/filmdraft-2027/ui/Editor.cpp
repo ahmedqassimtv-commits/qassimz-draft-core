@@ -752,6 +752,7 @@ void Editor::stopPlayback() {
     m_pb = nullptr;
     m_frameIndex = -2;
     m_framePicture = 0;
+    m_onCard = {};
 }
 
 void Editor::seek(double t) {

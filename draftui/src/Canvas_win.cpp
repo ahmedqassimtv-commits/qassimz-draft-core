@@ -5,6 +5,8 @@
 
 #include <windows.h>
 #include <d2d1_3.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
 #include <shlwapi.h>
 #include <dwrite_3.h>
 #include <wincodec.h>
@@ -83,6 +85,15 @@ struct Canvas::Impl {
     ComPtr<ID2D1Factory> d2d;
     ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1HwndRenderTarget> window;  // set when the Canvas draws into a window
+    // A window that shows moving pictures: Direct2D on a Direct3D 11 device of its own, which can open what the engine left
+    // on the card. The chain has one buffer that keeps what was drawn, as the plain window target does.
+    ComPtr<ID3D11Device> d3d;
+    ComPtr<IDXGISwapChain1> chain;
+    ComPtr<ID2D1DeviceContext> direct;
+    bool openDirect();
+    bool aimAtChain();
+    struct OnCard { ComPtr<ID2D1Bitmap1> bitmap; std::uint64_t seen = 0; };
+    std::unordered_map<std::uint64_t, OnCard> onCard;
     HWND hwnd = nullptr;
     std::vector<std::uint8_t> frame;       // BGRA copy of the last image handed to drawImage
     // Text formats by family / size / weight / alignment: creating one per draw made every repaint slow.
@@ -209,7 +220,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Sc
     return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
 }
 
-qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale scale) {
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale scale, bool monitors) {
     HWND hwnd = static_cast<HWND>(hwndPtr);
     RECT rc{};
     if (!hwnd || !GetClientRect(hwnd, &rc)) return qd::makeError("draftui: no window to draw into");
@@ -220,6 +231,9 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
     impl->scale = scale;
     HRESULT h = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, impl->d2d.GetAddressOf());
     if (FAILED(h)) return qd::makeError(hr("draftui: Direct2D is not available", h));
+    if (monitors && impl->openDirect()) {
+        impl->target = impl->direct;
+    } else {
     const auto props = D2D1::RenderTargetProperties(
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
         96.0f, 96.0f);
@@ -229,6 +243,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
         &impl->window);
     if (FAILED(h)) return qd::makeError(hr("draftui: the window target could not be created", h));
     impl->target = impl->window;
+    }
     // The window target is opaque (ALPHA_MODE_IGNORE), so ClearType is available and is what keeps small text sharp:
     // greyscale antialiasing on a dark background is what made every label look blurred. The off-screen bitmap keeps
     // greyscale because it has an alpha channel, where ClearType cannot be used.
@@ -243,6 +258,10 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
 void Canvas::resize(int widthPx, int heightPx) {
     m->width = std::max(1, widthPx);
     m->height = std::max(1, heightPx);
+    if (m->chain) {  // the buffer can be made again only when nothing holds it
+        m->direct->SetTarget(nullptr);
+        if (SUCCEEDED(m->chain->ResizeBuffers(0, UINT(m->width), UINT(m->height), DXGI_FORMAT_UNKNOWN, 0))) (void)m->aimAtChain();
+    }
     if (m->window) m->window->Resize(D2D1::SizeU(UINT32(m->width), UINT32(m->height)));
 }
 
@@ -335,6 +354,65 @@ bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp)
     if (it == m->pictures.end() || !it->second.bitmap || it->second.stamp != stamp) return false;
     it->second.seen = m->paintNo;
     m->drawFitted(it->second.bitmap.Get(), it->second.width, it->second.height, r);
+    return true;
+}
+
+bool Canvas::Impl::openDirect() {
+    ComPtr<IDXGIDevice1> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIFactory2> factory;
+    ComPtr<ID2D1Factory1> d2d1;
+    ComPtr<ID2D1Device> device;
+    // A card of its own, not Windows' software one: with that there is nothing on a card to draw from.
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &d3d, nullptr, nullptr)) ||
+        FAILED(d3d.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))) || FAILED(d2d.As(&d2d1)) ||
+        FAILED(d2d1->CreateDevice(dxgi.Get(), &device)) || FAILED(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &direct)))
+        return false;
+    DXGI_SWAP_CHAIN_DESC1 d{};
+    d.Width = UINT(width);
+    d.Height = UINT(height);
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.BufferCount = 1;
+    d.SwapEffect = DXGI_SWAP_EFFECT_SEQUENTIAL;  // what was drawn stays: a paint may leave parts as they were
+    if (FAILED(factory->CreateSwapChainForHwnd(d3d.Get(), hwnd, &d, nullptr, nullptr, &chain))) return false;
+    factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+    dxgi->SetMaximumFrameLatency(1);
+    direct->SetDpi(96.0f, 96.0f);
+    if (aimAtChain()) return true;
+    chain.Reset();
+    return false;
+}
+
+bool Canvas::Impl::aimAtChain() {
+    ComPtr<IDXGISurface> surface;
+    ComPtr<ID2D1Bitmap1> into;
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                               D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+    if (FAILED(chain->GetBuffer(0, IID_PPV_ARGS(&surface))) || FAILED(direct->CreateBitmapFromDxgiSurface(surface.Get(), &props, &into))) return false;
+    direct->SetTarget(into.Get());
+    return true;
+}
+
+bool Canvas::drawsFromCard() const { return m->chain != nullptr; }
+
+bool Canvas::drawCard(void* handle, std::uint64_t serial, const Rect& r) {
+    if (!m->chain || !handle) return false;
+    Impl::OnCard& kept = m->onCard[serial];
+    if (!kept.bitmap) {
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<IDXGISurface> surface;
+        const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
+        if (FAILED(m->d3d->OpenSharedResource(static_cast<HANDLE>(handle), IID_PPV_ARGS(&texture))) || FAILED(texture.As(&surface)) ||
+            FAILED(m->direct->CreateBitmapFromDxgiSurface(surface.Get(), &props, &kept.bitmap))) {
+            m->onCard.erase(serial);
+            return false;
+        }
+    }
+    kept.seen = m->paintNo;
+    const D2D1_SIZE_U size = kept.bitmap->GetPixelSize();
+    m->drawFitted(kept.bitmap.Get(), int(size.width), int(size.height), r);
     return true;
 }
 
@@ -584,6 +662,7 @@ void Canvas::begin() {
         const auto old = [now = m->paintNo](const auto& p) { return p.second.seen + 600 < now; };
         std::erase_if(m->pictures, old);
         std::erase_if(m->lines, old);
+        std::erase_if(m->onCard, [now = m->paintNo](const auto& p) { return p.second.seen + 240 < now; });
     }
     m->target->BeginDraw();
 }
@@ -591,7 +670,9 @@ void Canvas::begin() {
 qd::Result<void> Canvas::end() {
     const HRESULT h = m->target->EndDraw();
     if (FAILED(h)) return qd::makeError(hr("draftui: drawing failed", h));
-    if (!m->bitmap) return {};  // a window: presented by EndDraw
+    if (m->chain)
+        if (const HRESULT shown = m->chain->Present(0, 0); FAILED(shown)) return qd::makeError(hr("draftui: showing the window failed", shown));
+    if (!m->bitmap) return {};  // a window: presented by EndDraw, or just now
     const UINT stride = UINT(m->width) * 4;
     m->pixels.resize(std::size_t(stride) * std::size_t(m->height));
     const HRESULT c = m->bitmap->CopyPixels(nullptr, stride, UINT(m->pixels.size()), m->pixels.data());

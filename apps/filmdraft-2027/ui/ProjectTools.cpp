@@ -843,7 +843,7 @@ std::string Editor::toolDisabledReason(const std::string& cmd) const {
 void Editor::paintFullScreen(float w, float h) {
     m_c->clear(T(C::black));
     takePicture(true);
-    if (m_pb && !m_frame.empty()) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, {0, 0, w, h}, "program", m_framePicture);
+    drawPicture(true, {0, 0, w, h});
     hit({0, 0, w, h}, "full:picture").dbl = [this](const Mouse&) { command("Toggle Full Screen"); };
 }
 

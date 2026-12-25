@@ -13,7 +13,7 @@ Canvas::~Canvas() = default;
 qd::Result<std::unique_ptr<Canvas>> Canvas::create(int, int, Scale) {
     return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
 }
-qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale) {
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale, bool) {
     return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
 }
 void Canvas::resize(int, int) {}
@@ -24,6 +24,8 @@ void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&) {}
 void Canvas::fillPolygon(const std::vector<Point>&, Color) {}
 void Canvas::drawImageFile(const std::string&, const Rect&, float) {}
 void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&, std::string_view, std::uint64_t) {}
+bool Canvas::drawsFromCard() const { return false; }
+bool Canvas::drawCard(void*, std::uint64_t, const Rect&) { return false; }
 bool Canvas::drawKept(const Rect&, std::string_view, std::uint64_t) { return false; }
 void Canvas::drawPhoto(const std::uint8_t*, int, int, int, const Rect&, float, float, Point, float, std::string_view, std::uint64_t) {}
 void Canvas::drawPhoto(const std::string&, const Rect&, float, float, Point, float) {}

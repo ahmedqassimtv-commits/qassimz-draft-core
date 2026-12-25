@@ -198,7 +198,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int w, int h, Scale scale) {
     i->cr = cairo_create(i->surface);
     return std::unique_ptr<Canvas>(new Canvas(std::move(i)));
 }
-qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale) { return qd::makeError("draftui: pictures only"); }
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale, bool) { return qd::makeError("draftui: pictures only"); }
 void Canvas::resize(int, int) {}
 void Canvas::setScale(Scale s) { m->scale = s; }
 void Canvas::setMirror(bool on) { m->mirror = on; }
@@ -326,6 +326,8 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
     if (rgba && width > 0 && height > 0) m->kept[std::string(slot)] = {stamp, width, height, fromPixels(rgba, width, height, stride)};
     drawKept(r, slot, stamp);
 }
+bool Canvas::drawsFromCard() const { return false; }
+bool Canvas::drawCard(void*, std::uint64_t, const Rect&) { return false; }
 bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp) {
     const auto it = m->kept.find(std::string(slot));
     if (it == m->kept.end() || it->second.stamp != stamp) return false;

@@ -645,6 +645,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             rs.quality = quality;
             rs.backend = m_opt.backend;
             rs.forDisplay = true;
+            rs.onCard = m_onCard.load(std::memory_order_relaxed);
             rs.muteEffects = muted;
             rs.transparencyGrid = grid;
             if (const auto pictures = picturesAt(at); pictures->seq) {

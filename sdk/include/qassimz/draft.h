@@ -455,6 +455,13 @@ QD_API size_t qd_playback_pull_audio(qd_playback* pb, float* interleaved, size_t
 /* A number that changes whenever qd_playback_frame would hand out another picture, an edit of the same frame included.
  * A window that keeps it copies and uploads a picture once, not in every paint. 0 = no picture yet. */
 QD_API unsigned long long qd_playback_picture(qd_playback* pb);
+/* Windows: the same picture where it lies on the graphics card, for a window that draws with Direct3D 11 on that card.
+ * keep: finished pictures are left there from now on (0 by default); qd_playback_frame still gives their pixels, fetched
+ * when it is asked. card_picture: 1 and a shared handle (ID3D11Device::OpenSharedResource; RGBA8) with a serial that names
+ * the texture and is never used for another; 0 when this picture is in memory. What a handle names stays as it is until
+ * the third picture after it has been asked for. */
+QD_API void qd_playback_keep_on_card(qd_playback* pb, int keep);
+QD_API int qd_playback_card_picture(qd_playback* pb, void** handle, unsigned long long* serial, int* w, int* h);
 QD_API const char* qd_playback_stats_json(qd_playback* pb);
 /* How loud each strip of the mixer is as it is heard now: {"<id>": [left, right]}, 0..1. Empty while nothing plays. */
 QD_API const char* qd_playback_strips_json(qd_playback* pb);

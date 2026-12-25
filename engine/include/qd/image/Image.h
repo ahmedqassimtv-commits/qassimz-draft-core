@@ -60,6 +60,7 @@ public:
     bool empty() const { return m_width <= 0 || m_height <= 0; }
     // What it takes in memory now: an 8-bit picture that nobody has asked the floats of takes a quarter.
     size_t memoryBytes() const {
+        if (m_onlyOnCard.get()) return pixelCount() * 4;
         return (m_unexpanded.get() ? 0 : pixelCount() * 4 * sizeof(float)) + (m_srgb8 ? m_srgb8->bytes.size() : 0);
     }
     size_t pixelCount() const { return static_cast<size_t>(m_width) * static_cast<size_t>(m_height); }
@@ -89,7 +90,23 @@ public:
         int stride = 0;
     };
     // The 8-bit pixels this image was made from, while nothing has written to it since (else null).
-    std::shared_ptr<const Srgb8> srgb8Source() const { return m_srgb8Stale.get() ? nullptr : m_srgb8; }
+    std::shared_ptr<const Srgb8> srgb8Source() const {
+        if (m_srgb8Stale.get()) return nullptr;
+        if (m_onlyOnCard.get()) fetch();
+        return m_srgb8;
+    }
+
+    // A picture as a window shows it, kept on the graphics card: straight sRGB, 8 bits a channel. A window on the same
+    // card draws it from there, and the pixels come to memory only when somebody asks this image for them.
+    class OnCard {
+    public:
+        virtual ~OnCard() = default;
+        virtual void* handle() const = 0;            // a Direct3D 11 shared handle, good for as long as this lives
+        virtual std::uint64_t serial() const = 0;    // one for each texture of this run, never used again
+        virtual std::vector<std::uint8_t> pixels() const = 0;  // rows of width * 4 bytes; empty when the card is gone
+    };
+    static Image fromCard(std::shared_ptr<const OnCard> picture, int width, int height);
+    std::shared_ptr<const OnCard> onCard() const { return m_srgb8Stale.get() ? nullptr : m_card; }
     void toRGBA8(uint8_t* dst, int strideBytes) const;
 
     // Debug I/O: binary PPM/PAM (no external dependencies).
@@ -112,9 +129,13 @@ private:
         void clear() { v.store(false, std::memory_order_release); }
         bool get() const { return v.load(std::memory_order_acquire); }
     };
-    std::shared_ptr<const Srgb8> m_srgb8;
+    void fetch() const;
+    void fetchLocked() const;
+    std::shared_ptr<const OnCard> m_card;
+    mutable std::shared_ptr<const Srgb8> m_srgb8;
     StaleFlag m_srgb8Stale;
     mutable StaleFlag m_unexpanded;  // only m_srgb8 holds the picture so far
+    mutable StaleFlag m_onlyOnCard;  // and not even that: only m_card does
 };
 
 using ImagePtr = std::shared_ptr<Image>;

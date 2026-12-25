@@ -41,7 +41,10 @@ public:
     // A bitmap of widthPx x heightPx device pixels drawn at `scale`. Windows only; elsewhere an error.
     static qd::Result<std::unique_ptr<Canvas>> create(int widthPx, int heightPx, Scale scale);
     // Draws straight into a window (HWND) on the GPU when there is one; end() presents. pixel() reads nothing.
-    static qd::Result<std::unique_ptr<Canvas>> createForWindow(void* hwnd, Scale scale);
+    // monitors: the window shows moving pictures, and can draw them from the graphics card (drawCard) where Windows and the
+    // card allow it. Opening one takes longer, so a menu or a small window does without.
+    static qd::Result<std::unique_ptr<Canvas>> createForWindow(void* hwnd, Scale scale, bool monitors = false);
+    bool drawsFromCard() const;
     // The window's client area changed size (device px), or it moved to a monitor with another DPI.
     void resize(int widthPx, int heightPx);
     void setScale(Scale scale);
@@ -84,6 +87,9 @@ public:
     // Draws what the slot holds when it is this stamp, and says whether it did: a picture that takes work to make (a
     // waveform) is made only when it is not. What no paint has asked for lately is let go.
     bool drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp);
+    // A picture that lies on the graphics card, by its Direct3D 11 shared handle, fitted inside r as drawImage fits it.
+    // `serial` names the texture: it is opened once and kept while it is drawn. False: it could not be opened here.
+    bool drawCard(void* handle, std::uint64_t serial, const Rect& r);
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);

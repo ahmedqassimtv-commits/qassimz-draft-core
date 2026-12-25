@@ -311,3 +311,53 @@ PTEST(playback_of_many_cuts) {
     const auto st = pb.stats();
     std::fprintf(stderr, "BENCH cuts: %zu of 330 frames shown, %llu dropped, %.1f ms each\n", shown.size(), static_cast<unsigned long long>(st.framesDropped), st.avgRenderMs);
 }
+
+namespace {
+struct FakeCard final : Image::OnCard {
+    mutable std::atomic<int> fetched{0};
+    bool gone = false;
+    void* handle() const override { return nullptr; }
+    std::uint64_t serial() const override { return 7; }
+    std::vector<std::uint8_t> pixels() const override {
+        ++fetched;
+        if (gone) return {};
+        std::vector<std::uint8_t> px(4 * 2 * 4);
+        for (std::size_t i = 0; i < px.size(); ++i) px[i] = i % 4 == 3 ? 255 : std::uint8_t(i * 7);
+        return px;
+    }
+};
+}  // namespace
+
+// A picture left on the graphics card stays there until its pixels are asked for, comes over once whoever asks, and is
+// then what a picture fetched at once would have been.
+PTEST(playback_a_picture_on_the_card_is_fetched_only_when_read) {
+    const auto card = std::make_shared<FakeCard>();
+    const Image img = Image::fromCard(card, 4, 2);
+    PCHECK(img.onCard() == card && img.memoryBytes() == 4 * 2 * 4 && card->fetched == 0);
+    const Image copy = img;
+    PCHECK(copy.onCard() == card && card->fetched == 0);
+    std::vector<std::uint8_t> out(4 * 2 * 4);
+    {
+        std::vector<std::jthread> readers;
+        std::atomic<int> right{0};
+        for (int i = 0; i < 6; ++i)
+            readers.emplace_back([&, i] {
+                std::vector<std::uint8_t> mine(4 * 2 * 4);
+                i % 2 ? img.toRGBA8(mine.data(), 16) : (void)img.data();
+                if (i % 2 == 0 || mine == FakeCard().pixels()) ++right;
+            });
+        readers.clear();
+        PCHECK(right == 6);
+    }
+    PCHECK(card->fetched == 1);
+    img.toRGBA8(out.data(), 16);
+    PCHECK(out == FakeCard().pixels() && card->fetched == 1);
+    const Image at = Image::fromRGBA8(FakeCard().pixels(), 4, 2, 16);
+    PCHECK(img.pixel(1, 1).r == at.pixel(1, 1).r && img.pixel(3, 0).g == at.pixel(3, 0).g);
+    Image written = img;
+    written.setPixel(0, 0, Color(1, 1, 1, 1));  // no longer what the card holds
+    PCHECK(!written.onCard() && img.onCard());
+    const auto lost = std::make_shared<FakeCard>();
+    lost->gone = true;
+    PCHECK(Image::fromCard(lost, 4, 2).pixel(3, 1).a == 0);
+}

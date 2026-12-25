@@ -190,7 +190,7 @@ const char* qualityLabel(float quality) {
     return "1/16";
 }
 
-// The newest picture of a monitor's playback, copied when there is a new one.
+// The newest picture of a monitor's playback: where it lies on the graphics card, else copied when there is a new one.
 void Editor::takePicture(bool program) {
     qd_playback* pb = program ? m_pb : m_src.pb;
     if (!pb) return;
@@ -198,16 +198,62 @@ void Editor::takePicture(bool program) {
     int &fw = program ? m_frameW : m_src.w, &fh = program ? m_frameH : m_src.h;
     long long& fi = program ? m_frameIndex : m_src.index;
     unsigned long long& picture = program ? m_framePicture : m_src.picture;
+    CardPicture& card = cardOf(program);
+    const bool fromCard = m_c && m_c->drawsFromCard() && !m_cardRefused;
+    qd_playback_keep_on_card(pb, fromCard ? 1 : 0);
     int w = 0, h = 0;
     const unsigned long long now = qd_playback_picture(pb);
-    if ((now == picture && !frame.empty()) || now == 0 || qd_playback_frame(pb, nullptr, 0, &w, &h) < 0 || w <= 0 || h <= 0) return;
+    if ((now == picture && (!frame.empty() || (fromCard && card.handle))) || now == 0) return;
+    const long long was = fi;
+    if (CardPicture next; fromCard && qd_playback_card_picture(pb, &next.handle, &next.serial, &w, &h) == 1) {
+        card = next;
+        frame.clear();  // the last one's; pictureBytes fetches this one's for whoever reads them
+        fi = qd_playback_frame(pb, nullptr, 0, nullptr, nullptr);
+    } else {
+        if (qd_playback_frame(pb, nullptr, 0, &w, &h) < 0 || w <= 0 || h <= 0) return;
+        card = {};
+        if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+        fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
+    }
     picture = now;
-    if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
     fw = w;
     fh = h;
-    const long long was = fi;
-    fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
     if (program && fi != was) ++m_pictureStamp;
+}
+
+bool Editor::hasPicture(bool program) const {
+    return (program ? m_pb : m_src.pb) && (program ? m_frameIndex : m_src.index) >= 0 &&
+           ((program ? m_onCard : m_src.onCard).handle || !(program ? m_frame : m_src.frame).empty());
+}
+
+const std::vector<std::uint8_t>& Editor::pictureBytes(bool program) {
+    std::vector<std::uint8_t>& frame = program ? m_frame : m_src.frame;
+    qd_playback* pb = program ? m_pb : m_src.pb;
+    int &fw = program ? m_frameW : m_src.w, &fh = program ? m_frameH : m_src.h;
+    int w = 0, h = 0;
+    if (frame.empty() && pb && qd_playback_frame(pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
+        frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+        if (qd_playback_frame(pb, frame.data(), w * 4, &w, &h) < 0) frame.clear();
+        else fw = w, fh = h;
+    }
+    return frame;
+}
+
+bool Editor::drawPicture(bool program, const Rect& r) {
+    if (!hasPicture(program)) return false;
+    if (CardPicture& card = cardOf(program); card.handle) {
+        if (m_c->drawsFromCard() && m_c->drawCard(card.handle, card.serial, r)) return true;
+        if (m_c->drawsFromCard()) {  // a window that says it can and then does not: two cards, or a driver that refuses
+            m_cardRefused = true;
+            logEvent("Pictures go through memory", "The window could not open the graphics card's picture");
+        }
+        card = {};
+    }
+    const std::vector<std::uint8_t>& px = pictureBytes(program);
+    if (px.empty()) return false;
+    const int w = program ? m_frameW : m_src.w, h = program ? m_frameH : m_src.h;
+    m_c->drawImage(px.data(), w, h, w * 4, r, program ? "program" : "source", program ? m_framePicture : m_src.picture);
+    return true;
 }
 
 void Editor::paintMonitor(bool program, const Rect& b) {
@@ -233,11 +279,6 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const Rect pic{b.x + S::monitorSide, b.y + 8, b.w - 2 * S::monitorSide, std::max(40.f, b.h - footer - 8)};
     // The picture: the engine's frame at the sequence's (or clip's) aspect, 6 px from the edges.
     qd_playback* pb = program ? m_pb : m_src.pb;
-    std::vector<std::uint8_t>& frame = program ? m_frame : m_src.frame;
-    int& fw = program ? m_frameW : m_src.w;
-    int& fh = program ? m_frameH : m_src.h;
-    long long& fi = program ? m_frameIndex : m_src.index;
-    unsigned long long& picture = program ? m_framePicture : m_src.picture;
     const Rect inner = program && m_seq ? insideRulers(pic) : pic;
     const LookAt look = program ? LookProgram : LookSource;
     Rect whole{0, 0, 0, 0};  // the whole picture, where it stands: larger than the monitor when it is looked at from near
@@ -253,11 +294,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         return Rect{x, y, std::max(0.f, std::min(a.right(), b.right()) - x), std::max(0.f, std::min(a.bottom(), b.bottom()) - y)};
     };
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
-    if (pb && !frame.empty() && fi >= 0) {
+    if (hasPicture(program)) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
         m_c->pushClip(inner);
         m_c->fillRect(whole, T(C::black));
-        m_c->drawImage(frame.data(), fw, fh, fw * 4, whole, program ? "program" : "source", picture);
+        drawPicture(program, whole);
         m_c->popClip();
         if (program) {
             m_picture = whole;

@@ -5,6 +5,7 @@
 #include "qd/media/ExportSelfCheck.h"
 #include "qassimz/draft.h"
 
+#include <array>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -1801,6 +1802,7 @@ int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, con
 
 struct qd_playback {
     std::unique_ptr<PlaybackEngine> engine;
+    std::array<ConstImagePtr, 3> onScreen;  // the card may still be drawing the last ones handed out
     std::string scratch;
 };
 
@@ -1862,6 +1864,25 @@ long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, 
 unsigned long long qd_playback_picture(qd_playback* pb) {
     try {
         return pb ? pb->engine->picture() : 0;
+    } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
+}
+void qd_playback_keep_on_card(qd_playback* pb, int keep) { if (pb) pb->engine->setPicturesOnCard(keep != 0); }
+int qd_playback_card_picture(qd_playback* pb, void** handle, unsigned long long* serial, int* w, int* h) {
+    try {
+        if (!pb) return 0;
+        const ConstImagePtr img = pb->engine->frame(nullptr);
+        const auto card = img ? img->onCard() : nullptr;
+        if (!card) return 0;
+        if (pb->onScreen[0] != img) {
+            pb->onScreen[2] = std::move(pb->onScreen[1]);
+            pb->onScreen[1] = std::move(pb->onScreen[0]);
+            pb->onScreen[0] = img;
+        }
+        if (handle) *handle = card->handle();
+        if (serial) *serial = card->serial();
+        if (w) *w = img->width();
+        if (h) *h = img->height();
+        return 1;
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
 }
 size_t qd_playback_pull_audio(qd_playback* pb, float* out, size_t frames) { return pb && out ? pb->engine->pullAudio(out, frames) : 0; }

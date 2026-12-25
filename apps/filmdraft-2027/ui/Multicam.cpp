@@ -118,14 +118,8 @@ void Editor::paintMulticam(const Rect& b) {
     const Rect pr{prog.x, prog.y, pw, ph};
     m_c->fillRect(pr, T(C::black));
     if (m_pb) {
-        int w = 0, h = 0;
-        if (qd_playback_frame(m_pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
-            if (w != m_frameW || h != m_frameH || m_frame.empty()) m_frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            m_frameW = w;
-            m_frameH = h;
-            m_frameIndex = qd_playback_frame(m_pb, m_frame.data(), w * 4, &w, &h);
-        }
-        if (!m_frame.empty() && m_frameIndex >= 0) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, pr);
+        takePicture(true);
+        drawPicture(true, pr);
     }
     auto& h = hit(pr, "mc:program");
     h.dbl = [this](const Mouse&) { togglePlay(); };

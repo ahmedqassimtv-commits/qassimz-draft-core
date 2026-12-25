@@ -947,7 +947,7 @@ void Editor::paintExportPage(const Rect& a) {
         float w = picture.w, h = float(w / aspect);
         if (h > picture.h) { h = picture.h; w = float(h * aspect); }
         m_c->fillRect({picture.x + (picture.w - w) / 2, picture.y + (picture.h - h) / 2, w, h}, T(C::black));
-        if (!m_frame.empty() && m_frameIndex >= 0) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, picture);
+        drawPicture(true, picture);
     }
     const float ty = picture.bottom() + 4;
     text(tc(m_position, m_fps), {pv.x + 30, ty, 110, 15}, 13, C::accent, 400, 0, true);

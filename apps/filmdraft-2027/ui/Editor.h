@@ -764,6 +764,8 @@ private:
         bool asked = false;
         std::uint64_t stamp = 0;
     };
+    // A monitor's picture as it lies on the graphics card (0: it is in memory, in m_frame or m_src.frame).
+    struct CardPicture { void* handle = nullptr; unsigned long long serial = 0; };
     struct SourceMonitor {
         std::string path, name;
         double duration = 0, position = 0, in = -1, out = -1, fps = 25;
@@ -775,6 +777,7 @@ private:
         int w = 0, h = 0;
         int wide = 1920, high = 1080;  // the file's own; w and h are the picture's as it is made now
         long long index = -2;
+        CardPicture onCard;
         unsigned long long picture = 0, seen = 0;  // as m_framePicture and m_seenPicture
         bool hasVideo = false, hasAudio = false;
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
@@ -1893,6 +1896,12 @@ private:
     bool m_fullScreen = false;
     void paintFullScreen(float w, float h);
     void takePicture(bool program);
+    CardPicture m_onCard;                               // the Program monitor's; the Source monitor's is in m_src
+    CardPicture& cardOf(bool program) { return program ? m_onCard : m_src.onCard; }
+    bool m_cardRefused = false;                         // the window could not open one: memory from then on
+    bool hasPicture(bool program) const;
+    bool drawPicture(bool program, const Rect& r);      // the one takePicture took
+    const std::vector<std::uint8_t>& pictureBytes(bool program);  // its pixels, fetched when they are not here yet
     bool m_patch[2] = {true, true};  // the Source clip's picture and sound go to the timeline
     bool m_freeView = false;         // Freeform View of the Project panel
     Rect m_projectArea{};
