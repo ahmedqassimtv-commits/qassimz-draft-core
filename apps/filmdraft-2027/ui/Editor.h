@@ -2037,6 +2037,11 @@ private:
     struct Span { std::size_t from = 0, to = 0; };
     std::vector<Span> m_groupHits;  // which of m_hits each of m_groups made; empty when the last paint had no workspace
     bool m_paintedWhole = true, m_mirroredBefore = false;
+    // Whole paints since the window, its size or its scale became what it is. A first one lays out by what it measures on
+    // the way, so what it drew is not left standing: the parts a moving paint keeps are those of a later one.
+    int m_wholePaints = 0;
+    const Canvas* m_paintedOn = nullptr;
+    float m_paintedScale = 0;
     bool paintMoving(float width, float height);
     std::vector<TabPlace> m_tabs;  // where the last paint put each tab
     docking::Light m_light;
