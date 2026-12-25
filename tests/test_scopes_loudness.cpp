@@ -173,6 +173,27 @@ STEST(a_scope_measures_the_pixels_of_the_frame_and_not_their_average) {
     }
 }
 
+// Every code the same number of times is an even surface, however tall the trace is: no row brighter or darker than the
+// next. (278 rows is a panel of the program; 256 codes over it used to beat into dark lines.)
+STEST(a_ramp_of_codes_is_an_even_surface) {
+    Image img(256, 64, Color(0, 0, 0, 1));
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 256; ++x) {
+            const float v = float((x * 97 + y * 4) % 256) / 255;
+            img.setPixel(x, y, display(v, v, v));
+        }
+    for (int rows : {120, 200, 278, 300, 511, 700}) {
+        const Image t = scopes::drawTrace(img, scopes::Trace::Rgb, 8, rows);
+        float low = 1, high = 0;
+        for (int y = 6; y < rows - 6; ++y) {
+            float sum = 0;
+            for (int x = 0; x < 8; ++x) sum += lit(t, x, y) / 8;
+            low = std::min(low, sum), high = std::max(high, sum);
+        }
+        SCHECK(low > 0 && high / low < (rows < 256 ? 3.0f : 1.12f));
+    }
+}
+
 STEST(a_trace_keeps_left_and_right_and_its_channels_apart) {
     using scopes::Trace;
     Image img(200, 50, display(0, 0, 0));
