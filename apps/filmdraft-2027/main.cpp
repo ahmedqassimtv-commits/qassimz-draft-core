@@ -6,6 +6,7 @@
 #endif
 #include "ui/Events.h"
 #include <windows.h>
+#include <commdlg.h>
 #include <dbghelp.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -357,6 +358,8 @@ std::string textOnClipboard(HWND owner) {
     return utf8(w);
 }
 
+struct FileAsk;  // one question of Windows' own file windows
+
 class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
@@ -392,6 +395,7 @@ public:
                          const std::string& name) override;
     int ask(const std::string& title, const std::string& text, int buttons, const std::vector<std::string>& labels) override;
     std::string chooseFolder(const std::string& title, const std::string& start) override;
+    std::vector<std::string> askForFiles(std::shared_ptr<FileAsk> ask);
     std::string documentsDir() override { return knownFolder(FOLDERID_Documents); }
     // Sign-in (ui/AccountUi.cpp): HTTPS to the account server with WinHTTP (system proxy, TLS checked by Windows),
     // the session sealed for this Windows user with DPAPI, the browser for "Forgot password?" and company sign-in.
@@ -542,11 +546,22 @@ private:
     void splashStep(const std::string& text, float progress);
     void splashName(const std::string& name);  // what the step is on now, by name
     void paintSplash();
+    std::vector<std::string> m_splashNames;  // all that has been made ready, in its order
     unsigned mods() const {
         return (GetKeyState(VK_SHIFT) < 0 ? fd::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? fd::ModCtrl : 0u) |
                (GetKeyState(VK_MENU) < 0 ? fd::ModAlt : 0u);
     }
     float f() const { return m_scale.factor(); }
+    // Windows' own scale of the screen, times the person's (Preferences > Appearance > Interface scale).
+    Scale scaleFor(unsigned dpi) const { return Scale(Scale::fromDpi(dpi).factor() * (m_editor ? m_editor->interfaceScale() : 1.f)); }
+    void interfaceScaleChanged() override {
+        if (!m_canvas) return;
+        m_scale = scaleFor(GetDpiForWindow(m_hwnd));
+        m_canvas->setScale(m_scale);
+        for (auto& [panel, p] : m_panels)
+            if (p->canvas) p->scale = scaleFor(GetDpiForWindow(p->hwnd)), p->canvas->setScale(p->scale);
+        invalidate();
+    }
 
     // A panel in a window of its own.
     struct PanelWindow {
@@ -684,6 +699,7 @@ void AppShell::showSplash(HINSTANCE inst) {
 
 void AppShell::splashName(const std::string& name) {
     // Loading never waits for the picture of it: names that pass faster than the screen shows them are not drawn.
+    m_splashNames.push_back(name);
     if (!m_splash || std::chrono::steady_clock::now() - m_splashDrawn < std::chrono::milliseconds(16)) return;
     m_splashText = m_splashStage + " " + name;
     paintSplash();
@@ -693,6 +709,7 @@ void AppShell::splashName(const std::string& name) {
 void AppShell::splashStep(const std::string& text, float progress) {
     m_splashText = m_splashStage = m_editor ? m_editor->shownText(text) : text;
     m_splashProgress = progress;
+    m_splashNames.push_back(m_splashStage);
     if (!m_splash) return;
     paintSplash();
     m_splashDrawn = std::chrono::steady_clock::now();
@@ -717,6 +734,16 @@ void AppShell::paintSplash() {
         t.size = status->size;
         t.color = status->color;
         (void)m_splashCanvas->text(m_splashText, {status->r.x, status->r.y, 400, status->r.h}, t);
+        // Every thing that is ready, one under another: the last ones, the newest at the foot, and how many so far.
+        t.size = 11;
+        constexpr int kLines = 7;
+        for (int i = 0; i < kLines && i < int(m_splashNames.size()); ++i) {
+            t.color = rgba(0xDBDBDB00u | std::uint32_t(0xC8 - i * 0x18));
+            (void)m_splashCanvas->text(m_splashNames[m_splashNames.size() - 1 - std::size_t(i)], {status->r.x, status->r.y - 24 - 16.f * float(i), 300, 14}, t);
+        }
+        t.color = rgb(0x8A8A8A);
+        t.align = draftui::Align::Trailing;
+        (void)m_splashCanvas->text(std::to_string(m_splashNames.size()), {status->r.x + 260, status->r.y, 80, status->r.h}, t);
     }
     for (const auto& it : m_splashBoard.items)
         if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200)
@@ -870,7 +897,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A dark title bar to match the interface (Windows 10 20H1+ / 11).
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
-    m_scale = Scale::fromDpi(GetDpiForWindow(m_hwnd));
+    m_scale = scaleFor(GetDpiForWindow(m_hwnd));
     splashStep("Preparing the workspace…", 0.9f);
     auto c = Canvas::createForWindow(m_hwnd, m_scale);
     if (!c) {
@@ -937,8 +964,9 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
     // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
     // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
-    if (const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG"); !wd.empty()) {
-        const int seconds = std::max(5, std::atoi(utf8(wd).c_str()));
+    {  // always: a window that stops says where, and the next version does not
+        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
+        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
         startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
     }
     return true;
@@ -1061,71 +1089,176 @@ bool AppShell::setEditPointer(pointer::Edit e) {
     return true;
 }
 
-std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
+// ---------------------------------------------------------------- Windows' own file windows
+// They run on a thread of their own while this one goes on painting. From Windows 11's build 26xxx on they belong to
+// another program, and the call that shows one comes back only when it is closed: made from this thread it stopped the
+// whole interface, and on the owner's computer it never came back at all. When Windows' window has not come to the front
+// after a few seconds, the older one, which lives inside this program, is shown instead, and is used from then on.
+struct FileAsk {
+    enum Kind { Open, Save, Folder } kind = Open;
+    std::wstring title, ext, name, start;
+    std::vector<std::pair<std::wstring, std::wstring>> types;
+    bool many = false;
     std::vector<std::string> out;
-    IFileOpenDialog* dlg = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
-    std::vector<std::wstring> names, specs;
-    for (const auto& t : types) { names.push_back(wide(t.name)); specs.push_back(wide(t.pattern)); }
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ~FileAsk() { if (done) CloseHandle(done); }
+};
+
+static void askWindows(FileAsk& a) {
+    IFileDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(a.kind == FileAsk::Save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+    dlg->SetTitle(a.title.c_str());
     std::vector<COMDLG_FILTERSPEC> f;
-    for (std::size_t i = 0; i < types.size(); ++i) f.push_back({names[i].c_str(), specs[i].c_str()});
-    // An open dialog shows everything the program reads in its first type.
-    dlg->SetTitle(wide(title).c_str());
-    dlg->SetFileTypes(UINT(f.size()), f.data());
+    for (const auto& [name, pattern] : a.types) f.push_back({name.c_str(), pattern.c_str()});
+    if (!f.empty()) dlg->SetFileTypes(UINT(f.size()), f.data());
+    if (!a.ext.empty()) dlg->SetDefaultExtension(a.ext.c_str());
+    if (!a.name.empty()) dlg->SetFileName(a.name.c_str());
+    if (!a.start.empty()) {
+        IShellItem* folder = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(a.start.c_str(), nullptr, IID_PPV_ARGS(&folder)))) {
+            dlg->SetFolder(folder);
+            folder->Release();
+        }
+    }
     DWORD opts = 0;
     dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (many ? FOS_ALLOWMULTISELECT : 0));
-    const PanelsWait wait(*this);
-    if (SUCCEEDED(dlg->Show(m_hwnd))) {
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (a.many ? FOS_ALLOWMULTISELECT : 0) | (a.kind == FileAsk::Folder ? FOS_PICKFOLDERS : 0) | (a.kind == FileAsk::Save ? FOS_OVERWRITEPROMPT : 0));
+    const auto take = [&a](IShellItem* it) {
+        PWSTR p = nullptr;
+        if (it && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+            a.out.push_back(utf8(p));
+            CoTaskMemFree(p);
+        }
+        if (it) it->Release();
+    };
+    if (SUCCEEDED(dlg->Show(nullptr))) {
+        IFileOpenDialog* open = nullptr;
         IShellItemArray* items = nullptr;
-        if (SUCCEEDED(dlg->GetResults(&items))) {
+        if (a.many && SUCCEEDED(dlg->QueryInterface(IID_PPV_ARGS(&open))) && SUCCEEDED(open->GetResults(&items))) {
             DWORD count = 0;
             items->GetCount(&count);
             for (DWORD i = 0; i < count; ++i) {
                 IShellItem* it = nullptr;
-                PWSTR p = nullptr;
-                if (SUCCEEDED(items->GetItemAt(i, &it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-                    out.push_back(utf8(p));
-                    CoTaskMemFree(p);
-                }
-                if (it) it->Release();
+                if (SUCCEEDED(items->GetItemAt(i, &it))) take(it);
             }
-            items->Release();
+        } else {
+            IShellItem* it = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&it))) take(it);
         }
+        if (items) items->Release();
+        if (open) open->Release();
     }
     dlg->Release();
-    return out;
+}
+
+static UINT_PTR CALLBACK olderFileWindow(HWND h, UINT m, WPARAM, LPARAM) {
+    if (m == WM_INITDIALOG) SetForegroundWindow(GetParent(h));
+    return 0;
+}
+
+// With a hook of its own the file window is the one inside comdlg32, never another program's.
+static void askInside(FileAsk& a) {
+    if (a.kind == FileAsk::Folder) {
+        BROWSEINFOW b{};
+        b.lpszTitle = a.title.c_str();
+        b.ulFlags = BIF_RETURNONLYFSDIRS | BIF_EDITBOX;
+        if (PIDLIST_ABSOLUTE id = SHBrowseForFolderW(&b)) {
+            wchar_t path[MAX_PATH]{};
+            if (SHGetPathFromIDListW(id, path)) a.out.push_back(utf8(path));
+            CoTaskMemFree(id);
+        }
+        return;
+    }
+    std::wstring filter;
+    for (const auto& [name, pattern] : a.types) filter += name + L'\0' + pattern + L'\0';
+    filter += L'\0';
+    std::vector<wchar_t> file(65536);
+    std::copy_n(a.name.begin(), std::min(a.name.size(), file.size() - 1), file.begin());
+    OPENFILENAMEW o{};
+    o.lStructSize = sizeof o;
+    o.lpstrFilter = filter.c_str();
+    o.lpstrFile = file.data();
+    o.nMaxFile = DWORD(file.size());
+    o.lpstrTitle = a.title.c_str();
+    o.lpstrInitialDir = a.start.empty() ? nullptr : a.start.c_str();
+    o.lpstrDefExt = a.ext.empty() ? nullptr : a.ext.c_str();
+    o.lpfnHook = olderFileWindow;
+    o.Flags = OFN_EXPLORER | OFN_ENABLEHOOK | OFN_ENABLESIZING | OFN_NOCHANGEDIR | OFN_HIDEREADONLY |
+              (a.kind == FileAsk::Save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST | (a.many ? OFN_ALLOWMULTISELECT : 0));
+    if (!(a.kind == FileAsk::Save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o))) return;
+    // One file: its path. Several: their folder, then each name, an empty one after the last.
+    const std::wstring first = file.data();
+    const wchar_t* next = file.data() + first.size() + 1;
+    if (!a.many || !*next) {
+        a.out.push_back(utf8(first));
+        return;
+    }
+    for (; *next; next += std::wcslen(next) + 1) a.out.push_back(utf8((std::filesystem::path(first) / next).wstring()));
+}
+
+std::vector<std::string> AppShell::askForFiles(std::shared_ptr<FileAsk> ask) {
+    static bool inside = envVar(L"FILMDRAFT_OLDER_FILE_WINDOW") == L"1";
+    const PanelsWait wait(*this);
+    EnableWindow(m_hwnd, FALSE);
+    for (;;) {
+        ResetEvent(ask->done);
+        std::thread([ask, here = inside] {  // on its own: one that never comes back is left behind, not waited for
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            here ? askInside(*ask) : askWindows(*ask);
+            SetEvent(ask->done);
+            CoUninitialize();
+        }).detach();
+        AllowSetForegroundWindow(ASFW_ANY);
+        const auto asked = std::chrono::steady_clock::now();
+        bool came = false, gaveUp = false;
+        for (;;) {
+            const DWORD what = MsgWaitForMultipleObjects(1, &ask->done, FALSE, 100, QS_ALLINPUT);
+            if (what == WAIT_OBJECT_0) break;
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) {
+                    PostQuitMessage(int(msg.wParam));
+                    EnableWindow(m_hwnd, TRUE);
+                    return {};
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            came = came || GetForegroundWindow() != m_hwnd;
+            if (!inside && !came && std::chrono::steady_clock::now() - asked > std::chrono::seconds(4)) { gaveUp = true; break; }
+        }
+        if (!gaveUp) break;
+        fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "File window", "Windows' own did not come; the older one is used");
+        inside = true;
+        auto again = std::make_shared<FileAsk>();  // the first one may still be written to by the thread that was left
+        again->kind = ask->kind, again->title = ask->title, again->ext = ask->ext, again->name = ask->name, again->start = ask->start;
+        again->types = ask->types, again->many = ask->many;
+        ask = std::move(again);
+    }
+    EnableWindow(m_hwnd, TRUE);
+    SetForegroundWindow(m_hwnd);
+    return ask->out;
+}
+
+static std::shared_ptr<FileAsk> fileAsk(FileAsk::Kind kind, const std::string& title, const std::vector<fd::FileType>& types = {}) {
+    auto a = std::make_shared<FileAsk>();
+    a->kind = kind, a->title = wide(title);
+    for (const auto& t : types) a->types.emplace_back(wide(t.name), wide(t.pattern));
+    return a;
+}
+
+std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
+    const auto a = fileAsk(FileAsk::Open, title, types);
+    a->many = many;
+    return askForFiles(a);
 }
 
 std::string AppShell::saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
                             const std::string& name) {
-    std::string out;
-    IFileSaveDialog* dlg = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
-    std::vector<std::wstring> names, specs;
-    for (const auto& t : types) { names.push_back(wide(t.name)); specs.push_back(wide(t.pattern)); }
-    std::vector<COMDLG_FILTERSPEC> f;
-    for (std::size_t i = 0; i < types.size(); ++i) f.push_back({names[i].c_str(), specs[i].c_str()});
-    dlg->SetTitle(wide(title).c_str());
-    dlg->SetFileTypes(UINT(f.size()), f.data());
-    const std::wstring e = wide(ext), n = wide(name);
-    dlg->SetDefaultExtension(e.c_str());
-    dlg->SetFileName(n.c_str());
-    DWORD opts = 0;
-    dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
-    const PanelsWait wait(*this);
-    if (SUCCEEDED(dlg->Show(m_hwnd))) {
-        IShellItem* it = nullptr;
-        PWSTR p = nullptr;
-        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-            out = utf8(p);
-            CoTaskMemFree(p);
-        }
-        if (it) it->Release();
-    }
-    dlg->Release();
-    return out;
+    const auto a = fileAsk(FileAsk::Save, title, types);
+    a->ext = wide(ext), a->name = wide(name);
+    const auto out = askForFiles(a);
+    return out.empty() ? std::string() : out.front();
 }
 
 // ---------------------------------------------------------------- questions (board NewProject: "Save changes?")
@@ -1282,30 +1415,10 @@ LRESULT CALLBACK askProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 std::string AppShell::chooseFolder(const std::string& title, const std::string& start) {
-    std::string out;
-    IFileOpenDialog* dlg = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
-    dlg->SetTitle(wide(title).c_str());
-    DWORD opts = 0;
-    dlg->GetOptions(&opts);
-    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    IShellItem* folder = nullptr;
-    if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(wide(start).c_str(), nullptr, IID_PPV_ARGS(&folder)))) {
-        dlg->SetFolder(folder);
-        folder->Release();
-    }
-    const PanelsWait wait(*this);
-    if (SUCCEEDED(dlg->Show(m_hwnd))) {
-        IShellItem* it = nullptr;
-        PWSTR p = nullptr;
-        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-            out = utf8(p);
-            CoTaskMemFree(p);
-        }
-        if (it) it->Release();
-    }
-    dlg->Release();
-    return out;
+    const auto a = fileAsk(FileAsk::Folder, title);
+    a->start = wide(start);
+    const auto out = askForFiles(a);
+    return out.empty() ? std::string() : out.front();
 }
 
 // ---------------------------------------------------------------- About (board "About")
@@ -1656,7 +1769,7 @@ void AppShell::matchPanels() {
         }
         const BOOL dark = TRUE;
         DwmSetWindowAttribute(p->hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
-        p->scale = Scale::fromDpi(GetDpiForWindow(p->hwnd));
+        p->scale = scaleFor(GetDpiForWindow(p->hwnd));
         auto c = Canvas::createForWindow(p->hwnd, p->scale);
         if (!c) {
             DestroyWindow(p->hwnd);
@@ -1718,7 +1831,7 @@ LRESULT AppShell::handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_DPICHANGED: {
-        p.scale = Scale::fromDpi(HIWORD(w));
+        p.scale = scaleFor(HIWORD(w));
         p.canvas->setScale(p.scale);
         const RECT* r = reinterpret_cast<const RECT*>(l);
         SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1774,7 +1887,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         invalidate();
         return 0;
     case WM_DPICHANGED: {
-        m_scale = Scale::fromDpi(HIWORD(w));
+        m_scale = scaleFor(HIWORD(w));
         if (m_canvas) m_canvas->setScale(m_scale);
         const RECT* r = reinterpret_cast<const RECT*>(l);
         SetWindowPos(m_hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);

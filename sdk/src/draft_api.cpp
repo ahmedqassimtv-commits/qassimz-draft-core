@@ -220,6 +220,8 @@ struct qd_project {
     std::unique_ptr<Editor> editor;
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<TimelineView> timeline;
+    std::mutex scopeMutex;
+    std::unique_ptr<Renderer> scopeRenderer;  // qd_render_scope
     std::string scratch;
     std::string proxyPreset = "auto";       // qd_proxies_configure
     std::unique_ptr<ProxyService> proxies;  // automatic proxies (qd_proxies_auto); stops first on close
@@ -1754,6 +1756,7 @@ void qd_playback_set_range(qd_playback* pb, double in, double out) {
     } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
 }
 void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
+void qd_playback_set_shown_size(qd_playback* pb, int width, int height) { if (pb) pb->engine->setShownSize(width, height); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
 void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setTransparencyGrid(on != 0); }
 void qd_playback_mute_effects(qd_playback* pb, int on) { if (pb) pb->engine->setMuteEffects(on != 0); }
@@ -3663,7 +3666,13 @@ int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int
     ScopeKind k;
     if (!scopeKindFromName(kind ? kind : "", k)) return fail(std::string("unknown scope '") + (kind ? kind : "") + "'");
     if (!rgba) return fail("null buffer");
-    auto img = renderScope(*p->renderer, *s, secs(time), k, width, height);
+    // From a copy of the timeline and by a renderer of its own: it is asked for from a thread beside the interface, and
+    // neither waits for the other.
+    std::lock_guard one(p->scopeMutex);
+    if (!p->scopeRenderer) p->scopeRenderer = std::make_unique<Renderer>(*p->project);
+    const auto pictures = see(p, [&] { return s->picturesOf(secs(time) - Rational(1), secs(time) + Rational(1)); });
+    const auto img = pictures ? renderScope(*p->scopeRenderer, *pictures, secs(time), k, width, height)
+                              : see(p, [&] { return renderScope(*p->scopeRenderer, *s, secs(time), k, width, height); });
     if (!img) return fail(img);
     copyImage(img.value(), rgba, stride);
     return 1;

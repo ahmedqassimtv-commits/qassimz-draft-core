@@ -246,8 +246,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
     if (pb && !frame.empty() && fi >= 0) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
-        const double full = program ? 1 : std::max(0.01f, m_sourceQuality);
-        whole = lookRect(look, inner, program ? m_seqW : fw / full, program ? m_seqH : fh / full);
+        whole = lookRect(look, inner, program ? m_seqW : m_src.wide, program ? m_seqH : m_src.high);
+        // The engine makes no more of the picture than stands here: at a third of its size a whole frame costs four times
+        // the work and looks the same.
+        const float dots = m_c->scale().factor();
+        qd_playback_set_shown_size(pb, int(std::ceil(whole.w * dots)), int(std::ceil(whole.h * dots)));
         m_c->pushClip(inner);
         m_c->fillRect(whole, T(C::black));
         m_c->drawImage(frame.data(), fw, fh, fw * 4, whole, program ? "program" : "source", picture);
@@ -279,7 +282,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         text("Link Media…", {link.x, link.y + 4, link.w, 15}, 12, C::onAccent, 600, 1);
         hit(link, "src:link").down = [this](const Mouse&) { command("Link Media…"); };
     } else if (!program) {
-        text(m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
+        text(m_opening && !program ? "Opening…" : m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
     }
     if (program && m_seq && safeMargins()) {  // where a caption is sure to be seen, and what may be cut
         const Rect f = lookRect(look, inner, m_seqW, m_seqH);

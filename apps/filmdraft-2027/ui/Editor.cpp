@@ -1043,9 +1043,24 @@ void Editor::askThumb(const MediaView& m) {
 }
 
 // ---------------------------------------------------------------- Source monitor: the clip in a project of its own
+void Editor::takeDown(SourceMonitor&& s) {
+    if (!s.pb && !s.project) return;
+    std::erase_if(m_takenDown, [](const auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    m_takenDown.push_back(std::async(std::launch::async, [pb = s.pb, project = s.project] {
+        if (pb) qd_playback_free(pb);  // waits for the frame it is in the middle of
+        if (project) qd_project_free(project);
+    }));
+}
+
 void Editor::closeSource() {
-    if (m_src.pb) qd_playback_free(m_src.pb);
-    if (m_src.project) qd_project_free(m_src.project);
+    if (const auto opening = std::move(m_opening)) {  // one on its way is not wanted any more
+        m_takenDown.push_back(std::async(std::launch::async, [opening] {
+            opening->thread.join();
+            if (opening->made.pb) qd_playback_free(opening->made.pb);
+            if (opening->made.project) qd_project_free(opening->made.project);
+        }));
+    }
+    takeDown(std::move(m_src));
     m_src = SourceMonitor{};
 }
 
@@ -1053,59 +1068,71 @@ void Editor::openInSource(int index) {
     if (index < 0 || index >= int(m_media.size())) return;
     const MediaView m = m_media[std::size_t(index)];
     closeSource();
-    qd_media_info info{};
+    m_src.path = m.path;
+    m_src.name = m.name;
+    m_sourceActive = true;
     if (!m.online) {
         // Board States: the Source monitor shows Media Offline, the file's name and where it was, and Link Media…
-        m_src.path = m.path;
-        m_src.name = m.name;
         m_src.offline = true;
-        m_sourceActive = true;
         m_host.invalidate();
         return;
     }
-    // Each call traced: the double-click hung inside this function and the trace named the click but not the call.
-    scriptTrace("openInSource: probing %s", m.path.c_str());
-    if (!qd_media_probe(m.path.c_str(), &info)) {
-        m_host.ask("Source", "The file cannot be read:\n" + lastError(), 1);
-        return;
-    }
-    m_src.path = m.path;
-    m_src.name = m.name;
-    m_src.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
-    m_src.base = m.sub ? m.in : 0;
-    if (m.assumedFps > 0) m_src.duration = m.duration;  // Interpret Footage: as the project reads it
-    m_src.fps = m.assumedFps > 0 ? m.assumedFps : info.fps > 0 ? info.fps : 25;
-    m_src.hasVideo = info.has_video != 0;
-    m_src.hasAudio = info.has_audio != 0;
-    // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
-    scriptTrace("openInSource: probed");
-    m_src.project = qd_project_new("Source");
-    const int fpsNum = int(std::lround(m_src.fps * 1000)), fpsDen = 1000;
-    m_src.seq = qd_sequence_add(m_src.project, "Source", info.width > 0 ? info.width : 1920, info.height > 0 ? info.height : 1080,
-                                fpsNum, fpsDen);
-    if (m.assumedFps > 0 || m.ignoreAlpha || m.invertAlpha) {
-        const auto [num, den] = rateOf(m.assumedFps);
-        qd_media_interpret(m_src.project, m.path.c_str(), m.assumedFps > 0 ? num : 0, den, m.ignoreAlpha, m.invertAlpha);
-    }
-    const qd_id v = qd_track_add(m_src.project, m_src.seq, QD_TRACK_VIDEO);
-    const qd_id a = qd_track_add(m_src.project, m_src.seq, QD_TRACK_AUDIO);
-    qd_id ids[4];
-    scriptTrace("openInSource: tracks added");
-    qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, m_src.base,
-                             m_src.duration, ids, 4);
-    scriptTrace("openInSource: clip added");
-    m_src.pb = qd_playback_create(m_src.project, m_src.seq, m_sourceQuality);
-    qd_playback_set_loop(m_src.pb, shows("Loop", false) ? 1 : 0);
-    scriptTrace("openInSource: playback created");
-    if (m_src.pb) qd_playback_seek(m_src.pb, 0);
-    scriptTrace("openInSource: sought");
-    m_sourceActive = true;
+    m_opening = std::make_shared<SourceOpening>();
+    m_opening->made = m_src;
+    m_opening->thread = std::thread([o = m_opening.get(), m, quality = m_sourceQuality, loop = shows("Loop", false)] {
+        SourceMonitor& s = o->made;
+        qd_media_info info{};
+        if (!qd_media_probe(m.path.c_str(), &info)) {
+            o->error = qd_last_error();
+            o->done = true;
+            return;
+        }
+        s.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
+        s.base = m.sub ? m.in : 0;
+        if (m.assumedFps > 0) s.duration = m.duration;  // Interpret Footage: as the project reads it
+        s.fps = m.assumedFps > 0 ? m.assumedFps : info.fps > 0 ? info.fps : 25;
+        s.hasVideo = info.has_video != 0;
+        s.hasAudio = info.has_audio != 0;
+        if (info.width > 0 && info.height > 0) s.wide = info.width, s.high = info.height;
+        // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
+        s.project = qd_project_new("Source");
+        s.seq = qd_sequence_add(s.project, "Source", s.wide, s.high, int(std::lround(s.fps * 1000)), 1000);
+        if (m.assumedFps > 0 || m.ignoreAlpha || m.invertAlpha) {
+            const auto [num, den] = rateOf(m.assumedFps);
+            qd_media_interpret(s.project, m.path.c_str(), m.assumedFps > 0 ? num : 0, den, m.ignoreAlpha, m.invertAlpha);
+        }
+        const qd_id v = qd_track_add(s.project, s.seq, QD_TRACK_VIDEO), a = qd_track_add(s.project, s.seq, QD_TRACK_AUDIO);
+        qd_id ids[4];
+        qd_clip_add_media_linked(s.project, s.seq, s.hasVideo ? v : 0, s.hasAudio ? a : 0, m.path.c_str(), 0, s.base, s.duration, ids, 4);
+        s.pb = qd_playback_create(s.project, s.seq, quality);
+        if (s.pb) {
+            qd_playback_set_loop(s.pb, loop ? 1 : 0);
+            qd_playback_seek(s.pb, 0);
+        }
+        o->done = true;
+    });
     // Opening a clip belongs in the Source monitor, so that is where the program shows it: the panel becomes the visible
     // tab of whatever stack holds it, and if the workspace has no Source panel at all it is docked beside the Program
     // monitor - never left to dock into whichever stack is largest, which is the timeline's, where a clip has no place.
     workspaceCall("workspace.open", "\"panel\":\"source\",\"near\":\"program\"");
     workspaceCall("workspace.activate", "\"panel\":\"source\"");
     m_focus = "source";
+    m_host.invalidate();
+}
+
+void Editor::sourceOpened(bool wait) {
+    if (!m_opening || (!wait && !m_opening->done)) return;
+    const auto o = std::move(m_opening);
+    o->thread.join();
+    if (!o->error.empty()) {
+        m_src = SourceMonitor{};
+        m_host.invalidate();
+        m_host.ask("Source", "The file cannot be read:\n" + o->error, 1);
+        return;
+    }
+    // In and out points put on it while it opened are kept.
+    o->made.in = m_src.in, o->made.out = m_src.out;
+    m_src = std::move(o->made);
     m_host.invalidate();
 }
 
@@ -1116,7 +1143,7 @@ void Editor::sourceSeek(double t) {
 }
 
 void Editor::edit(bool insert) {
-    if (!m_project || m_src.path.empty() || m_exporting) return;
+    if (!m_project || m_src.path.empty() || m_opening || m_exporting) return;
     qd_id v = 0, a = 0;
     for (const auto& t : m_tracks) {
         if (t.target && t.video && !v) v = t.id;
@@ -2134,6 +2161,13 @@ void Editor::tick() {
     {
         std::lock_guard lk(m_devices->m);
         if (std::exchange(m_devices->fresh, false)) m_host.invalidate();
+    }
+    sourceOpened();
+    scopesMeasured();
+    if (m_scopeAgain != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > m_scopeAgain) {
+        m_scopeAgain = {};
+        m_scopeKey = -1;
+        m_host.invalidate();
     }
     autoSave();
     keepRecoveryCopy();

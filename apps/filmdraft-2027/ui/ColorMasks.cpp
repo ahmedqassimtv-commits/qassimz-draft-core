@@ -147,7 +147,10 @@ struct Editor::ColourWork {
     }
 };
 
-void Editor::stopColourWork() { m_colourWork.reset(); }
+void Editor::stopColourWork() {
+    m_colourWork.reset();
+    m_scopeWork.reset();  // it reads the project that is about to go
+}
 
 bool Editor::colourMode() const {
     return std::any_of(m_groups.begin(), m_groups.end(), [](const Group& g) { return std::find(g.panels.begin(), g.panels.end(), "color_controls") != g.panels.end(); });

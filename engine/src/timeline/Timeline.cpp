@@ -590,6 +590,37 @@ Result<std::shared_ptr<Track>> Track::fromJson(const Json& j) {
 }
 
 // ---------------------------------------------------------------- Sequence
+std::shared_ptr<const Sequence> Sequence::picturesOf(Time from, Time to) const {
+    const auto copied = [](const TrackPtr& track, auto&& wanted) -> TrackPtr {
+        auto out = std::make_shared<Track>(*track);
+        out->clips.clear();
+        out->audioEffects.clear();
+        for (std::size_t i = 0; i < track->clips.size(); ++i) {
+            if (!wanted(track->clips, i)) continue;
+            const Clip& c = *track->clips[i];
+            if (c.kind == Clip::Kind::Nested || c.kind == Clip::Kind::Linked) return nullptr;
+            auto one = Clip::fromJson(c.toJson());
+            if (!one) return nullptr;
+            one.value()->id = c.id;
+            for (std::size_t e = 0; e < c.effects.size() && e < one.value()->effects.size(); ++e) one.value()->effects[e]->setId(c.effects[e]->id());
+            out->clips.push_back(std::move(one.value()));
+        }
+        return out;
+    };
+    const auto near = [&](const std::vector<ClipPtr>& clips, std::size_t i) {
+        const auto there = [&](const Clip& c) { return c.start < to && c.end() > from; };
+        return there(*clips[i]) || (i > 0 && there(*clips[i - 1])) || (i + 1 < clips.size() && there(*clips[i + 1]));  // a transition shows its neighbour
+    };
+    auto out = std::make_shared<Sequence>(*this);
+    out->audioTracks.clear();
+    out->submixes.clear();
+    out->markers.clear();
+    for (TrackPtr& track : out->videoTracks)
+        if (!(track = copied(track, near))) return nullptr;
+    out->grade = copied(grade, [](const auto&, std::size_t) { return true; });
+    return out->grade ? out : nullptr;
+}
+
 Time Sequence::duration() const {
     Time d;
     for (const auto& t : videoTracks) d = std::max(d, t->end());

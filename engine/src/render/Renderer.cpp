@@ -1492,10 +1492,13 @@ int effectWeight(const std::string& type) {
 }
 } // namespace
 
-uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
+uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq) {
+    // By what the clip is, not where it is in memory: playback draws from copies of the timeline, and a copy may stand
+    // where another one stood.
+    const uint64_t key = hashKey(seq.id, clip.id, 0x636c6970, 0), revision = seq.revision;
     {
         std::lock_guard lk(m_sigMutex);
-        auto it = m_clipHashes.find(&clip);
+        auto it = m_clipHashes.find(key);
         if (it != m_clipHashes.end() && it->second.revision == revision) return it->second.hash;
     }
     // Everything that changes the picture; not where the clip sits, its name or ids, or its audio.
@@ -1513,7 +1516,7 @@ uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
     const uint64_t h = fnv64(j.dump(0));
     std::lock_guard lk(m_sigMutex);
     if (m_clipHashes.size() > 20000) m_clipHashes.clear();
-    m_clipHashes[&clip] = ClipHash{revision, h};
+    m_clipHashes[key] = ClipHash{revision, h};
     return h;
 }
 
@@ -1544,7 +1547,7 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
                          timeKey(seq.frameRate.fps));
     if (depth > kMaxNestDepth) { *cacheable = false; return h; }
     auto clipPart = [&](const Clip& c, Time at) -> uint64_t {
-        uint64_t ch = hashKey(clipHash(c, seq.revision), timeKey(at - c.start), 0x636c6970, 0);
+        uint64_t ch = hashKey(clipHash(c, seq), timeKey(at - c.start), 0x636c6970, 0);
         switch (c.kind) {
         case Clip::Kind::Media:
             ch = hashKey(ch, fileIdentity(c.mediaPath), 0, 0);

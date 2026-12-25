@@ -587,6 +587,7 @@ constexpr Pair kStrings[] = {
     {"Not saved", "غير محفوظ"},
     {"(no clips)", "(لا توجد مقاطع)"},
     {"(no sequences)", "(لا توجد تسلسلات)"},
+    {"Opening…", "جارٍ الفتح…"},
     {"Double-click a clip in Project to open it here", "انقر مرتين على مقطع في المشروع ليفتح هنا"},
     {"Select a clip in the Timeline to see its properties", "اختر مقطعًا من الخط الزمني لعرض خصائصه"},
     {"Select a clip in the Timeline to see its effects", "اختر مقطعًا من الخط الزمني لعرض مؤثراته"},

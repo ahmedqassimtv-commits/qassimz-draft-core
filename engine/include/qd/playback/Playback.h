@@ -79,6 +79,10 @@ public:
     void setRange(std::optional<Time> in, std::optional<Time> out);  // in/out points
     void setLoop(bool loop);
     void setQuality(float quality); // drops buffered frames
+    // How large the picture stands on the screen, in its pixels: no more of it is made than can be seen there (a half, a
+    // quarter of the frame). 0, 0: all of it.
+    void setShownSize(int width, int height);
+    float effectiveQuality() const;
     void setMuteEffects(bool on);   // the clips without their effects; drops buffered frames
     // Moves the playhead as seek() does and, when nothing plays, sounds a twentieth of a second of the mix there: what a
     // drag along the ruler or a step by a frame is heard as. Pieces follow one another; one is never cut short.
@@ -122,6 +126,15 @@ private:
     double heardSecondsLocked();       // the sound's place, going evenly between the device's calls
     void reanchorLocked(double seconds);
     void flushAudioLocked(double seconds);
+    // The timeline round a frame as it is drawn from: a copy, so that drawing holds up no edit and no edit holds up drawing.
+    struct Pictures {
+        std::shared_ptr<const Sequence> seq;
+        uint64_t revision = 0;
+        Time from, to;
+    };
+    std::shared_ptr<const Pictures> picturesAt(Time t);
+    std::mutex m_picturesMutex;
+    std::shared_ptr<const Pictures> m_pictures;
     void updateTimelineInfoLocked();   // duration / revision / fps, under the project lock
     int64_t frameOf(double seconds) const;
     double rangeIn() const;
@@ -164,6 +177,8 @@ private:
 
     // video buffer (m_mutex)
     std::map<int64_t, ConstImagePtr> m_frames;
+    int m_shownW = 0, m_shownH = 0, m_frameW = 0, m_frameH = 0;  // on the screen; the sequence's own
+    float qualityLocked() const;
     double m_recentMs = 0;          // what a frame has been taking lately
     uint64_t m_frameBytes = 0;      // what the last one takes in memory: how many are made ahead goes by it
     std::chrono::steady_clock::time_point m_lastRender{};

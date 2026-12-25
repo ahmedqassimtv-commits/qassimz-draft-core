@@ -290,6 +290,11 @@ public:
     // Every submix after the ones that play into it.
     std::vector<TrackPtr> submixOrder() const;
 
+    // The pictures of [from, to) on their own: the video tracks with copies of the clips there and of their neighbours, so
+    // a frame can be drawn while the timeline is being edited. Same ids and revision. Null when a clip there shows
+    // another sequence, which a copy of this one does not hold.
+    std::shared_ptr<const Sequence> picturesOf(Time from, Time to) const;
+
     // Incremented on every change; render caches key on it.
     uint64_t revision = 1;
     void touch() { ++revision; }

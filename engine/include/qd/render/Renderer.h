@@ -189,13 +189,13 @@ private:
     // clip (no effects, motion, opacity, blend, transition or speed change; source size and rate = sequence's).
     bool passThroughSource(const Sequence& seq, int64_t frame, std::string* path, Time* sourceTime);
     // Signature parts: per-clip content hash (per sequence revision), source file identity, measured times.
-    uint64_t clipHash(const Clip& clip, uint64_t revision);
+    uint64_t clipHash(const Clip& clip, const Sequence& seq);
     uint64_t fileIdentity(const std::string& path);
     uint64_t signatureAt(const Sequence& seq, Time t, int depth, int* weight, bool* cacheable);
     struct ClipHash { uint64_t revision; uint64_t hash; };
     struct FileId { int64_t checkedMs; uint64_t id; };
     std::mutex m_sigMutex;
-    std::unordered_map<const Clip*, ClipHash> m_clipHashes;
+    std::unordered_map<uint64_t, ClipHash> m_clipHashes;
     std::unordered_map<std::string, FileId> m_fileIds;
     std::unordered_map<uint64_t, float> m_renderMs;  // signature -> how long it took here (full size)
     gpu::DevicePtr m_gpu;
