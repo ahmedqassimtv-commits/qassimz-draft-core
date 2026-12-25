@@ -31,17 +31,25 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    void* handle() const { return m_hwnd.load(); }  // HWND, null until it stands
-    bool givenUp() const { return m_givenUp.load(); }
-    void close(bool softly);  // returns when it is gone
+    void* handle() const { return m_state->hwnd.load(); }  // HWND, null until it stands
+    bool givenUp() const { return m_state->givenUp.load(); }
+    // Returns when it is gone, answering what other windows send this thread meanwhile: a window that goes away hands the
+    // front to the next one, and that one is this thread's. A screen that will not go within a few seconds is hidden
+    // and left behind - the program opens all the same - and what it was doing is returned; empty when all went well.
+    std::string close(bool softly);
 
 private:
-    struct Impl;
-    void run();
-    Look m_look;
-    const Progress& m_progress;
-    std::atomic<void*> m_hwnd{nullptr};
-    std::atomic<bool> m_close{false}, m_softly{true}, m_givenUp{false};
+    // What the thread works with: kept alive by the thread itself, should it have to be left behind. `progress` and what
+    // `look.paint` draws from belong to the program and stay as long as it runs.
+    struct State {
+        Look look;
+        const Progress* progress = nullptr;
+        std::atomic<void*> hwnd{nullptr};
+        std::atomic<const char*> doing{"starting"};
+        std::atomic<bool> close{false}, softly{true}, givenUp{false}, over{false};
+    };
+    static void run(State& s);
+    std::shared_ptr<State> m_state;
     std::thread m_thread;
 };
 

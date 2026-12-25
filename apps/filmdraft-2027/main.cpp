@@ -732,7 +732,11 @@ bool AppShell::stage(const char* id, const char* text) {
 
 // The window is there and drawn: the bar is full, the screen goes, and what it took is kept for the next time.
 void AppShell::endStart() {
-    if (m_start) m_start->close(true);
+    if (m_start)
+        if (const std::string held = m_start->close(true); !held.empty()) {
+            std::fprintf(stderr, "%s\n", held.c_str());
+            m_startProgress->note(held);
+        }
     m_start.reset();
     qd::Json took = qd::Json::object();
     for (const auto& [id, seconds] : m_startProgress->took()) took[id] = seconds;
@@ -905,6 +909,13 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     if (seamVar(L"FILMDRAFT_SIZE").empty() && !IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_MAXIMIZE);
     UpdateWindow(m_hwnd);
+    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
+    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
+    {  // always: a window that stops says where, and the next version does not
+        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
+        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
+        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
+    }
     paintFrame();  // at the size it has now, before anything over it goes
     endStart();
     bringToFront(m_hwnd);
@@ -916,13 +927,6 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_clickTarget = seamVar(L"FILMDRAFT_CLICK");
     m_shotMenu = seamVar(L"FILMDRAFT_SHOT_MENU");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
-    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
-    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
-    {  // always: a window that stops says where, and the next version does not
-        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
-        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
-        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
-    }
     return true;
 }
 
