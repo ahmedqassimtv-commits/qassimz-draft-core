@@ -46,7 +46,12 @@ void Editor::commitTyping() {
 // A number that is pulled or typed, with its unit after it. Returns where it ends.
 float Editor::valueCell(const std::string& id, float x, float cy, double value, const char* unit, double lo, double hi, double perPx, bool on,
                         std::function<void(double)> set) {
-    const std::string number = m_fineValue ? fine(value) : plain(value);
+    std::string number = m_fineValue ? fine(value) : plain(value);
+    if (m_tenths) {  // always one figure after the point, as a grade is read
+        char one[32];
+        std::snprintf(one, sizeof one, "%.1f", std::fabs(value) < 0.05 ? 0.0 : value);
+        number = one;
+    }
     const bool typing = m_typing && m_typing->id == id && m_editId == id;
     const float w = measure(number, 12, 400) + 1;
     if (typing) {

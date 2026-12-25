@@ -2272,6 +2272,7 @@ void Editor::tick() {
     }
     sourceOpened();
     scopesMeasured();
+    lookMade();
     if (m_scopeAgain != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > m_scopeAgain) {
         m_scopeAgain = {};
         m_scopeKey = -1;

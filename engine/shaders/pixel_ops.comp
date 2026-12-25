@@ -109,22 +109,50 @@ vec3 gradeCurves(vec3 c) {
     float sat = (1.0 + (2.0 * gradeCurve(4, h.x) - 1.0) * has) * 2.0 * gradeCurve(7, level) * 2.0 * gradeCurve(8, h.y);
     return max(gain * (vec3(y) + (l - vec3(y)) * sat), vec3(0.0));
 }
+vec3 gradeTints(vec3 c, float t[13]) {
+    float y = luma709(c);
+    if (y <= 1e-7) return c;
+    float x = log2(y / 0.18), dark = 1.0 - smooth01(-4.0, 0.0, x), light = smooth01(0.0, kWhiteStop, x), mid = 1.0 - dark - light;
+    vec3 o = c * exp2(0.006 * (vec3(t[0], t[1], t[2]) * dark + vec3(t[3], t[4], t[5]) * mid + vec3(t[6], t[7], t[8]) * light));
+    float k = t[9] > 0.5 ? y / max(luma709(o), 1e-9) : 1.0;
+    return o * k * exp2(0.015 * (t[10] * dark + t[11] * mid + t[12] * light));
+}
 vec3 gradeSecondary(vec3 c) {
     float m = gradeKey(pc.p, c);
+    if (pc.p[10] > 3.5) return vec3(m);
     if (pc.p[10] > 2.5) return vec3(toLin1(m));
     float q[16];
     for (int k = 0; k < 16; ++k) q[k] = tbl[k];
-    vec3 o = mix(c, gradeBasic(q, c), m);
+    float t[13];
+    for (int k = 0; k < 13; ++k) t[k] = tbl[16 + k];
+    vec3 o = mix(c, gradeTints(gradeBasic(q, c), t), m);
     if (pc.p[10] < 0.5) return o;
     return mix(vec3(pc.p[10] > 1.5 ? 0.0 : luma709(c)), o, m);
 }
 vec3 gradeBalance(vec3 c) {
+    float t[13];
+    for (int k = 0; k < 13; ++k) t[k] = pc.p[k];
+    return gradeTints(c, t);
+}
+vec3 gradeCreative(vec3 c) {
+    if (pc.p[1] != 0.0 || pc.p[2] != 1.0) c = gradeSaturate(c, pc.p[2], pc.p[1]);
+    c = max(c, vec3(0.0));
     float y = luma709(c);
-    if (y <= 1e-7) return c;
-    float x = log2(y / 0.18), dark = 1.0 - smooth01(-4.0, 0.0, x), light = smooth01(0.0, kWhiteStop, x), mid = 1.0 - dark - light;
-    vec3 t = vec3(pc.p[0], pc.p[1], pc.p[2]) * dark + vec3(pc.p[3], pc.p[4], pc.p[5]) * mid + vec3(pc.p[6], pc.p[7], pc.p[8]) * light;
-    vec3 o = c * exp2(0.006 * t);
-    return pc.p[9] > 0.5 ? o * (y / max(luma709(o), 1e-9)) : o;
+    if (y > 1e-7) {
+        float light = smooth01(-3.0, 3.0, log2(y / 0.18) + 2.0 * pc.p[9]);
+        vec3 o = c * exp2(0.7 * mix(vec3(pc.p[3], pc.p[4], pc.p[5]), vec3(pc.p[6], pc.p[7], pc.p[8]), light));
+        c = o * (y / max(luma709(o), 1e-9));
+    }
+    if (pc.p[0] != 0.0) {
+        vec3 v = toEnc(c), t = min(v, vec3(1.0)), u = vec3(1.0) - t;
+        c = toLin(v + pc.p[0] * (0.16 * u * u * u - 0.07 * t * t * t));
+    }
+    return c;
+}
+float gradeVignette(vec2 at, float aspect) {
+    vec2 q = abs(2.0 * at - 1.0) * (1.0 + (max(vec2(aspect, 1.0 / aspect), vec2(1.0)) - 1.0) * max(pc.p[3], 0.0));
+    float n = 2.0 + 8.0 * max(-pc.p[3], 0.0);
+    return pc.p[0] * smooth01(pc.p[1] - pc.p[2], pc.p[1] + pc.p[2], pow(pow(max(q.x, 1e-6), n) + pow(max(q.y, 1e-6), n), 1.0 / n));
 }
 
 float modeTone(float l, float contrast, float pivot, float black) {
@@ -236,6 +264,11 @@ void main() {
     if (op >= 17 && op <= 19) {                                         // grading: works on light, see Grade.h
         vec3 o = op == 17 ? gradeBasic(pc.p, lin) : op == 18 ? gradeBalance(lin) : gradeSaturate(lin, 1.0 + pc.p[1] / 100.0, pc.p[0] / 100.0);
         store0(i, vec4(max(o, vec3(0.0)) * a, a));
+        return;
+    }
+    if (op == 31) { store0(i, vec4(gradeCreative(lin) * a, a)); return; }
+    if (op == 32) {
+        store0(i, vec4(px.rgb * exp2(gradeVignette((vec2(pos) + 0.5) / vec2(pc.w, pc.h), float(pc.w) / float(pc.h))), a));
         return;
     }
     if (op == 28) { store0(i, vec4(gradeMode(lin) * a, a)); return; }     // Color Mode: see grade::mode

@@ -568,7 +568,7 @@ public:
     int titleToolForTests() const { return m_titleTool; }
     std::string titleDumpForTests() const;
     // where the last paint put things on the timeline
-    void settleForTests() { sourceOpened(true); scopesMeasured(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    void settleForTests() { sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     bool travellingForTests() const { return m_view.on(); }
     std::string saidForTests() const { return m_said; }
@@ -812,6 +812,8 @@ private:
     void paintDemoTimeline(const Rect& r, const std::vector<DemoTrack>& tracks, double at, float show);
     void paintDemoColour(const Rect& panel, float show);
     void gradeDemo(double t);  // the photo of the Color card through its three wheels
+    void paintLook(float x0, float x1, float& y);
+    void paintLumetriSettings(const Rect& b);
     void drawColourWheel(const Rect& w, double dx, double dy, const std::function<Color(Color)>& tone);
     bool firstRunKey(int vk);
     void finishFirstRun(bool skipped);
@@ -903,6 +905,7 @@ private:
     std::shared_ptr<ColourWork> m_colourWork;
     unsigned m_editStamp = 0, m_pictureStamp = 0;  // edits; frames shown on the Program monitor
     bool m_fineValue = false;
+    bool m_tenths = false;  // the numbers of a grade: 0.0
     void paintColorControls(const Rect& b);
     void paintColourHud();
     void paintClipGrid(const Rect& b);
@@ -981,6 +984,24 @@ private:
     std::pair<std::string, int> m_curveHeld{"", -1};
     int m_curveChannel = 0;
     float m_lumScroll = 0, m_lumLength = 0;
+    bool m_lumSettings = false, m_lumThree = false;  // the panel's second page; HSL Secondary corrected with three wheels
+    // The look on the clip's own picture: made beside the interface, the last one shown until the next is ready.
+    struct LookPicture {
+        std::vector<std::uint8_t> rgba;
+        int w = 0, h = 0;
+        std::string key;
+    };
+    struct LookWork {
+        LookPicture picture;
+        std::thread thread;
+        std::atomic<bool> done{false};
+        ~LookWork() { if (thread.joinable()) thread.join(); }
+    };
+    LookPicture m_look1;
+    std::unique_ptr<LookWork> m_lookWork;
+    unsigned m_lookStamp = 0;
+    void lookMade(bool wait = false);
+    std::map<int, std::vector<std::uint8_t>> m_wheels;  // the ring of a colour wheel, by its size in pixels
     void paintScopes(const Rect& b);
     // TrackMixer.cpp
     void paintAudioMixer(const Rect& b);

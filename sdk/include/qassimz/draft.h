@@ -359,6 +359,16 @@ typedef struct qd_tone { double temperature, tint, exposure, contrast, highlight
 QD_API int qd_curve_samples(const char* points, int wrap, int flat, int count, float* out);
 QD_API int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint);
 QD_API int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out);
+/* The looks of the engine: [{id,name}]. An id, or the path of a .cube file, is the name of fx.color.lumetri_creative. */
+QD_API const char* qd_looks_json(void);
+/* A picture of the clip at a sequence time as it reaches its look, with this one on it by `intensity` percent: width x
+ * height of straight sRGB RGBA. "" for none. */
+QD_API int qd_clip_look_preview(qd_project* p, qd_id seq, qd_id clip, double time, const char* look, double intensity,
+                                unsigned char* rgba, int width, int height);
+/* What makes the picture at `time` look like the one at `reference`: nine tints and three lights as
+ * fx.color.color_balance takes them (shadowRed ... highlightBlue, shadowLuma ... highlightLuma), then a saturation in
+ * percent for fx.color.lumetri_creative. Nothing is changed. */
+QD_API int qd_clip_match(qd_project* p, qd_id seq, qd_id clip, double time, double reference, double out[13]);
 
 /* The grade of a whole sequence: a clip that every effect and mask function takes, over the finished frame. It is on no
  * track, and always there. 0 when there is no such sequence. */

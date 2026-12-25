@@ -102,13 +102,19 @@ target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
 target_compile_options(FilmDraftPro2027 PRIVATE /Zi)
 target_link_options(FilmDraftPro2027 PRIVATE /DEBUG)
 # The interface fonts beside the program (build and install).
+# Only what changed: a file that is the same is not written again, so a font some program holds open does not stop the build.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+  set(QD_COPY_TREE copy_directory_if_different)
+else()
+  set(QD_COPY_TREE copy_directory)
+endif()
 add_custom_command(TARGET FilmDraftPro2027 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_APP_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/boards $<TARGET_FILE_DIR:FilmDraftPro2027>/boards
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FilmDraftPro2027>/tokens
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/icons $<TARGET_FILE_DIR:FilmDraftPro2027>/icons
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/menus $<TARGET_FILE_DIR:FilmDraftPro2027>/menus
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/fx $<TARGET_FILE_DIR:FilmDraftPro2027>/fx)
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${DRAFTUI_APP_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/boards $<TARGET_FILE_DIR:FilmDraftPro2027>/boards
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FilmDraftPro2027>/tokens
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/icons $<TARGET_FILE_DIR:FilmDraftPro2027>/icons
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/menus $<TARGET_FILE_DIR:FilmDraftPro2027>/menus
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/fx $<TARGET_FILE_DIR:FilmDraftPro2027>/fx)
 install(TARGETS FilmDraftPro2027 RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
 # The interface, sealed (owner, 20 Dec 2026: like Adobe, nothing of the interface is a loose file the user can open).
 # The screens (boards), sizes and themes (tokens), icons, menus, effect specs and fonts are packed by qd-pack into one

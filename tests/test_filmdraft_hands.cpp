@@ -805,7 +805,7 @@ FTEST(filmdraft_the_colour_panel_grades_by_hand) {
         const auto r = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value();
         for (const auto& fx : r.at("result").at("effects").asArray())
             if (fx.at("type").asString() == type) {
-                if (std::string(key) == "enabled") return fx.at("enabled");
+                if (std::string(key) == "enabled" || std::string(key) == "given") return fx.at(key);
                 for (const auto& p : fx.at("params").asArray())
                     if (p.at("key").asString() == key) return p.at("value");
             }
@@ -837,6 +837,33 @@ FTEST(filmdraft_the_colour_panel_grades_by_hand) {
     d.drag(gx, gy - 30, gx, gy - 30, kCtrl);
     const std::string back = value("fx.color.lumetri_curves", "master").asString();
     FCHECK(std::count(back.begin(), back.end(), ';') == 1);
+    // The look: the arrow puts the next one on, and what is made last still works after the correction and before the curves.
+    FCHECK(d.ed.pressControl("lum:open:Creative"));
+    d.paint();
+    FCHECK(d.ed.pressControl("lum:look-next"));
+    d.paint();
+    FCHECK(value("fx.color.lumetri_creative", "given").asString().rfind("look:", 0) == 0);
+    std::vector<std::string> order;
+    {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        const auto got = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value();
+        for (const auto& fx : got.at("result").at("effects").asArray()) order.push_back(fx.at("type").asString());
+    }
+    FCHECK((order == std::vector<std::string>{"fx.color.lumetri_basic", "fx.color.lumetri_creative", "fx.color.lumetri_curves"}));
+    // A wheel pulled up is red, whatever its slot says of the light; the slot is its own setting.
+    FCHECK(d.ed.pressControl("lum:open:Color Wheels & Match"));
+    d.paint();
+    const auto [wx, wy] = d.spot("lum:wheel:midtone");
+    d.drag(wx, wy, wx, wy - 40);
+    FCHECK(value("fx.color.color_balance", "midtoneRed").asNumber() > 5 && value("fx.color.color_balance", "midtoneGreen").asNumber() < -2 && value("fx.color.color_balance", "shadowRed").asNumber() == 0);
+    const auto [lx, ly] = d.spot("lum:wheel:midtone:luma");
+    d.drag(lx, ly, lx, ly - 12);
+    FCHECK(value("fx.color.color_balance", "midtoneLuma").asNumber() > 5);
+    FCHECK(d.ed.pressControl("lum:open:HSL Secondary"));
+    d.paint();
+    FCHECK(d.ed.pressControl("lum:count:sat"));
+    d.paint();
+    FCHECK(value("fx.color.hsl_secondary", "satOff").asBool() || value("fx.color.hsl_secondary", "satOff").asNumber() > 0);
     FCHECK(d.ed.pressControl("lum:reset"));
     d.paint();
     FCHECK(value("fx.color.lumetri_curves", "master").isNull() && value("fx.color.lumetri_basic", "contrast").isNull());

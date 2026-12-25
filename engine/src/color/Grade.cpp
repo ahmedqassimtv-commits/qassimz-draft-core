@@ -164,14 +164,65 @@ Rgb basic(const float p[16], Rgb l) {
     return {std::max(c.r, 0.f), std::max(c.g, 0.f), std::max(c.b, 0.f)};
 }
 
-Rgb balance(const float t[9], bool keep, Rgb c) {
+Rgb balance(const float t[9], bool keep, Rgb c, const float* lights) {
     const float y = luma(c);
     if (y <= 1e-7f) return c;
     const float x = std::log2(y / kGrey), dark = 1 - smooth(-4, 0, x), light = smooth(0, kWhiteStop, x), mid = 1 - dark - light;
     const auto gain = [&](int i) { return std::exp2(0.006f * (t[i] * dark + t[i + 3] * mid + t[i + 6] * light)); };
     const Rgb o{c.r * gain(0), c.g * gain(1), c.b * gain(2)};
-    const float k = keep ? y / std::max(luma(o), 1e-9f) : 1;
+    float k = keep ? y / std::max(luma(o), 1e-9f) : 1;
+    if (lights) k *= std::exp2(0.015f * (lights[0] * dark + lights[1] * mid + lights[2] * light));
     return {o.r * k, o.g * k, o.b * k};
+}
+
+// ---------------------------------------------------------------- the look
+bool Creative::rests() const {
+    return faded == 0 && vibrance == 0 && saturation == 100 && shadow[0] == 0 && shadow[1] == 0 && highlight[0] == 0 && highlight[1] == 0;
+}
+
+Rgb wheel(float x, float y) { return {y, -0.8660254f * x - 0.5f * y, 0.8660254f * x - 0.5f * y}; }
+
+void pack(const Creative& c, float p[16]) {
+    const Rgb s = wheel(c.shadow[0], c.shadow[1]), h = wheel(c.highlight[0], c.highlight[1]);
+    const float all[] = {c.faded / 100, c.vibrance / 100, c.saturation / 100, s.r, s.g, s.b, h.r, h.g, h.b, c.balance / 100};
+    std::copy(std::begin(all), std::end(all), p);
+}
+
+Rgb creative(const float p[16], Rgb c) {
+    if (p[1] != 0 || p[2] != 1) c = saturate(c, p[2], p[1]);
+    c = {std::max(c.r, 0.f), std::max(c.g, 0.f), std::max(c.b, 0.f)};
+    if (const float y = luma(c); y > 1e-7f) {
+        const float light = smooth(-3, 3, std::log2(y / kGrey) + 2 * p[9]), dark = 1 - light;
+        const Rgb o{c.r * std::exp2(0.7f * (p[3] * dark + p[6] * light)), c.g * std::exp2(0.7f * (p[4] * dark + p[7] * light)), c.b * std::exp2(0.7f * (p[5] * dark + p[8] * light))};
+        const float k = y / std::max(luma(o), 1e-9f);
+        c = {o.r * k, o.g * k, o.b * k};
+    }
+    if (p[0] != 0) {
+        const auto fade = [&](float l) {
+            const float v = linearToSrgb(l), up = 1 - std::min(v, 1.f), top = std::min(v, 1.f);
+            return srgbToLinear(v + p[0] * (0.16f * up * up * up - 0.07f * top * top * top));
+        };
+        c = {fade(c.r), fade(c.g), fade(c.b)};
+    }
+    return c;
+}
+
+// ---------------------------------------------------------------- vignette
+void pack(const Vignette& v, float p[16]) {
+    p[0] = v.amount;
+    p[1] = 0.2f + 1.4f * v.midpoint / 100;             // where half of it is reached: the frame's sides are at 1
+    p[2] = 0.01f + 0.9f * v.feather / 100;
+    p[3] = std::clamp(v.roundness / 100, -1.f, 1.f);
+}
+
+float vignette(const float p[16], float x, float y, float aspect) {
+    float across = std::fabs(2 * x - 1), down = std::fabs(2 * y - 1);
+    const float wide = std::max(aspect, 1.f), tall = std::max(1 / std::max(aspect, 1e-6f), 1.f), round = std::max(p[3], 0.f);
+    // Up to a circle through the middle of the short sides one way, up to the frame's own rectangle the other.
+    across *= 1 + (wide - 1) * round, down *= 1 + (tall - 1) * round;
+    const float n = 2 + 8 * std::max(-p[3], 0.f);
+    const float d = std::pow(std::pow(across, n) + std::pow(down, n), 1 / n);
+    return p[0] * smooth(p[1] - p[2], p[1] + p[2], d);
 }
 
 // ---------------------------------------------------------------- curves
@@ -304,10 +355,16 @@ float key(const float p[16], Rgb linear) {
     return p[9] > 0.5f ? 1 - m : m;
 }
 
-Rgb secondary(const float p[16], const float correction[16], Rgb c) {
+Rgb correct(const float* t, Rgb c) {
+    c = basic(t, c);
+    return balance(t + 16, t[25] > 0.5f, c, t + 26);
+}
+
+Rgb secondary(const float p[16], const float* correction, Rgb c) {
     const float m = key(p, c);
+    if (p[10] > 3.5f) return {m, m, m};
     if (p[10] > 2.5f) return {srgbToLinear(m), srgbToLinear(m), srgbToLinear(m)};
-    const Rgb to = m > 0 ? basic(correction, c) : c;
+    const Rgb to = m > 0 ? correct(correction, c) : c;
     const Rgb o{c.r + (to.r - c.r) * m, c.g + (to.g - c.g) * m, c.b + (to.b - c.b) * m};
     if (p[10] < 0.5f) return o;
     const float rest = p[10] > 1.5f ? 0 : luma(c);
@@ -499,6 +556,53 @@ Basic autoTone(const std::vector<Rgb>& pixels) {
     b.temperature = std::round(b.temperature * 10) / 10;
     b.tint = std::round(b.tint * 10) / 10;
     return b;
+}
+
+namespace {
+// A picture as three tones: how bright each is in stops, and what colour it leans to, in stops of each channel.
+struct Tones { double level[3] = {}, lean[3][3] = {}, colour = 0; };
+Tones tonesOf(const std::vector<Rgb>& pixels) {
+    Tones t;
+    std::vector<std::pair<float, const Rgb*>> by;
+    by.reserve(pixels.size());
+    for (const Rgb& c : pixels)
+        if (const float y = luma(c); y > 1e-5f) by.emplace_back(std::log2(y / kGrey), &c);
+    if (by.size() < 9) return t;
+    std::sort(by.begin(), by.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (std::size_t z = 0; z < 3; ++z) {
+        const std::size_t from = by.size() * z / 3, to = by.size() * (z + 1) / 3;
+        double sum[4] = {};
+        for (std::size_t i = from; i < to; ++i) {
+            sum[0] += by[i].second->r, sum[1] += by[i].second->g, sum[2] += by[i].second->b;
+            sum[3] += by[i].first;
+        }
+        t.level[z] = sum[3] / double(to - from);
+        const double y = 0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2];
+        for (int c = 0; c < 3; ++c) t.lean[z][c] = std::log2(std::max(sum[c], 1e-9) / std::max(y, 1e-9));
+    }
+    for (const auto& [x, c] : by) {
+        const float hi = std::max({c->r, c->g, c->b}), lo = std::min({c->r, c->g, c->b});
+        t.colour += hi > 0 ? (hi - lo) / hi : 0;
+    }
+    t.colour /= double(by.size());
+    return t;
+}
+}  // namespace
+
+Match match(const std::vector<Rgb>& from, const std::vector<Rgb>& to) {
+    Match m;
+    const Tones want = tonesOf(to);
+    std::vector<Rgb> now = from;
+    for (int round = 0; round < 12; ++round) {  // one range leans on the next: a few steps settle all three
+        const Tones have = tonesOf(now);
+        for (std::size_t z = 0; z < 3; ++z) {
+            m.lights[z] = std::clamp(m.lights[z] + float(0.6 * (want.level[z] - have.level[z]) / 0.015), -100.f, 100.f);
+            for (std::size_t c = 0; c < 3; ++c) m.tints[z * 3 + c] = std::clamp(m.tints[z * 3 + c] + float(0.6 * (want.lean[z][c] - have.lean[z][c]) / 0.006), -100.f, 100.f);
+        }
+        if (have.colour > 0.01) m.saturation = std::clamp(m.saturation * float(std::pow(std::max(want.colour, 0.0) / have.colour, 0.5)), 0.f, 200.f);
+        for (std::size_t i = 0; i < from.size(); ++i) now[i] = balance(m.tints, true, saturate(from[i], m.saturation / 100, 0), m.lights);
+    }
+    return m;
 }
 
 }  // namespace qd::grade
