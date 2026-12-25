@@ -15,6 +15,7 @@
 
 #include "qd/graph/NodeGraph.h"
 #include "qd/media/Media.h"
+#include "qd/perf/Stages.h"
 #include "qd/image/ImageOps.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Project.h"
@@ -360,4 +361,30 @@ PTEST(playback_a_picture_on_the_card_is_fetched_only_when_read) {
     const auto lost = std::make_shared<FakeCard>();
     lost->gone = true;
     PCHECK(Image::fromCard(lost, 4, 2).pixel(3, 1).a == 0);
+}
+
+// Dragging back through a file with few key frames: the frames that were passed on the way to where the hand was are still
+// there, so going back over them decodes nothing. And they are the right ones.
+PTEST(playback_going_back_reads_nothing_again) {
+    const std::string file = longGop();
+    if (file.empty()) return;
+    auto there = openMediaReader(file), straight = openMediaReader(file);
+    PCHECK(there && straight);
+    if (!there || !straight) return;
+    std::vector<float> right;
+    for (int i = 0; i <= 45; ++i) {
+        auto f = straight.value()->videoFrame(Rational(i, 25));
+        right.push_back(f ? f.value()->pixel(100, 90).r : -1);
+    }
+    PCHECK(bool(there.value()->videoFrame(Rational(45, 25))));
+    perf::enableStageTiming(true);
+    perf::resetStageTimes();
+    bool same = true;
+    for (int i = 44; i >= 0; --i) {
+        auto f = there.value()->videoFrame(Rational(i, 25));
+        same = same && f && std::abs(f.value()->pixel(100, 90).r - right[std::size_t(i)]) < 1e-4f;
+    }
+    PCHECK(same);
+    PCHECK(perf::stageMillis()[std::size_t(perf::Stage::Decode)] == 0);
+    perf::enableStageTiming(false);
 }

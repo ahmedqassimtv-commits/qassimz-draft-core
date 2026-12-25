@@ -12,6 +12,7 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -569,8 +570,7 @@ public:
             return img;
         }
         if (!d->image) {
-            d->image = std::move(img);
-            d->frame.reset();
+            d->image = std::move(img);  // the frame stays: remember() lets go of the picture first
             d->small.reset();
         }
         return d->image;
@@ -579,9 +579,20 @@ public:
     struct FreeFrame { void operator()(AVFrame* f) const { av_frame_free(&f); } };
     struct Decoded {
         double pts = 0;
-        std::shared_ptr<AVFrame> frame;  // until it has been converted
-        ConstImagePtr image, small;      // whole, and at the size a window last asked for
+        std::shared_ptr<AVFrame> frame;  // as it was decoded
+        ConstImagePtr image, small;      // converted: whole, and at the size a window last asked for
+        int64_t bytes = 0;               // of the frame
+        Decoded() = default;
+        Decoded(const Decoded&) = delete;
+        Decoded& operator=(const Decoded&) = delete;
+        ~Decoded() { s_kept -= bytes; }
     };
+    // Decoded frames of every open file together. A film cut from forty files must not hold forty times what one may.
+    static inline std::atomic<int64_t> s_kept{0};
+    static int64_t mostKept() {
+        static const int64_t most = std::clamp<int64_t>(int64_t(sys::systemInfo().ramBytes / 12), int64_t(256) << 20, int64_t(1536) << 20);
+        return most;
+    }
     using DecodedPtr = std::shared_ptr<Decoded>;
 
     // One place in the file being read on from. A file that is cut up and put together again is read in several places at
@@ -590,7 +601,7 @@ public:
     struct Place {
         std::unique_ptr<Demux> file;
         DecodedPtr last;                // where it stands
-        std::deque<DecodedPtr> recent;  // the last few frames
+        std::deque<DecodedPtr> recent;  // the last frames, the newest behind
         double heading = -1;            // while it decodes: what it is on its way to
         bool busy = false;
         uint64_t used = 0;
@@ -602,6 +613,9 @@ public:
         d->pts = pts;
         d->frame = std::shared_ptr<AVFrame>(av_frame_alloc(), FreeFrame{});
         av_frame_ref(d->frame.get(), file.frame);
+        for (const AVBufferRef* b : d->frame->buf)
+            if (b) d->bytes += int64_t(b->size);
+        s_kept += d->bytes;
         return d;
     }
 
@@ -619,6 +633,10 @@ public:
         if (m_recentLimit == 0) {
             const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 8.0;
             m_recentLimit = size_t(std::clamp(512.0 * 1024 * 1024 / frameBytes, 2.0, 8.0));
+            // As they were decoded they are far smaller than as pictures. A drag to the left asks for the frame before,
+            // and the one before that: in a file with a key frame every few seconds each of them meant decoding from the
+            // key frame again, though all of them had just been passed. Kept, a whole stretch of the way back is there.
+            m_passedLimit = std::max(m_recentLimit, size_t(std::clamp(frameDur > 0 ? 256.0 * 1024 * 1024 / (frameBytes * 3 / 16 * (m_info.bitDepth > 8 ? 2 : 1)) : 0.0, 8.0, 60.0)));
         }
         Place* place = nullptr;
         for (;;) {
@@ -670,7 +688,7 @@ public:
                 sought = true;
             }
             // Frames within this many of the target are kept too: the next requests are likely for them.
-            const double keepFrom = target - double(m_recentLimit) * frameDur;
+            const double keepFrom = target - double(m_passedLimit) * frameDur;
             // The last decoded frame: when the decoder runs dry (target at or past the last frame) avcodec_receive_frame
             // has already emptied the file's frame.
             // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
@@ -710,7 +728,9 @@ public:
         for (auto& r : p.recent)
             if (std::abs(r->pts - d->pts) < 1e-6) { r = d; return; }
         p.recent.push_back(d);
-        while (p.recent.size() > m_recentLimit) p.recent.pop_front();
+        const std::size_t most = s_kept.load() > mostKept() ? m_recentLimit : m_passedLimit;
+        while (p.recent.size() > most) p.recent.pop_front();
+        for (std::size_t i = 0; i + m_recentLimit < p.recent.size(); ++i) p.recent[i]->image.reset(), p.recent[i]->small.reset();
     }
 
     Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) override {
@@ -951,7 +971,8 @@ private:
     std::mutex m_videoMutex, m_audioMutex;
     std::mutex m_convertMutex;                             // the two below, and the colour profile found on the way
     std::vector<std::unique_ptr<FrameToRgb>> m_converters; // idle ones: as many as ever converted at once
-    size_t m_recentLimit = 0;                              // set from the frame size on first use
+    size_t m_recentLimit = 0;                              // pictures kept; set from the frame size on first use
+    size_t m_passedLimit = 0;                              // frames kept as they were decoded
 
     SwrContext* m_swr = nullptr;
     AudioFormat m_outFmt{0, 0};
