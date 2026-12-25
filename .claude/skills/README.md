@@ -1,6 +1,8 @@
 # Project skills
 
-84 skills for work on Draft Core and its apps, loaded by any Claude session working in this repository.
+Start with `draft-core-playbook`: our own, written from the work on this repository.
+
+84 more skills for work on Draft Core and its apps, loaded by any Claude session working in this repository.
 Source: claude-code-templates 1.29.7 (MIT, see LICENSE-claude-code-templates), selected for this project
 (C++, video/audio, engine performance, architecture, tests, debugging, Windows build, GitHub CI, security, UI,
 documentation). Each was scanned before it was added (no download-and-run, destructive or exfiltration code, no
