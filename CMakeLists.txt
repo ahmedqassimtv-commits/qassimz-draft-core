@@ -491,3 +491,14 @@ if(QD_BUILD_TESTS)
   target_compile_definitions(qd-tests PRIVATE QD_TEST_PLUGIN_DIR="$<TARGET_FILE_DIR:qcore-plugin-sample-exposure>")
   add_test(NAME qd-tests COMMAND qd-tests)
 endif()
+
+# ---------------------------------------------------------------- one program at a time
+# FilmDraft Pro and what it runs with, and nothing of the other programs or the tests:
+#   cmake --build --preset windows-release --target filmdraft
+set(_filmdraft_parts "")
+foreach(_part FilmDraftPro2027 EffectDraftCore qassimz-ipc-worker qd-aex-host qd-bench)
+  if(TARGET ${_part})
+    list(APPEND _filmdraft_parts ${_part})
+  endif()
+endforeach()
+add_custom_target(filmdraft DEPENDS ${_filmdraft_parts})
