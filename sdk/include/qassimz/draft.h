@@ -795,6 +795,7 @@ typedef struct qd_export_options {
     int audio_sample_rate; /* Hz; 0 = the sequence's */
     int audio_channels;  /* 1 or 2; 0 = the sequence's */
     int use_previews;    /* 1 = take the rendered previews where there are any */
+    int no_audio;        /* 1 = a video file with its picture and no sound */
 } qd_export_options;
 
 /* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format

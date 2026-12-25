@@ -875,6 +875,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
                 if (!m_checkError.empty())
                     std::fprintf(stderr, "script: %s\n", m_checkError.c_str());
                 m_exitCode = m_checkError.empty() ? 0 : 2;
+                m_start.reset();  // its thread still draws: a process that leaves under it can hang on what it held
                 endScriptedRun(m_exitCode);
             }
         } else {
@@ -884,7 +885,9 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (const std::wstring shot = seamVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_start) {
         for (int i = 0; i < 200 && !m_start->handle(); ++i) Sleep(25);
         Sleep(400);  // it has come up by then
-        ExitProcess(saveWindowPng(static_cast<HWND>(m_start->handle()), shot) ? 0 : 3);
+        const bool saved = saveWindowPng(static_cast<HWND>(m_start->handle()), shot);
+        m_start.reset();
+        ExitProcess(saved ? 0 : 3);
     }
     // Warm up system fonts and audio device lists in the background after the workspace is ready to show.
     m_warmThread = std::thread([] {

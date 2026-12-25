@@ -430,7 +430,7 @@ void ExportQueue::runJob(size_t /*index*/, const Entry& snap) {
                     eo.encode.videoCodec = f->codec;
                     eo.encode.container = f->container;
                     eo.encode.audioCodec = snap.req.audioCodec.empty() ? f->audioCodec : snap.req.audioCodec;
-                    eo.encode.withAudio = !eo.encode.audioCodec.empty();
+                    eo.encode.withAudio = !eo.encode.audioCodec.empty() && !snap.req.noAudio;
                     eo.encode.hardware = snap.req.hardware ? HardwareMode::Auto : HardwareMode::Off;
                     eo.encode.allowGpl = snap.req.allowGpl;
                     eo.encode.useExternalEncoder = f->externalEncoder;

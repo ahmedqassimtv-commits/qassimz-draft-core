@@ -1865,6 +1865,7 @@ private:
     Rect m_projectArea{};
     void paintProjectTile(const Rect& area, const ProjectRow& r, float x, float y);
     void paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows);
+    std::map<qd_id, std::string> m_queueSends;    // queued exports whose file goes to the services switched on
     std::map<qd_id, std::string> m_queueImports;  // queued exports whose file comes into the project
     void renderPreviews(double from, double to, bool redOnly = false);  // render and store what does not play, on a worker
     float renderProgress() const { return m_renderProgress; }
@@ -2227,6 +2228,13 @@ private:
         bool gpuQuality = false;  // the quality counts while the GPU may encode, even when the software encoder has none
     };
     const std::vector<ExportRow>& exportRows();
+    std::vector<qd::Json>& exportPresets();  // the person's own, read once
+    void writeExportPresets();
+    void saveExportPreset(const std::string& name);
+    std::pair<double, double> exportRange() const;
+    bool sendToServices(const std::string& path);
+    std::optional<std::vector<qd::Json>> m_exportPresets;
+    std::vector<const ExportRow*> exportOffered();  // those this machine writes, by name
     // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
     // format's defaults instead of being carried across.
     std::string m_exportLastFormat;
