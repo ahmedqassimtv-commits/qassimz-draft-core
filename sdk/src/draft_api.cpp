@@ -1753,6 +1753,11 @@ void qd_playback_free(qd_playback* pb) { delete pb; }
 void qd_playback_play(qd_playback* pb, double rate) { if (pb) pb->engine->play(rate); }
 void qd_playback_pause(qd_playback* pb) { if (pb) pb->engine->pause(); }
 void qd_playback_seek(qd_playback* pb, double t) { if (pb) pb->engine->seek(secs(t)); }
+void qd_playback_refresh(qd_playback* pb) {
+    try {
+        if (pb) pb->engine->refresh();
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
 void qd_playback_scrub(qd_playback* pb, double t) {
     try {
     if (pb) pb->engine->scrub(secs(t));

@@ -35,6 +35,7 @@ struct Node {
     std::vector<float> ratios;           // Split: sizes, sum = 1
     std::vector<std::string> panels;     // Stack: tab order
     int active = 0;                      // Stack: visible tab
+    float stripWidth = 0;                // Stack of tools: the width it was pulled to, px (0 = one column)
 };
 
 // Center: a tab in the group; Left..Bottom: beside the group; Outer*: along the whole frame's edge (board "Docking").

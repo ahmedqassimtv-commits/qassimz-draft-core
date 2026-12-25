@@ -2127,14 +2127,21 @@ const std::vector<std::pair<std::string, std::string>>& Editor::blendModes() {
     return modes;
 }
 
-// ---------------------------------------------------------------- Tools: one column, each in the strip's middle
+// ---------------------------------------------------------------- Tools: one column in the strip's middle, and pulled wider
+// as many columns as there is room for, up to one row
 void Editor::paintTools(const Rect& b) {
     struct Tool { const char* id; const char* icon; bool more; };
     const Tool tools[] = {{"select", "select", false}, {"track", "track-fwd", true}, {"ripple", "ripple", true}, {"blade", "blade", false},
                           {"slip", "slip", true},     {"pen", "pen", true},          {"hand", "hand", true},     {"type", "type", true}};
-    float y = b.y + S::stripTop;
-    for (const auto& t : tools) {
-        const Rect r{std::round(b.x + (b.w - S::control) / 2), y, S::control, S::control};
+    constexpr int kTools = int(std::size(tools));
+    const float step = S::control + S::controlGap;
+    const int columns = std::clamp(int((b.w - S::controlGap) / step), 1, kTools);
+    const float x0 = columns == 1 ? std::round(b.x + (b.w - S::control) / 2) : b.x + S::controlGap;
+    for (int i = 0; i < kTools; ++i) {
+        const Tool& t = tools[i];
+        const float y = b.y + S::stripTop + float(i / columns) * step;
+        if (i && y + S::control > b.bottom()) break;
+        const Rect r{x0 + float(i % columns) * step, y, S::control, S::control};
         // Slip and Slide share one button, as in Premiere.
         // Tools that belong together share a button: it shows the one chosen last, and holding or right-clicking it
         // offers the others.
@@ -2183,8 +2190,6 @@ void Editor::paintTools(const Rect& b) {
             th.tipKeys = shortcutOf(n->second.first);
             th.tipBody = n->second.second;
         }
-        y += S::control + S::controlGap;
-        if (y + S::control > b.bottom()) break;
     }
 }
 

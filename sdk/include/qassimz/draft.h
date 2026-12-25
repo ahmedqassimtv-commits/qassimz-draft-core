@@ -419,6 +419,8 @@ QD_API void qd_playback_free(qd_playback* pb);
 QD_API void qd_playback_play(qd_playback* pb, double rate);   /* 1, 2, 4, -1, -2 ... (J/K/L) */
 QD_API void qd_playback_pause(qd_playback* pb);
 QD_API void qd_playback_seek(qd_playback* pb, double seconds);
+/* After an edit: the picture and the sound follow it and the playhead is left where it is, playing or not. */
+QD_API void qd_playback_refresh(qd_playback* pb);
 QD_API void qd_playback_step(qd_playback* pb, int frames);
 QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* negative = no in/out point */
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);

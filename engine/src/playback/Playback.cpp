@@ -20,6 +20,8 @@ namespace {
 double secondsSince(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 constexpr size_t kAudioBlock = 1024;
 constexpr double kIdleSeconds = 20;      // paused with nothing to render for this long: memory kept for speed is given back
+constexpr double kKeptThroughAnEdit = 0.08;  // seconds of the sound already mixed that an edit while it plays leaves alone
+constexpr std::chrono::milliseconds kQuietAfterEdit{200};
 constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the wall clock
 } // namespace
 
@@ -171,6 +173,28 @@ void PlaybackEngine::seek(Time t) {
     flushAudioLocked(s);
     m_passedOver = -1;
     m_seekRequest = frameOf(s);
+    m_wakeVideo.notify_all();
+}
+
+// Something in the sequence was changed. The clock is not touched: going back to where the window last saw the playhead
+// threw away the sound that was ready and set the playhead back a little, every time a control moved while it played.
+void PlaybackEngine::refresh() {
+    double duration;
+    {
+        std::shared_lock pl(m_project->lock);
+        duration = m_seq->duration().toDouble();
+    }
+    std::lock_guard lk(m_mutex);
+    m_duration = duration;
+    if (m_state != PlayState::Playing) {
+        const double s = std::clamp(clockSecondsLocked(), 0.0, std::max(0.0, m_duration));
+        reanchorLocked(s);
+        m_audioDriven = false;
+        flushAudioLocked(s);  // what play() would start with is of before the edit...
+        m_audioQuietUntil = Clock::now() + kQuietAfterEdit;  // ...and is mixed once the hand rests, not for each move of it
+        m_passedOver = -1;
+        m_seekRequest = frameOf(s);
+    }
     m_wakeVideo.notify_all();
 }
 
@@ -334,6 +358,7 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
         if (cur != m_lastShownIndex && playing) ++m_stats.framesShown;
         m_lastShown = it->second;
         m_lastShownIndex = cur;
+        m_shownRevision = m_framesRevision;
     } else {
         if (playing && cur != m_lastCountedIndex && cur != m_lastShownIndex) {
             ++m_stats.framesDropped;
@@ -345,10 +370,12 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
             auto ub = m_frames.lower_bound(cur);
             if (ub != m_frames.begin()) {
                 --ub;
-                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || !playing) {
+                // Standing still, what is nearest the playhead: a drag backwards has better than the last frame before it.
+                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || (!playing && cur - ub->first <= std::abs(m_lastShownIndex - cur))) {
                     if (playing && ub->first != m_lastShownIndex) ++m_stats.framesShown;
                     m_lastShown = ub->second;
                     m_lastShownIndex = ub->first;
+                    m_shownRevision = m_framesRevision;
                 }
             }
         } else {
@@ -473,6 +500,21 @@ PlaybackStats PlaybackEngine::stats() const {
     s.renderWorkers = m_opt.renderWorkers;
     s.avgRenderMs = m_stats.framesRendered ? m_renderMsTotal / double(m_stats.framesRendered) : 0;
     return s;
+}
+
+// While something is dragged, edits come faster than pictures are made, so every picture is behind by the time it is ready
+// and one after the other was thrown away: the monitor stood still until the hand did. Each is newer than the one on the
+// screen, though, so it is shown; the last edit's own picture follows and settles it. Never backwards: not an older
+// revision, and not a frame farther from the playhead than what is there.
+void PlaybackEngine::showWhatIsMadeLocked(int64_t index, const ConstImagePtr& picture, uint64_t revision) {
+    if (m_state == PlayState::Playing && m_framesRevision == revision) return;  // frame() takes these when their time comes
+    if (m_lastShown && revision < m_shownRevision) return;
+    const int64_t cur = frameOf(clockSecondsLocked());
+    if (m_state == PlayState::Playing && (index > cur) == (m_rate > 0) && index != cur) return;  // not before its time
+    if (m_lastShown && std::abs(index - cur) > std::abs(m_lastShownIndex - cur)) return;
+    m_lastShown = picture;
+    m_lastShownIndex = index;
+    m_shownRevision = revision;
 }
 
 // ---------------------------------------------------------------- video thread
@@ -618,6 +660,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
+        if (r.value() && muted == m_muteEffects && grid == m_grid) showWhatIsMadeLocked(target, r.value(), renderedRev);
         if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) {
             qd::perf::Probe thrown("video.thrown_away", renderedRev != m_framesRevision ? 1 : 2);  // 1: edited meanwhile
             continue;  // stale by now
@@ -700,6 +743,7 @@ void PlaybackEngine::audioLoop() {
             std::unique_lock lk(m_mutex);
             auto needWork = [&] {
                 if (m_rate != 1.0 && m_state == PlayState::Playing) return false;  // shuttle: no audio
+                if (m_state != PlayState::Playing && Clock::now() < m_audioQuietUntil) return false;
                 // Device watchdog: if nobody has pulled audio for a while, the wall clock takes over again.
                 if (m_state == PlayState::Playing && m_audioDriven && secondsSince(m_anchorWall) > kDeviceTimeout) {
                     const double pos = m_anchorSec + double(m_samplesSinceAnchor) / sr;
@@ -737,9 +781,11 @@ void PlaybackEngine::audioLoop() {
         }
         if (rev != m_audioRevision) {
             if (m_audioRevision != 0 && m_ringFill > 0) {
-                // Edited while playing: re-mix from the read head so the change is heard right away.
-                m_audioCursor -= int64_t(m_ringFill);
-                m_ringRead = m_ringFill = 0;
+                // Edited: mixed again from a moment after the read head. What lies before that is played as it is, so a
+                // control that is dragged while it plays is heard at once and never empties the ring under the device.
+                const size_t kept = std::min(m_ringFill, size_t(kKeptThroughAnEdit * sr));
+                m_audioCursor -= int64_t(m_ringFill - kept);
+                m_ringFill = kept;
                 m_audioRevision = rev;
                 ++m_audioGeneration;
                 continue;

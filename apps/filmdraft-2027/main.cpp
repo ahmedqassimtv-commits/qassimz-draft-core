@@ -733,7 +733,11 @@ bool AppShell::stage(const char* id, const char* text) {
 
 // The window is there and drawn: the bar is full, the screen goes, and what it took is kept for the next time.
 void AppShell::endStart() {
-    if (m_start) m_start->close(true);
+    if (m_start)
+        if (const std::string held = m_start->close(true); !held.empty()) {
+            std::fprintf(stderr, "%s\n", held.c_str());
+            m_startProgress->note(held);
+        }
     m_start.reset();
     qd::Json took = qd::Json::object();
     for (const auto& [id, seconds] : m_startProgress->took()) took[id] = seconds;
@@ -906,6 +910,13 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     if (seamVar(L"FILMDRAFT_SIZE").empty() && !IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_MAXIMIZE);
     UpdateWindow(m_hwnd);
+    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
+    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
+    {  // always: a window that stops says where, and the next version does not
+        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
+        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
+        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
+    }
     paintFrame();  // at the size it has now, before anything over it goes
     endStart();
     bringToFront(m_hwnd);
@@ -917,13 +928,6 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_clickTarget = seamVar(L"FILMDRAFT_CLICK");
     m_shotMenu = seamVar(L"FILMDRAFT_SHOT_MENU");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
-    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
-    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
-    {  // always: a window that stops says where, and the next version does not
-        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
-        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
-        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
-    }
     return true;
 }
 
@@ -936,10 +940,24 @@ static bool nextMessage(MSG& msg) {
 }
 
 int AppShell::run() {
+    // Windows hands out the clock and the painting only when no input is left, and a mouse that moves in a hand never
+    // stops asking: the monitor, the playhead and the meters stood still for as long as something was dragged. So once
+    // a sixtieth of a second has gone by without them, both have their turn before the next move is taken.
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kTurn = std::chrono::milliseconds(16);
+    auto ticked = Clock::now();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+        if (msg.message == WM_TIMER && msg.hwnd == m_hwnd && msg.wParam == kTimer) {
+            ticked = Clock::now();
+        } else if (msg.message == WM_MOUSEMOVE && Clock::now() - ticked >= kTurn && IsWindow(m_hwnd)) {
+            SendMessageW(m_hwnd, WM_TIMER, kTimer, 0);
+            if (IsWindow(m_hwnd)) UpdateWindow(m_hwnd);
+            for (const auto& [panel, p] : m_panels) UpdateWindow(p->hwnd);
+            ticked = Clock::now();
+        }
     }
     if (m_warmThread.joinable()) m_warmThread.join();
     // The watchdog is stopped after the editor is destroyed, not before: shutdown is where a hang hid - the picture

@@ -667,7 +667,7 @@ void Editor::edited() {
     ++m_changesSinceSave;
     m_snapshotDue = std::chrono::steady_clock::now();
     refresh();
-    if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
+    if (m_pb) qd_playback_refresh(m_pb);  // the picture under the playhead may have changed
 }
 
 namespace {
@@ -2129,7 +2129,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     m_mouseIn = true;
     if (m_drag) {
         if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
-        if (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit)) m_host.setCursor(m_drag->cursor);
+        if (!holdPointer() && (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit))) m_host.setCursor(m_drag->cursor);
         m_host.invalidate();
         return;
     }

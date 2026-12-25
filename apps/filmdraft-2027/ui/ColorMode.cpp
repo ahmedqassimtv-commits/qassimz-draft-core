@@ -165,7 +165,7 @@ void Editor::setColour(const std::string& key, double v) {
 
 void Editor::colourChanged() {
     readColour();
-    if (m_pb) qd_playback_seek(m_pb, m_position);
+    if (m_pb) qd_playback_refresh(m_pb);
     m_scopeKey = -1;
     m_cm.hudKey.clear();
     m_dirty = true;

@@ -124,6 +124,109 @@ PTEST(playback_drawing_holds_up_no_edit) {
     PCHECK(worst < 25 || worst < frame / 4);
 }
 
+// A control dragged while it stands still: edits come faster than pictures are made, and the monitor follows all the same,
+// always forwards, and ends on the last one.
+PTEST(playback_a_drag_is_seen_while_it_goes) {
+    auto p = std::make_shared<Project>();
+    auto s = p->addSequence("s", 640, 360, FrameRate{Rational(25)});
+    if (s->videoTracks.empty()) s->videoTracks.push_back(std::make_shared<Track>());
+    auto c = solid({1, 1, 1, 1}, Time(0), Time(60));
+    if (auto fx = NodeRegistry::instance().create("filter.blur")) fx->setFloat("radius", 60), c->effects.push_back(fx);
+    s->videoTracks[0]->clips.push_back(c);
+    s->touch();
+    PlaybackEngine::Options o;
+    o.backend = RenderBackend::Cpu, o.renderWorkers = 2;
+    PlaybackEngine pb(p, s, o);
+    pb.seek(Rational(1));
+    PCHECK(pb.waitForFrame(25, 5000));
+    const double frame = std::max(1.0, pb.stats().avgRenderMs);
+    const auto brightness = [&] {
+        const auto f = pb.frame();
+        const auto m = f ? f->pixel(f->width() / 2, f->height() / 2) : Color(0, 0, 0, 0);
+        return m.r;
+    };
+    // It gets darker with every edit, each a third of a picture's time after the one before.
+    int seen = 0, back = 0;
+    float was = brightness();
+    const int edits = 60;
+    for (int i = 1; i <= edits; ++i) {
+        {
+            std::unique_lock lock(p->lock);
+            c->motion.opacity.set(1.0f - 0.9f * float(i) / edits);
+            s->touch();
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double, std::milli>(std::clamp(frame / 3, 1.0, 40.0));
+        while (std::chrono::steady_clock::now() < until) {
+            const float now = brightness();
+            if (now < was - 1e-4f) ++seen;
+            if (now > was + 1e-4f) ++back;
+            was = now;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    std::fprintf(stderr, "a frame takes %.0f ms; of %d edits %d were seen on the way\n", frame, edits, seen);
+    PCHECK(seen >= 5);
+    PCHECK(back == 0);
+    float last = 1;
+    for (int i = 0; i < 400 && std::abs(last - 0.1f) > 0.05f; ++i) {
+        last = brightness();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    PCHECK(std::abs(last - 0.1f) <= 0.05f);
+}
+
+// A control dragged while it plays: the device never runs dry and the playhead only goes forwards.
+PTEST(playback_goes_on_under_a_dragged_control) {
+    auto p = std::make_shared<Project>();
+    auto s = p->addSequence("s", 64, 36, FrameRate{Rational(25)});
+    if (s->videoTracks.empty()) s->videoTracks.push_back(std::make_shared<Track>());
+    auto c = solid({1, 1, 1, 1}, Time(0), Time(60));
+    s->videoTracks[0]->clips.push_back(c);
+    s->touch();
+    PlaybackEngine::Options o;
+    o.backend = RenderBackend::Cpu;
+    PlaybackEngine pb(p, s, o);
+    pb.seek(Rational(1));
+    PCHECK(pb.waitForFrame(25, 5000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // the sound to begin with is mixed
+    pb.play();
+    // The device: ten milliseconds of sound every ten milliseconds, on a clock of its own.
+    std::atomic<bool> stop{false};
+    std::thread device([&] {
+        std::vector<float> buf(480 * 2);
+        for (auto at = std::chrono::steady_clock::now(); !stop; at += std::chrono::milliseconds(10)) {
+            std::this_thread::sleep_until(at);
+            pb.pullAudio(buf.data(), 480);
+        }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto dry = pb.stats().audioUnderruns;
+    double was = pb.position().toDouble();
+    const double from = was;
+    int back = 0;
+    const auto began = std::chrono::steady_clock::now();
+    for (int i = 1; i <= 100; ++i) {
+        {
+            std::unique_lock lock(p->lock);
+            c->motion.opacity.set(1.0f - 0.005f * float(i));
+            s->touch();
+        }
+        pb.refresh();
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        const double now = pb.position().toDouble();
+        if (now < was - 1e-6) ++back;
+        was = now;
+    }
+    const double real = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    const auto ran = pb.stats().audioUnderruns - dry;
+    stop = true;
+    device.join();
+    std::fprintf(stderr, "in %.2f s it went %.2f s, ran dry %d times, went back %d times\n", real, was - from, int(ran), back);
+    PCHECK(back == 0);
+    PCHECK(ran == 0);
+    PCHECK(std::abs((was - from) - real) < 0.12);
+}
+
 namespace {
 // 12 s, one key frame in every 250, each frame a grey of its own.
 std::string longGop() {

@@ -1902,6 +1902,7 @@ private:
     Paths m_paths;
     Canvas* m_c = nullptr;  // during paint
     std::function<Color(Color)> m_colors;
+    std::map<std::string, std::function<Color(Color)>> m_themeCards;  // each theme in small, by its name and the accent
     // Dark and light only: the accent is a setting of its own, so "amber" is no longer a theme - a saved one falls
     // back to dark, which draws the same greys the boards do with the accent on top.
     std::string m_theme = "dark";
@@ -1976,6 +1977,9 @@ private:
     // recorded here so the ghost can only ever be a panel.
     enum class Carried { None, Panel, Media, Effect, Sequence, SourceBoth, SourceVideo, SourceAudio };
     Carried m_carried = Carried::None;
+    bool m_carriedLands = false;  // it can be let go where the pointer is
+    bool holdPointer();
+    void paintThemeCard(const Rect& r, const std::string& theme);
     std::string m_dragPanel;
     bool m_dragging = false;
     float m_dragX0 = 0, m_dragY0 = 0;

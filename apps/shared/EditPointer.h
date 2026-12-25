@@ -29,6 +29,7 @@ enum class Edit {
     Copy,          // drag with Alt
     Insert,        // drop with Ctrl
     Pan, Zoom, ZoomOut, Text, Pen,
+    Hold, HoldNo,  // something is in the hand: it can be let go here, or it cannot
 };
 
 enum Mods : unsigned { Shift = 1, Ctrl = 2, Alt = 4 };
@@ -135,6 +136,19 @@ inline std::vector<Shape> blade(float x, float y, std::uint32_t c, float size = 
             put({{-half, -wide}, {half, -wide}, {half, -2.6f}, {half - 1.8f, -2.6f}, {half - 1.8f, 2.6f}, {half, 2.6f}, {half, wide}, {-half, wide},
                  {-half, 2.6f}, {1.8f - half, 2.6f}, {1.8f - half, -2.6f}, {-half, -2.6f}}, c)};
 }
+// A closed hand, its knuckles up: four fingers folded over what it holds and the thumb across them.
+inline std::vector<Shape> fist() {
+    const auto line = [](float x, float top) { return box(x, top, 1, 4.5f, kEdge); };
+    return {line(9.8f, 8), line(13.1f, 7.6f), line(16.4f, 8),
+            {{{7, 9.6f}, {7.5f, 8}, {9, 7.3f}, {10.3f, 7.7f}, {11, 6.9f}, {12.6f, 6.7f}, {13.8f, 7.4f}, {15.2f, 6.9f}, {16.6f, 7.7f}, {17.9f, 7.6f}, {19.2f, 8.6f},
+              {19.6f, 10.4f}, {19.6f, 14.6f}, {18.9f, 17.2f}, {17.6f, 19}, {17.6f, 21.6f}, {9.6f, 21.6f}, {9.4f, 19.6f}, {7.2f, 17.4f}, {5.3f, 14.9f}, {5, 12.9f}, {5.8f, 11.8f},
+              {7, 12.2f}}, kWhite}};
+}
+inline Shape disc(float x, float y, float radius, std::uint32_t c) {
+    Shape s{{}, c};
+    for (int i = 0; i < 20; ++i) s.points.push_back({x + radius * std::cos(float(i) * 0.31415927f), y + radius * std::sin(float(i) * 0.31415927f)});
+    return s;
+}
 inline std::vector<Shape> shapes(Edit e) {
     switch (e) {
     case Edit::TrimIn: return {bracket(16, 1, kCoral), arrow(23, 30, 16, kCoral)};
@@ -170,6 +184,14 @@ inline std::vector<Shape> shapes(Edit e) {
     case Edit::SelectBack: return {arrow(26, 6, 12, kWhite), arrow(26, 6, 21, kWhite)};
     case Edit::SelectBackTrack: return {arrow(26, 6, 16, kWhite)};
     case Edit::Copy: return {hand(8, 5, kWhite), box(20, 21.25f, 8, 1.5f, kAmber), box(23.25f, 18, 1.5f, 8, kAmber)};
+    case Edit::Hold: return fist();
+    case Edit::HoldNo: {
+        constexpr float x = 21.5f, y = 21.5f;
+        std::vector<Shape> v{{{{x - 3.9f, y - 2.7f}, {x - 2.7f, y - 3.9f}, {x + 3.9f, y + 2.7f}, {x + 2.7f, y + 3.9f}}, kEdge}, disc(x, y, 3.4f, kWhite), disc(x, y, 4.7f, kEdge), disc(x, y, 5.9f, kWhite)};
+        const auto under = fist();
+        v.insert(v.end(), under.begin(), under.end());
+        return v;
+    }
     case Edit::Insert: return {hand(8, 5, kWhite), box(19, 18, 1.5f, 9, kAmber), arrow(22, 30, 22.5f, kAmber)};
     default: return {};  // the system's own pointer says it
     }
@@ -185,8 +207,9 @@ inline Picture draw(Edit e, float scale) {
     const int n = int(std::lround(32 * scale));
     out.width = out.height = n;
     const bool tip = e == Edit::Copy || e == Edit::Insert, blade = e == Edit::Cut || e == Edit::CutAll || e == Edit::NoCut;
-    out.hotX = int(std::lround((tip ? 8 : blade ? 5.5f : 16) * scale));
-    out.hotY = int(std::lround((tip ? 5 : 16) * scale));
+    const bool holds = e == Edit::Hold || e == Edit::HoldNo;  // by the middle of the hand
+    out.hotX = int(std::lround((tip ? 8 : blade ? 5.5f : holds ? 12.5f : 16) * scale));
+    out.hotY = int(std::lround((tip ? 5 : holds ? 13 : 16) * scale));
     out.rgba.assign(std::size_t(n) * std::size_t(n) * 4, 0);
     constexpr int kSub = 4;
     for (int y = 0; y < n; ++y)
