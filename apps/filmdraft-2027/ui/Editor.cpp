@@ -2173,10 +2173,11 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
         // moving between neighbouring controls keeps a shown tooltip at once (board Tooltips: 0 ms)
         const bool keep = m_tipShown && !over.empty();
         if (m_tipQuiet && std::hypot(x - m_tipQuiet->first, y - m_tipQuiet->second) > 3) m_tipQuiet.reset();
-        m_hover = over;
+        const std::string before = std::exchange(m_hover, over);
         m_hoverSince = keep ? std::chrono::steady_clock::now() - std::chrono::milliseconds(600) : std::chrono::steady_clock::now();
-        m_tipShown = keep;
-        m_host.invalidate();
+        const bool tipLeaves = std::exchange(m_tipShown, keep);
+        if (tipLeaves || keep) m_restStale = true;
+        hovered(before, over);
     } else if (over == "tl:clips" || over == "tl:ruler") {
         if (over == "tl:clips") {  // one large place full of clips: what is under the pointer is told when the pointer rests, not on its way
             m_tipShown = false;
@@ -2398,7 +2399,11 @@ void Editor::tick() {
     }
 
     const bool settling = std::chrono::steady_clock::now() < m_motionUntil;  // a change is still settling
-    if (settling) repaint = true;
+    if (settling || flowing()) repaint = true;
+    if (m_lookAgain != std::chrono::steady_clock::time_point{} && now >= m_lookAgain) {
+        m_lookAgain = {};
+        repaint = true;
+    }
     if (moved) {
         // Looked at closely the playhead crosses many pixels in a thirtieth of a second, and goes in leaps. There it is drawn
         // as often as the screen shows it, as long as the painting stays under a third of this thread's time.

@@ -9,10 +9,20 @@
 namespace draftui {
 
 namespace motion {
-constexpr float pressMs = 0.0f;    // a press is the finger, not a transition
-constexpr float hoverMs = design::duration100;
-constexpr float openMs = design::duration200;   // a panel or a dialog opening
-constexpr float closeMs = design::duration100;  // and closing
+// What each kind of change takes, as the open Spectrum 2 components do it (design/spectrum-design-data/README.md).
+constexpr float hoverMs = 150.0f;   // a control's colours, its mark, its size under the finger; an arrow that turns
+constexpr float slideMs = 200.0f;   // the line under a tab, the ground under the chosen one of several
+constexpr float overlayMs = 200.0f; // a tooltip or a menu coming in, and how far it comes
+constexpr float overlayRise = design::spacing75;
+constexpr float openMs = 250.0f;    // a dialog coming in
+constexpr float openRise = design::spacing350;
+constexpr float closeMs = 130.0f;   // and going
+// Pressed, a control goes two pixels back into the screen: a small one shrinks more than a wide one.
+constexpr float pressDepth = 2.0f;
+inline float pressedScale(float width, float height) {
+    const float eye = std::max({height, width / 3.0f, 24.0f});
+    return eye / (eye + pressDepth);
+}
 }  // namespace motion
 
 // Windows' "show animations" setting. DRAFTUI_REDUCED_MOTION (or FilmDraft's older FILMDRAFT_REDUCED_MOTION) set to 1

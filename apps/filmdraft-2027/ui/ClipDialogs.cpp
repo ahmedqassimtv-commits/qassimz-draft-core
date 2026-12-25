@@ -73,10 +73,20 @@ double Editor::clipPeakDb(qd_id clip) const {
 void Editor::radio(const std::string& id, float x, float y, bool on, std::string_view label, std::function<void()> pick) {
     // C-Radio: 14 x 14 circle; off = 1.5 px #8A8A8A ring, on = 4 px amber ring
     const Rect r{x, y, 14, 14};
-    if (on) m_c->strokeRoundRect({r.x + 2, r.y + 2, 10, 10}, 5, 4, T(C::accent));
-    else m_c->strokeRoundRect({r.x + 0.75f, r.y + 0.75f, 12.5f, 12.5f}, 6.25f, 1.5f, T(C::textMuted));
+    const float t = m_flow.to(id + "/on", on ? 1.f : 0.f);
+    {
+        const Pressed press(*this, id, r);
+        if (t < 1) m_c->strokeRoundRect({r.x + 0.75f, r.y + 0.75f, 12.5f, 12.5f}, 6.25f, 1.5f, T(lit(id, C::text, C::textMuted)));
+        if (t > 0) {
+            m_c->pushMoved({.about = r, .opacity = t});
+            m_c->strokeRoundRect({r.x + 2, r.y + 2, 10, 10}, 5, 4, T(C::accent));
+            m_c->popMoved();
+        }
+    }
     text(label, {x + 22, y, 400, 14}, 12, C::text);
-    hit({x, y - 3, 22 + measure(label, 12), 20}, id).down = [pick = std::move(pick)](const Mouse&) { if (pick) pick(); };
+    auto& h = hit({x, y - 3, 22 + measure(label, 12), 20}, id);
+    h.gives = true;
+    h.down = [pick = std::move(pick)](const Mouse&) { if (pick) pick(); };
 }
 
 // Edit > Copy: Premiere's Copy is what Paste Attributes pastes from, so this keeps the selected clip's attributes as

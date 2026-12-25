@@ -105,8 +105,8 @@ void Editor::paintEffects(const Rect& b) {
     auto row = [&](float indent, const std::string& key, const std::string& label, bool folder, std::size_t count) {
         const bool open = searching || m_fxOpen.count(key);
         const std::string id = "fx:row:" + key;
-        if (hot(id)) m_c->fillRect({b.x, y - 2, b.w, 22}, T(C::hoverFill));
-        icon(open ? "chevron-down" : "chevron-right", {b.x + 8 + indent, y + 2, 10, 10}, C::textMuted);
+        hoverGround(id, {b.x, y - 2, b.w, 22}, 0, C::hoverFill);
+        chevron(id, open, {b.x + 8 + indent, y + 2, 10, 10}, C::textMuted);
         icon(folder ? "folder" : "folder", {b.x + 24 + indent, y + 1, 13, 13}, C::textMuted);
         text(label, {b.x + 43 + indent, y, b.w - 80 - indent, 14}, 12, C::text);
         if (count) text(std::to_string(count), {b.right() - 40, y + 1, 30, 13}, 10.5f, C::textOff, 400, 2);
@@ -121,12 +121,14 @@ void Editor::paintEffects(const Rect& b) {
         const std::string id = "fx:" + it.type;
         const bool sel = m_fxSelected == it.type;
         if (sel) m_c->fillRect({b.x, y - 3, b.w, 22}, T(C::accent));
-        else if (hot(id)) m_c->fillRect({b.x, y - 3, b.w, 22}, T(C::hoverFill));
+        else hoverGround(id, {b.x, y - 3, b.w, 22}, 0, C::hoverFill);
         const Json* spec = fxSpec(it.type);
         const std::string s = spec ? spec->at("slug").asString() : slug(it.name);
         const bool own = draftui::assets::exists(m_paths.icons + "/effects/" + s + ".svg");
         const std::string ic = own ? "effects/" + s : it.kind == "audio" ? "effects/fx-audio" : it.kind == "transition" ? "effects/fx-transition" : "effects/fx-video";
         icon(ic, {b.x + 54 + indent - 28, y, 13, 13}, sel ? C::onAccent : C::textMuted);
+        if (it.type == defaultTransition(it.type.rfind("atrans.", 0) == 0))  // the one the handles and Ctrl+D put in
+            m_c->strokeRoundRect({b.x + 52 + indent - 28, y - 2, 17, 17}, 3, 1, T(sel ? C::onAccent : C::accent));
         text(it.name, {b.x + 73 + indent - 28, y - 1, b.w - 170 - indent, 14}, 12, sel ? C::onAccent : C::text);
         if (it.kind != "audio") {  // badges: accelerated, 32-bit (the engine works in float), YUV
             if (it.gpu) icon("effects/fx-gpu", {b.right() - 76, y, 13, 13}, sel ? C::onAccent : C::accent);
@@ -186,7 +188,20 @@ void Editor::paintEffects(const Rect& b) {
             MenuItem fav;
             fav.label = favourite(item.type) ? "Remove from Favourites" : "Add to Favourites";
             fav.command = "fav";
-            const std::string c = menu({fav}, m.x, m.y);
+            std::vector<MenuItem> items{fav};
+            const bool sound = item.type.rfind("atrans.", 0) == 0;
+            if (sound || item.kind == "transition") {
+                MenuItem first;
+                first.label = "Set Selected as Default Transition";
+                first.command = "default";
+                first.checked = defaultTransition(sound) == item.type;
+                items.insert(items.begin(), first);
+            }
+            const std::string c = menu(items, m.x, m.y);
+            if (c == "default") {
+                m_prefs[prefKey("Timeline", sound ? "Default audio transition" : "Default video transition")] = item.type;
+                savePrefs();
+            }
             if (c == "fav") {
                 m_prefs[prefKey("Effects", "favourite:" + item.type)] = !favourite(item.type);
                 savePrefs();
@@ -267,7 +282,7 @@ void Editor::paintCarriedEffect(float w, float h) {
                 if (const auto to = transitionLanding(m_carriedType, m_mouse)) {
                     TransitionView t;
                     t.track = to->track, t.from = to->from, t.to = to->from + to->length;
-                    paintTransitionBox(transitionBox(t), m_carriedName, true, true);
+                    paintEndBox(transitionBox(t), t.out, m_carriedName, true, true);
                     lands = true;
                 }
         } else if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {

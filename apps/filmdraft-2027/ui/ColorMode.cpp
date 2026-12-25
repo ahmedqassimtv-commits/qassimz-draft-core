@@ -324,7 +324,7 @@ void Editor::paintColorControls(const Rect& b) {
             };
         }
         const std::string pid = std::string("cm:add:") + title;
-        if (hot(pid)) m_c->fillRoundRect(plus, 4, T(C::control));
+        hoverGround(pid, plus, 4, C::control);
         icon("plus", {plus.x + 5, plus.y + 5, 12, 12}, C::textMuted);
         auto& h = hit(plus, pid, Cursor::Hand);
         h.tip = shownText(sequence ? "Add to the sequence's grade" : "Add to the clip's grade");
@@ -431,7 +431,7 @@ void Editor::paintColorControls(const Rect& b) {
                 for (const auto& [what, glyph, dx] : {std::tuple{"eye", silentNow ? "eye-off" : "eye", -21.f}, std::tuple{"reset", "reset", 1.f}}) {
                     const std::string sub = id + ":" + what;
                     const Rect q{cx + dx, ly - 3, 20, 20};
-                    if (hot(sub)) m_c->fillRoundRect(q, 4, T(C::control));
+                    hoverGround(sub, q, 4, C::control);
                     icon(glyph, {q.x + 3, q.y + 3, 14, 14}, C::textMuted);
                     const bool reset = std::string_view(what) == "reset";
                     auto& h = hit(q, sub, Cursor::Hand);
@@ -482,7 +482,7 @@ void Editor::paintColorControls(const Rect& b) {
             const bool here = m_cm.part == i;
             bool used = false;
             for (const Knob& k : kTone) used = used || colourValue(std::string(kParts[std::size_t(i)]) + k.up, k.rest) != k.rest;
-            if (hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
+            hoverGround(id, r, 4, C::control);
             icon(tones[std::size_t(i)].first, {r.x + 5, r.y + 3, 16, 16}, here ? C::textStrong : C::textMuted);
             if (here) m_c->fillRect({r.x + 5, r.bottom() - 2, 16, 2}, T(C::text));
             if (used && i > 0) m_c->fillRoundRect({r.right() - 6, r.y + 2, 4, 4}, 2, T(C::accent));
@@ -836,7 +836,7 @@ void Editor::paintClipGrid(const Rect& b) {
             m_c->fillRoundRect({r.right() - 22, r.y + 5, 17, 17}, 4, rgba(0x000000A0));
             icon("cm-contrast", {r.right() - 20, r.y + 7, 13, 13}, rgb(0xF0F0F0));
         }
-        m_c->strokeRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 2}, 5, here ? 2.f : 1.f, T(here ? C::accent : hot(id) ? C::textMuted : C::fieldRing));
+        m_c->strokeRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 2}, 5, here ? 2.f : 1.f, T(here ? C::accent : lit(id, C::textMuted, C::fieldRing)));
         ownText(c.name, {r.x, r.bottom() + 5, r.w, 14}, 11, here ? C::textStrong : C::textMuted);
         auto& h = hit({r.x, r.y, r.w, ch}, id, Cursor::Hand);
         h.tip = c.name;
@@ -856,7 +856,7 @@ void Editor::paintClipGrid(const Rect& b) {
     text(std::to_string(clips.size()) + " " + shownText(clips.size() == 1 ? "clip" : "clips"), {b.x + side, body.bottom() + 10, 100, 14}, 11.5f, C::textMuted);
     const float x1 = b.right() - side - 6, x0 = std::max(b.x + side + 90, x1 - 110), cy = body.bottom() + 17, kx = x0 + float(size) * (x1 - x0);
     m_c->fillRect({x0, cy - 1, x1 - x0, 2}, T(C::sliderTrack));
-    m_c->fillRoundRect({kx - 5, cy - 5, 10, 10}, 5, T(hot("grid:size") ? C::textStrong : C::text));
+    m_c->fillRoundRect({kx - 5, cy - 5, 10, 10}, 5, T(lit("grid:size", C::textStrong, C::text)));
     hit({x0 - 8, cy - 11, x1 - x0 + 16, 22}, "grid:size", Cursor::Hand).down = [this, x0, x1](const Mouse& m) {
         const auto set = [this, x0, x1](const Mouse& mm) { m_prefs[prefKey("Clip Grid", "Size")] = std::clamp(double(mm.x - x0) / double(x1 - x0), 0.0, 1.0); };
         set(m);

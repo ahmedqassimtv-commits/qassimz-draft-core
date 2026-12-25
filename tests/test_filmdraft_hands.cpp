@@ -863,6 +863,49 @@ FTEST(filmdraft_a_paint_for_the_playhead_is_the_same_picture) {
     }
 }
 
+// The pointer comes to a control and goes: its panel alone is painted, the change takes its time, and what is left at the end
+// is the picture a whole paint makes.
+FTEST(filmdraft_what_the_pointer_lights_comes_and_goes) {
+    Desk d("fd_hand_light");
+    if (!d.ready || draftui::reducedMotion()) return;
+    d.ed.command("workspace:Editing");
+    for (int i = 0; i < 4; ++i) d.paint();
+    const auto [ax, ay] = d.spot("pgm:play");
+    const auto [bx, by] = d.spot("tl:clips");
+    const int x = int(ax) - 10, y = int(ay) - 9;  // beside the icon, on the button's ground
+    const auto draw = [&](bool moving) {
+        d.canvas->begin();
+        d.ed.paint(*d.canvas, 1440, 900, moving);
+        FCHECK(d.canvas->end().ok());
+        std::vector<draftui::Color> px;
+        for (int py = 0; py < 900; ++py)
+            for (int at = 0; at < 1440; ++at) px.push_back(d.canvas->pixel(at, py));
+        return px;
+    };
+    const auto at = [&](const std::vector<draftui::Color>& px) { return int(px[std::size_t(y) * 1440 + std::size_t(x)].r()); };
+    d.ed.mouseMove(bx, by, 0, false);
+    const int rest = at(draw(false));
+    d.ed.mouseMove(ax, ay, 0, false);
+    (void)draw(true);
+    FCHECK(!d.ed.paintedWholeForTests());
+    std::this_thread::sleep_for(std::chrono::milliseconds(75));
+    d.ed.tick();
+    const int mid = at(draw(true));
+    std::this_thread::sleep_for(std::chrono::milliseconds(160));
+    d.ed.tick();
+    const auto part = draw(true);
+    FCHECK(!d.ed.paintedWholeForTests());
+    const int full = at(part);
+    if (!(rest < mid && mid < full)) std::printf("  the ground: %d, %d, %d\n", rest, mid, full);
+    FCHECK(rest < full && mid <= full);
+    FCHECK(part == draw(false));
+    d.ed.mouseMove(bx, by, 0, false);
+    (void)draw(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    d.ed.tick();
+    FCHECK(at(draw(true)) == rest);
+}
+
 FTEST(filmdraft_a_new_project_opens_on_its_files) {
     Desk d("fd_hand_new_project");
     if (!d.ready) return;
@@ -983,12 +1026,24 @@ FTEST(filmdraft_a_fade_is_pulled_from_the_corner) {
     FCHECK(std::fabs(brightness(0.04) - full) < 2);
     d.ed.key('Z', kCtrl | kShift);
     d.paint();
-    const auto now = d.ed.fadeHandleForTests(d.a, false);
-    FCHECK(std::fabs(now.x + now.w / 2 - 6 - (area.x + area.w / 2)) < 3);  // just past the box
-    d.ed.mouseDown(now.x + 4, now.y + 4, 0, true, 0);
-    d.ed.mouseUp(now.x + 4, now.y + 4, 0);
+    auto all = d.ed.transitionsForTests();
+    FCHECK(all.size() == 1 && std::get<0>(all[0]) == d.a && !std::get<1>(all[0]) && std::fabs(std::get<3>(all[0]) - 1) < 0.05);
+    // the handle of the end that meets another clip: one transition over the cut, half of it on each side
+    const auto e = d.ed.fadeHandleForTests(d.a, true);
+    const float ex = e.x + e.w / 2, ey = e.y + e.h / 2;
+    d.drag(ex, ey, ex - area.w / 4, ey);
+    all = d.ed.transitionsForTests();
+    FCHECK(all.size() == 2);
+    for (const auto& [clip, out, from, to] : all)
+        if (clip == d.b) FCHECK(!out && std::fabs(to - from - 1) < 0.1 && from < 2 && to >= 2);
+    d.ed.key('Z', kCtrl);
     d.paint();
-    FCHECK(std::fabs(brightness(0.04) - full) < 2);
+    FCHECK(d.ed.transitionsForTests().size() == 1);
+    // twice pressed: as long as the preferences say
+    d.ed.mouseDown(ex, ey, 0, true, 0);
+    d.ed.mouseUp(ex, ey, 0);
+    d.paint();
+    FCHECK(d.ed.transitionsForTests().size() == 2);
 }
 
 // An open track's header: its name is changed with a double-click, the diamond puts a keyframe under the playhead and takes

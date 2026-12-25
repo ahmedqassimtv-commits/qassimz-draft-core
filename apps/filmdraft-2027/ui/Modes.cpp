@@ -75,14 +75,11 @@ const char* const kGroupNames[] = {"Video", "Audio only", "Image sequence", "Sti
 }  // namespace
 
 void Editor::toggleSwitch(const std::string& id, float x, float y, bool& value, bool enabled) {
-    // 26 x 14: the knob is a dark disc in a ring, so on and off are told apart by the ring's side and the pill's colour.
-    const Color pill = !enabled ? C::control : value ? C::accent : C::sliderTrack;
-    m_c->fillRoundRect({x, y, 26, 14}, 7, T(pill));
-    const float k = value ? x + 12 : x;
-    m_c->fillRoundRect({k, y, 14, 14}, 7, T(!enabled ? C::textOff : value ? C::accent : C::textMuted));
-    if (value && enabled) m_c->fillRoundRect({k - 1, y, 1, 14}, 0, T(C::accent));
-    m_c->fillRoundRect({k + 2, y + 2, 10, 10}, 5, T(C::bar));
-    if (enabled) hit({x - 2, y - 3, 30, 20}, id, Cursor::Hand).down = [&value](const Mouse&) { value = !value; };
+    switchMark(id, {x, y, 26, 14}, value, enabled);
+    if (!enabled) return;
+    auto& h = hit({x - 2, y - 3, 30, 20}, id, Cursor::Hand);
+    h.gives = true;
+    h.down = [&value](const Mouse&) { value = !value; };
 }
 
 void Editor::askProbe(const std::string& path) {
@@ -169,7 +166,7 @@ void Editor::paintImportPage(const Rect& a) {
         const bool on = m_importDir == path;
         const std::string id = "imp:loc:" + path;
         if (on) m_c->fillRoundRect({8, y, 203, 28}, 4, T(C::control));
-        else if (hot(id)) m_c->fillRoundRect({8, y, 203, 28}, 4, T(C::hoverFill));
+        else hoverGround(id, {8, y, 203, 28}, 4, C::hoverFill);
         icon(label.size() <= 3 ? "folder" : label == "Home" ? "home" : "folder", {18, y + 7, 14, 14}, on ? C::textStrong : C::textMuted);
         text(label, {40, y + 7, 165, 14}, 12, on ? C::textStrong : C::textMuted);
         hit({8, y, 203, 28}, id).down = [this, path](const Mouse&) { m_importDir = path; m_importScroll = 0; };
@@ -195,7 +192,7 @@ void Editor::paintImportPage(const Rect& a) {
         const float w = measure(name, 13, last ? 600 : 400);
         if (bx + w > mid.right() - 280) break;
         const std::string target = u8s(acc), id = "imp:crumb:" + target;
-        text(name, {bx, top + 14, w + 2, 16}, 13, last || hot(id) ? C::textStrong : C::textMuted, last ? 600 : 400);
+        text(name, {bx, top + 14, w + 2, 16}, 13, last ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted), last ? 600 : 400);
         hit({bx - 2, top + 8, w + 6, 28}, id).down = [this, target](const Mouse&) { m_importDir = target; m_importScroll = 0; };
         bx += w + 22;
     }
@@ -218,7 +215,7 @@ void Editor::paintImportPage(const Rect& a) {
         const Rect r = cell(i++);
         if (r.bottom() < grid.y || r.y > grid.bottom()) continue;
         const std::string target = d.path, id = "imp:dir:" + target;
-        m_c->fillRoundRect(r, 6, T(hot(id) ? C::control : C::bar));
+        m_c->fillRoundRect(r, 6, T(lit(id, C::control, C::bar)));
         icon("folder", {r.x + r.w / 2 - 18, r.y + r.h / 2 - 18, 36, 36}, C::textMuted);
         text(d.name, {r.x, r.bottom() + 9, r.w, 14}, 12, C::text);
         hit({r.x, r.y, r.w, r.h + 26}, id).dbl = [this, target](const Mouse&) { m_importDir = target; m_importScroll = 0; };
@@ -297,10 +294,10 @@ void Editor::paintImportPage(const Rect& a) {
     }
     const Rect create{mid.right() - 98, fy + 33, 82, 32};
     const bool can = !m_importChosen.empty();
-    m_c->fillRoundRect(create, 16, T(can ? (hot("imp:create") ? rgb(0xF5B366) : C::accent) : C::control));
+    m_c->fillRoundRect(create, 16, T(can ? (lit("imp:create", rgb(0xF5B366), C::accent)) : C::control));
     text("Create", create, 13, can ? C::onAccent : C::textOff, 600, 1);
     const Rect skip{create.x - 74, create.y, 66, 32};  // on to the edit without files
-    m_c->strokeRoundRect(skip, 16, 1.5f, T(hot("imp:skip") ? C::textStrong : C::textMuted));
+    m_c->strokeRoundRect(skip, 16, 1.5f, T(lit("imp:skip", C::textStrong, C::textMuted)));
     text("Skip", skip, 13, C::textStrong, 600, 1);
     hit(skip, "imp:skip").down = [this](const Mouse&) {
         m_mode = "edit";
@@ -589,7 +586,7 @@ void Editor::paintExportPage(const Rect& a) {
         if (*kind.title) {
             const std::string flag = std::string("shut:dest:") + kind.key;
             open = !m_exportFlags[flag];
-            icon(open ? "chevron-down" : "chevron-right", {33, y + 9, 14, 14}, C::textMuted);
+            chevron(flag, open, {33, y + 9, 14, 14}, C::textMuted);
             text(kind.title, {56, y + 10, destW - 70, 14}, 11.5f, C::textMuted);
             hit({18, y + 4, destW - 32, 26}, std::string("exp:kind:") + kind.key, Cursor::Hand).down = [this, flag](const Mouse&) { m_exportFlags[flag] = !m_exportFlags[flag]; };
             y += 39;
@@ -645,8 +642,8 @@ void Editor::paintExportPage(const Rect& a) {
         const std::string where = m_exportText["location"];
         const float w = std::min(measure(where, 12), fw);
         const Rect link{fx, ry + 5, w, 16};
-        text(where, link, 12, hot("exp:browse") ? C::textStrong : C::accent);
-        m_c->fillRect({fx, ry + 20, w, 1}, T(hot("exp:browse") ? C::textStrong : C::accent));
+        text(where, link, 12, lit("exp:browse", C::textStrong, C::accent));
+        m_c->fillRect({fx, ry + 20, w, 1}, T(lit("exp:browse", C::textStrong, C::accent)));
         auto& h = hit({fx - 2, ry, w + 4, 26}, "exp:browse", Cursor::Hand);
         h.tip = "Location";
         h.tipBody = where;
@@ -726,8 +723,8 @@ void Editor::paintExportPage(const Rect& a) {
         const std::string flag = std::string("open:") + key, id = std::string("exp:section:") + key;
         const bool open = can && m_exportFlags[flag];
         const Rect line{sx + 1, ry - 6, sw - 2, kRow - 1};
-        if (can && hot(id)) m_c->fillRect(line, T(C::control));
-        icon(open ? "chevron-down" : "chevron-right", {sx + 13, ry + 7, 14, 14}, can ? C::text : C::textOff);
+        hoverGround(id, line, 0, C::control, can);
+        chevron(id, open, {sx + 13, ry + 7, 14, 14}, can ? C::text : C::textOff);
         text(s, {lx, ry + 6, sw - 120, 15}, 12, can ? C::textStrong : C::textOff);
         auto& h = hit(line, id, can ? Cursor::Hand : Cursor::Arrow);
         if (can) h.down = [this, flag](const Mouse&) { m_exportFlags[flag] = !m_exportFlags[flag]; };
@@ -799,7 +796,7 @@ void Editor::paintExportPage(const Rect& a) {
     if (section("VIDEO", "video", moving, moving ? &m_exportFlags["picture"] : nullptr, "This format has no moving picture.")) {
         heading("Basic Video Settings");
         const Rect match{fx + fw - 90, ry - 1, 90, 31};
-        m_c->fillRoundRect(match, 4, T(hot("exp:match") ? C::control : C::bar));
+        m_c->fillRoundRect(match, 4, T(lit("exp:match", C::control, C::bar)));
         m_c->strokeRoundRect(match, 4, 1, T(C::fieldRing));
         text("Match Source", match, 12.5f, C::textStrong, 400, 1);
         hit(match, "exp:match", Cursor::Hand).down = [this](const Mouse&) {
@@ -819,7 +816,7 @@ void Editor::paintExportPage(const Rect& a) {
         bool& all = m_exportFlags["open:video:more"];
         const char* const word = all ? "Less" : "More";
         const Rect rest{sx + 16, ry - 2, measure(word, 12.5f) + 39, 31};
-        m_c->fillRoundRect(rest, 4, T(hot("exp:rest") ? C::control : C::bar));
+        m_c->fillRoundRect(rest, 4, T(lit("exp:rest", C::control, C::bar)));
         m_c->strokeRoundRect(rest, 4, 1, T(C::fieldRing));
         icon("more", {rest.x + 7, rest.y + 7, 17, 17}, C::textMuted);
         text(word, {rest.x + 28, rest.y + 8, 60, 15}, 12.5f, C::textStrong);
@@ -972,7 +969,7 @@ void Editor::paintExportPage(const Rect& a) {
     for (const bool end : {false, true}) {
         const float ex = along(end ? rangeOut : rangeIn), ey = bar.y + 20;
         const std::string id = end ? "exp:range:out" : "exp:range:in";
-        m_c->fillRoundRect({ex - 5, ey - 5, 10, 10}, 5, T(hot(id) ? C::textStrong : C::text));
+        m_c->fillRoundRect({ex - 5, ey - 5, 10, 10}, 5, T(lit(id, C::textStrong, C::text)));
         m_c->fillRoundRect({ex - 3, ey - 3, 6, 6}, 3, T(C::bar));
         auto& h = hit({ex - 7, ey - 7, 14, 14}, id, Cursor::SizeWE);
         h.tip = end ? "Source Out" : "Source In";
@@ -1080,7 +1077,7 @@ void Editor::paintExportPage(const Rect& a) {
     }
     const Rect ex{a.right() - 88, fy, 72, 32};
     const bool can = m_duration > 0 && !outs.empty();
-    m_c->fillRoundRect(ex, 16, T(can ? (hot("exp:go") ? rgb(0xF5B366) : C::accent) : C::control));
+    m_c->fillRoundRect(ex, 16, T(can ? (lit("exp:go", rgb(0xF5B366), C::accent)) : C::control));
     text("Export", ex, 13, can ? C::onAccent : C::textOff, 600, 1);
     if (can) hit(ex, "exp:go").down = [this](const Mouse&) { exportFromPage(); };
     // The queue is DraftEncoder's work: it writes the file behind the edit, and its panel shows every job.

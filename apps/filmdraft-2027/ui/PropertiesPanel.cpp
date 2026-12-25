@@ -201,7 +201,7 @@ void Editor::paintProperties(const Rect& all) {
         const std::string id = std::string("prop:part:") + title;
         const bool open = m_propFolded.count(title) ? !openAtFirst : openAtFirst;
         const float cy = y + 23;
-        icon(open ? "chevron-down" : "chevron-right", {left, cy - 6, 12, 12}, C::text);
+        chevron(id, open, {left, cy - 6, 12, 12}, C::text);
         text(title, {nameX - 2, cy - 7, right - nameX - 50, 15}, 12.5f, C::textStrong, 600);
         hit({left - 4, cy - 14, right - left - 40, 28}, id).down = [this, t = std::string(title)](const Mouse&) {
             if (!m_propFolded.erase(t)) m_propFolded.insert(t);
@@ -283,7 +283,7 @@ void Editor::paintProperties(const Rect& all) {
             for (const bool fill : {true, false}) {
                 const std::string label = shownText(fill ? "Fill" : "Fit"), id = fill ? "prop:fill" : "prop:fit";
                 const Rect r{x - 6, y - 2, measure(label, 12) + 42, S::control};
-                if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
+                hoverGround(id, r, 4, C::hoverFill);
                 icon(fill ? "fill-frame" : "fit-frame", {x, y + 1, 18, 18}, C::text);
                 text(label, {x + 26, y + 3, r.w - 30, 14}, 12, C::text);
                 hit(r, id).down = [move, fill, wide, tp = at("position"), ts = at("scale")](const Mouse&) {
@@ -410,7 +410,7 @@ void Editor::paintProperties(const Rect& all) {
         const float h = std::max(24.f, body.h * body.h / m_propLength), room = body.h - h;
         const float at0 = m_propLength > body.h ? m_propScroll / (m_propLength - body.h) * room : 0;
         const Rect knob{b.right() - 11, body.y + at0, 6, h};
-        m_c->fillRoundRect(knob, 3, T(hot("prop:scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect(knob, 3, T(lit("prop:scroll", C::textMuted, C::controlRaised)));
         hit({knob.x - 4, body.y, 14, body.h}, "prop:scroll").down = [this, room, all = m_propLength - body.h](const Mouse& m) {
             startDrag([this, room, all, y0 = m.y, s0 = m_propScroll](const Mouse& mm) { m_propScroll = s0 + (mm.y - y0) / std::max(1.f, room) * all; }, nullptr, Cursor::Arrow);
         };

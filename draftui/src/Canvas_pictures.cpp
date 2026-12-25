@@ -69,6 +69,7 @@ struct Canvas::Impl {
     struct Kept { std::uint64_t stamp = 0; int width = 0, height = 0; Picture picture; };
     std::map<std::string, Kept> kept;
     std::vector<PixelRect> clips;
+    std::vector<float> moved;  // pushMoved: how much of each is seen
     // What Direct2D refuses at the end of a frame is refused here too, or it is first found out on Windows.
     bool open = false, strayed = false;
     TextLog log;
@@ -381,6 +382,27 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
     cairo_paint_with_alpha(m->cr, c.a() / 255.0);
     g_object_unref(svg);
     return true;
+}
+
+void Canvas::pushMoved(const Moved& how) {
+    const PixelRect p = m->box(how.about);
+    const double x = p.x + p.w / 2.0, y = p.y + p.h / 2.0, k = m->scale.factor(), side = m->mirror ? -1 : 1;
+    cairo_save(m->cr);
+    cairo_translate(m->cr, x + how.dx * k * side, y + how.dy * k);
+    cairo_rotate(m->cr, how.turn * side * std::numbers::pi / 180);
+    cairo_scale(m->cr, how.scale, how.scale);
+    cairo_translate(m->cr, -x, -y);
+    m->moved.push_back(how.opacity);
+    if (how.opacity < 1) cairo_push_group(m->cr);
+}
+void Canvas::popMoved() {
+    if (m->moved.empty()) return;
+    if (m->moved.back() < 1) {
+        cairo_pop_group_to_source(m->cr);
+        cairo_paint_with_alpha(m->cr, std::max(0.f, m->moved.back()));
+    }
+    m->moved.pop_back();
+    cairo_restore(m->cr);
 }
 
 void Canvas::pushClip(const Rect& r) {

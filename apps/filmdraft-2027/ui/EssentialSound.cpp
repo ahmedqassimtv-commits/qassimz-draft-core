@@ -117,7 +117,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         for (int i = 0; i < 4; ++i) {
             const Rect r{b.x + 10, y, b.w - 20, 34};
             const std::string id = std::string("es:kind:") + kKinds[i];
-            m_c->fillRoundRect(r, 5, T(hot(id) ? C::controlRaised : C::control));
+            m_c->fillRoundRect(r, 5, T(lit(id, C::controlRaised, C::control)));
             icon(kIcons[i], {r.x + 12, r.y + 10, 14, 14}, C::accent);
             text(kKinds[i], {r.x + 36, r.y + 10, r.w - 40, 14}, 12.5f, C::text);
             hit(r, id, Cursor::Hand).down = say(i);
@@ -134,7 +134,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         icon(kIcons[kind], {r.x + 10, r.y + 7, 14, 14}, C::accent);
         text(kKinds[kind], {r.x + 32, r.y + 7, 160, 14}, 12.5f, C::textStrong, 600);
         const Rect clear{r.right() - 78, r.y + 4, 72, 20};
-        text("Clear", {clear.x, clear.y + 3, clear.w - 6, 14}, 11.5f, hot("es:clear") ? C::text : C::textMuted, 400, 2);
+        text("Clear", {clear.x, clear.y + 3, clear.w - 6, 14}, 11.5f, lit("es:clear", C::text, C::textMuted), 400, 2);
         hit(clear, "es:clear", Cursor::Hand).down = say(None);
         y += 38;
     }
@@ -180,16 +180,17 @@ void Editor::paintEssentialSound(const Rect& all) {
     };
     const auto toggle = [&](const std::string& id, float x, float cy, bool on, std::function<void()> act) {  // a switch, its knob to the right when on
         const Rect r{x, cy - 7, 26, 14};
-        m_c->fillRoundRect(r, 7, T(on ? C::accent : C::controlRaised));
-        m_c->fillRoundRect({on ? r.right() - 12 : r.x + 2, r.y + 2, 10, 10}, 5, T(on ? C::onAccent : C::textMuted));
-        hit({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, id, Cursor::Hand).down = [act = std::move(act)](const Mouse&) { act(); };
+        switchMark(id, r, on, true);
+        auto& h = hit({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, id, Cursor::Hand);
+        h.gives = true;
+        h.down = [act = std::move(act)](const Mouse&) { act(); };
     };
     // A part of the panel: opened by its triangle, and its switch turns all of its effects off and on together.
     const auto part = [&](const char* name, const std::vector<const char*>& types) {
         const std::string id = std::string("es:part:") + name;
         const bool open = !m_soundFolded.count(name);
         m_c->fillRect({b.x, y, b.w, 1}, T(C::barBorder));
-        icon(open ? "chevron-down" : "chevron-right", {b.x + 9, y + 12, 10, 10}, C::textMuted);
+        chevron(id, open, {b.x + 9, y + 12, 10, 10}, C::textMuted);
         text(name, {b.x + 26, y + 10, b.w - 80, 14}, 12, C::textStrong, 600);
         hit({b.x, y + 2, b.w - 46, 28}, id, Cursor::Hand).down = [this, name = std::string(name)](const Mouse&) {
             if (!m_soundFolded.erase(name)) m_soundFolded.insert(name);
@@ -233,7 +234,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         const float t = float(std::clamp((v - lo) / (hi - lo), 0.0, 1.0)), cy = y + 8;
         m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
         if (on) m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(on ? hot(id) ? C::textStrong : C::text : C::textOff));
+        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(on ? lit(id, C::textStrong, C::text) : C::textOff));
         text(shownOf(v), {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, on ? C::accent : C::textOff, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, id, Cursor::Hand);
         h.down = [this, give, type, key, lo, hi, x = sliderX, w = sliderW, with, fresh = !n.id](const Mouse& m) {
@@ -481,7 +482,7 @@ void Editor::paintEssentialSound(const Rect& all) {
     m_soundPanelLength = y - b.y + 8;
     if (m_soundPanelLength > all.h) {
         const float room = all.h - 8, h = std::max(24.f, room * all.h / m_soundPanelLength), top = all.y + 4 + (room - h) * m_soundPanelScroll / (m_soundPanelLength - all.h);
-        m_c->fillRoundRect({all.right() - 7, top, 4, h}, 2, T(hot("es:scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({all.right() - 7, top, 4, h}, 2, T(lit("es:scroll", C::textMuted, C::controlRaised)));
         hit({all.right() - 9, all.y, 9, all.h}, "es:scroll", Cursor::Hand).down = [this, perPx = (m_soundPanelLength - all.h) / std::max(1.f, room - h)](const Mouse& m) {
             startDrag([this, perPx, last = m.y](const Mouse& mm) mutable {
                 m_soundPanelScroll += (mm.y - last) * perPx;

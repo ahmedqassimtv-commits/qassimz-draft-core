@@ -339,6 +339,7 @@ std::optional<Editor::FadeHit> Editor::fadeAt(const Mouse& m) const {
     if (!c || m_tracks[c->track].locked || m_tracks[c->track].h < S::trackHeight || lineArea(*c).w < 28) return std::nullopt;
     if (const auto line = lineAt(m); line && line->point >= 0) return std::nullopt;  // a point under the corner is the one that is held
     for (const bool out : {false, true}) {
+        if (m_tracks[c->track].video && (endTaken(*c, out))) continue;
         const Rect r = fadeHandle(*c, out);
         if (m.x >= r.x - 2 && m.x < r.right() + 2 && m.y >= r.y - 2 && m.y < r.bottom() + 2) return FadeHit{c, out};
     }
@@ -348,6 +349,7 @@ std::optional<Editor::FadeHit> Editor::fadeAt(const Mouse& m) const {
 void Editor::pressFade(const Mouse& m, const FadeHit& hit) {
     const ClipView c = *hit.clip;
     const bool out = hit.out;
+    if (m_tracks[c.track].video && (out ? c.fadeOut : c.fadeIn) <= 0) return pressEnd(m, hit, false);  // a picture gets a transition
     if (!m_selected.count(c.id)) {
         m_selected = {c.id};
         refresh();
@@ -369,15 +371,7 @@ void Editor::pressFade(const Mouse& m, const FadeHit& hit) {
 // comes up and falls as it goes. The handle is beside it when the clip is pointed at.
 void Editor::paintFades(const ClipView& c, const Rect& a) {
     if (a.w < 6) return;
-    const auto box = [&](bool out, float w) {
-        const Rect r{out ? a.right() - w : a.x, a.y, w, a.h - 1};
-        if (r.w < 3) return;
-        m_c->fillRoundRect(r, 3, rgba(0x00000073));
-        const float in = std::min(1.5f, r.w / 4), l = r.x + in, t = r.y + in, e = r.right() - in, d = r.bottom() - in;
-        m_c->fillPolygon(out ? std::vector<Canvas::Point>{{l, t}, {e, d}, {l, d}} : std::vector<Canvas::Point>{{e, t}, {e, d}, {l, d}}, rgba(0xFFFFFF4D));
-        if (r.w >= 26 && r.h >= 22) text("Fade", {r.x + 6, r.y + 3, r.w - 10, 13}, 10.5f, rgba(0xFFFFFFE6));
-        m_c->strokeRoundRect(r, 3, 1.5f, rgba(0xC8C8C8E6));
-    };
+    const auto box = [&](bool out, float w) { paintEndBox({out ? a.right() - w : a.x, a.y, w, a.h - 1}, out, "Fade", false, false); };
     if (c.fadeIn > 0) box(false, std::min(a.w, float(c.fadeIn * m_pxPerSec)));
     if (c.fadeOut > 0) box(true, std::min(a.w, float(c.fadeOut * m_pxPerSec)));
     if (a.w < 28 || m_tool != "select" || m_tracks[c.track].locked) return;
@@ -385,6 +379,7 @@ void Editor::paintFades(const ClipView& c, const Rect& a) {
     for (const bool out : {false, true}) {
         if (!over && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
         if (m_fadeNow >= 0 && !m_selected.count(c.id)) continue;
+        if (m_tracks[c.track].video && endTaken(c, out)) continue;
         const Rect h = fadeHandle(c, out);
         m_c->fillRoundRect(h, 2, rgba(0x3A3A3AE6));
         m_c->strokeRoundRect(h, 2, 1, rgb(0xC8C8C8));

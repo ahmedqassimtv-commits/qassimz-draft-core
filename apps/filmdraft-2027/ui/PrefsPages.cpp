@@ -533,7 +533,7 @@ void Editor::paintLabelsPage(const Rect& card) {
         const std::string id = std::string("pref:Labels/") + key;
         text(name, {x, y, 216, r.h}, 12, C::textMuted);
         m_c->fillRoundRect(r, 4, T(C::field));
-        m_c->strokeRoundRect(r, 4, 1, T(hot(id) ? C::pillRing : C::fieldRing));
+        m_c->strokeRoundRect(r, 4, 1, T(lit(id, C::pillRing, C::fieldRing)));
         float tx = r.x + 8;
         if (now) {
             m_c->fillRoundRect({tx, y + 6, 12, 12}, 2, T(kLabels[std::size_t(now - 1)].clip));

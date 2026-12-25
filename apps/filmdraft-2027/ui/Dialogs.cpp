@@ -56,7 +56,7 @@ void Editor::textField(const std::string& id, const Rect& r, std::string& value,
     const bool editing = m_editId == id;
     const float in = r.h >= 30 ? 12.f : 8.f, y = r.h >= 30 ? r.y + (r.h - 14) / 2 : r.y + 5;
     m_c->fillRoundRect(r, 4, T(C::field));
-    m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : hot(id) ? C::pillRing : C::fieldRing));
+    m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : lit(id, C::pillRing, C::fieldRing)));
     if (value.empty() && !editing) text(placeholder, {r.x + in, y, r.w - 2 * in, 14}, 12, C::textFaint);
     fieldLine(id, value, {r.x + in, y, r.w - 2 * in, 14}, r, 12, C::text);
 }
@@ -120,16 +120,24 @@ void Editor::checkBox(const std::string& id, float x, float y, bool& value, std:
                       std::function<void(bool)> changed) {
     // 14 x 14, radius 3; on = light with a dark check, so it is read as a mark and not as a button.
     const Rect box{x, y, 14, 14};
-    if (value) {
-        m_c->fillRoundRect(box, 3, T(enabled ? C::text : C::textOff));
-        icon("check", {x + 1.5f, y + 1.5f, 11, 11}, C::bar);
-    } else {
-        m_c->strokeRoundRect(box, 3, 1.5f, T(enabled ? C::text : C::textOff));
+    const float on = m_flow.to(id + "/on", value ? 1.f : 0.f);
+    {
+        const Pressed press(*this, id, box);
+        const Color ink = T(!enabled ? Ink(C::textOff) : lit(id, C::textStrong, C::text));
+        if (on < 1) m_c->strokeRoundRect(box, 3, 1.5f, ink);
+        if (on > 0) {
+            m_c->pushMoved({.about = box, .opacity = on});
+            m_c->fillRoundRect(box, 3, ink);
+            icon("check", {x + 1.5f, y + 1.5f, 11, 11}, C::bar);
+            m_c->popMoved();
+        }
     }
     text(label, {x + 22, y, 400, 14}, 12, enabled ? C::text : C::textOff);
     if (!enabled) return;
-    if (changed) hit({x, y - 3, 22 + measure(label, 12), 20}, id).down = [changed, v = value](const Mouse&) { changed(!v); };
-    else hit({x, y - 3, 22 + measure(label, 12), 20}, id).down = [&value](const Mouse&) { value = !value; };
+    auto& h = hit({x, y - 3, 22 + measure(label, 12), 20}, id);
+    h.gives = true;
+    if (changed) h.down = [changed, v = value](const Mouse&) { changed(!v); };
+    else h.down = [&value](const Mouse&) { value = !value; };
 }
 
 void Editor::choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
@@ -137,7 +145,7 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
     // A tall one (30 and over) is a page's: on the page's own ground, with a wider margin and a larger arrow.
     const bool tall = r.h >= 30;
     m_c->fillRoundRect(r, 4, T(tall ? C::bar : C::field));
-    m_c->strokeRoundRect(r, 4, 1, T(hot(id) ? C::pillRing : C::fieldRing));
+    m_c->strokeRoundRect(r, 4, 1, T(lit(id, C::pillRing, C::fieldRing)));
     const std::string shown = value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string();
     if (tall) {
         text(shown, {r.x + 12, r.y + (r.h - 15) / 2, r.w - 44, 15}, 12.5f, C::text);
@@ -197,11 +205,12 @@ bool Editor::dialogKey(int vk, unsigned mods) {
 
 void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action) {
     // C-Button: 24 high, radius 12; primary amber with #1C1206 semibold, secondary #2C2C2C.
-    const bool h = hot(id);
-    m_c->fillRoundRect(r, 12, T(primary ? (h ? rgb(0xF5B366) : C::accent) : (h ? C::controlRaised : C::control)));
+    const Pressed press(*this, id, r);
+    m_c->fillRoundRect(r, 12, T(primary ? lit(id, rgb(0xF5B366), C::accent) : lit(id, C::controlRaised, C::control)));
     text(label, r, 12, primary ? C::onAccent : C::textStrong, primary ? 600 : 400, 1);
     auto& target = hit(r, id);
     target.round = r.h / 2;
+    target.gives = true;
     target.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
 }
 
@@ -290,13 +299,21 @@ void Editor::paintDialog(float w, float h) {
         return;
     }
     // Everything behind is dimmed and takes no input.
-    m_c->fillRect({0, 0, w, h}, rgba(0x000000A6));
+    const float come = easeOut(progress(m_dialog->openedAt, motion::openMs));
+    if (come < 1) m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
+    m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0xA6 * come))));
     hit({0, 0, w, h}, "dlg:modal").down = [](const Mouse&) {};
     if (m_dialog->kind == "shortcuts") {  // the board is 1520 x 860: smaller windows draw it smaller
         m_dialog->w = std::min(1520.f, w - 40);
         m_dialog->h = std::round(m_dialog->w * 860 / 1520);
     }
     const Rect card{std::round((w - m_dialog->w) / 2), std::round((h - m_dialog->h) / 2), m_dialog->w, m_dialog->h};
+    // It comes up into its place while what is behind it darkens.
+    struct Coming {
+        Canvas* c;
+        ~Coming() { if (c) c->popMoved(); }
+    } coming{come < 1 ? m_c : nullptr};
+    if (coming.c) m_c->pushMoved({.about = card, .dy = (1 - come) * motion::openRise, .opacity = come});
     if (m_dialog->kind == "new-project") paintNewProject(card);
     else if (m_dialog->kind == "new-sequence") paintNewSequence(card);
     else if (m_dialog->kind == "preferences") paintPreferences(card);
@@ -738,7 +755,7 @@ void Editor::paintNewSequence(const Rect& card) {
         const bool on = d.choice["preset"] == i;
         const std::string id = "ns:preset:" + std::to_string(i);
         if (on) m_c->fillRoundRect({card.x + 8, py, 203, 26}, 3, T(C::accent));
-        else if (hot(id)) m_c->fillRoundRect({card.x + 8, py, 203, 26}, 3, T(C::hoverFill));
+        else hoverGround(id, {card.x + 8, py, 203, 26}, 3, C::hoverFill);
         icon("sequence", {card.x + 16, py + 6, 14, 14}, on ? C::onAccent : C::textMuted);
         text(kPresets[i].name, {card.x + 39, py + 6, 170, 14}, 12, on ? C::onAccent : C::text);
         hit({card.x + 8, py, 203, 26}, id).down = [this, i](const Mouse&) {

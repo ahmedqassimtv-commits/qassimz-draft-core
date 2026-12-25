@@ -1419,7 +1419,7 @@ FTEST(filmdraft2027_motion_settles_instead_of_jumping) {
     // The interface had no motion at all: every change happened in one step, and the window only repainted when a
     // message arrived. One set of values, one ease, and a progress that really passes through the middle - so a change
     // is drawn as intermediate frames rather than as a jump.
-    FCHECK(fd::motion::pressMs == 0.0f);                      // a press is the finger, not a transition
+    FCHECK(fd::motion::pressedScale(24, 24) < fd::motion::pressedScale(200, 24));  // a small control gives more than a wide one
     FCHECK(fd::motion::hoverMs > 0.0f && fd::motion::openMs > fd::motion::hoverMs);
     FCHECK(fd::easeOut(0.0f) == 0.0f && fd::easeOut(1.0f) == 1.0f);
     const float quarter = fd::easeOut(0.25f), mid = fd::easeOut(0.5f), three = fd::easeOut(0.75f);

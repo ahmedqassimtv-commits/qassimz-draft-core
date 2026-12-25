@@ -25,7 +25,7 @@ std::string tcText(double seconds, double fps) {
 }  // namespace
 
 void Editor::paintTooltip(float w, float h) {
-    if (!m_tipShown || m_hover.empty() || m_drag || m_openBar >= 0) return;
+    if (!m_tipShown || m_hover.empty() || m_drag || m_openBar >= 0) return m_flow.forget("tooltip");
     const Hit* hov = nullptr;
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
         if (it->id == m_hover && under(*it, m_mouse.x, m_mouse.y)) {
@@ -86,6 +86,12 @@ void Editor::paintTooltip(float w, float h) {
     float y = anchor.bottom() + design::spacing75;
     if (y + bh > h - 4) y = anchor.y - design::spacing75 - bh;
     const Rect box{x, y, bw, bh};
+    const float come = m_flow.in("tooltip", 0, 1, motion::overlayMs, design::easeInOut);  // away from what it is about
+    struct Coming {
+        Canvas* c;
+        ~Coming() { if (c) c->popMoved(); }
+    } coming{come < 1 ? m_c : nullptr};
+    if (coming.c) m_c->pushMoved({.about = box, .dy = (1 - come) * (y < anchor.y ? motion::overlayRise : -motion::overlayRise), .opacity = come});
     m_c->fillRoundRect(box, design::cornerRadius100, T(rgb(0x333333)));
     text(title, {x + pad, y + 6, bw - 2 * pad, 14}, design::fontSize75, why.empty() ? C::textStrong : C::textMuted, lines.empty() && why.empty() ? 400 : 600);
     if (!keys.empty()) {

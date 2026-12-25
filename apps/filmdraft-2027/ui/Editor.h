@@ -509,6 +509,11 @@ public:
             if (c.id == id) return opacity ? c.opacityCurve : c.volumeCurve;
         return {};
     }
+    std::vector<std::tuple<qd_id, bool, double, double>> transitionsForTests() const {
+        std::vector<std::tuple<qd_id, bool, double, double>> out;
+        for (const auto& t : m_transitions) out.push_back({t.clip, t.out, t.from, t.to});
+        return out;
+    }
     Rect fadeHandleForTests(qd_id id, bool out) const {
         for (const auto& c : m_clips)
             if (c.id == id) return fadeHandle(c, out);
@@ -576,8 +581,9 @@ public:
     int titleToolForTests() const { return m_titleTool; }
     std::string titleDumpForTests() const;
     // where the last paint put things on the timeline
-    void settleForTests() { sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    void settleForTests() { m_flow.finish(); sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
+    float movedForTests(const std::string& key, float target) { return m_flow.to(key, target); }
     bool travellingForTests() const { return m_view.on(); }
     std::string saidForTests() const { return m_said; }
     std::string hintForTests() const { return hintText(); }
@@ -656,6 +662,7 @@ private:
         // Tooltip (board Tooltips): title, keys, a line of description, why it is disabled (amber)
         std::string tip, tipKeys, tipBody, tipWhy;
         float round = 4;  // its corners, for the mark of a press
+        bool gives = false;  // it shows a press itself: it goes back under the finger (Pressed)
         bool mirrored = false;  // drawn from the right: its place, and the pointer it is given, count from there
     };
     std::optional<Rect> pressMark(const Hit& h) const;
@@ -787,24 +794,62 @@ private:
 
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
+    // A colour on its way from one of the boards' to another. Each end goes through the theme by itself, for a colour in
+    // between is in no table; so everything that takes a board's colour takes one of these as well.
+    struct Ink {
+        Color rest{}, there{};
+        float t = 0;
+        Ink(Color c) : rest(c), there(c) {}
+        Ink(Color from, Color to, float at) : rest(from), there(to), t(at) {}
+    };
+    Color T(const Ink& i) const { return i.t <= 0 ? T(i.rest) : i.t >= 1 ? T(i.there) : blend(T(i.rest), T(i.there), i.t); }
     // The colour of the window's own gap between panels. Not run through T(): the theme map moves a colour to the same
     // step of the other ramp, and there is no step below the darkest one, so a near-black gap would come out white on the
     // light theme. The relationship is what has to hold - the gap darker than the panel and darker than a picture's
     // margin - and each theme gets the value that gives it.
     Color gutter() const;
-    void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
-    void ownText(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
+    void text(std::string_view s, const Rect& r, float size, const Ink& c, int weight = 400, int align = 0, bool mono = false);
+    void ownText(std::string_view s, const Rect& r, float size, const Ink& c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     bool own(std::string_view s) const;  // a name typed by a person: shown as it is
     bool m_own = false;
-    void icon(std::string_view name, const Rect& r, Color c);
+    void icon(std::string_view name, const Rect& r, const Ink& c);
     // An icon drawn beside a label is centred on the label's ink, never on the row or the button it sits in: the
     // label's ink is centred in its own text box (Canvas::text), so the label's centre is that box's centre, and the
     // icon is placed on that same line. One rule, one place - every control that draws a mark beside a label uses it.
-    void iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, Color c);
+    void iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, const Ink& c);
     bool hot(const std::string& id) const { return m_hover == id; }
+    // ---- motion (Moves.cpp): what the pointer and the hand do to a control, on its way there and back.
+    float over(const std::string& id) { return stepped(m_flow.to(id, hot(id) ? 1.f : 0.f)); }
+    float held(const std::string& id) { return m_flow.to(id + "/held", m_pressed == id ? 1.f : 0.f); }
+    Ink lit(const std::string& id, Color under, Color rest) { return {rest, under, over(id)}; }  // `under` the pointer
+    void hoverGround(const std::string& id, const Rect& r, float radius, Color c, bool can = true);
+    // The triangle of something that opens: it turns from the side to down.
+    void chevron(const std::string& id, bool open, const Rect& r, const Ink& c);
+    void switchMark(const std::string& id, const Rect& track, bool on, bool enabled);
+    // The line under the chosen one of several, or the ground behind it: it goes over to the next one chosen. `in` is what
+    // it belongs to; the place is kept from there, so a panel that is moved takes its line along at once.
+    Rect chosenPlace(const std::string& key, const Rect& in, const Rect& place);
+    // While it lives, what is drawn is a control that goes back under the finger.
+    struct Pressed {
+        Canvas* c = nullptr;
+        Pressed(Editor& e, const std::string& id, const Rect& r);
+        ~Pressed() { if (c) c->popMoved(); }
+        Pressed(const Pressed&) = delete;
+        Pressed& operator=(const Pressed&) = delete;
+    };
+    // Few steps between two colours: an icon is made once for each colour it is drawn in.
+    static float stepped(float t) { return std::round(t * 8) / 8; }
+    Flow m_flow;
+    std::vector<Flow::Clock::time_point> m_groupMoves;  // until when something in each of m_groups moves
+    std::vector<char> m_groupStale;                     // to be painted once more: the pointer came or went, or the last step
+    Flow::Clock::time_point m_restMoves{};              // the same for everything that is not in a group
+    bool m_restStale = false;
+    Flow::Clock::time_point m_floatMoves{};             // and for the panels in windows of their own
+    bool flowing();                                     // tick: whether a paint is due for any of it
+    void hovered(const std::string& from, const std::string& to);
     Hit& hit(const Rect& r, std::string id, Cursor cursor = Cursor::Arrow);
-    bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
+    bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, const Ink& c,
                     std::function<void()> action, bool on = false, Color onFill = {0});
     void dropdown(const std::string& id, const Rect& r, std::string_view label, std::function<void()> open);
     void beginStep();
@@ -1310,6 +1355,10 @@ private:
     // idle window costs nothing.
     std::chrono::steady_clock::time_point m_motionUntil{};
     void animatingFor(float ms);
+    // Something in the timeline or in the strip under it is being made by another thread (a picture, a waveform): those are
+    // painted again in a moment, ten times a second and not at every step of the timer, and the rest of the window is not.
+    void lookAgain() { if (m_lookAgain == std::chrono::steady_clock::time_point{}) m_lookAgain = std::chrono::steady_clock::now() + std::chrono::milliseconds(100); }
+    std::chrono::steady_clock::time_point m_lookAgain{};
     bool m_tipShown = false;
     // What is pressed is known: its description goes at the press and stays away until the pointer has left the control. The
     // place is kept too, because a press can put another control under a pointer that has not moved (Play, then Pause).
@@ -1659,7 +1708,10 @@ private:
     void collectTransitions();
     const TransitionView* pickedTransition() const;
     Rect transitionBox(const TransitionView& t) const;
-    void paintTransitionBox(const Rect& r, const std::string& name, bool picked, bool ghost);
+    void paintEndBox(const Rect& r, bool out, std::string_view name, bool picked, bool ghost);
+    std::string defaultTransition(bool sound) const;
+    bool endTaken(const ClipView& c, bool out) const;
+    void pressEnd(const Mouse& m, const FadeHit& hit, bool dbl);
     void paintTransitions(bool pictures);
     std::optional<TransitionHit> transitionUnder(const Mouse& m) const;
     bool setTransition(qd_id clip, bool out, const std::string& type, double duration, double before);

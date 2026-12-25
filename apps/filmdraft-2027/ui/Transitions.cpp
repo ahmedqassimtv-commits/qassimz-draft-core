@@ -66,21 +66,21 @@ Rect Editor::transitionBox(const TransitionView& t) const {
     return {x0, m_tlTracks.y + track.y + top, std::max(3.f, x1 - x0), std::max(6.f, track.h - top - 1)};
 }
 
-void Editor::paintTransitionBox(const Rect& r, const std::string& name, bool picked, bool ghost) {
-    m_c->fillRect(r, rgba(ghost ? 0xFFFFFF2E : 0x1A1A1FA6));
-    m_c->fillRect(r, rgba(0xFFFFFF1F));
-    if (r.w >= 8) {  // what goes falls, what comes rises
-        const Color line = rgba(0xFFFFFFB8);
-        m_c->polyline({{r.x + 1, r.y + 1}, {r.right() - 1, r.bottom() - 1}}, 1, line);
-        m_c->polyline({{r.x + 1, r.bottom() - 1}, {r.right() - 1, r.y + 1}}, 1, line);
+// What comes in at a clip's start, over a cut or goes at its end: a see-through item as long as it lasts, light where the
+// clip is seen and dark where it is not yet or no more, its name at the top, two lines round it.
+void Editor::paintEndBox(const Rect& r, bool out, std::string_view name, bool picked, bool ghost) {
+    if (r.w < 2 || r.h < 4) return;
+    const float in = std::min(1.5f, r.w / 4), l = r.x + in, t = r.y + in, e = r.right() - in, d = r.bottom() - in;
+    using P = std::vector<Canvas::Point>;
+    m_c->fillPolygon(out ? P{{l, t}, {e, t}, {e, d}} : P{{l, t}, {e, t}, {l, d}}, rgba(ghost ? 0x00000059 : 0x000000A6));
+    m_c->fillPolygon(out ? P{{l, t}, {e, d}, {l, d}} : P{{e, t}, {e, d}, {l, d}}, rgba(ghost ? 0xFFFFFF33 : 0xFFFFFF59));
+    if (r.h >= 24 && r.w >= 22) {
+        const Rect strip{l, t, e - l, 15};
+        m_c->fillRect(strip, rgba(0x0000004D));
+        text(name, {strip.x + 4, strip.y + 1, strip.w - 6, 13}, 10.5f, rgba(0xFFFFFFE6));
     }
-    if (r.h >= 24 && r.w >= 64) {
-        const float wide = std::min(r.w - 8, measure(shownText(name), 10.5f, 500) + 8);
-        const Rect tag{r.x + (r.w - wide) / 2, r.y + r.h / 2 - 7, wide, 14};
-        m_c->fillRoundRect(tag, 2, rgba(0x1A1A1FCC));
-        text(name, {tag.x + 4, tag.y, tag.w - 8, 14}, 10.5f, rgba(0xFFFFFFF0), 500, 1);
-    }
-    m_c->strokeRoundRect(r, 1, picked ? 2.f : 1.5f, picked ? rgb(0xFFFFFF) : rgb(0xB4B4BA));
+    if (r.w >= 7) m_c->strokeRoundRect({r.x + 1.5f, r.y + 1.5f, r.w - 3, r.h - 3}, 1.5f, 1, rgba(0x0A0A0AB3));
+    m_c->strokeRoundRect(r, 2, picked ? 2.f : 1.5f, picked ? rgb(0xFFFFFF) : rgba(0xC8C8C8E6));
 }
 
 void Editor::paintTransitions(bool pictures) {
@@ -90,7 +90,7 @@ void Editor::paintTransitions(bool pictures) {
         if (r.right() < m_tlArea.x || r.x > m_tlArea.right()) continue;
         const bool held = m_gesture.on && m_gesture.moved && (m_gesture.clips.count(t.clip) || m_gesture.clips.count(t.other));
         if (held) continue;  // the cut it stands on is on the move
-        paintTransitionBox(r, t.name, t.clip == m_pickedTransition.first && t.out == m_pickedTransition.second, false);
+        paintEndBox(r, t.out, t.name, t.clip == m_pickedTransition.first && t.out == m_pickedTransition.second, false);
     }
 }
 
@@ -168,6 +168,61 @@ bool Editor::removeTransition() {
     return setTransition(clip, out, "", 0, 0);
 }
 
+// The one that is put in when nobody said which: chosen in the Effects panel.
+std::string Editor::defaultTransition(bool sound) const {
+    const std::string own = sound ? "atrans.constant_power" : "transition.dissolve", chosen = prefString("Timeline", sound ? "Default audio transition" : "Default video transition", own);
+    return soundType(chosen) == sound && transitionName(chosen) != "Transition" ? chosen : own;
+}
+
+// Whether something already comes in or goes at this end of a clip; `cut` is the clip the transition of a cut belongs to.
+bool Editor::endTaken(const ClipView& c, bool out) const {
+    return std::ranges::any_of(m_transitions, [&](const TransitionView& t) { return (t.clip == c.id && t.out == out) || (out && t.other == c.id); });
+}
+
+// The handle in the corner of a clip pulled into it: the default transition at that end, as long as it was pulled, or over
+// the cut when another clip is there. Every chosen clip gets the same. Back to nothing it is gone.
+void Editor::pressEnd(const Mouse& m, const FadeHit& hit, bool dbl) {
+    const bool out = hit.out, cut = touching(*hit.clip, out) != nullptr;
+    if (!m_selected.count(hit.clip->id)) {
+        m_selected = {hit.clip->id};
+        refresh();
+    }
+    const std::string type = defaultTransition(false);
+    struct End { qd_id clip; bool out; double room, before; };  // before: how much of it stands before the cut, 0 to 1
+    std::vector<End> ends;
+    for (const ClipView& c : m_clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || !m_tracks[c.track].video || m_tracks[c.track].locked || endTaken(c, out)) continue;
+        const ClipView* side = touching(c, out);
+        const ClipView &next = out && side ? *side : c, &prev = out ? c : side ? *side : c;
+        if (side && std::ranges::any_of(ends, [&](const End& e) { return e.clip == next.id && !e.out; })) continue;
+        const double most = side ? 2 * std::min(prev.duration, next.duration) : c.duration;
+        ends.push_back({side ? next.id : c.id, out && !side, most, side ? beforeCut(prev, next, std::min(most, transitionLength(false))) / std::min(most, transitionLength(false)) : 0});
+    }
+    if (ends.empty()) return;
+    const double frame = 1 / std::max(1.0, m_fps);
+    const auto put = [this, type, ends, frame](double length) {
+        bool any = false;
+        for (const End& e : ends) {
+            const double v = length < frame / 2 ? 0 : std::clamp(std::round(length / frame) * frame, frame, e.room);
+            any = qd_clip_set_transition_at(m_project, m_seq, e.clip, e.out, v > 0 ? type.c_str() : "", v, v * e.before) == 1 || any;
+        }
+        if (any) edited();
+    };
+    if (dbl) {
+        Step step(*this);
+        put(transitionLength(false));
+        return;
+    }
+    startDrag([this, put, out, cut, frame, x0 = m.x](const Mouse& mm) {
+        if (std::fabs(mm.x - x0) < 2 && !m_transitionNow) return;
+        const double in = double(out ? x0 - mm.x : mm.x - x0) / m_pxPerSec, length = std::max(0.0, std::round(in * (cut ? 2 : 1) / frame) * frame);
+        if (m_transitionNow && std::fabs(*m_transitionNow - length) < 1e-9) return;
+        m_transitionNow = length;
+        put(length);
+    },
+              [this](const Mouse&) { m_transitionNow.reset(); }, Cursor::SizeWE);
+}
+
 // How much of one goes before the cut when nobody said: half, or the side whose file has the pictures for it.
 double Editor::beforeCut(const ClipView& prev, const ClipView& next, double duration) const {
     const auto length = [this](const ClipView& c) {
@@ -233,7 +288,7 @@ int Editor::putTransition(qd_id clip, const std::string& type) {
 // Clip > Apply Video/Audio Transition: the default one of that kind at both ends of every chosen clip, one on each cut.
 void Editor::applyTransition(bool video) {
     if (!m_project || m_selected.empty()) return;
-    const std::string type = video ? "transition.dissolve" : "atrans.constant_power";
+    const std::string type = defaultTransition(!video);
     const std::vector<ClipView> all = m_clips;
     bool any = false;
     Step step(*this);
@@ -307,7 +362,7 @@ void Editor::paintTransitionControls(const Rect& b, const TransitionView& t) {
         label("Alignment");
         const char* now = std::fabs(before - length / 2) < close ? "Center at Cut" : before < close ? "Start at Cut" : before > length - close ? "End at Cut" : "Custom Start";
         const Rect r{b.x + 108, y - 11, std::min(150.f, split - b.x - 118), 22};
-        m_c->fillRoundRect(r, 4, T(hot("tr:align") ? C::controlRaised : C::control));
+        m_c->fillRoundRect(r, 4, T(lit("tr:align", C::controlRaised, C::control)));
         text(now, {r.x + 9, r.y + 4, r.w - 28, 14}, 12, C::text);
         icon("chevron-down", {r.right() - 17, r.y + 7, 9, 9}, C::textMuted);
         hit(r, "tr:align", Cursor::Hand).down = [this, t, length, r](const Mouse&) {
@@ -324,7 +379,7 @@ void Editor::paintTransitionControls(const Rect& b, const TransitionView& t) {
         y += 34;
     }
     const Rect off{b.x + 14, y - 8, 70, 24};
-    m_c->fillRoundRect(off, 12, T(hot("tr:clear") ? C::controlRaised : C::control));
+    m_c->fillRoundRect(off, 12, T(lit("tr:clear", C::controlRaised, C::control)));
     text("Remove", {off.x, off.y + 5, off.w, 14}, 12, C::text, 500, 1);
     hit(off, "tr:clear", Cursor::Hand).down = [this](const Mouse&) { removeTransition(); };
     if (split >= b.right()) return;
@@ -345,7 +400,7 @@ void Editor::paintTransitionControls(const Rect& b, const TransitionView& t) {
     };
     bar(side.y, from, std::max(t.cut, t.to), goes);
     bar(side.y + 62, std::min(t.cut, t.from), from + span, comes);
-    paintTransitionBox({xOf(t.from), side.y + 28, std::max(4.f, xOf(t.to) - xOf(t.from)), 30}, t.name, true, false);
+    paintEndBox({xOf(t.from), side.y + 28, std::max(4.f, xOf(t.to) - xOf(t.from)), 30}, t.out, t.name, true, false);
     m_c->fillRect({xOf(t.cut), side.y - 4, 1, 98}, T(C::textStrong));
 }
 

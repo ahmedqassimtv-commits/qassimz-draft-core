@@ -234,7 +234,10 @@ std::string Editor::hintText() const {
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";
     if (const auto mix = transitionUnder(m_mouse)) return mix->part ? "Drag to change how long the transition is; Shift moves this end alone." : "Drag to move the transition over the cut; Delete takes it off; double-click for its settings.";
-    if (fadeAt(m_mouse)) return "Drag into the clip to fade it; double-click takes the fade away.";
+    if (const auto end = fadeAt(m_mouse))
+        return m_tracks[end->clip->track].video && (end->out ? end->clip->fadeOut : end->clip->fadeIn) <= 0
+                   ? "Drag into the clip for the default transition, as long as you pull it; double-click puts it in."
+                   : "Drag into the clip to fade it; double-click takes the fade away.";
     if (const auto line = lineAt(m_mouse)) {
         if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";
         if (m_tool == "pen") return "Click to add a point, then drag it. Straight or bent: right-click the point.";
@@ -290,7 +293,7 @@ void Editor::paintHints(const Rect& r) {
         const float w = std::min(measure(work, 11) + 2, r.w / 2);
         text(work, {bar.x - 10 - w, r.y, w, r.h}, 11, C::textMuted);
         right = bar.x - 20 - w;
-        animatingFor(250);
+        lookAgain();
     }
     const std::string s = m_said.empty() ? shownText(hintText()) : m_said;
     if (!s.empty()) text(s, {r.x + 14, r.y, std::max(0.f, right - r.x - 14), r.h}, 11.5f, m_said.empty() ? C::textMuted : C::text);

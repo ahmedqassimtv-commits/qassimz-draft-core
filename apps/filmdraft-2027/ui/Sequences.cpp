@@ -60,7 +60,7 @@ void Editor::paintSequenceTile(const Rect& area, const ProjectRow& r, float x, f
     const std::string id = "seq:" + std::to_string(r.id);
     m_c->fillRoundRect(tile, 3, T(C::control));
     const bool picked = r.id == m_pickedSequence;
-    m_c->strokeRoundRect(tile, 3, picked ? 2.f : 1.f, T(picked ? C::accent : hot(id) ? C::textMuted : C::fieldRing));
+    m_c->strokeRoundRect(tile, 3, picked ? 2.f : 1.f, T(picked ? C::accent : lit(id, C::textMuted, C::fieldRing)));
     const float side = std::min(28.f, th * 0.45f);
     icon("sequence", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, r.id == m_seq ? C::accent : C::textMuted);
     std::string d = r.duration;

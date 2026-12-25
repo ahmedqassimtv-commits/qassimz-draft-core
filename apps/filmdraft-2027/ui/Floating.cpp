@@ -157,6 +157,12 @@ void Editor::paintFloating(Canvas& c, const std::string& panel, float width, flo
     m_w = width;
     m_h = height;
     m_nextHits.clear();
+    m_flow.begin();
+    m_flow.mark();
+    struct Moves {  // a window of its own is always painted whole: it only has to be known that it is to be painted again
+        Editor& e;
+        ~Moves() { e.m_floatMoves = std::max(e.m_floatMoves, e.m_flow.until()); }
+    } moves{*this};
     c.setMirror(m_mirrored = m_rtl);
     c.clear(gutter());
     if (isSoundWindow(panel)) {  // a scale runs from the left in every language, as the timeline does

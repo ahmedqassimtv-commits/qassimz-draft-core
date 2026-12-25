@@ -445,7 +445,7 @@ void Editor::paintAudioMixer(const Rect& b) {
             const auto button = [&](const char* l, float bx, bool on, Color onFill, const char* tip, std::function<void()> act) {
                 const Rect k{bx, y, 24, 18};
                 const std::string hid = std::string("mix:") + l + ":" + sid;
-                m_c->fillRoundRect(k, 3, T(on ? onFill : hot(hid) ? C::controlRaised : C::control));
+                m_c->fillRoundRect(k, 3, T(on ? onFill : lit(hid, C::controlRaised, C::control)));
                 text(l, k, 10, on ? C::onAccent : C::textMuted, 700, 1);
                 auto& h = hit(k, hid, Cursor::Hand);
                 h.tip = shownText(tip);
@@ -565,7 +565,7 @@ void Editor::paintAudioMixer(const Rect& b) {
     }
     if (high > area.h + 1) {
         const float room = area.h - 8, h = std::max(24.f, room * area.h / high), at = area.y + 4 + (room - h) * m_mixerY / (high - area.h);
-        m_c->fillRoundRect({b.x + 1, at, 3, h}, 1.5f, T(hot("mix:down") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({b.x + 1, at, 3, h}, 1.5f, T(lit("mix:down", C::textMuted, C::controlRaised)));
         hit({b.x, area.y, 6, area.h}, "mix:down", Cursor::Hand).down = [this, perPx = (high - area.h) / std::max(1.f, room - h)](const Mouse& m) {
             startDrag([this, perPx, last = m.y](const Mouse& mm) mutable {
                 m_mixerY += (mm.y - last) * perPx;
@@ -577,7 +577,7 @@ void Editor::paintAudioMixer(const Rect& b) {
     if (wide > lane.w + 1) {
         const float room = lane.w - 8, w = std::max(30.f, room * lane.w / wide), at = lane.x + 4 + (room - w) * m_mixerX / (wide - lane.w);
         const Rect knob{at, bottom - 1, w, 5};
-        m_c->fillRoundRect(knob, 2.5f, T(hot("mix:scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect(knob, 2.5f, T(lit("mix:scroll", C::textMuted, C::controlRaised)));
         hit({lane.x, bottom - 4, lane.w, 10}, "mix:scroll", Cursor::Hand).down = [this, perPx = (wide - lane.w) / std::max(1.f, room - w)](const Mouse& m) {
             startDrag([this, perPx, last = m.x](const Mouse& mm) mutable {
                 m_mixerX += (mm.x - last) * perPx;

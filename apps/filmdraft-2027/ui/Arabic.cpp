@@ -1521,6 +1521,8 @@ constexpr Pair kStrings[] = {
     {"Drag towards a colour; double-click puts it back", "اسحب ناحية لون، والنقر المزدوج يعيده"},
     {"Give the vignette an amount first.", "حدد مقدار التظليل أولًا."},
     {"Fade", "تلاشٍ"},
+    {"Drag into the clip for the default transition, as long as you pull it; double-click puts it in.", "اسحب لداخل المقطع لوضع الانتقال الافتراضي بالطول الذي تسحبه، والنقر المزدوج يضعه بطوله المعتاد."},
+    {"Set Selected as Default Transition", "تعيين المحدد كانتقال افتراضي"},
     {"Drag into the clip to fade it; double-click takes the fade away.", "اسحب لداخل المقطع ليظهر أو يختفي تدريجيًا، والنقر المزدوج يلغي ذلك."},
     {"Rename Track", "إعادة تسمية المسار"},
     {"Double-click to rename", "انقر نقرًا مزدوجًا لإعادة التسمية"},

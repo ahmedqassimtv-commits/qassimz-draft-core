@@ -38,7 +38,8 @@ bool Editor::paintMoving(float width, float height) {
             if (m_pressed.starts_with(own)) return true;
         return m_pressed.empty() && !m_drag;
     };
-    if (width != m_w || height != m_h || m_groupHits.size() != m_groups.size() || m_groups.empty() || !m_maximized.empty() || m_home || m_firstRun ||
+    if (width != m_w || height != m_h || m_groupHits.size() != m_groups.size() || m_groupMoves.size() != m_groups.size() || m_groups.empty() || m_restStale ||
+        m_restMoves != Flow::Clock::time_point{} || !m_maximized.empty() || m_home || m_firstRun ||
         m_fullScreen || m_dialog || m_tipShown || m_openBar >= 0 || !m_mode.empty() && m_mode != "edit" || signInShown() || m_carried != Carried::None ||
         m_layoutFollow || !works() || m_glide.moving(docking::Clock::now()) || m_rtl != m_mirroredBefore)
         return false;
@@ -56,13 +57,16 @@ bool Editor::paintMoving(float width, float height) {
         keep(span.from);
         const std::size_t from = hits.size();
         static constexpr std::string_view kStill[] = {"project", "effects", "media_browser", "history", "markers", "learn", "libraries", "tools"};
-        if (std::ranges::find(kStill, front) != std::end(kStill)) {
+        if (!m_groupStale[i] && m_groupMoves[i] == Flow::Clock::time_point{} && std::ranges::find(kStill, front) != std::end(kStill)) {
             keep(span.to);
         } else {
             m_nextHits.clear();
             m_c->pushClip(g.r);
             m_c->fillRect(g.r, gutter());
+            m_flow.mark();
             paintGroup(g);
+            m_groupMoves[i] = m_flow.until();
+            m_groupStale[i] = false;
             m_c->popClip();
             std::ranges::move(m_nextHits, std::back_inserter(hits));
             kept = span.to;
@@ -73,6 +77,7 @@ bool Editor::paintMoving(float width, float height) {
     m_hits = std::move(hits);
     m_nextHits.clear();
     m_tabs = tabs;
+    paintHints({0, height - S::hintStrip, width, S::hintStrip});  // it tells of what is under the pointer
     return true;
 }
 
@@ -87,12 +92,21 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     m_c = &c;
     if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
     m_paintedOn = &c, m_paintedScale = c.scale().factor();
+    m_flow.begin();
     m_paintedWhole = !(movingOnly && m_wholePaints >= 3 && paintMoving(width, height));
     if (!m_paintedWhole) {
         m_c = nullptr;
         return;
     }
     m_groupHits.clear();
+    m_groupMoves.clear();
+    m_groupStale.assign(m_groups.size(), 0);
+    m_restStale = false;
+    m_flow.mark();
+    struct Rest {  // what moves outside the panels, whichever way this paint ends
+        Editor& e;
+        ~Rest() { e.m_restMoves = e.m_flow.until(); }
+    } rest{*this};
     ++m_wholePaints;
     m_w = width;
     m_h = height;
@@ -157,7 +171,7 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     const auto wash = [this](const Hit& h) {
         auto r = pressMark(h);
         if (r && h.mirrored != m_mirrored) r->x = m_w - r->x - r->w;
-        if (r) m_c->fillRoundRect(*r, h.round, rgba(0x13131340));
+        if (r && !h.gives) m_c->fillRoundRect(*r, h.round, rgba(0x13131340));
     };
     if (!m_pressed.empty())
         for (std::size_t i = 0; i < washedBeforeDialog; ++i)
@@ -172,12 +186,6 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
                 wash(m_nextHits[i]);
                 break;
             }
-    // A dialog fades in over motion::openMs instead of appearing in one step: the layer that has just been drawn is
-    // washed with the pasteboard colour, thinning to nothing as the change settles. Reduced motion finishes it at once.
-    if (m_dialog && motion::openMs > 0.0f) {
-        const float t = easeOut(progress(m_dialog->openedAt, motion::openMs));
-        if (t < 1.0f) m_c->fillRect({0, 0, width, height}, rgba(0x1E1E1E00u | unsigned(std::lround((1.0f - t) * 255.0f))));
-    }
     paintCarriedEffect(width, height);
     paintTooltip(width, height);
     m_hits.swap(m_nextHits);
@@ -260,8 +268,8 @@ void Editor::paintMenuBar(float w) {
     if (shown < total) {
         const std::string oid = "bar:more";
         const Rect pill{x - 7, 2, 26, 24};
-        if (hot(oid)) m_c->fillRoundRect(pill, 3, T(C::controlRaised));
-        text("»", {x, 4, 22, 18}, 15, hot(oid) ? C::white : C::text);
+        hoverGround(oid, pill, 3, C::controlRaised);
+        text("»", {x, 4, 22, 18}, 15, lit(oid, C::white, C::text));
         auto& ht = hit(pill, oid);
         ht.down = [this, shown, x](const Mouse&) {
             std::vector<MenuItem> items;
@@ -450,8 +458,8 @@ void Editor::paintHeader(float w) {
         const bool active = m_mode == key;
         const float tw = measure(mode, 13, active ? 600 : 400);
         const std::string id = std::string("mode:") + mode;
-        text(mode, {x, y0 + 12, tw + 2, 15}, 13, active || hot(id) ? C::textStrong : C::textMuted, active ? 600 : 400);
-        if (active) m_c->fillRect({x - 3, y0 + 36, tw + 6, 2}, T(C::accent));
+        text(mode, {x, y0 + 12, tw + 2, 15}, 13, active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted), active ? 600 : 400);
+        if (active) m_c->fillRect(chosenPlace("hdr:line", {0, y0, w, S::header}, {x - 3, y0 + 36, tw + 6, 2}), T(C::accent));
         auto& ht = hit({x - 8, y0 + 4, tw + 16, 32}, id);
         ht.down = [this, key](const Mouse&) {
             m_mode = key;
@@ -482,14 +490,21 @@ void Editor::paintHeader(float w) {
     });
     wx -= 30;
     const char* spaces[] = {"Captions and Graphics", "Audio", "Color", "Editing"};
+    if (shows("Workspaces Bar")) {  // the ground behind the one that is open, under all the names it passes on its way
+        float end = wx;
+        for (const char* s : spaces) {
+            const float tw = measure(s, 12);
+            if (m_workspaceName == s) m_c->fillRoundRect(chosenPlace("hdr:space", {w, y0, 0, S::header}, {end - tw - 8, y0 + 8, tw + 16, 24}), 4, T(C::control));
+            end -= tw + 18;
+        }
+    }
     for (const char* s : spaces) {
         if (!shows("Workspaces Bar")) break;  // Window > Workspaces Bar; the arrow keeps the list
         const float tw = measure(s, 12);
         const float tx = wx - tw;
         const bool active = m_workspaceName == s;
         const std::string id = std::string("ws:") + s;
-        if (active) m_c->fillRoundRect({tx - 8, y0 + 8, tw + 16, 24}, 4, T(C::control));
-        text(s, {tx, y0 + 13, tw + 2, 14}, 12, active || hot(id) ? C::textStrong : C::textMuted);
+        text(s, {tx, y0 + 13, tw + 2, 14}, 12, active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted));
         auto& ht = hit({tx - 8, y0 + 8, tw + 16, 24}, id);
         ht.down = [this, name = std::string(s)](const Mouse&) { if (name != m_workspaceName) switchWorkspace(name); };
         ht.dbl = [this](const Mouse&) { command("Reset to Saved Layout"); };
@@ -586,7 +601,7 @@ void Editor::paintHome(float w, float h) {
         // hit area is 24 px so it can be hit, and it sits on the card's title line.
         const std::string closeId = std::string("home:news:") + n.id;
         const Rect closeR{card.right() - 34, card.y + 8, 24, 24};
-        icon("close", {closeR.x + 7, closeR.y + 7, 10, 10}, hot(closeId) ? C::text : C::textMuted);
+        icon("close", {closeR.x + 7, closeR.y + 7, 10, 10}, lit(closeId, C::text, C::textMuted));
         hit(closeR, closeId).down = [this, id = std::string(n.id)](const Mouse&) { dismissNews(id); };
         ny += n.h + 10;
     }
@@ -605,12 +620,12 @@ void Editor::paintHome(float w, float h) {
     const float ow = measure("Open project", 13) + 32, nw = measure("New project", 13, 600) + 52;
     const float by = top + 92;  // under the line at top + 62, which is 15 px tall
     const Rect openR{x1 - ow, by, ow, 32}, newR{openR.x - 8 - nw, by, nw, 32};
-    m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
+    m_c->fillRoundRect(newR, 16, T(lit("home:new", rgb(0xF5B366), C::accent)));
     const Rect newLabel{newR.x + 36, newR.y + 8, nw - 40, 15};
     iconOnLabel("plus", newR.x + 16, newLabel, 14, C::onAccent);
     text("New project", newLabel, 13, C::onAccent, 600);
     hit(newR, "home:new").down = [this](const Mouse&) { openDialog("new-project"); };
-    m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
+    m_c->fillRoundRect(openR, 16, T(lit("home:open", C::controlRaised, C::control)));
     text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
     hit(openR, "home:open").down = [this](const Mouse&) { openDialog(); };
     // Recent: header row and the projects opened on this computer. Everything below the buttons moves down with them.
@@ -632,7 +647,7 @@ void Editor::paintHome(float w, float h) {
         const bool exists = std::filesystem::exists(fp, ec);
         const Rect row{x0, ry, x1 - x0, 60};
         const std::string id = "recent:" + std::to_string(i);
-        if (hot(id)) m_c->fillRoundRect(row, 6, T(C::control));
+        hoverGround(id, row, 6, C::control);
         m_c->fillRoundRect({x0 + 10, ry + 5, 88, 50}, 4, T(C::field));
         icon("film", {x0 + 44, ry + 20, 20, 20}, C::textFaint);
         const float nameW = std::max(80.0f, (showLast ? 390.0f : colW - 122.0f));
@@ -703,13 +718,18 @@ void Editor::paintWorkspace(const Rect& area) {
     const bool follow = m_layoutFollow || (m_drag && m_pressed.rfind("gap:", 0) == 0);
     m_layoutFollow = false;
     m_tabs.clear();
+    const auto before = m_flow.until();
     for (const auto& g : m_groups) {
         Group shown = g;
         shown.r = m_glide.at(g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))], g.r, now, follow || reducedMotion());
         const std::size_t from = m_nextHits.size();
+        m_flow.mark();
         paintGroup(shown);
+        m_groupMoves.push_back(m_flow.until());
         m_groupHits.push_back({from, m_nextHits.size()});
     }
+    m_groupStale.assign(m_groups.size(), 0);
+    m_flow.mark(before);
     if (m_glide.moving(now)) animatingFor(docking::kGlideMs);
     // Gaps: dragging resizes both neighbours, a double-click makes them equal, and the seam is the whole of the
     // affordance: no circle, no arrow and no box under the pointer. The panels themselves follow the hand.
@@ -797,11 +817,11 @@ void Editor::paintGroup(const Group& g) {
         const std::string id = "tab:" + p;
         const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
         if (isTimeline) iconOnLabel("close", x, tabLabel, 10, C::textMuted);
-        text(title, tabLabel, 12, active || hot(id) ? C::textStrong : C::textMuted);
+        text(title, tabLabel, 12, active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted));
         if (active) {
-            m_c->fillRect({x, r.y + S::tabUnderlineY, need, 1}, T(C::accent));
+            m_c->fillRect(chosenPlace("tabline:" + g.stack, r, {x, r.y + S::tabUnderlineY, need, 1}), T(C::accent));
             const Rect mr{x + lead + tw + 6, r.y + S::tabTextY, S::tabMenuIcon, S::tabMenuIcon};
-            iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
+            iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, lit("tabmenu:" + p, C::textStrong, C::textMuted));
             auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
             mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
         }

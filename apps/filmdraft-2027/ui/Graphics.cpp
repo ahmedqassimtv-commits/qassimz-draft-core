@@ -317,7 +317,7 @@ void Editor::paintEssentialGraphics(const Rect& b) {
         const char* kinds[] = {"Text", "Caption"};
         for (int i = 0; i < 2; ++i) {
             const Rect r{b.x + 10, y, b.w - 20, 30};
-            m_c->fillRoundRect(r, 4, T(hot(std::string("eg:new:") + kinds[i]) ? C::controlRaised : C::control));
+            m_c->fillRoundRect(r, 4, T(lit(std::string("eg:new:") + kinds[i], C::controlRaised, C::control)));
             icon(i == 0 ? "text" : "captions", {r.x + 10, r.y + 8, 14, 14}, C::text);
             text(kinds[i], {r.x + 34, r.y + 8, r.w - 44, 14}, 12, C::text);
             hit(r, std::string("eg:new:") + kinds[i], Cursor::Hand).down = [this, i](const Mouse&) {
@@ -466,7 +466,7 @@ void Editor::paintEssentialGraphics(const Rect& b) {
         const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(now[i], 0.0, 1.0) * 255)); };
         const std::string id = std::string("eg:colour:") + key;
         m_c->fillRoundRect(r, 3, rgb(part(0) << 16 | part(1) << 8 | part(2)));
-        m_c->strokeRoundRect(r, 3, 1, T(hot(id) ? C::text : C::pillRing));
+        m_c->strokeRoundRect(r, 3, 1, T(lit(id, C::text, C::pillRing)));
         auto& h = hit(r, id, Cursor::Hand);
         h.tip = "Set color";
         h.down = [this, now, set, key, alpha = light[3]](const Mouse&) {

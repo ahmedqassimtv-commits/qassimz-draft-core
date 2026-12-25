@@ -759,7 +759,7 @@ void Editor::paintColourProperties(const Rect& b) {
         m_c->fillRect({trackX, cy - 1, x1 - trackX, 2}, T(C::sliderTrack));
         if (std::fabs(kx - rx) > 1) m_c->fillRect({std::min(kx, rx), cy - 1, std::fabs(kx - rx), 2}, T(C::accent));
         m_c->fillRoundRect({kx - 5, cy - 5, 10, 10}, 5, T(C::panel));
-        m_c->strokeRoundRect({kx - 4, cy - 4, 8, 8}, 4, 2, T(hot(id) ? C::textStrong : C::text));
+        m_c->strokeRoundRect({kx - 4, cy - 4, 8, 8}, 4, 2, T(lit(id, C::textStrong, C::text)));
         auto& h = hit({trackX - 8, cy - 11, x1 - trackX + 16, 22}, id, Cursor::SizeWE);
         h.down = [this, key, lo, hi, trackX, x1, kx](const Mouse& m) {
             const auto at = [=](float x) { return lo + std::clamp(double(x - trackX) / double(x1 - trackX), 0.0, 1.0) * (hi - lo); };
@@ -810,7 +810,7 @@ void Editor::paintColourProperties(const Rect& b) {
         y += 34;
         const std::string label = shownText("Add Adjustment");
         const Rect r{left, y, measure(label, 12) + 24, S::control};
-        m_c->fillRoundRect(r, 4, T(hot("cp:add") ? C::controlRaised : C::field));
+        m_c->fillRoundRect(r, 4, T(lit("cp:add", C::controlRaised, C::field)));
         m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
         text(label, {r.x, r.y + 5, r.w, 14}, 12, C::text, 400, 1);
         hit(r, "cp:add", Cursor::Hand).down = [this](const Mouse&) { colourAdjust(); edited(); };
@@ -821,7 +821,7 @@ void Editor::paintColourProperties(const Rect& b) {
         const bool here = id == m_cm.effect, on = e->at("enabled").asBool();
         const std::string n = std::to_string(index++), name = e->contains("given") ? e->at("given").asString() : shownText("Adjust");
         if (here) m_c->fillRoundRect({left - 4, y, right - left + 8, 28}, 4, T(C::field));
-        icon(here ? "chevron-down" : "chevron-right", {left + 2, y + 9, 10, 10}, C::textMuted);
+        chevron("cp:adjust" + std::to_string(id), here, {left + 2, y + 9, 10, 10}, C::textMuted);
         text(name, {left + 18, y + 7, right - left - 118, 14}, 12, on ? C::textStrong : C::textOff, here ? 600 : 400);
         hit({left - 4, y, right - left - 78, 28}, "cp:open" + n, Cursor::Hand).down = [this, id](const Mouse&) { m_cm.effect = id; m_cm.mask = 0; readColour(); };
         tool("cp:mask" + n, "mask", right - 82, y + 14, "Masks: where in the picture it works", true, e->contains("masks"), [this, id, x = right - 82, my = y + 28] {
@@ -850,7 +850,7 @@ void Editor::paintColourProperties(const Rect& b) {
                 const std::string kind = mk.at("kind").asString(), mn = std::to_string(mid);
                 const bool open = mid == m_cm.mask, lit = mk.at("enabled").asBool(true);
                 const float boxTop = y;
-                icon(open ? "chevron-down" : "chevron-right", {labelX, y + 8, 10, 10}, C::textMuted);
+                chevron("cp:mask" + mn, open, {labelX, y + 8, 10, 10}, C::textMuted);
                 icon(kindIcon(kind), {labelX + 15, y + 6, 14, 14}, lit ? C::textMuted : C::textOff);
                 text(mk.at("name").asString(), {labelX + 35, y + 6, right - labelX - 90, 14}, 12, lit ? C::text : C::textOff, open ? 600 : 400);
                 auto& oh = hit({labelX - 4, y, right - labelX - 46, 26}, "cp:m" + mn, Cursor::Hand);
@@ -994,7 +994,7 @@ void Editor::paintColourProperties(const Rect& b) {
         if (!colourMode()) {
             const std::string label = shownText("Color Controls");
             const Rect r{labelX, y, measure(label, 12) + 42, S::control};
-            m_c->fillRoundRect(r, 4, T(hot("cp:go") ? C::controlRaised : C::field));
+            m_c->fillRoundRect(r, 4, T(lit("cp:go", C::controlRaised, C::field)));
             m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
             icon("cm-contrast", {r.x + 8, r.y + 5, 14, 14}, C::textMuted);
             text(label, {r.x + 28, r.y + 5, r.w - 32, 14}, 12, C::text);
@@ -1011,7 +1011,7 @@ void Editor::paintColourProperties(const Rect& b) {
     if (m_cm.propLength > b.h) {
         const float h = std::max(24.f, b.h * b.h / m_cm.propLength), room = b.h - h;
         const Rect knob{b.right() - 9, b.y + m_cm.propScroll / (m_cm.propLength - b.h) * room, 5, h};
-        m_c->fillRoundRect(knob, 2.5f, T(hot("cp:scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect(knob, 2.5f, T(lit("cp:scroll", C::textMuted, C::controlRaised)));
         hit({knob.x - 3, b.y, 11, b.h}, "cp:scroll").down = [this, room, all = m_cm.propLength - b.h](const Mouse& m) {
             startDrag([this, room, all, y0 = m.y, s0 = m_cm.propScroll](const Mouse& mm) { m_cm.propScroll = s0 + (mm.y - y0) / std::max(1.f, room) * all; }, nullptr, Cursor::Arrow);
         };
@@ -1025,7 +1025,7 @@ Color Editor::faint(Color c) const { return Color{(c.rgba & 0xFFFFFF00u) | 0x90u
 void Editor::diamondAt(const std::string& id, float cx, float cy, bool on, bool some, std::function<void()> act) {
     const std::vector<Canvas::Point> p{{cx, cy - 4.5f}, {cx + 4.5f, cy}, {cx, cy + 4.5f}, {cx - 4.5f, cy}, {cx, cy - 4.5f}};
     if (on) m_c->fillPolygon({p[0], p[1], p[2], p[3]}, T(C::accent));
-    else m_c->polyline(p, 1.2f, T(some ? C::accent : hot(id) ? C::text : C::textOff));
+    else m_c->polyline(p, 1.2f, T(some ? C::accent : lit(id, C::text, C::textOff)));
     auto& h = hit({cx - 9, cy - 10, 18, 20}, id, Cursor::Hand);
     h.tip = shownText(on ? "Remove the keyframe" : "Add a keyframe here");
     h.down = [act = std::move(act)](const Mouse&) { act(); };

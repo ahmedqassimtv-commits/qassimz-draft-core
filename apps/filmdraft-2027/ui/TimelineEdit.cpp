@@ -190,7 +190,9 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         return;
     }
     if (const auto fade = fadeAt(m)) {
-        if (dbl) {
+        if (dbl && m_tracks[fade->clip->track].video && (fade->out ? fade->clip->fadeOut : fade->clip->fadeIn) <= 0) {
+            pressEnd(m, *fade, true);
+        } else if (dbl) {
             if (qd_clip_set_fades(m_project, m_seq, fade->clip->id, fade->out ? -1 : 0, fade->out ? 0 : -1) == 1) edited();
         } else {
             pressFade(m, *fade);
@@ -643,7 +645,7 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         return;
     }
     if (m_transitionNow) {
-        const std::string s = timecode(*m_transitionNow, m_fps);
+        const std::string s = shownText("Duration") + "  " + timecode(*m_transitionNow, m_fps);
         const float w = measure(s, 11, 600) + 14;
         const Rect tip{m_mouse.x + 12, m_mouse.y - 26, w, 20};
         m_c->fillRoundRect(tip, 4, rgba(0x000000D9));
@@ -752,7 +754,7 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
     }
     if (!c.enabled) m_c->fillRect(area, rgba(0x1E1E1E99));  // switched off: as faint as the rest of the clip
     m_c->popClip();
-    if (waiting) animatingFor(120);
+    if (waiting) lookAgain();
 }
 
 // A clip's sound, from the file: the waveform is measured in the background, kept on disk, and drawn for exactly the
@@ -765,7 +767,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     int channels = 0;
     double ready = 0;
     const int state = qd_waveform_status(held.get(), nullptr, &ready, &channels, nullptr);
-    if (state == 0) animatingFor(250);  // what has been measured so far is drawn, and more comes
+    if (state == 0) lookAgain();  // what has been measured so far is drawn, and more comes
     if (state < 0 || channels < 1) return;
     const float k = m_c->scale().factor(), x0 = std::max(wave.x, m_tlArea.x), x1 = std::min(wave.right(), m_tlArea.right());
     const int columns = int(std::floor((x1 - x0) * k)), lanes = std::min(channels, 2);

@@ -34,6 +34,8 @@ void Canvas::line(Point, Point, float, Color) {}
 bool Canvas::drawSvg(const std::string&, const Rect&, Color) { return false; }
 void Canvas::pushClip(const Rect&) {}
 void Canvas::popClip() {}
+void Canvas::pushMoved(const Moved&) {}
+void Canvas::popMoved() {}
 qd::Result<void> Canvas::loadFonts(const std::string&) { return qd::makeError("draftui: Windows only"); }
 bool Canvas::hasFont(std::string_view) const { return false; }
 void Canvas::begin() {}

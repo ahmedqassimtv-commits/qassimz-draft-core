@@ -151,7 +151,7 @@ void Editor::paintTrimMode(const Rect& b) {
     float bx = b.x + b.w / 2 - 170;
     for (const auto& bt : btns) {
         const Rect r{bx, by, 40, 22};
-        m_c->fillRoundRect(r, 4, T(hot(std::string("trim:") + bt.label) ? C::controlRaised : C::control));
+        m_c->fillRoundRect(r, 4, T(lit(std::string("trim:") + bt.label, C::controlRaised, C::control)));
         text(bt.label, r, 11, C::text, 400, 1);
         const int f = bt.frames;
         hit(r, std::string("trim:") + bt.label).down = [this, f](const Mouse&) { trimBy(f, m_trim.side); };

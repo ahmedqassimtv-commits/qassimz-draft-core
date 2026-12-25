@@ -152,8 +152,8 @@ void Editor::paintButtonEditor(float w, float h) {
     for (std::size_t i = 0; i < all.size(); ++i) {
         const Rect cell{card.x + 18 + float(i % 9) * 50.5f, card.y + 38 + float(i / 9) * 36, 32, 32};
         const std::string id = "be:" + all[i].cmd;
-        if (hot(id)) m_c->fillRoundRect(cell, 3, T(C::hoverFill));
-        icon(all[i].icon, {cell.x + 8, cell.y + 8, 16, 16}, hot(id) ? C::textStrong : C::text);
+        hoverGround(id, cell, 3, C::hoverFill);
+        icon(all[i].icon, {cell.x + 8, cell.y + 8, 16, 16}, lit(id, C::textStrong, C::text));
         auto& h = hit(cell, id, Cursor::Hand);
         h.tip = monitorButtonTip(all[i].cmd);
         h.down = [this, cmd = all[i].cmd](const Mouse& m) {

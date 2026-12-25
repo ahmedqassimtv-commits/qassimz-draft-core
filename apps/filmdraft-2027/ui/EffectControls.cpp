@@ -115,7 +115,7 @@ void Editor::paintEffectControls(const Rect& b) {
             const std::string label = what + " \u00b7 " + clipName;
             const float w = std::min(room, measure(label, 11.5f, on ? 600 : 400) + (list ? 30 : 18));
             const Rect r{x, b.y + 4, w, 22};
-            m_c->fillRoundRect(r, 4, T(on ? C::controlRaised : hot(id) ? C::control : C::pill));
+            m_c->fillRoundRect(r, 4, T(on ? C::controlRaised : lit(id, C::control, C::pill)));
             ownText(label, {r.x + 9, r.y + 4, r.w - (list ? 28 : 16), 14}, 11.5f, on ? C::textStrong : C::textMuted, on ? 600 : 400);
             if (list) icon("chevron-down", {r.right() - 16, r.y + 7, 9, 9}, C::textMuted);
             return r;
@@ -201,8 +201,8 @@ void Editor::paintEffectControls(const Rect& b) {
         const bool open = !m_effectsClosed.count(id);
         if (seen(22)) {
             const Rect r{b.x, y, split - b.x, 22};
-            if (hot("ec:" + id)) m_c->fillRect(r, T(kHeader));
-            icon(open ? "chevron-down" : "chevron-right", {r.x + 8, y + 6, 10, 10}, C::textMuted);
+            hoverGround("ec:" + id, r, 0, kHeader);
+            chevron("ec:" + id, open, {r.x + 8, y + 6, 10, 10}, C::textMuted);
             text(name, {r.x + 24, y + 4, 200, 14}, 12, C::text, 600);
             hit(r, "ec:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
                 if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id);
@@ -240,10 +240,10 @@ void Editor::paintEffectControls(const Rect& b) {
         if ((only == "Only Keyframed" && !animated) || (only == "Only Edited" && !animated && !r.reset)) return;
         const Rect row{b.x, y, b.w, 24};
         if (!seen(high)) { y += high; return; }
-        if (hot("ecrow:" + id)) m_c->fillRect(row, T(kRowSelected));
+        hoverGround("ecrow:" + id, row, 0, kRowSelected);
         hit(row, "ecrow:" + id);
         if (slides) {
-            icon(open ? "chevron-down" : "chevron-right", {b.x + 7, y + 7, 10, 10}, C::textFaint);
+            chevron("ec:slide:" + id, open, {b.x + 7, y + 7, 10, 10}, C::textFaint);
             hit({b.x + 3, y, 15, 24}, "ec:slide:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
                 if (!m_effectSliders.erase(id)) m_effectSliders.insert(id);
             };
@@ -260,7 +260,7 @@ void Editor::paintEffectControls(const Rect& b) {
         m_fineValue = false;
         if (r.reset) {
             auto& back = hit({split - 68, y + 4, 16, 16}, "ec:back:" + id, Cursor::Hand);
-            icon("undo", {split - 66, y + 6, 12, 12}, hot("ec:back:" + id) ? C::text : C::textFaint);
+            icon("undo", {split - 66, y + 6, 12, 12}, lit("ec:back:" + id, C::text, C::textFaint));
             back.tip = "Reset Parameter";
             back.down = [go = r.reset](const Mouse&) { go(); };
         }
@@ -277,7 +277,7 @@ void Editor::paintEffectControls(const Rect& b) {
             const float done = float(std::clamp(along(n.value), 0.0, 1.0)) * sw;
             m_c->fillRoundRect({sx, sy - 1, sw, 2}, 1, T(C::fieldRing));
             m_c->fillRoundRect({sx, sy - 1, done, 2}, 1, T(C::accent));
-            m_c->fillRoundRect({sx + done - 5, sy - 5, 10, 10}, 5, T(hot("ec:slider:" + id) ? C::textStrong : C::text));
+            m_c->fillRoundRect({sx + done - 5, sy - 5, 10, 10}, 5, T(lit("ec:slider:" + id, C::textStrong, C::text)));
             text(figure(n.lo), {sx, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 0, true);
             text(figure(n.hi), {sx + sw - 70, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 2, true);
             hit({sx - 6, sy - 9, sw + 12, 18}, "ec:slider:" + id, Cursor::Hand).down = [this, n, sx, sw, atPlace = r.atPlace](const Mouse& m) {
@@ -355,7 +355,7 @@ void Editor::paintEffectControls(const Rect& b) {
         if (bar.fx) m_effectRows.push_back({id, bar.fx, bar.audio, bar.place, y});
         if (!seen(26)) { y += 26; return open; }
         m_c->fillRect(row, T(chosen ? kHeaderOpen : kHeader));
-        icon(open ? "chevron-down" : "chevron-right", {b.x + 8, y + 8, 10, 10}, C::textMuted);
+        chevron("ec:open:" + id, open, {b.x + 8, y + 8, 10, 10}, C::textMuted);
         text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, bar.on ? C::textStrong : C::textOff, 600);
         m_c->fillRect({split, y, 1, 26}, T(kLine));
         auto& hh = hit({b.x, y, split - b.x, 26}, "ec:bar:" + id);
@@ -395,7 +395,7 @@ void Editor::paintEffectControls(const Rect& b) {
             if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id);
         };
         const Rect fx{b.x + 21, y + 4, 18, 18};
-        if (bar.fx && hot("ec:fx:" + id)) m_c->fillRoundRect(fx, 3, T(C::hoverFill));
+        hoverGround("ec:fx:" + id, fx, 3, C::hoverFill, bar.fx);
         text("fx", {fx.x, y + 6, fx.w, 13}, 10, bar.on ? C::accent : C::textOff, 600, 1);
         if (!bar.on) m_c->fillRect({fx.x + 3, y + 12.5f, 12, 1}, T(C::textOff));
         auto& fh = hit(fx, "ec:fx:" + id, bar.fx ? Cursor::Hand : Cursor::Arrow);
@@ -548,7 +548,7 @@ void Editor::paintEffectControls(const Rect& b) {
             const std::string blend = mo.at("blend").asString();
             const Rect field{valueX, y + 1, std::min(150.f, S::fit(split - 14 - valueX)), 22};
             m_c->fillRoundRect(field, 3, T(C::field));
-            m_c->strokeRoundRect(field, 3, 1, T(hot("ec:blend") ? C::pillRing : C::fieldRing));
+            m_c->strokeRoundRect(field, 3, 1, T(lit("ec:blend", C::pillRing, C::fieldRing)));
             std::string shown = "Normal";
             for (const auto& [k, n] : blendModes())
                 if (blend == k) shown = n;
@@ -735,7 +735,7 @@ void Editor::paintEffectControls(const Rect& b) {
                         int value = chosen;
                         const Rect field{at.x, at.y + 1, std::min(190.f, at.w), 22};
                         m_c->fillRoundRect(field, 3, T(C::field));
-                        m_c->strokeRoundRect(field, 3, 1, T(hot("ec:val:" + id) ? C::pillRing : C::fieldRing));
+                        m_c->strokeRoundRect(field, 3, 1, T(lit("ec:val:" + id, C::pillRing, C::fieldRing)));
                         text(value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string(), {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
                         icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
                         hit(field, "ec:val:" + id, Cursor::Hand).down = [this, options, field, value, put, key, when](const Mouse&) {
@@ -773,7 +773,7 @@ void Editor::paintEffectControls(const Rect& b) {
                         const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(now[i], 0.0, 1.0) * 255)); };
                         const Rect swatch{at.x, at.y + 4, 36, 16};
                         m_c->fillRoundRect(swatch, 3, rgb(part(0) << 16 | part(1) << 8 | part(2)));
-                        m_c->strokeRoundRect(swatch, 3, 1, T(hot("ec:val:" + id) ? C::text : C::pillRing));
+                        m_c->strokeRoundRect(swatch, 3, 1, T(lit("ec:val:" + id, C::text, C::pillRing)));
                         auto& sh = hit(swatch, "ec:val:" + id, Cursor::Hand);
                         sh.tip = "Set color";
                         sh.down = [this, now, paint](const Mouse&) { pickFrom({now[0], now[1], now[2]}, paint); };
@@ -920,7 +920,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     for (std::size_t i = 0; i < used; ++i) {
                         const float cx = px(points[i].in), cy = py(points[i].out);
                         const std::string hid = "ec:curve:" + fxId + ":" + std::to_string(i + 1), n = "p" + std::to_string(i + 1);
-                        m_c->fillRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, T(hot(hid) ? C::accent : C::knobFill));
+                        m_c->fillRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, T(lit(hid, C::accent, C::knobFill)));
                         m_c->strokeRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 1.5f, T(C::text));
                         // A point stays between its neighbours, so what is held is always the same point of the curve.
                         const double left = i ? points[i - 1].in : -100.0, rightmost = i + 1 < used ? points[i + 1].in : 0.0;
@@ -960,7 +960,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     for (std::size_t i = 0; i < cuts.size(); ++i) {
                         const float x = px(edge[i + 1]);
                         const std::string hid = "ec:cut:" + fxId + cuts[i];
-                        m_c->fillRect({x - 1, in.y, 2, in.h}, T(hot(hid) ? C::accent : C::text));
+                        m_c->fillRect({x - 1, in.y, 2, in.h}, T(lit(hid, C::accent, C::text)));
                         auto& ch = hit({x - 6, in.y, 12, in.h}, hid, Cursor::SizeWE);
                         ch.tip = audiofx::shown(edge[i + 1], hz);
                         ch.down = [this, in, hz, key = std::string(cuts[i]), lo = edge[i], hi = edge[i + 2], send, refreshClip](const Mouse&) {
@@ -985,7 +985,7 @@ void Editor::paintEffectControls(const Rect& b) {
                         m_c->fillRoundRect({x - 1, ft, 2, fh}, 1, T(C::sliderTrack));
                         m_c->fillRect({x - 1, std::min(ky, ft + fh / 2), 2, std::fabs(ky - ft - fh / 2)}, T(C::accent));
                         m_c->fillRoundRect({x - 6, ky - 6, 12, 12}, 6, T(C::knobFill));
-                        m_c->strokeRoundRect({x - 6, ky - 6, 12, 12}, 6, 2, T(hot(hid) ? C::accent : C::text));
+                        m_c->strokeRoundRect({x - 6, ky - 6, 12, 12}, 6, 2, T(lit(hid, C::accent, C::text)));
                         char gain[16];
                         std::snprintf(gain, sizeof gain, "%.1f", std::fabs(band.value) < 0.05 ? 0.0 : band.value);
                         text(gain, {x - each / 2, g.y + 5, each, 11}, 9, C::accent, 400, 1, true);
@@ -1138,7 +1138,7 @@ void Editor::paintEffectControls(const Rect& b) {
         const Rect way{tx0, foot + 10, std::max(20.f, ex + 14 - tx0), 6};
         const float a = way.x + float(m_effectSpan[0]) * way.w, z = way.x + float(m_effectSpan[1]) * way.w;
         m_c->fillRoundRect(way, 3, T(C::field));
-        m_c->fillRoundRect({a, way.y, std::max(8.f, z - a), 6}, 3, T(hot("ec:span") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({a, way.y, std::max(8.f, z - a), 6}, 3, T(lit("ec:span", C::textMuted, C::controlRaised)));
         const auto pull = [&](const char* id, const Rect& r, int part, Cursor cursor) {  // 0: all of it, 1: its start, 2: its end
             hit(r, id, cursor).down = [this, part, w = way.w, cursor](const Mouse& m) {
                 startDrag([this, part, w, x0 = m.x, was = m_effectSpan](const Mouse& mm) {

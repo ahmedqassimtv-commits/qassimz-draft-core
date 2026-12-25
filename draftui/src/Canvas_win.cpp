@@ -111,10 +111,13 @@ struct Canvas::Impl {
     std::vector<std::uint8_t> pixels;  // premultiplied BGRA, filled by end()
 
     ComPtr<ID2D1SolidColorBrush> brush(Color c) {
+        if (brushes.size() > 2048) brushes.clear();  // a colour on its way to another passes through many
         auto& b = brushes[c.rgba];
         if (!b) target->CreateSolidColorBrush(toD2D(c), &b);
         return b;
     }
+    struct Before { D2D1_MATRIX_3X2_F transform{}; bool layer = false; };
+    std::vector<Before> moved;  // pushMoved
     bool mirror = false;  // right-to-left layout: setMirror
     float designWidth() const { return scale.factor() > 0 ? float(width) / scale.factor() : float(width); }
     // A design-px x mirrored about the middle. Left-to-right is the identity, so nothing pays for the switch.
@@ -583,6 +586,27 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
 
 void Canvas::pushClip(const Rect& r) { m->target->PushAxisAlignedClip(m->pixelRect(r), D2D1_ANTIALIAS_MODE_ALIASED); }
 void Canvas::popClip() { m->target->PopAxisAlignedClip(); }
+
+void Canvas::pushMoved(const Moved& how) {
+    auto& before = m->moved.emplace_back();
+    m->target->GetTransform(&before.transform);
+    const D2D1_RECT_F at = m->pixelRect(how.about);
+    const D2D1_POINT_2F middle{(at.left + at.right) / 2, (at.top + at.bottom) / 2};
+    const float k = m->scale.factor(), side = m->mirror ? -1.0f : 1.0f;
+    m->target->SetTransform(D2D1::Matrix3x2F::Scale(how.scale, how.scale, middle) * D2D1::Matrix3x2F::Rotation(how.turn * side, middle) *
+                            D2D1::Matrix3x2F::Translation(how.dx * k * side, how.dy * k) * before.transform);
+    if (how.opacity >= 1.0f) return;
+    // No layer object is handed over: the target keeps its own, and uses them again.
+    m->target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(),
+                                               std::max(0.0f, how.opacity)), nullptr);
+    before.layer = true;
+}
+void Canvas::popMoved() {
+    if (m->moved.empty()) return;
+    if (m->moved.back().layer) m->target->PopLayer();
+    m->target->SetTransform(m->moved.back().transform);
+    m->moved.pop_back();
+}
 
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     // Read once for the program: every menu and window has a canvas of its own, and reading, unsealing and parsing the

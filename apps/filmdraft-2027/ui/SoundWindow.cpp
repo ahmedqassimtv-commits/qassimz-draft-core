@@ -187,7 +187,7 @@ void Editor::soundSlider(const SoundView& v, const std::string& key, const std::
         text(figure(at), {x - 20, cy + 13, 40, 11}, 9, C::textFaint, 400, 1, true);
     }
     const float kx = x0 + float(t) * w;
-    m_c->fillRoundRect({kx - 6, cy - 6, 12, 12}, 6, T(hot(id) ? C::textStrong : C::text));
+    m_c->fillRoundRect({kx - 6, cy - 6, 12, 12}, 6, T(lit(id, C::textStrong, C::text)));
     auto& h = hit({x0 - 8, cy - 9, w + 16, 20}, id, Cursor::Hand);
     h.down = [this, v, key, l, x0, w](const Mouse& m) {
         const auto set = [this, v, key, l, x0, w](const Mouse& mm) { sendSound(v, key, audiofx::fromSlider((mm.x - x0) / w, l)); };
@@ -474,11 +474,11 @@ void Editor::paintMultiband(const SoundView& v, const Rect& r) {
     for (std::size_t i = 0; i < cuts.size(); ++i) {
         const float x = px(edge[i + 1]);
         const std::string hid = sid + ":" + cuts[i];
-        m_c->fillRect({x - 1, in.y - 2, 2, in.h + 2}, T(hot(hid) ? C::accent : C::text));
+        m_c->fillRect({x - 1, in.y - 2, 2, in.h + 2}, T(lit(hid, C::accent, C::text)));
         const std::string said = audiofx::shown(edge[i + 1], hz);
         const float w = measure(said, 10) + 10, tx = std::clamp(x - w / 2, g.x + 80, g.right() - w - 2);
-        m_c->fillRoundRect({tx, g.y + 4, w, 15}, 3, T(hot(hid) ? C::accent : C::control));
-        text(said, {tx, g.y + 5, w, 13}, 10, hot(hid) ? C::onAccent : C::text, 400, 1);
+        m_c->fillRoundRect({tx, g.y + 4, w, 15}, 3, T(lit(hid, C::accent, C::control)));
+        text(said, {tx, g.y + 5, w, 13}, 10, lit(hid, C::onAccent, C::text), 400, 1);
         hit({x - 7, g.y + 3, 14, in.bottom() - g.y - 3}, hid, Cursor::SizeWE).down = [this, v, in, hz, key = std::string(cuts[i]), lo = edge[i], hi = edge[i + 2]](const Mouse&) {
             startDrag([this, v, in, hz, key, lo, hi](const Mouse& m) { sendSound(v, key, std::clamp(audiofx::fromSlider((m.x - in.x) / in.w, hz), lo, hi)); },
                       [this](const Mouse&) { edited(); }, Cursor::SizeWE);
@@ -518,7 +518,7 @@ void Editor::paintMultiband(const SoundView& v, const Rect& r) {
         for (int d = 0; d >= int(thresh.lo); d -= 20) text(std::to_string(d), {mx + 18, my(d) - 6, 24, 11}, 8.5f, C::textFaint, 400, 0, true);
         const float ty = my(value(n + "_thresh"));
         const std::string grip = sid + ":" + n + "grip";
-        m_c->fillPolygon({{mx - 2, ty}, {mx - 11, ty - 5}, {mx - 11, ty + 5}}, T(hot(grip) ? C::accent : C::text));
+        m_c->fillPolygon({{mx - 2, ty}, {mx - 11, ty - 5}, {mx - 11, ty + 5}}, T(lit(grip, C::accent, C::text)));
         const auto send = [this, v, linked](const std::string& band, const char* what, double to) {  // linked: the other bands come along by as much
             const double by = to - v.params.at(band + what).value;
             for (int i = 1; i <= 4; ++i) {
@@ -606,7 +606,7 @@ void Editor::paintGraphicEq(const SoundView& v, const Rect& r) {
         const std::string id = "sw:" + std::to_string(v.effect) + ":" + bands[i];
         m_c->fillRoundRect({x - 1.5f, ft, 3, fh}, 1.5f, T(C::sliderTrack));
         m_c->fillRect({x - 1.5f, std::min(y, yOf(0)), 3, std::fabs(y - yOf(0))}, T(v.on ? C::accent : C::textOff));
-        m_c->fillRoundRect({x - 9, y - 6, 18, 12}, 3, T(hot(id) ? C::textStrong : C::text));
+        m_c->fillRoundRect({x - 9, y - 6, 18, 12}, 3, T(lit(id, C::textStrong, C::text)));
         m_c->fillRect({x - 6, y - 0.5f, 12, 1}, T(C::panel));
         char gain[16];
         std::snprintf(gain, sizeof gain, "%.1f", std::fabs(p.value) < 0.05 ? 0.0 : p.value);
@@ -639,7 +639,7 @@ void Editor::paintDynamicsCurve(const SoundView& v, const Rect& r) {
         const float w = measure(label, 12) + 24;
         const Rect tab{tx, r.y - 4, w, 24};
         text(label, {tab.x, tab.y + 5, tab.w, 14}, 12, settings == second ? C::textStrong : C::textMuted, settings == second ? 600 : 400, 1);
-        if (settings == second) m_c->fillRect({tab.x + 8, tab.bottom() - 2, tab.w - 16, 2}, T(C::accent));
+        if (settings == second) m_c->fillRect(chosenPlace(sid + ":line", r, {tab.x + 8, tab.bottom() - 2, tab.w - 16, 2}), T(C::accent));
         hit(tab, sid + ":tab:" + label, Cursor::Hand).down = [this, effect = v.effect, second](const Mouse&) { m_soundTab[effect] = second; };
         tx += w;
     }
@@ -747,7 +747,7 @@ void Editor::paintDynamicsCurve(const SoundView& v, const Rect& r) {
         const float cx = px(points[i].in), cy = py(points[i].out);
         const std::string hid = sid + ":point" + std::to_string(i);
         const bool on = int(i) == chosen;
-        m_c->fillRoundRect({cx - 5, cy - 5, 10, 10}, 5, T(on || hot(hid) ? C::accent : C::panel));
+        m_c->fillRoundRect({cx - 5, cy - 5, 10, 10}, 5, T(on ? Ink(C::accent) : lit(hid, C::accent, C::panel)));
         m_c->strokeRoundRect({cx - 5, cy - 5, 10, 10}, 5, 1.5f, T(C::text));
         const float left = i ? points[i - 1].in : -100.f, right = i + 1 < points.size() ? points[i + 1].in : 0.f;
         auto& h = hit({cx - 9, cy - 9, 18, 18}, hid, Cursor::Hand);

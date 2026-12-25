@@ -5,6 +5,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cmath>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "draftui/Menu.h"
+#include "draftui/Motion.h"
 
 namespace draftui {
 namespace {
@@ -26,7 +28,20 @@ struct Level {
     int hover = -1;
     float scale = 1;
     RECT screen{};
+    // A menu comes in as every overlay does; one that opened from another menu stays in its place meanwhile.
+    std::chrono::steady_clock::time_point opened{};
+    float rise = 0;
 };
+constexpr UINT_PTR kComing = 1;
+
+// Shows the level as far as it has come; false once it is all there.
+bool come(const Level& lv) {
+    const float t = along(design::easeInOut, progress(lv.opened, motion::overlayMs));
+    SetLayeredWindowAttributes(lv.hwnd, 0, BYTE(std::lround(255.0f * t)), LWA_ALPHA);
+    SetWindowPos(lv.hwnd, nullptr, lv.screen.left, lv.screen.top - int(std::lround((1.0f - t) * lv.rise * lv.scale)), 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+    return t < 1.0f;
+}
 
 struct Run {
     const PopupOptions* opt = nullptr;
@@ -72,6 +87,13 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         EndPaint(h, &ps);
         return 0;
     }
+    if (m == WM_TIMER && w == kComing) {
+        auto* run = reinterpret_cast<Run*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+        if (run)
+            for (auto& lv : run->levels)
+                if (lv->hwnd == h && !come(*lv)) KillTimer(h, kComing);
+        return 0;
+    }
     if (m == WM_ERASEBKGND) return 1;
     return DefWindowProcW(h, m, w, l);
     } catch (const std::exception& e) {
@@ -101,7 +123,7 @@ void registerClass() {
 bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX) {
     auto lv = std::make_unique<Level>();
     lv->items = &items;
-    lv->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kClass, L"", WS_POPUP, x, y, 1, 1,
+    lv->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, kClass, L"", WS_POPUP, x, y, 1, 1,
                                static_cast<HWND>(run.opt->owner), nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!lv->hwnd) return false;
     SetWindowLongPtrW(lv->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&run));
@@ -132,8 +154,12 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     SetWindowPos(lv->hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
     lv->canvas->resize(w, h);
     lv->screen = {x, y, x + w, y + h};
+    lv->opened = std::chrono::steady_clock::now();
+    lv->rise = run.levels.empty() ? motion::overlayRise : 0.0f;
+    const bool moving = come(*lv);
     ShowWindow(lv->hwnd, SW_SHOWNOACTIVATE);
     paint(*lv, *run.opt);
+    if (moving) SetTimer(lv->hwnd, kComing, USER_TIMER_MINIMUM, nullptr);
     run.levels.push_back(std::move(lv));
     return true;
 }

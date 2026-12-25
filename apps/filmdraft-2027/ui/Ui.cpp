@@ -11,7 +11,7 @@ Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
 Color Editor::accentColorForTests() const { return T(C::accent); }
 Color Editor::gutter() const { return m_theme == "light" ? C::gutterLight : C::gutter; }
 
-void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
+void Editor::text(std::string_view s, const Rect& r, float size, const Ink& c, int weight, int align, bool mono) {
     if (!m_c || s.empty()) return;
     // Arabic interface: the boards' own wording, in the Arabic font, with the board's +2 px for Arabic body text.
     // A string the mirrored boards do not show keeps its English and its font, so nothing is invented here.
@@ -36,7 +36,7 @@ bool Editor::own(std::string_view s) const {
     return m_own || s == m_projectName || s == m_seqName || (m_editText && s == *m_editText);
 }
 
-void Editor::ownText(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
+void Editor::ownText(std::string_view s, const Rect& r, float size, const Ink& c, int weight, int align, bool mono) {
     m_own = true;
     text(s, r, size, c, weight, align, mono);
     m_own = false;
@@ -54,13 +54,13 @@ float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     return m_c->measureText(shown, t);
 }
 
-void Editor::iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, Color c) {
+void Editor::iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, const Ink& c) {
     // The label's ink centre is the centre of the box it was given, because Canvas::text centres the ink in that box.
     const float centre = labelBox.y + labelBox.h / 2.0f;
     icon(name, {x, centre - size / 2.0f, size, size}, c);
 }
 
-void Editor::icon(std::string_view name, const Rect& r, Color c) {
+void Editor::icon(std::string_view name, const Rect& r, const Ink& c) {
     if (!m_c) return;
     // A mirrored interface reads from the right, so a drawing that points along the reading points the other way: the
     // arrows change places, and a list, a sort, an undo have a drawing of their own. Time's own signs (play, step, go
@@ -86,26 +86,30 @@ Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
     return m_nextHits.back();
 }
 
-bool Editor::iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
+bool Editor::iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, const Ink& c,
                         std::function<void()> action, bool on, Color onFill) {
     const bool h = hot(id);
+    const float t = over(id);
+    const Pressed press(*this, id, r);
     if (on && onFill.a()) m_c->fillRoundRect(r, 3, T(onFill));
-    else if (h) m_c->fillRoundRect(r, 3, T(C::hoverFill));
+    else hoverGround(id, r, 3, C::hoverFill);
     const float ix = r.x + (r.w - iconSize) / 2, iy = r.y + (r.h - iconSize) / 2;
-    icon(iconName, {ix, iy, iconSize, iconSize}, h && !on ? C::textStrong : c);
+    icon(iconName, {ix, iy, iconSize, iconSize}, !on && t > 0 ? Ink(T(c), T(C::textStrong), t) : c);
     auto& ht = hit(r, id, Cursor::Arrow);
+    ht.gives = true;
     ht.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
     return h;
 }
 
 void Editor::dropdown(const std::string& id, const Rect& r, std::string_view label, std::function<void()> open) {
     // Board Main (monitor footers): 20 high, radius 4, #2A2A2A, 1 px #FFFFFF1A, text 11 at 8, chevron 10 at the end.
-    const bool h = hot(id);
-    m_c->fillRoundRect(r, 4, T(h ? C::control : C::pill));
-    m_c->strokeRoundRect(r, 4, 1, T(h ? C::fieldRing : C::pillRing));
+    const Pressed press(*this, id, r);
+    m_c->fillRoundRect(r, 4, T(lit(id, C::control, C::pill)));
+    m_c->strokeRoundRect(r, 4, 1, T(lit(id, C::fieldRing, C::pillRing)));
     text(label, {r.x + 8, r.y, r.w - 26, r.h}, 11, C::text);
     icon("chevron-down", {r.right() - 18, r.y + (r.h - 10) / 2, 10, 10}, C::textMuted);
     auto& ht = hit(r, id);
+    ht.gives = true;
     ht.down = [open = std::move(open)](const Mouse&) { if (open) open(); };
 }
 

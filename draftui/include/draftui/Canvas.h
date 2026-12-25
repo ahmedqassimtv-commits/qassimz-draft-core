@@ -107,6 +107,16 @@ public:
     bool drawSvg(const std::string& path, const Rect& r, Color c);
     void pushClip(const Rect& r);
     void popClip();
+    // What is drawn until popMoved() is on its way: made larger or smaller and turned (degrees, with the clock) about the
+    // middle of `about`, moved by dx and dy, and seen through. For things that move for a moment: they are drawn between
+    // pixels, and what stands still is not. Layout, clips and mirroring stay those of the thing at rest.
+    struct Moved {
+        Rect about;
+        float scale = 1, turn = 0, dx = 0, dy = 0, opacity = 1;
+        bool still() const { return scale == 1 && turn == 0 && dx == 0 && dy == 0 && opacity >= 1; }
+    };
+    void pushMoved(const Moved& how);
+    void popMoved();
     // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).
     float measureText(std::string_view utf8, const TextStyle& style);
     // Where each letter of one line stands, for a caret and a selection: its bytes [at, next) and the places of its first

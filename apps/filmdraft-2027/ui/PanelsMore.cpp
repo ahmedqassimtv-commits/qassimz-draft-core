@@ -89,7 +89,7 @@ void Editor::paintMarkers(const Rect& b) {
         const std::string mid = mk.at("id").asString();
         const bool selected = !m_selectedMarker.empty() && m_selectedMarker == mid;
         if (current) m_c->fillRect({b.x, y, b.w, h}, T(rgba(0xF0A34A1F)));
-        else if (hot(id)) m_c->fillRect({b.x, y, b.w, h}, T(C::hoverFill));
+        else hoverGround(id, {b.x, y, b.w, h}, 0, C::hoverFill);
         if (selected) m_c->fillRect({b.x, y, 3, h}, T(C::accent));  // the one Clear Selected Marker and Edit Marker act on
         m_c->fillRect({b.x, y + h - 1, b.w, 1}, T(C::barBorder));
         m_c->fillRoundRect({b.x + 14, y + 12, 10, 10}, 2, markerColor(mk.at("color").asString()));
@@ -126,7 +126,7 @@ void Editor::paintHistory(const Rect& b) {
         const bool current = doneAfter == done, undone = doneAfter > done;
         const std::string id = "hist:" + std::to_string(doneAfter);
         if (current) m_c->fillRect({b.x, y, b.w, 24}, T(C::accent));
-        else if (hot(id)) m_c->fillRect({b.x, y, b.w, 24}, T(C::hoverFill));
+        else hoverGround(id, {b.x, y, b.w, 24}, 0, C::hoverFill);
         icon("history", {b.x + 10, y + 5, 14, 14}, current ? C::onAccent : undone ? C::textOff : C::textMuted);
         text(name, {b.x + 30, y + 5, b.w - 40, 14}, 12, current ? C::onAccent : undone ? C::textOff : C::text);
         hit({b.x, y, b.w, 24}, id).down = [this, doneAfter](const Mouse&) {
@@ -303,7 +303,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
         const bool on = m_browseDir.rfind(d, 0) == 0;
         const std::string id = "mb:drive:" + d;
         if (on) m_c->fillRoundRect({b.x + 8, y - 5, lw - 16, 24}, 3, T(C::control));
-        else if (hot(id)) m_c->fillRoundRect({b.x + 8, y - 5, lw - 16, 24}, 3, T(C::hoverFill));
+        else hoverGround(id, {b.x + 8, y - 5, lw - 16, 24}, 3, C::hoverFill);
         icon("folder", {b.x + 34, y - 1, 14, 14}, C::textMuted);
         text(d, {b.x + 54, y, lw - 64, 14}, 12, on ? C::textStrong : C::text);
         hit({b.x + 8, y - 5, lw - 16, 24}, id).down = [this, d](const Mouse&) { m_browseDir = d; m_browseScroll = 0; };
@@ -326,7 +326,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
         if (px + w > top.right() - 10) break;
         const std::string target = u8s(acc);
         const std::string id = "mb:crumb:" + target;
-        text(name, {px, top.y + 13, w + 2, 14}, 11.5f, hot(id) ? C::textStrong : C::textMuted);
+        text(name, {px, top.y + 13, w + 2, 14}, 11.5f, lit(id, C::textStrong, C::textMuted));
         hit({px - 2, top.y + 8, w + 6, 24}, id).down = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };
         px += w + 6;
         icon("chevron-right", {px, top.y + 15, 10, 10}, C::textFaint);
@@ -358,7 +358,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
         const Rect r = cell(i++);
         if (r.bottom() < area.y || r.y > area.bottom()) continue;
         const std::string target = u8s(d.path()), id = "mb:dir:" + target;
-        m_c->fillRoundRect(r, 4, T(hot(id) ? C::control : rgb(0x161616)));
+        m_c->fillRoundRect(r, 4, T(lit(id, C::control, rgb(0x161616))));
         icon("folder", {r.x + r.w / 2 - 16, r.y + r.h / 2 - 16, 32, 32}, C::textMuted);
         text(u8s(d.path().filename()), {r.x, r.bottom() + 4, r.w, 13}, 11, C::text);
         hit({r.x, r.y, r.w, r.h + 18}, id).dbl = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };

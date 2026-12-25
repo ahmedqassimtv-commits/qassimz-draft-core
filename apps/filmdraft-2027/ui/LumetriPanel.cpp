@@ -199,8 +199,8 @@ void Editor::paintLumetri(const Rect& b) {
         const char* name = i ? "Settings" : "Edit";
         const float tw = measure(shownText(name), 12), tx = i ? left + measure(shownText("Edit"), 12) + 24 : left + 4;
         const bool on = m_lumSettings == (i == 1);
-        text(name, {tx, b.y + 9, tw + 4, 14}, 12, on ? C::textStrong : hot(i ? "lum:tab:settings" : "lum:tab:edit") ? C::text : C::textMuted, on ? 600 : 400);
-        if (on) m_c->fillRect({tx, b.y + 27, tw, 2}, T(C::textStrong));
+        text(name, {tx, b.y + 9, tw + 4, 14}, 12, on ? C::textStrong : lit(i ? "lum:tab:settings" : "lum:tab:edit", C::text, C::textMuted), on ? 600 : 400);
+        if (on) m_c->fillRect(chosenPlace("lum:line", b, {tx, b.y + 27, tw, 2}), T(C::textStrong));
         hit({tx - 8, b.y + 2, tw + 16, 28}, i ? "lum:tab:settings" : "lum:tab:edit", Cursor::Hand).down = [this, i](const Mouse&) { m_lumSettings = i == 1; m_lumScroll = 0; };
     }
     if (m_lumSettings) return paintLumetriSettings({b.x, b.y + 38, b.w, b.h - 38});
@@ -242,7 +242,7 @@ void Editor::paintLumetri(const Rect& b) {
     };
     const auto tool = [&](const char* id, const char* glyph, float x, const char* tip, bool can, std::function<void()> act) {
         const Rect r{x, b.y + 76, S::control, S::control};
-        if (can && hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
+        hoverGround(id, r, 4, C::control, can);
         icon(glyph, {r.x + 4, r.y + 4, 16, 16}, can ? C::textMuted : C::textOff);
         auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
         h.tip = tip;
@@ -252,7 +252,7 @@ void Editor::paintLumetri(const Rect& b) {
     {   // The grade by its name, and what can be done with the whole of it.
         const Rect f{left, b.y + 75, b.w - S::stripInset - 2 * S::control - 32, 26};
         m_c->fillRoundRect(f, 4, T(C::field));
-        m_c->strokeRoundRect(f, 4, 1, T(hot("lum:effect") ? C::pillRing : C::fieldRing));
+        m_c->strokeRoundRect(f, 4, 1, T(lit("lum:effect", C::pillRing, C::fieldRing)));
         text("Draft Color", {f.x + 9, f.y + 6, f.w - 34, 14}, 12, C::text);
         icon("chevron-down", {f.right() - 21, f.y + 7, 12, 12}, C::text);
         hit(f, "lum:effect", Cursor::Hand).down = [this, f, any, on, each](const Mouse&) {
@@ -287,7 +287,7 @@ void Editor::paintLumetri(const Rect& b) {
         const std::string key = prefKey("Lumetri", std::string("open ") + title);
         const bool open = prefBool("Lumetri", std::string("open ") + title, std::string_view(title) == "Basic Correction");
         const Rect r{b.x, y, b.w, 41};
-        icon(open ? "chevron-down" : "chevron-right", {left, r.y + 15, 11, 11}, C::text);
+        chevron(key, open, {left, r.y + 15, 11, 11}, C::text);
         text(title, {left + 18, r.y + 14, right - left - 60, 14}, 12, C::textStrong, 600);
         hit({r.x, r.y, right - 40 - r.x, r.h}, std::string("lum:open:") + title, Cursor::Hand).down = [this, key, open, solo](const Mouse&) {
             if (solo && !open)
@@ -314,7 +314,7 @@ void Editor::paintLumetri(const Rect& b) {
     const auto close = [&] { m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder)); };
     const auto sub = [&](const char* title) {
         const bool open = prefBool("Lumetri", std::string("sub ") + title, true);
-        icon(open ? "chevron-down" : "chevron-right", {left + 17, y + 9, 11, 11}, C::text);
+        chevron(std::string("lum:sub:") + title, open, {left + 17, y + 9, 11, 11}, C::text);
         text(title, {left + 34, y + 8, right - left - 40, 14}, 12, C::text);
         hit({left + 12, y + 2, right - left - 12, 26}, std::string("lum:sub:") + title, Cursor::Hand).down = [this, title, open](const Mouse&) {
             m_prefs[prefKey("Lumetri", std::string("sub ") + title)] = !open;
@@ -336,7 +336,7 @@ void Editor::paintLumetri(const Rect& b) {
             for (const auto& [from, to] : {std::pair{a, std::min(z, kx - 9)}, std::pair{std::max(a, kx + 9), z}})  // open around the ring
                 if (to > from) m_c->fillRect({from, cy - 1, to - from, 2}, can ? col : Color{(col.rgba & 0xFFFFFF00u) | 0x60u});
         }
-        m_c->strokeRoundRect({kx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 2, T(!can ? C::textOff : hot(id) ? C::textStrong : C::text));
+        m_c->strokeRoundRect({kx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 2, T(!can ? C::textOff : lit(id, C::textStrong, C::text)));
         auto& h = hit({x0 - 8, cy - 11, x1 - x0 + 16, 22}, id, can ? Cursor::SizeWE : Cursor::Arrow);
         if (!can) return;
         h.down = [this, x0, x1, lo, hi, set, kx](const Mouse& m) {
@@ -425,7 +425,7 @@ void Editor::paintLumetri(const Rect& b) {
     const auto light = [&](const std::string& id, float x, float top0, float height, double v, const std::function<void(double)>& set) {
         m_c->fillRect({x, top0, 6, height}, T(C::black));
         const float ky = top0 + float(0.5 - v / 200) * height;
-        const Color ink = T(hot(id) ? C::textStrong : C::textMuted);
+        const Color ink = T(lit(id, C::textStrong, C::textMuted));
         m_c->fillPolygon({{x, ky - 4}, {x + 6, ky - 4}, {x + 10, ky}, {x + 6, ky + 4}, {x, ky + 4}}, ink);
         auto& h = hit({x - 5, top0 - 5, 17, height + 10}, id, Cursor::SizeNS);
         h.tip = "Lighter or darker; double-click puts it back";
@@ -834,7 +834,7 @@ void Editor::paintLumetri(const Rect& b) {
     if (m_lumLength > body.h) {
         const float h = std::max(24.f, body.h * body.h / m_lumLength), room = body.h - h;
         const Rect knob{b.right() - 11, body.y + m_lumScroll / (m_lumLength - body.h) * room, 6, h};
-        m_c->fillRoundRect(knob, 3, T(hot("lum:scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect(knob, 3, T(lit("lum:scroll", C::textMuted, C::controlRaised)));
         hit({knob.x - 4, body.y, 14, body.h}, "lum:scroll").down = [this, room, all = m_lumLength - body.h](const Mouse& m) {
             startDrag([this, room, all, y0 = m.y, s0 = m_lumScroll](const Mouse& mm) { m_lumScroll = s0 + (mm.y - y0) / std::max(1.f, room) * all; }, nullptr, Cursor::Arrow);
         };
@@ -909,7 +909,7 @@ void Editor::paintLook(float x0, float x1, float& y) {
         const bool can = to >= 0 && to < int(own.size());
         const std::string id = next ? "lum:look-next" : "lum:look-back";
         const Rect r{next ? pic.right() - 30 : pic.x, pic.y, 30, pic.h};
-        icon(next ? "chevron-right" : "chevron-left", {r.x + 5, r.y + r.h / 2 - 10, 20, 20}, can ? hot(id) ? C::textStrong : C::text : C::textOff);
+        icon(next ? "chevron-right" : "chevron-left", {r.x + 5, r.y + r.h / 2 - 10, 20, 20}, can ? lit(id, C::textStrong, C::text) : C::textOff);
         auto& hh = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
         hh.tip = next ? "The next look" : "The look before";
         if (can) hh.down = [wear, to](const Mouse&) { wear(own[std::size_t(to)].first); };

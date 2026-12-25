@@ -1,6 +1,8 @@
 // DraftUI - buttons, fields and toggles, from the C-Button, C-Field and C-Toggle boards of FilmDraft Pro 2027.
 #include "draftui/Controls.h"
 
+#include "draftui/Flow.h"
+
 namespace draftui {
 namespace {
 using CC = ControlColors;
@@ -109,6 +111,18 @@ void drawSwitch(Canvas& canvas, float x, float y, bool on, bool disabled) {
     canvas.fillRoundRect({x, y, 26, 14}, 7, disabled ? CC::pressed : on ? kDark.accent : CC::pressed);
     const float knobX = on ? x + 14 : x + 2;
     canvas.fillRoundRect({knobX, y + 2, 10, 10}, 5, disabled ? CC::disabledText : on ? kDark.onAccent : kDark.text);
+}
+
+void drawSwitch(Canvas& canvas, const Rect& track, float on, float held, const SwitchColors& c) {
+    const float round = track.h / 2, off = track.h - 8, full = track.h - 6;
+    canvas.fillRoundRect(track, round, blend(c.offFill, c.on, on));
+    if (on < 1) canvas.strokeRoundRect(track, round, 2, blend(c.off, c.on, on));
+    // Drawn at rest where it stands when the switch is on, and brought from there: between pixels it goes evenly.
+    const Rect handle{track.right() - round - full / 2, track.y + 3, full, full};
+    const float size = (off + (full - off) * on) / full * (1 - (1 - motion::pressedScale(full, full)) * held);
+    canvas.pushMoved({.about = handle, .scale = size, .dx = -(track.w - track.h) * (1 - on)});
+    canvas.fillRoundRect(handle, full / 2, blend(c.off, c.onHandle, on));
+    canvas.popMoved();
 }
 
 void drawRadio(Canvas& canvas, float x, float y, bool selected, bool disabled) {

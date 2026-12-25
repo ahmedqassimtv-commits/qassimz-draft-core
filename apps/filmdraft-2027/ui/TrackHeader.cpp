@@ -79,7 +79,7 @@ void Editor::paintTrackKeys(std::size_t ti, float left, float cy) {
     if (!t.video) {  // what the keyframes are of
         const Rect r = place(at++);
         const std::string id = "trk:keys:" + t.label;
-        if (hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
+        hoverGround(id, r, 4, C::control);
         const float x = r.x + r.w / 2 - 1;
         m_c->strokeRoundRect({x - 3.5f, cy - 5.5f, 7, 11}, 3.5f, 1.3f, T(C::textMuted));
         m_c->fillPolygon({{x + 6, cy + 3}, {x + 10, cy + 3}, {x + 8, cy + 6}}, T(C::textMuted));
@@ -95,7 +95,7 @@ void Editor::paintTrackKeys(std::size_t ti, float left, float cy) {
     const auto button = [&](const char* what, bool live, const char* tip, const char* why, std::function<void()> act) {
         const Rect r = place(at++);
         const std::string id = std::string("trk:") + what + ":" + t.label;
-        if (live && hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
+        hoverGround(id, r, 4, C::control, live);
         const float x = r.x + r.w / 2;
         const Color ink = T(live ? C::textMuted : C::textOff);
         if (std::string_view(what) == "key") {
@@ -153,7 +153,7 @@ void Editor::startVoice(std::size_t track) {
     if (m_src.pb) qd_playback_pause(m_src.pb);
     if (m_pb) qd_playback_play(m_pb, 1.0);
     m_voice = std::move(v);
-    animatingFor(500);
+    lookAgain();
 }
 
 void Editor::finishVoice(bool keep) {

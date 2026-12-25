@@ -323,7 +323,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         text(m_src.path, {pic.x + 8, pic.y + pic.h / 2 + 12, pic.w - 16, 14}, 11, C::textMuted, 400, 1);
         const float lw = measure("Link Media…", 12, 600) + 32;
         const Rect link{std::round(pic.x + (pic.w - lw) / 2), pic.y + pic.h / 2 + 40, lw, 24};
-        m_c->fillRoundRect(link, 12, T(hot("src:link") ? rgb(0xF5B366) : C::accent));
+        m_c->fillRoundRect(link, 12, T(lit("src:link", rgb(0xF5B366), C::accent)));
         text("Link Media…", {link.x, link.y + 4, link.w, 15}, 12, C::onAccent, 600, 1);
         hit(link, "src:link").down = [this](const Mouse&) { command("Link Media…"); };
     } else if (!program) {
@@ -496,7 +496,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const Rect groove{scrub.x, scrub.bottom() + 16, scrub.w, 9};
         const float room = groove.w - 9, a = groove.x + float(view.from) * room, z = groove.x + float(view.to) * room + 9;
         m_c->fillRoundRect(groove, 4.5f, T(C::control));
-        m_c->fillRoundRect({a, groove.y, z - a, groove.h}, 4.5f, T(hot(side + ":zoombar") ? C::sliderTrack : C::controlRaised));
+        m_c->fillRoundRect({a, groove.y, z - a, groove.h}, 4.5f, T(lit(side + ":zoombar", C::sliderTrack, C::controlRaised)));
         for (const float x : {a, z - 9}) {
             m_c->fillRoundRect({x, groove.y, 9, 9}, 4.5f, T(C::panel));
             m_c->strokeRoundRect({x + 0.75f, groove.y + 0.75f, 7.5f, 7.5f}, 3.75f, 1.5f, T(C::text));
@@ -552,7 +552,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const bool canDo = monitorButtonEnabled(cmd);
         const bool on = (canDo && checked(cmd)) || (cmd == "Trim Edit" && m_trim.active) || (cmd == "Safe Margins" && safeMargins());
         if (on) m_c->fillRoundRect(r, 4, T(C::controlRaised));
-        else if (hot(id) && canDo) m_c->fillRoundRect(r, 4, T(C::hoverFill));
+        else hoverGround(id, r, 4, C::hoverFill, canDo);
         const float is = S::smallIcon;
         icon(cmd == "play" && playing ? "pause" : btn->icon, {r.x + (r.w - is) / 2, r.y + (r.h - is) / 2, is, is},
              !canDo ? C::textOff : hot(id) || on ? C::textStrong : C::text);
@@ -572,7 +572,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const float sideY = y3 + (lines == 2 ? 12.5f : 0);
     if (program) {  // what is drawn over the picture
         const Rect o{b.x + S::stripInset, sideY, S::control + 16, S::control};
-        if (hot("pgm:over")) m_c->fillRoundRect(o, 4, T(C::hoverFill));
+        hoverGround("pgm:over", o, 4, C::hoverFill);
         icon("safe-margins", {o.x + 3, o.y + 3, S::smallIcon, S::smallIcon}, safeMargins() ? C::textStrong : C::text);
         icon("chevron-down", {o.right() - 14, o.y + 7, 10, 10}, C::textMuted);
         auto& h = hit(o, "pgm:over");
@@ -593,8 +593,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const bool ready = !m_src.path.empty() && !m_src.offline && !m_opening;
         const auto dragBtn = [&](const std::string& id, const char* ic, float x, bool can, int mode, const char* tip, const char* why) {
             const Rect r{x, sideY, S::control, S::control};
-            if (can && hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
-            icon(ic, {r.x + (r.w - S::smallIcon) / 2, r.y + (r.h - S::smallIcon) / 2, S::smallIcon, S::smallIcon}, can ? (hot(id) ? C::textStrong : C::text) : C::textOff);
+            hoverGround(id, r, 4, C::hoverFill, can);
+            icon(ic, {r.x + (r.w - S::smallIcon) / 2, r.y + (r.h - S::smallIcon) / 2, S::smallIcon, S::smallIcon}, can ? (lit(id, C::textStrong, C::text)) : C::textOff);
             auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
             h.tip = shownText(tip);
             if (!can) h.tipWhy = shownText(why);
@@ -610,7 +610,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     m_nextHits.back().tip = shownText("Button Editor");
     if (shown < count) {
         const Rect o{b.right() - S::stripInset - 2 * S::control, sideY, S::control, S::control};
-        if (hot(side + ":rest")) m_c->fillRoundRect(o, 4, T(C::hoverFill));
+        hoverGround(side + ":rest", o, 4, C::hoverFill);
         icon("chevron-right", {o.x + 3, o.y + 6, 12, 12}, C::text);
         icon("chevron-right", {o.x + 9, o.y + 6, 12, 12}, C::text);
         hit(o, side + ":rest").down = [this, program, o, shown](const Mouse&) {
@@ -973,12 +973,12 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         const std::string id = (r.bin ? "prjbin:" : r.sequence ? "seq:" : "media:") + std::to_string(r.bin || r.sequence ? r.id : qd_id(r.item));
         const bool selected = r.sequence ? r.id == m_pickedSequence : !r.bin && isPicked(r.item);
         if (selected) m_c->fillRect(row, T(C::control));
-        else if (hot(id)) m_c->fillRect(row, T(C::hoverFill));
+        else hoverGround(id, row, 0, C::hoverFill);
         const float x = area.x + 26 + float(r.depth) * 16;
         const float nameRoom = area.x + nameW - 8;
         if (r.bin) {
             const bool open = !m_collapsedBins.count(r.id);
-            icon(open ? "chevron-down" : "chevron-right", {x, y + 8, 10, 10}, C::textMuted);
+            chevron(id, open, {x, y + 8, 10, 10}, C::textMuted);
             icon(binOf(r.id) && !binOf(r.id)->search.empty() ? "folder-search" : "folder", {x + 14, y + 7, 12, 12}, C::textMuted);
             ownText(r.name, {x + 32, y + 5, std::max(40.f, area.right() - x - 36), 14}, 12, C::text);
         } else {
@@ -1028,7 +1028,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
     m_c->popClip();
     if (wide > room + 1 && room > 40) {  // the columns are moved along by their own bar
         const float w = std::max(24.f, room * room / wide), at = rest.x + (room - w) * m_projectAcross / (wide - room);
-        m_c->fillRoundRect({at, area.bottom() - 6, w, 4}, 2, T(hot("prj:across") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({at, area.bottom() - 6, w, 4}, 2, T(lit("prj:across", C::textMuted, C::controlRaised)));
         hit({rest.x, area.bottom() - 9, room, 9}, "prj:across", Cursor::Hand).down = [this, perPx = (wide - room) / std::max(1.f, room - w)](const Mouse& m) {
             startDrag([this, perPx, last = m.x](const Mouse& mm) mutable {
                 m_projectAcross += (mm.x - last) * perPx;
@@ -1089,7 +1089,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         const Rect tile{x, y, tw, th};
         const std::string id = "bin:" + std::to_string(r.id);
         m_c->fillRoundRect(tile, 3, T(C::control));
-        m_c->strokeRoundRect(tile, 3, hot(id) ? 1.5f : 1.f, T(hot(id) ? C::accent : C::fieldRing));
+        m_c->strokeRoundRect(tile, 3, hot(id) ? 1.5f : 1.f, T(lit(id, C::accent, C::fieldRing)));
         const float side = std::min(34.f, th * 0.55f);
         const BinView* own = binOf(r.id);
         icon(own && !own->search.empty() ? "folder-search" : "folder", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, C::textMuted);
@@ -1439,10 +1439,10 @@ void Editor::paintProjectEmpty(const Rect& area) {
     const float bw = measure("Import…", 12, 600) + 32, mw = measure("Media Browser", 12) + 32;
     const float bx = std::round(area.x + (area.w - (bw + 8 + mw)) / 2);
     const Rect imp{bx, area.y + 104, bw, 24}, mb{bx + bw + 8, area.y + 104, mw, 24};
-    m_c->fillRoundRect(imp, 12, T(hot("prj:empty-import") ? rgb(0xF5B366) : C::accent));
+    m_c->fillRoundRect(imp, 12, T(lit("prj:empty-import", rgb(0xF5B366), C::accent)));
     text("Import…", {imp.x, imp.y + 4, imp.w, 15}, 12, C::onAccent, 600, 1);
     hit(imp, "prj:empty-import").down = [this](const Mouse&) { importDialog(); };
-    m_c->fillRoundRect(mb, 12, T(hot("prj:empty-browser") ? C::controlRaised : C::control));
+    m_c->fillRoundRect(mb, 12, T(lit("prj:empty-browser", C::controlRaised, C::control)));
     text("Media Browser", {mb.x, mb.y + 4, mb.w, 15}, 12, C::textStrong, 400, 1);
     hit(mb, "prj:empty-browser").down = [this](const Mouse&) { command("Media Browser"); };
 }
@@ -1454,7 +1454,7 @@ void Editor::paintProjectNoResults(const Rect& area) {
     text("Check the spelling, or search all bins.", {area.x + 12, area.y + 64, area.w - 24, 16}, 12, C::textMuted, 400, 1);
     const float w = measure("Search all bins", 12) + 24;
     const Rect all{std::round(area.x + (area.w - w) / 2), area.y + 92, w, 24};
-    if (hot("prj:search-all")) m_c->fillRoundRect(all, 12, T(C::hoverFill));
+    hoverGround("prj:search-all", all, 12, C::hoverFill);
     text("Search all bins", {all.x, all.y + 4, all.w, 15}, 12, C::text, 400, 1);
     hit(all, "prj:search-all").down = [this](const Mouse&) {
         m_search.clear();
@@ -1947,7 +1947,7 @@ void Editor::paintTimeline(const Rect& b) {
         const float knobH = std::max(14.f, grooveH * view.h / (view.h + most)), knobY = grooveY + (most > 0 ? (grooveH - knobH) * at / most : 0);
         const std::string id = pictures ? "tl:v" : "tl:a";
         m_c->fillRoundRect({vx + 5, grooveY, 4, grooveH}, 2, T(C::control));
-        m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(hot(id + "scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(lit(id + "scroll", C::textMuted, C::controlRaised)));
         for (const bool top : {true, false}) {
             const float cy = top ? knobY - 1 : knobY + knobH + 1;
             m_c->fillRoundRect({vx + 3, cy - 4, 8, 8}, 4, T(C::panel));
@@ -2205,7 +2205,7 @@ void Editor::paintTools(const Rect& b) {
             for (const auto& [tid, label] : family->second) on = on || m_tool == tid;
         const std::string id = std::string("tool:") + t.id;
         if (on) m_c->fillRoundRect(r, 4, T(C::accent));
-        else if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
+        else hoverGround(id, r, 4, C::hoverFill);
         static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"zoom", "search"}};
         const auto other = on ? kOther.find(m_tool) : kOther.end();
         icon(other != kOther.end() ? other->second : t.icon, {r.x + (r.w - S::toolIcon) / 2, r.y + (r.h - S::toolIcon) / 2, S::toolIcon, S::toolIcon}, on ? C::onAccent : C::text);

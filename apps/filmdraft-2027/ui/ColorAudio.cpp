@@ -182,7 +182,7 @@ src += " · " + std::string(tc);
         m_host.invalidate();
     };
     const Rect wrench{box.x - 32, fy + 2.5f, 22, 22};
-    if (hot("scope:menu")) m_c->fillRoundRect(wrench, 3, T(C::hoverFill));
+    hoverGround("scope:menu", wrench, 3, C::hoverFill);
     icon("wrench", {wrench.x + 4.5f, wrench.y + 4.5f, 13, 13}, C::textMuted);
     const std::string left = tonal && (m_scopeShow & scope::kYuv) ? "By tonal range · " + std::string(spaces[matrix]) : spaces[matrix];
     // What is measured is named beside it, when the whole name fits: the panel is clipped to its own body, so the line
