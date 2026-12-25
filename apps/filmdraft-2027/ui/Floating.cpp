@@ -160,7 +160,7 @@ void Editor::paintFloating(Canvas& c, const std::string& panel, float width, flo
         m_c = nullptr;
         return;
     }
-    if (panel == "properties" || panel == "color_controls") readColour();
+    if (panel == "properties" || panel == "color_controls") readColour(false);
     Group g;
     g.stack = "float:" + panel;
     g.r = {2, 2, width - 4, height - 4};

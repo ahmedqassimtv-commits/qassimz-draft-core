@@ -752,6 +752,7 @@ private:
         std::vector<std::uint8_t> px;
         int w = 0, h = 0;
         bool asked = false;
+        std::uint64_t stamp = 0;
     };
     struct SourceMonitor {
         std::string path, name;
@@ -908,7 +909,8 @@ private:
     const GridPicture* gridPicture(const ClipView& c, int high, bool& one);
     bool colourMode() const;  // its controls are on the screen
     qd_id colourClip() const;
-    void readColour();
+    void readColour(bool force = true);
+    std::tuple<qd_id, qd_id, unsigned, long long, bool> m_colourReadKey{0, 0, ~0u, -1, false};
     qd::Json readClip(qd_id clip) const;
     const qd::Json* colourEffect() const;
     const qd::Json* colourMask() const;
@@ -1540,6 +1542,7 @@ private:
         std::set<qd_id> clips, partners;
         double grab = 0, delta = 0;
         int trackShift = 0;
+        int newTrack = 0;  // +1: create new video track above top; -1: create new audio track below bottom
         bool insert = false, close = false, swap = false;  // Ctrl while dropping, Ctrl when picked up, Ctrl+Alt
         std::optional<Rect> box;  // choosing clips with a rectangle
     };
@@ -1633,6 +1636,24 @@ private:
     std::map<std::string, std::unique_ptr<qd_waveform, WaveCloser>> m_waves;
     std::vector<qd_peak> m_waveColumns;
     std::vector<std::uint8_t> m_wavePixels;
+    struct WaveCacheEntry {
+        std::string media;
+        double from = 0, to = 0, ready = -1;
+        int columns = 0, rows = 0, heard = -1, state = -1;
+        bool standing = false, logScale = false, reverse = false;
+        std::uint32_t colourRgba = 0;
+        std::uint64_t stamp = 0;
+        std::vector<std::uint8_t> pixels;
+    };
+    std::map<std::pair<qd_id, int>, WaveCacheEntry> m_waveCache;
+    std::uint64_t m_waveStamp = 1;
+    struct RenderBarRun { double start = 0, end = 0; int state = 0; };
+    std::vector<RenderBarRun> m_renderBar;
+    std::uint64_t m_uiRevision = 0, m_renderBarRev = ~0ULL;
+    qd_id m_renderBarSeq = 0;
+    double m_renderBarFrom = 0, m_renderBarTo = -1;
+    std::chrono::steady_clock::time_point m_renderBarAt{};
+    std::vector<std::pair<std::size_t, double>> m_throughEdits;
     void clipMenu(qd_id clip, float x, float y);
     // A gap is the empty stretch between two clips on one track (or from the start to the first clip).
     // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
@@ -1652,6 +1673,7 @@ private:
     struct Drop {  // where a file dragged over the timeline would go
         qd_id video = 0, audio = 0;
         double at = 0, length = 0;
+        int newTrack = 0;  // +1: new video track above top; -1: new audio track below bottom
     };
     // What a drop would cover: the stretches of other clips that would go, and how many of those clips cannot be seen now.
     struct Covered {
@@ -1662,7 +1684,12 @@ private:
     Covered coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const;
     void paintCovered(const Covered& c, const Rect& tracks);
     std::string coveredText(const Covered& c) const;
+    std::optional<Drop> timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& m);
     std::optional<Drop> mediaDrop(int item, const Mouse& m);
+    std::optional<Drop> sourceDrop(int mode /* 0 both, 1 video, 2 audio */, const Mouse& m);
+    void carrySource(int mode /* 0 both, 1 video, 2 audio */, const Mouse& m0);
+    bool createSequenceForMedia(const std::vector<int>& items);
+    void placeMediaOnTimeline(const std::vector<int>& items, const Drop& drop, bool insert);
     // Sequences.cpp: the sequences of the project in its panel
     void paintSequenceTile(const Rect& area, const ProjectRow& r, float x, float y);
     void sequenceHits(Hit& h, qd_id seq);
@@ -1923,7 +1950,7 @@ private:
     // effect dragged out of the Effects panel used to write their own names into m_dragPanel, which made the screen
     // draw a panel ghost - the Media Browser's title following the pointer while a clip was being carried. The kind is
     // recorded here so the ghost can only ever be a panel.
-    enum class Carried { None, Panel, Media, Effect, Sequence };
+    enum class Carried { None, Panel, Media, Effect, Sequence, SourceBoth, SourceVideo, SourceAudio };
     Carried m_carried = Carried::None;
     std::string m_dragPanel;
     bool m_dragging = false;
@@ -2055,6 +2082,16 @@ private:
     void scrollTracks(bool video, float by);
     void clipHits(std::size_t from, const Rect& to);  // controls drawn since `from` answer only inside `to`
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
+    Rect m_tlDropArea{}, m_srcDropArea{};  // whole timeline and source monitor panel bounds for drag-and-drop
+    struct PendingDrop {
+        enum class Where { Project, Timeline, Source } where = Where::Project;
+        double at = 0;
+        qd_id video = 0, audio = 0, bin = 0;
+        int newTrack = 0;
+        bool insert = false;
+        std::vector<std::string> paths;
+    };
+    std::optional<PendingDrop> m_pendingDrop;
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
     bool m_gpuReported = false;  // the one thing said when no graphics device could be created
@@ -2064,6 +2101,7 @@ private:
     bool m_listView = false;
     float m_tileZoom = 1;
     std::map<std::string, Thumb> m_thumbs;
+    std::atomic<std::uint64_t> m_thumbStamp{1};
     std::mutex m_thumbMutex;
     std::vector<std::thread> m_threads;
 

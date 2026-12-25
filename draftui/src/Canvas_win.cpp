@@ -269,7 +269,17 @@ void Canvas::Impl::drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rec
     const float k = std::min(bw / float(width), bh / float(height));
     const float w = float(width) * k, h = float(height) * k;
     const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
-    target->DrawBitmap(bmp, D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    const float rw = std::max(1.0f, std::round(w)), rh = std::max(1.0f, std::round(h));
+    const D2D1_RECT_F dest = D2D1::RectF(x, y, x + rw, y + rh);
+    if (!dc5Asked) {
+        dc5Asked = true;
+        target.As(&dc5);
+    }
+    if (dc5 && (int(rw) != width || int(rh) != height)) {
+        dc5->DrawBitmap(bmp, &dest, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+        return;
+    }
+    target->DrawBitmap(bmp, dest, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
 void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
@@ -283,6 +293,12 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
 }
 
 ID2D1Bitmap* Canvas::Impl::stamped(const std::uint8_t* rgba, int width, int height, int stride, std::string_view slot, std::uint64_t stamp) {
+    if (pictures.size() > 512) {
+        std::unordered_map<std::string, Kept> keep;
+        for (const char* hot : {"program", "source"})
+            if (auto it = pictures.find(hot); it != pictures.end()) keep.emplace(hot, std::move(it->second));
+        pictures.swap(keep);
+    }
     auto& kept = pictures[std::string(slot)];
     if (!(kept.bitmap && kept.stamp == stamp && kept.width == width && kept.height == height)) {
         kept.bitmap = upload(rgba, width, height, stride, kept.bitmap);

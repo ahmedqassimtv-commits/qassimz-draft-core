@@ -2449,3 +2449,81 @@ FTEST(filmdraft_a_panel_floats_in_its_own_window) {
     for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
     FCHECK(d.host.asks.empty());
 }
+
+// Adobe Premiere Pro-style drag and drop: OS files dropped on Timeline or Source, multi-clip Project drag in one undo
+// step, Project -> Source Monitor drop, Source Video-Only / Audio-Only drag handles, and auto new track on drag.
+FTEST(filmdraft_adobe_drag_and_drop_works_across_panels) {
+    const std::string a = twoShots("qd-dnd-a.mp4", 320, 180);
+    const std::string b = twoShots("qd-dnd-b.mp4", 320, 180);
+    Desk d("fd_hand_dnd");
+    if (!d.ready || a.empty() || b.empty()) return;
+    d.ed.openPanelById("source");
+    d.paint();
+
+    const auto waitDrop = [&] {
+        for (int i = 0; i < 1000 && d.ed.sandboxBusyForTests(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            d.host.pump();
+        }
+        d.host.pump();
+    };
+
+    // 1. OS file dropped directly onto empty space on the timeline lands on the timeline as clips (not only in Project).
+    const float tlX = d.ed.timeXForTests(8.0), v1Y = d.spot("trk:target:V1").second;
+    const auto clips0 = d.ed.clipCountForTests();
+    d.host.queued = true;
+    d.ed.dropFiles({a}, tlX, v1Y);
+    waitDrop();
+    d.paint();
+    FCHECK(d.ed.clipCountForTests() == clips0 + 2);  // linked video + audio
+
+    // 2. OS file dropped onto Source Monitor imports it and opens it in Source Monitor.
+    const auto [srcX, srcY] = d.spot("src:pic");
+    d.ed.dropFiles({b}, srcX, srcY);
+    waitDrop();
+    d.host.queued = false;
+    d.ed.settleForTests();
+    d.paint();
+    FCHECK(d.ed.mediaPathsForTests().size() == 2);
+
+    // 3. Multi-select in Project panel and drag to Timeline places all selected clips sequentially in one undo step.
+    d.ed.pickMediaForTests(0, 0);
+    d.ed.pickMediaForTests(1, fd::ModCtrl);
+    FCHECK(d.ed.pickedCountForTests() == 2);
+    d.paint();
+    const auto [m0x, m0y] = d.spot("media:0");
+    const auto clipsBeforeMulti = d.ed.clipCountForTests();
+    d.drag(m0x, m0y, d.ed.timeXForTests(12.0), v1Y);
+    FCHECK(d.ed.clipCountForTests() == clipsBeforeMulti + 4);  // 2 clips x (video + audio)
+    d.ed.command("Undo");
+    d.paint();
+    FCHECK(d.ed.clipCountForTests() == clipsBeforeMulti);  // one undo step
+
+    // 4. Source Monitor Drag Video Only and Drag Audio Only handles place only the requested stream.
+    d.ed.openInSourceForTests(0);
+    d.ed.settleForTests();
+    d.paint();
+    const auto [dvX, dvY] = d.spot("src:drag-video");
+    const auto [daX, daY] = d.spot("src:drag-audio");
+    const float a1Y = d.spot("trk:target:A1").second;
+    const auto clipsBeforeSrc = d.ed.clipCountForTests();
+    d.drag(dvX, dvY, d.ed.timeXForTests(18.0), v1Y);
+    FCHECK(d.ed.clipCountForTests() == clipsBeforeSrc + 1);  // video only
+    d.drag(daX, daY, d.ed.timeXForTests(22.0), a1Y);
+    FCHECK(d.ed.clipCountForTests() == clipsBeforeSrc + 2);  // audio only
+
+    // 5. Dragging a Project clip into the empty space above the top video track auto-creates a new video track (V4).
+    const qd_id hadV4 = d.ed.trackForTests("V4");
+    FCHECK(hadV4 == 0);
+    d.ed.pickMediaForTests(0, 0);
+    d.paint();
+    const auto [mx, my] = d.spot("media:0");
+    const float topAboveV3 = d.spot("tl:ruler").second + 27.0f + 4.0f;  // top of video lanes above V3
+    if (topAboveV3 < d.spot("trk:target:V3").second - 14.0f) {
+        d.drag(mx, my, d.ed.timeXForTests(26.0), topAboveV3);
+        FCHECK(d.ed.trackForTests("V4") != 0);
+    }
+
+    for (const auto& ask : d.host.asks) std::printf("  asked: %s\n", ask.c_str());
+    FCHECK(d.host.asks.empty());
+}

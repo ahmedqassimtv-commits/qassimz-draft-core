@@ -24,13 +24,20 @@ void Editor::sequenceHits(Hit& h, qd_id seq) {
         m_pickedSequence = seq;
         m_focus = "project";
         startDrag(
-            [this, m0](const Mouse& mm) {
-                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Sequence;
+            [this, m0, seq](const Mouse& mm) {
+                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4 && m_carried != Carried::Sequence) {
+                    m_carried = Carried::Sequence;
+                    m_carriedIcon = "sequence";
+                    const auto s = std::ranges::find(m_sequences, seq, &SequenceView::id);
+                    m_carriedName = s != m_sequences.end() ? s->name : std::string("Sequence");
+                }
                 if (m_carried == Carried::Sequence) (void)sequenceDrop(m_mouse);  // for the line where it snaps
             },
             [this](const Mouse&) {
                 if (m_carried != Carried::Sequence) return;
                 m_carried = Carried::None;
+                m_carriedName.clear();
+                m_carriedIcon.clear();
                 const auto drop = sequenceDrop(m_mouse);  // the timeline is never mirrored
                 m_snapLine.reset();
                 if (drop) dropSequence(*drop, (m_mouse.mods & ModCtrl) != 0);
