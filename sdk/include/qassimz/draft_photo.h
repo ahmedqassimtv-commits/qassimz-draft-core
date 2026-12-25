@@ -82,6 +82,9 @@ QD_API int qd_photo_transform_end(qd_photo* doc, int keep, const char* label);
 
 /* The picture on screen: view.width * view.height straight RGBA, clear outside the document. */
 QD_API int qd_photo_draw(qd_photo* doc, const qd_photo_view* view, uint8_t* rgba);
+/* The same, when rgba still holds what this document's last draw or redraw put in it: only what changed since is written,
+ * so a brush costs what it touched. at (may be NULL) receives x, y, width, height of that part; width 0 = nothing. */
+QD_API int qd_photo_redraw(qd_photo* doc, const qd_photo_view* view, uint8_t* rgba, int at[4]);
 QD_API int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba);
 /* A part of the flattened picture, straight RGBA. */
 QD_API int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t* rgba);

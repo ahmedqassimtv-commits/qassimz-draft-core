@@ -40,6 +40,16 @@ bool parseColour(const char* s, Colour& out) {
     return true;
 }
 bool finite(std::initializer_list<double> v) { return std::ranges::all_of(v, [](double d) { return std::isfinite(d) && std::fabs(d) < 1e7; }); }
+
+int drawn(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba, bool again, int* at) {
+    if (!doc) return failed(kNoDocument);
+    if (!v || !rgba || v->width < 1 || v->height < 1 || !(v->zoom > 0.0005 && v->zoom <= 256) || !finite({v->x, v->y})) return failed("not a view");
+    return guarded([&] {
+        const Rect r = doc->doc.draw({v->zoom, v->x, v->y, v->width, v->height, v->ants, v->ants_scale}, rgba, again);
+        if (at) { at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h; }
+        return 1;
+    }, 0);
+}
 } // namespace
 
 namespace qd::photo::api {
@@ -163,11 +173,8 @@ int qd_photo_transform_end(qd_photo* doc, int keepIt, const char* label) {
     }, 0);
 }
 
-int qd_photo_draw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba) {
-    if (!doc) return failed(kNoDocument);
-    if (!v || !rgba || v->width < 1 || v->height < 1 || !(v->zoom > 0.0005 && v->zoom <= 256) || !finite({v->x, v->y})) return failed("not a view");
-    return guarded([&] { doc->doc.draw({v->zoom, v->x, v->y, v->width, v->height, v->ants, v->ants_scale}, rgba); return 1; }, 0);
-}
+int qd_photo_draw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba) { return drawn(doc, v, rgba, false, nullptr); }
+int qd_photo_redraw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba, int at[4]) { return drawn(doc, v, rgba, true, at); }
 int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba) {
     if (!doc) return failed(kNoDocument);
     if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return failed("not a thumbnail size");

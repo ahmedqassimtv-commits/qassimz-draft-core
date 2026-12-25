@@ -563,8 +563,11 @@ void Editor::drawView(const Rect& r) {
     const qd_photo_view v{d.zoom * f, std::round(d.x * f), std::round(d.y * f), w, h, m_extras && !m_box ? m_ants : -1, f};
     // A light under a button or a menu that fades does not change the picture, and drawing that is the dear part.
     const std::array<double, 7> now{v.zoom, v.x, v.y, static_cast<double>(w), static_cast<double>(h), static_cast<double>(v.ants), static_cast<double>(m_at)};
-    if (m_stale || now != m_drawn) m_stale = !qd_photo_draw(photo(), &v, m_pixels.data());
+    // The same view of the same document: only what changed in it is drawn again.
+    const bool same = now == m_drawn && m_drawnOf == photo();
+    if (m_stale || !same) m_stale = !(same ? qd_photo_redraw(photo(), &v, m_pixels.data(), nullptr) : qd_photo_draw(photo(), &v, m_pixels.data()));
     m_drawn = now;
+    m_drawnOf = photo();
     if (!m_stale) m_c->drawImage(m_pixels.data(), w, h, w * 4, r);
     m_c->pushClip(r);
     drawOver();

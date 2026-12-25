@@ -413,6 +413,36 @@ PTEST(photo_files_keep_layers) {
     PCHECK(!openFile(temp("not-here.psd")).ok() && !saveFile(d, temp("x.psb")).ok());
 }
 
+PTEST(photo_what_is_drawn_again_is_what_a_whole_drawing_gives) {
+    // Strokes near edges of tiles and of the picture, at sizes that read small copies, between pixels and as squares.
+    Document d = page(900, 700, {120, 160, 90, 255});
+    PCHECK(did(d, "layer.new") && did(d, "layer.set", R"({"opacity":0.8,"blend":"mul "})") && did(d, "effect.set", R"({"effect":"dropShadow","distance":9,"size":7})"));
+    PCHECK(did(d, "layer.nudge", R"({"dx":-13,"dy":7})"));
+    int parts = 0;
+    for (const View& v : {View{1, 0, 0, 640, 420}, View{1, -201, -133, 640, 420}, View{0.37, 20.5, 11, 400, 300}, View{0.11, 3, 2, 160, 120}, View{1.4, -300, -250.25, 640, 420}, View{3, -900, -700, 640, 420}, View{1, -30, -20, 640, 420, 3}}) {
+        std::vector<uint8_t> kept(static_cast<size_t>(v.width) * v.height * 4), whole(kept.size());
+        d.draw(v, kept.data());
+        PCHECK(d.draw(v, kept.data(), true).empty());  // nothing changed
+        const auto same = [&] {
+            const Rect r = d.draw(v, kept.data(), true);
+            parts += !r.empty() && r.w * r.h < v.width * v.height;
+            Document fresh(d.state(), "copy");
+            fresh.draw(v, whole.data());
+            return kept == whole;
+        };
+        PCHECK(d.strokeBegin(Ink::Paint, {.size = 37, .hardness = 0.3f, .opacity = 0.7f}, kRed, {250, 250}).ok() && same());
+        for (const Point p : {Point{262, 259}, Point{300, 330}, Point{520, 505}, Point{899, 690}, Point{-20, 300}}) { d.strokeTo(p); PCHECK(same()); }
+        PCHECK(d.strokeEnd());
+        d.commit("Brush");
+        PCHECK(same() && did(d, "select.rectangle", R"({"x":100,"y":80,"w":300,"h":300})") && same());
+        PCHECK(d.undo() && same() && d.undo() && same());
+        // Another view in between: what was kept is not what the document last drew.
+        d.draw({v.zoom, v.x + 1, v.y, v.width, v.height}, whole.data());
+        PCHECK(same());
+    }
+    PCHECK(parts > 20);
+}
+
 namespace {
 std::vector<uint8_t> noiseOf(size_t n, uint32_t seed) {
     std::vector<uint8_t> v(n);

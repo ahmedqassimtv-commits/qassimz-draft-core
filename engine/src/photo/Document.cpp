@@ -1296,7 +1296,10 @@ std::vector<std::string> Document::historyLabels() const {
 
 // ---------------------------------------------------------------- pictures of it
 
-void Document::touchAll() { m_view.clear(); }
+void Document::touchAll() {
+    m_view.clear();
+    m_seen.all = true;
+}
 std::vector<Layer*> Document::chainTo(LayerId id) {
     std::vector<Layer*> chain;
     const auto go = [&](const auto& self, std::vector<Layer>& layers) -> bool {
@@ -1320,12 +1323,16 @@ void Document::touch(const Rect& changed) {
             if (std::ranges::any_of(l->effects->list, [](const Effect& e) { return e.on && (e.type == Effect::Type::GradientOverlay || (e.type == Effect::Type::Stroke && e.useGradient)); })) return touchAll();
             r = grownBy(r, reachOf(*l));
         }
-    std::erase_if(m_view, [&](const auto& e) {
-        const auto [level, ty, tx] = e.first;
-        const int size = Raster::kTile << level;
-        // A pixel more on every side: a small copy of a tile averages its neighbours in.
-        return !intersect({tx * size - 1, ty * size - 1, size + 2, size + 2}, r).empty();
-    });
+    m_seen.changed = unite(m_seen.changed, r);
+    for (auto& [key, tile] : m_view) {
+        const auto [level, ty, tx] = key;
+        // In the pixels of that level, with two more on every side: a small copy averages its neighbours in, and a
+        // layer's place is rounded there.
+        const int one = 1 << level, x = floorDiv(r.x, one) - 2, y = floorDiv(r.y, one) - 2;
+        const Rect at{x, y, floorDiv(r.right() - 1, one) + 3 - x, floorDiv(r.bottom() - 1, one) + 3 - y};
+        const Rect hit = intersect(at, {tx * Raster::kTile, ty * Raster::kTile, Raster::kTile, Raster::kTile});
+        if (!hit.empty()) tile.stale = unite(tile.stale, {hit.x - tx * Raster::kTile, hit.y - ty * Raster::kTile, hit.w, hit.h});
+    }
 }
 
 std::vector<uint8_t> Document::flat(const Rect& r) const {
@@ -1334,69 +1341,116 @@ std::vector<uint8_t> Document::flat(const Rect& r) const {
     return out;
 }
 
-void Document::draw(const View& v, uint8_t* rgba) {
-    if (v.width <= 0 || v.height <= 0 || v.zoom <= 0) return;
+Rect Document::draw(const View& v, uint8_t* rgba, bool again) {
+    if (v.width <= 0 || v.height <= 0 || v.zoom <= 0) return {};
     const int level = v.zoom >= 1 ? 0 : std::min(Raster::kLevels, static_cast<int>(std::floor(std::log2(1 / v.zoom) + 1e-9)));
     const double zoom = v.zoom * (1 << level);  // screen pixels per pixel of that level: 0.5 .. 1, or more
-    const bool sharp = v.zoom >= 2;             // pixels as squares
     const int lw = std::max(1, (m_now.width + (1 << level) - 1) >> level), lh = std::max(1, (m_now.height + (1 << level) - 1) >> level);
 
-    // The tiles this view needs, flattened once and kept until something in them changes.
+    Rect part{0, 0, v.width, v.height};
+    if (again && !m_seen.all && m_seen.view == v && m_seen.width == m_now.width && m_seen.height == m_now.height && m_seen.selection == m_now.selection) {
+        const Rect& c = m_seen.changed;
+        if (c.empty()) return {};
+        const double more = 3 << level;  // what the tiles redo, and the neighbour a pixel between two is mixed from
+        const auto to = [&](double at, double corner, int limit) { return static_cast<int>(std::clamp(at * v.zoom + corner, -1.0, limit + 1.0)); };
+        const int l = to(c.x - more, v.x, v.width) - 1, t = to(c.y - more, v.y, v.height) - 1;
+        part = intersect(part, {l, t, to(c.right() + more, v.x, v.width) + 2 - l, to(c.bottom() + more, v.y, v.height) + 2 - t});
+    }
+    m_seen = {v, m_now.width, m_now.height, m_now.selection, {}, false};
+    if (part.empty()) return {};
+
+    // The tiles this part needs, flattened once and kept; what changed in them is flattened again.
     const auto edge = [&](double screen, double at, int limit) { return std::clamp(static_cast<int>(std::floor((screen - at) / zoom)), 0, limit - 1); };
-    const int x0 = edge(-1, v.x, lw), x1 = edge(v.width + 1, v.x, lw), y0 = edge(-1, v.y, lh), y1 = edge(v.height + 1, v.y, lh);
-    const int tx0 = x0 / Raster::kTile, tx1 = x1 / Raster::kTile, ty0 = y0 / Raster::kTile, ty1 = y1 / Raster::kTile, across = tx1 - tx0 + 1;
+    const int x0 = edge(part.x - 1, v.x, lw), x1 = edge(part.right() + 1, v.x, lw), y0 = edge(part.y - 1, v.y, lh), y1 = edge(part.bottom() + 1, v.y, lh);
+    constexpr int kTile = Raster::kTile;
+    const int tx0 = x0 / kTile, tx1 = x1 / kTile, ty0 = y0 / kTile, ty1 = y1 / kTile, across = tx1 - tx0 + 1;
     constexpr size_t kKeep = 1200;  // about 300 MB
     if (m_view.size() > kKeep) m_view.clear();
-    std::vector<ViewTile> tiles(static_cast<size_t>(across) * (ty1 - ty0 + 1));
+    std::vector<const uint8_t*> tiles(static_cast<size_t>(across) * (ty1 - ty0 + 1));
     std::vector<Node> nodes;
     for (int ty = ty0; ty <= ty1; ++ty)
         for (int tx = tx0; tx <= tx1; ++tx) {
             ViewTile& t = m_view[{level, ty, tx}];
-            if (!t) {
-                if (nodes.empty()) nodes = nodesOf(m_now.layers, level);
-                auto px = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(Raster::kTile) * Raster::kTile * 4);
-                flatten(nodes, {tx * Raster::kTile, ty * Raster::kTile, Raster::kTile, Raster::kTile}, px->data(), level);
-                t = std::move(px);
+            if (t.pixels.empty()) {
+                t.pixels.resize(static_cast<size_t>(kTile) * kTile * 4);
+                t.stale = {0, 0, kTile, kTile};
             }
-            tiles[static_cast<size_t>(ty - ty0) * across + (tx - tx0)] = t;
+            if (const Rect r = std::exchange(t.stale, {}); !r.empty()) {
+                if (nodes.empty()) nodes = nodesOf(m_now.layers, level);
+                std::vector<uint8_t> px(static_cast<size_t>(r.w) * r.h * 4);
+                flatten(nodes, {tx * kTile + r.x, ty * kTile + r.y, r.w, r.h}, px.data(), level);
+                for (int y = 0; y < r.h; ++y)
+                    std::copy_n(px.data() + static_cast<size_t>(y) * r.w * 4, static_cast<size_t>(r.w) * 4, t.pixels.data() + (static_cast<size_t>(r.y + y) * kTile + r.x) * 4);
+            }
+            tiles[static_cast<size_t>(ty - ty0) * across + (tx - tx0)] = t.pixels.data();
         }
-    const auto pixel = [&](int x, int y) {
-        x = std::clamp(x, x0, x1);
-        y = std::clamp(y, y0, y1);
-        const auto& t = *tiles[static_cast<size_t>(y / Raster::kTile - ty0) * across + (x / Raster::kTile - tx0)];
-        return t.data() + (static_cast<size_t>(y % Raster::kTile) * Raster::kTile + x % Raster::kTile) * 4;
-    };
+
+    // Where every column of the screen reads. A pixel is one of the picture's when it is shown as a square, and when the
+    // picture is at its own size on whole pixels; otherwise it lies between four.
+    const auto whole = [](double d) { return d == std::floor(d); };
+    const bool one = v.zoom >= 2 || (v.zoom == 1 && whole(v.x) && whole(v.y));
+    struct Column { int left, right; float mix; bool in; };
+    std::vector<Column> columns(static_cast<size_t>(part.w));
+    for (int i = 0; i < part.w; ++i) {
+        const int x = part.x + i;
+        const double dx = (x + 0.5 - v.x) / v.zoom, lx = one ? dx : (x + 0.5 - v.x) / zoom - 0.5, left = std::floor(lx);
+        const auto at = [&](double n) { return static_cast<int>(std::clamp(n, double(x0), double(x1))) - x0; };
+        columns[static_cast<size_t>(i)] = {at(left) * 4, at(left + 1) * 4, static_cast<float>(lx - left), dx >= 0 && dx < m_now.width};
+    }
     const Raster* sel = v.ants >= 0 ? m_now.selection.get() : nullptr;
     const float dash = std::max(1.0f, v.antsScale);
+    const int square = static_cast<int>(8 * dash), boardX = static_cast<int>(std::floor(v.x)), boardY = static_cast<int>(std::floor(v.y));
 
-    JobSystem::instance().parallelFor(0, static_cast<size_t>(v.height), 16, [&](size_t from, size_t to) {
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(part.h), 16, [&](size_t from, size_t to) {
         std::vector<uint8_t> selRow(sel ? static_cast<size_t>(m_now.width) + 2 : 0), selNext(selRow.size());
+        std::array<std::vector<uint8_t>, 2> rows;  // of the level, from x0 to x1
+        std::array<int, 2> held{-1, -1};
+        // Kept by whether the number is even, so a line's two never take each other's place.
+        const auto rowOf = [&](double wanted) {
+            const int y = static_cast<int>(std::clamp(wanted, double(y0), double(y1)));
+            const auto slot = static_cast<size_t>(y & 1);
+            if (held[slot] == y) return rows[slot].data();
+            rows[slot].resize(static_cast<size_t>(x1 - x0 + 1) * 4);
+            uint8_t* o = rows[slot].data();
+            for (int tx = tx0; tx <= tx1; ++tx) {
+                const int l = std::max(x0, tx * kTile), r = std::min(x1, tx * kTile + kTile - 1);
+                const uint8_t* p = tiles[static_cast<size_t>(y / kTile - ty0) * across + (tx - tx0)] + (static_cast<size_t>(y % kTile) * kTile + (l - tx * kTile)) * 4;
+                o = std::copy_n(p, static_cast<size_t>(r - l + 1) * 4, o);
+            }
+            held[slot] = y;
+            return rows[slot].data();
+        };
         for (size_t line = from; line < to; ++line) {
-            const int y = static_cast<int>(line);
-            uint8_t* o = rgba + line * static_cast<size_t>(v.width) * 4;
+            const int y = part.y + static_cast<int>(line);
+            uint8_t* o = rgba + (static_cast<size_t>(y) * static_cast<size_t>(v.width) + part.x) * 4;
             const double dy = (y + 0.5 - v.y) / v.zoom;
+            if (sel) {
+                const auto readSel = [&](int sy, std::vector<uint8_t>& into) {
+                    if (sy < 0 || sy >= m_now.height) std::ranges::fill(into, uint8_t{0});
+                    else sel->readRow(-1, sy, m_now.width + 2, into.data());
+                };
+                readSel(static_cast<int>(std::floor(dy)), selRow);
+                readSel(static_cast<int>(std::floor((y + 1.5 - v.y) / v.zoom)), selNext);
+            }
             const bool inY = dy >= 0 && dy < m_now.height;
-            const int py = static_cast<int>(std::floor(dy)), pyNext = static_cast<int>(std::floor((y + 1.5 - v.y) / v.zoom));
-            const auto readSel = [&](int sy, std::vector<uint8_t>& into) {
-                if (sy < 0 || sy >= m_now.height) std::ranges::fill(into, uint8_t{0});
-                else sel->readRow(-1, sy, m_now.width + 2, into.data());
-            };
-            if (sel) { readSel(py, selRow); readSel(pyNext, selNext); }
-            for (int x = 0; x < v.width; ++x, o += 4) {
-                const double dx = (x + 0.5 - v.x) / v.zoom;
-                const bool in = inY && dx >= 0 && dx < m_now.width;
-                if (!in) {
+            const double ly = one ? dy : (y + 0.5 - v.y) / zoom - 0.5, up = std::floor(ly);
+            const float fy = static_cast<float>(ly - up);
+            const uint8_t* above = inY ? rowOf(up) : nullptr;
+            const uint8_t* below = inY && !one ? rowOf(up + 1) : nullptr;
+            for (int i = 0; i < part.w; ++i, o += 4) {
+                const Column& at = columns[static_cast<size_t>(i)];
+                const int x = part.x + i;
+                if (!inY || !at.in) {
                     o[0] = o[1] = o[2] = o[3] = 0;
+                } else if (one && above[at.left + 3] == 255) {
+                    std::copy_n(above + at.left, 4, o);
                 } else {
                     float c[4];
-                    if (sharp) {
-                        const uint8_t* p = pixel(static_cast<int>(dx), py);
-                        c[0] = p[0]; c[1] = p[1]; c[2] = p[2]; c[3] = p[3];
+                    if (one) {
+                        for (int k = 0; k < 4; ++k) c[k] = above[at.left + k];
                     } else {
-                        const double lx = (x + 0.5 - v.x) / zoom - 0.5, ly = (y + 0.5 - v.y) / zoom - 0.5;
-                        const int ix = static_cast<int>(std::floor(lx)), iy = static_cast<int>(std::floor(ly));
-                        const float fx = static_cast<float>(lx - ix), fy = static_cast<float>(ly - iy);
-                        const uint8_t* q[4] = {pixel(ix, iy), pixel(ix + 1, iy), pixel(ix, iy + 1), pixel(ix + 1, iy + 1)};
+                        const float fx = at.mix;
+                        const uint8_t* q[4] = {above + at.left, above + at.right, below + at.left, below + at.right};
                         const float w[4] = {(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
                         float sum[4] = {};
                         for (int k = 0; k < 4; ++k) {
@@ -1407,19 +1461,19 @@ void Document::draw(const View& v, uint8_t* rgba) {
                         for (int k = 0; k < 3; ++k) c[k] = sum[3] > 0 ? sum[k] / sum[3] : 0;
                     }
                     const float a = c[3] / 255;
-                    const int square = static_cast<int>(8 * dash);
-                    const float board = a >= 1 ? 0 : (((x - static_cast<int>(std::floor(v.x))) / square + (y - static_cast<int>(std::floor(v.y))) / square) & 1) ? 204.0f : 255.0f;
+                    const float board = a >= 1 ? 0 : (((x - boardX) / square + (y - boardY) / square) & 1) ? 204.0f : 255.0f;
                     for (int k = 0; k < 3; ++k) o[k] = static_cast<uint8_t>(c[k] * a + board * (1 - a) + 0.5f);
                     o[3] = 255;
                 }
                 if (sel) {
                     // The outline runs where one screen pixel is selected and its neighbour is not.
                     const auto on = [&](const std::vector<uint8_t>& row, double d) {
-                        const int i = static_cast<int>(std::floor(d));
-                        return i >= -1 && i <= m_now.width && row[static_cast<size_t>(i + 1)] > 127;
+                        const int n = static_cast<int>(std::floor(d));
+                        return n >= -1 && n <= m_now.width && row[static_cast<size_t>(n + 1)] > 127;
                     };
-                    const bool here = on(selRow, dx), right = on(selRow, (x + 1.5 - v.x) / v.zoom), below = on(selNext, dx);
-                    if (here != right || here != below) {
+                    const double dx = (x + 0.5 - v.x) / v.zoom;
+                    const bool here = on(selRow, dx), right = on(selRow, (x + 1.5 - v.x) / v.zoom), under = on(selNext, dx);
+                    if (here != right || here != under) {
                         const bool white = (static_cast<int>(static_cast<float>(x + y) / dash) + v.ants) % 8 < 4;
                         o[0] = o[1] = o[2] = white ? 255 : 0;
                         o[3] = 255;
@@ -1428,6 +1482,7 @@ void Document::draw(const View& v, uint8_t* rgba) {
             }
         }
     });
+    return part;
 }
 
 void Document::thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) const {

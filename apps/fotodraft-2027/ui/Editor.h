@@ -355,6 +355,7 @@ private:
     Rect m_view;                    // where the picture is on screen
     std::vector<std::uint8_t> m_pixels;
     std::array<double, 7> m_drawn{};  // what m_pixels shows: drawn again only when the picture or the view changed
+    const qd_photo* m_drawnOf = nullptr;  // only compared; a new document never says it was drawn
     bool m_stale = true;
     int m_ants = 0, m_ticks = 0;
     bool m_extras = true, m_rulers = true, m_panels = true;

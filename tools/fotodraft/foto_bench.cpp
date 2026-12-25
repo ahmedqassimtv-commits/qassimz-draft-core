@@ -90,11 +90,15 @@ int main(int argc, char** argv) {
         const float x = float(-view.x) + 100, y = float(-view.y) + 100;
         qd_photo_stroke_begin(photo.get(), QD_INK_PAINT, &brush, "#D03020", x, y, 1, 0, 0);
         std::vector<double> steps;
-        for (int i = 1; i <= 40; ++i) steps.push_back(timed([&] { qd_photo_stroke_to(photo.get(), x + float(i) * 25, y + float(i) * 12, 1); draw(); }));
+        for (int i = 1; i <= 40; ++i) steps.push_back(timed([&] { qd_photo_stroke_to(photo.get(), x + float(i) * 25, y + float(i) * 12, 1); qd_photo_redraw(photo.get(), &view, screen.data(), nullptr); }));
         qd_photo_stroke_end(photo.get(), "Brush");
         std::ranges::sort(steps);
         std::printf("brush %4.0f px, step and drawing     middle %.1f ms, 95 %% under %.1f ms, worst %.1f ms\n", size, steps[20], steps[37], steps.back());
     }
+    std::vector<double> pans;
+    for (int i = 0; i < 40; ++i) { view.x -= 9; view.y -= 5; pans.push_back(timed(draw)); }
+    std::ranges::sort(pans);
+    std::printf("moving the view at 100 %%            middle %.1f ms, 95 %% under %.1f ms, worst %.1f ms\n", pans[20], pans[37], pans.back());
     say("undo and drawing", [&] { qd_photo_do(photo.get(), "history.undo", nullptr); draw(); });
     say("one picture blurred by 20 px", [&] {
         qd_photo_do(photo.get(), "layer.flatten", nullptr);

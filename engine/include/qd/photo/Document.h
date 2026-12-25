@@ -102,6 +102,7 @@ struct View {
     int width = 0, height = 0;
     int ants = -1;         // 0 and up: the selection's dashed outline, moved along by this many pixels
     float antsScale = 1;   // the dash grows with the monitor's scale
+    friend bool operator==(const View&, const View&) = default;
 };
 
 class Document {
@@ -206,7 +207,9 @@ public:
     // ---- pictures of it
     std::vector<uint8_t> flat(const Rect& r) const;  // straight RGBA over transparent
     // Straight RGBA, view.width * view.height: the picture over the checkerboard, clear outside the document.
-    void draw(const View& view, uint8_t* rgba);
+    // With `again`, `rgba` still holds what the last draw left: only what changed since is written, when the view and the
+    // selection are the same. Returns the part written, in screen pixels.
+    Rect draw(const View& view, uint8_t* rgba, bool again = false);
     // The layer (or, with `mask`, its mask) fitted into w * h, over the checkerboard.
     void thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) const;
 
@@ -239,8 +242,18 @@ private:
     Rect m_strokeBox;
     std::optional<State> m_before;  // while transforming
 
-    using ViewTile = std::shared_ptr<const std::vector<uint8_t>>;
+    struct ViewTile {
+        std::vector<uint8_t> pixels;
+        Rect stale;  // of the tile: to be flattened again
+    };
     std::map<std::array<int, 3>, ViewTile> m_view;  // (level, ty, tx): what is on screen, already flattened
+    struct Seen {  // the last draw, and what changed after it
+        View view;
+        int width = 0, height = 0;
+        std::shared_ptr<const Raster> selection;
+        Rect changed;     // document pixels
+        bool all = true;  // everything did
+    } m_seen;
 };
 
 // The compositor's nodes for a tree. They point into `layers`, which must outlive them.
