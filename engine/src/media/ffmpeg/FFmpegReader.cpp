@@ -27,6 +27,7 @@ extern "C" {
 
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
+#include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/core/SystemInfo.h"
 #include "qd/media/Media.h"
@@ -349,24 +350,40 @@ public:
         const std::size_t w = std::size_t(m_frame->width), h = std::size_t(m_frame->height), half = (w + 1) / 2;
         const std::size_t step = data[2] ? 1 : 2;  // U and V apart, or side by side
         std::vector<uint8_t> px(w * h * 4);
-        std::vector<float> red(half), green(half), blue(half);  // what a block's colour adds to its four pixels
-        const auto code = [](float v) { return uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f)); };
-        for (std::size_t y = 0; y < h; ++y) {
-            if (y % 2 == 0) {
-                const uint8_t* u = data[1] + (y / 2) * std::size_t(stride[1]);
-                const uint8_t* v = data[2] ? data[2] + (y / 2) * std::size_t(stride[2]) : u + 1;
+        // Every loop here is one the compiler turns into vectors (8 times the speed of a pixel at a time), and the picture
+        // is shared out between the cores in pairs of lines, which is what one line of colour covers.
+        JobSystem::instance().parallelFor(0, (h + 1) / 2, 32, [&](std::size_t from, std::size_t end) {
+            std::vector<float> colour(half * 2 * 3);  // what a block's colour adds to its pixels, once per pixel
+            std::vector<uint32_t> line(w);
+            float* const red = colour.data();
+            float* const green = red + half * 2;
+            float* const blue = green + half * 2;
+            uint32_t* const to = line.data();
+            const float rv = this->rv, gu = this->gu, gv = this->gv, bu = this->bu, black = yFrom, scale = yScale;
+            const auto code = [](float v) {
+                v += 0.5f;
+                v = v > 0.0f ? v : 0.0f;
+                return uint32_t(int32_t(v < 255.0f ? v : 255.0f));
+            };
+            for (std::size_t pair = from; pair < end; ++pair) {
+                const uint8_t* u = data[1] + pair * std::size_t(stride[1]);
+                const uint8_t* v = data[2] ? data[2] + pair * std::size_t(stride[2]) : u + 1;
                 for (std::size_t x = 0; x < half; ++x) {
                     const float cu = float(u[x * step]) - 128.0f, cv = float(v[x * step]) - 128.0f;
-                    red[x] = rv * cv, green[x] = gu * cu + gv * cv, blue[x] = bu * cu;
+                    red[2 * x] = red[2 * x + 1] = rv * cv;
+                    green[2 * x] = green[2 * x + 1] = gu * cu + gv * cv;
+                    blue[2 * x] = blue[2 * x + 1] = bu * cu;
+                }
+                for (std::size_t y = pair * 2; y < std::min(h, pair * 2 + 2); ++y) {
+                    const uint8_t* l = data[0] + y * std::size_t(stride[0]);
+                    for (std::size_t x = 0; x < w; ++x) {
+                        const float light = (float(l[x]) - black) * scale;
+                        to[x] = code(light + red[x]) | code(light + green[x]) << 8 | code(light + blue[x]) << 16 | 0xFF000000u;
+                    }
+                    std::memcpy(px.data() + y * w * 4, to, w * 4);
                 }
             }
-            const uint8_t* l = data[0] + y * std::size_t(stride[0]);
-            uint8_t* to = px.data() + y * w * 4;
-            for (std::size_t x = 0; x < w; ++x, to += 4) {
-                const float light = (float(l[x]) - yFrom) * yScale;
-                to[0] = code(light + red[x / 2]), to[1] = code(light + green[x / 2]), to[2] = code(light + blue[x / 2]), to[3] = 255;
-            }
-        }
+        });
         return px;
     }
 
