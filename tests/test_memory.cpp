@@ -92,6 +92,17 @@ MTEST(memory_budget_suits_the_computer) {
     MCHECK(memory::pictureLimitFor(16 * GiB, 0, 200 * MiB) == 0);
 }
 
+MTEST(memory_left_to_the_other_programs_is_taken_from_the_pictures) {
+    const uint64_t all = memory::machineBytes();
+    memory::setShare(all / 4);
+    MCHECK(memory::machineBytes() < all / 2);
+    MCHECK(memory::pictureBudget() <= memory::pictureBudgetFor(all));
+    memory::setShare(all * 4);  // more than there is counts as all of it
+    MCHECK(memory::machineBytes() >= all && memory::machineBytes() < all * 2);
+    memory::setShare(0);
+    MCHECK(memory::machineBytes() == all);
+}
+
 MTEST(memory_frames_kept_by_every_render_thread_share_one_budget) {
     const Budget budget(40 * MiB);
     const size_t before = FrameCache::bytesInAll();

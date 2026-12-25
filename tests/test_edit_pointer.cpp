@@ -64,11 +64,11 @@ PTEST(edit_pointer_zones_leave_room_for_ripple_and_for_moving) {
 PTEST(edit_pointer_pictures_are_whole_and_different) {
     std::set<std::vector<std::uint8_t>> all;
     int count = 0;
-    for (int i = 0; i <= int(Edit::HoldNo); ++i)
+    for (int i = 0; i <= int(Edit::Number); ++i)
         for (float scale : {1.f, 1.25f, 1.5f, 2.f, 5.f}) {
             const auto p = pointer::draw(Edit(i), scale);
             if (p.empty()) continue;
-            PCHECK(p.width == int(std::lround(32 * scale)) && p.rgba.size() == std::size_t(p.width) * std::size_t(p.height) * 4);
+            PCHECK(p.width == int(std::lround(32 * scale * pointer::kSize)) && p.rgba.size() == std::size_t(p.width) * std::size_t(p.height) * 4);
             PCHECK(p.hotX > 0 && p.hotX < p.width && p.hotY > 0 && p.hotY < p.height);
             // nothing is cut off at the picture's edge, and both the dark line and the colour are there
             bool rim = false, dark = false, bright = false;
@@ -82,5 +82,5 @@ PTEST(edit_pointer_pictures_are_whole_and_different) {
             PCHECK(!rim && dark && bright);
             if (scale == 2.f) { all.insert(p.rgba); ++count; }
         }
-    PCHECK(count == 20 && int(all.size()) == count);
+    PCHECK(count == 21 && int(all.size()) == count);
 }

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "draftui/Controls.h"
 #include "draftui/Theme.h"
 #include "qd/core/Json.h"
 
@@ -136,7 +137,7 @@ void drawMenu(Canvas& canvas, float x, float y, const std::vector<MenuItem>& ite
         if (it.checked) canvas.drawSvg(iconsDir + "/check.svg", {x + MenuStyle::checkX, markCentre - 5.0f, kChevron, kChevron}, it.enabled ? T(MenuStyle::check) : text);
         float labelX = x + MenuStyle::textX;
         if (it.swatch.a()) {
-            canvas.fillRoundRect({x + MenuStyle::textX, markCentre - 5.0f, 10, 10}, 2, it.swatch);
+            drawColourSquare(canvas, x + MenuStyle::textX, markCentre, 12, it.swatch);
             labelX += 18;
         }
         (void)canvas.text(it.label, {labelX, top, l.width - (labelX - x) - MenuStyle::shortcutRight, l.row},

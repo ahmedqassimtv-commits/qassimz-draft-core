@@ -296,13 +296,22 @@ void Editor::paintLumetri(const Rect& b) {
             bool lit = true;  // a part nothing was changed in is on, and does nothing
             for (const auto& e : m_clipInfo.at("effects").asArray())
                 if (e.at("type").asString() == type) fx = idOf(e.at("id")), lit = e.at("enabled").asBool();
-            const Rect sw{right - 24, r.y + 14, 24, 13};
-            m_c->fillRoundRect(sw, 6.5f, T(lit ? C::textMuted : C::sliderTrack));
-            m_c->fillRoundRect({lit ? sw.right() - 11.5f : sw.x + 1.5f, sw.y + 1.5f, 10, 10}, 5, T(C::bar));
-            auto& h = hit({sw.x - 4, sw.y - 5, sw.w + 8, sw.h + 10}, std::string("lum:sw:") + title, Cursor::Hand);
+            const std::string id = std::string("lum:sw:") + title;
+            const Rect sw{right - kSmall.switchWidth, r.y + std::round((r.h - kSmall.switchHeight) / 2), kSmall.switchWidth, kSmall.switchHeight};
+            switchMark(id, sw, lit, clip != 0);
+            auto& h = hit({sw.x - 4, sw.y - 5, sw.w + 8, sw.h + 10}, id, Cursor::Hand);
+            h.gives = true;
             h.tip = lit ? "Turn this part off" : "Turn this part on";
-            if (fx) h.down = [this, clip, fx, lit](const Mouse&) { qd_clip_effect_edit(m_project, m_seq, clip, fx, "enable", lit ? 0 : 1); reloadClip(); edited(); };
-            else h.tipWhy = shownText("Nothing has been changed in this part.");
+            // It works whether the part is open or closed, and before anything was changed in it.
+            if (clip) h.down = [this, clip, fx, lit, type](const Mouse&) {
+                beginStep();
+                const qd_id e = fx ? fx : clipEffect(type, true);
+                if (e) qd_clip_effect_edit(m_project, m_seq, clip, e, "enable", lit ? 0 : 1);
+                endStep();
+                reloadClip();
+                edited();
+            };
+            else h.tipWhy = shownText("Select a clip first.");
         }
         y += 41;
         return open;
@@ -325,14 +334,7 @@ void Editor::paintLumetri(const Rect& b) {
                            const std::function<void(double)>& set) {
         const double k = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
         const float kx = x0 + float(k) * (x1 - x0);
-        const int pieces = paint ? std::max(1, int((x1 - x0) / 3)) : 1;
-        for (int i = 0; i < pieces; ++i) {
-            const float a = x0 + (x1 - x0) * float(i) / float(pieces), z = x0 + (x1 - x0) * float(i + 1) / float(pieces);
-            const Color col = paint ? paint((i + 0.5) / pieces) : T(C::sliderTrack);
-            for (const auto& [from, to] : {std::pair{a, std::min(z, kx - 9)}, std::pair{std::max(a, kx + 9), z}})  // open around the ring
-                if (to > from) m_c->fillRect({from, cy - 1, to - from, 2}, can ? col : Color{(col.rgba & 0xFFFFFF00u) | 0x60u});
-        }
-        m_c->strokeRoundRect({kx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 2, T(!can ? C::textOff : lit(id, C::textStrong, C::text)));
+        sliderMark(id, x0, x1, cy, k, can, paint);
         auto& h = hit({x0 - 8, cy - 11, x1 - x0 + 16, 22}, id, can ? Cursor::SizeWE : Cursor::Arrow);
         if (!can) return;
         h.down = [this, x0, x1, lo, hi, set, kx](const Mouse& m) {

@@ -25,10 +25,7 @@ void Editor::sliderRow(const std::string& id, const Rect& row, const char* label
     text(label, {row.x, row.y, trackX - row.x - 6, 14}, 12, enabled ? C::textMuted : C::textOff);
     const Rect tr{trackX, row.y + 6, trackW, 2};
     const float k = float(std::clamp((value - lo) / (hi - lo), 0.0, 1.0));
-    m_c->fillRoundRect(tr, 1, T(C::sliderTrack));
-    if (enabled) m_c->fillRect({tr.x, tr.y, tr.w * k, 2}, T(C::text));
-    m_c->fillRoundRect({tr.x + tr.w * k - 6, row.y + 1, 12, 12}, 6, T(C::knobFill));
-    m_c->strokeRoundRect({tr.x + tr.w * k - 6, row.y + 1, 12, 12}, 6, 2, T(enabled ? C::text : C::textOff));
+    sliderMark(id, tr.x, tr.right(), row.y + 7, k, enabled);
     text(shown, {tr.right() + 8, row.y, row.right() - tr.right() - 30, 13}, 11, enabled ? C::accent : C::textOff, 400, 2, true);
     if (!enabled || !set) return;
     auto& h = hit({tr.x - 8, row.y - 4, row.right() - tr.x - 14, 22}, id, Cursor::SizeWE);
@@ -360,7 +357,7 @@ src += " · " + std::string(tc);
             for (int y = 0; y < sc.h && !sc.rgba.empty(); ++y) {
                 const std::uint8_t* px = sc.rgba.data() + (std::size_t(y) * std::size_t(sc.w) + std::size_t(sc.w - 1)) * 4;
                 for (int c = 0; c < 3; ++c)
-                    if (px[c] >= 150) {
+                    if (px[c] >= 66) {  // a channel is over 0.33 where it is, and under 0.2 of light the others lend it
                         if (top[c] < 0) top[c] = y;
                         low[c] = y;
                     }

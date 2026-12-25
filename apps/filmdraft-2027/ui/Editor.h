@@ -68,7 +68,7 @@ using draftui::kSmall;
 // way, and every resolution the engine can render is named rather than rounded to one of three (Panels.cpp).
 const char* qualityLabel(float quality);
 
-enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No, Cross };
+enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No, Cross, Number };  // Number: it is pulled to the sides
 
 constexpr int kMenuToTheLeft = -2;
 
@@ -109,6 +109,9 @@ public:
     // Edit Original: a media file in the program this computer opens it with. Files that are not media are not opened.
     virtual void openFile(const std::string& path) { (void)path; }
     virtual void setFullScreen(bool on) { (void)on; }  // the window without its frame, over the whole screen
+    // The monitors of this computer. `ours`: the program's own window stands on it.
+    struct Screen { std::string id, name; int width = 0, height = 0; bool ours = false; };
+    virtual std::vector<Screen> screens() { return {}; }
     virtual void raisePanel(const std::string& panel) { (void)panel; }  // the window of a floating panel, to the front
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
     virtual std::string clipboardText() { return {}; }              // the words on it
@@ -190,6 +193,7 @@ public:
     // The colours for a window that is not painted here (a menu, a question); empty: the boards' own colours.
     const std::function<Color(Color)>& palette() const { return m_colors; }
     static constexpr const char* kFromStart = "At playback end, return to beginning when restarting playback";
+    static constexpr const char* kTransmit = "Show the picture on other monitors";
     static constexpr const char* kPlayRendered = "Play after rendering previews";
     static constexpr const char* kFocusEdits = "Set focus on the Timeline when performing Insert or Overwrite edits";
     static constexpr const char* kRestoreTabs = "Restore open sequences when opening projects";
@@ -242,14 +246,19 @@ public:
         bool onScreen = false;
     };
     std::vector<Floating> floating() const;  // the windows there should be now
+    static constexpr std::string_view kOutput = "output:";  // a window that is only the picture, over the monitor of that id
+    void setForeground(bool on);  // another program came to the front, or this one is back
     void paintFloating(draftui::Canvas& c, const std::string& panel, float width, float height);
     void pointerOn(const std::string& surface);
     void floatMoved(const std::string& panel, float x, float y, float w, float h);
     void dockPanel(const std::string& panel);
+    void dragNow();  // what a pulled value has come to, before a picture is made
+    bool dragsFar() const { return m_drag && m_drag->endless; }
     bool dragsAcross() const { return m_drag && m_carried != Carried::None; }  // what is in the hand can be let go in another window
     bool undockForTests(const std::string& panel) { return undock(panel); }
     void modifiers(unsigned mods);  // Ctrl, Shift or Alt went down or up while the pointer stands still
     void wheel(float x, float y, float notches, unsigned mods);
+    void wheelAcross(float x, float y, float notches);  // > 0: to the right
     bool key(int vk, unsigned mods);
     void tick();  // ~60 Hz: playback, meters
     // A typed character (UTF-32) for the text field being edited; false when no field takes it.
@@ -539,7 +548,7 @@ public:
             if (c.id == id) return lineArea(c);
         return {};
     }
-    // Where the last paint marked a press, if anywhere.
+    // The control that is pressed and shows it, if there is one.
     std::optional<Rect> pressMarkForTests() const {
         for (const auto& h : m_hits)
             if (h.id == m_pressed) return pressMark(h);
@@ -569,6 +578,7 @@ public:
     }
     bool workingForTests() const { return m_rendering || m_exporting; }
     const std::string& keyedForTests() const { return m_keyed; }
+    std::string typingForTests() const { return m_typing ? m_typing->id : std::string(); }
     std::string dialogForTests() const { return m_dialog ? m_dialog->kind : std::string(); }
     // A right-click menu as it would open now, by the start of its title.
     std::vector<draftui::MenuItem> contextItemsForTests(const std::string& name) {
@@ -669,15 +679,15 @@ private:
         Rect r;
         std::string id;
         // A container is a hit that covers an area so presses inside it reach the panel (its background, its group
-        // body) - not a control. A container never takes the pressed look: the wash belongs to the control under the
-        // pointer, and a container's rectangle is the whole panel or the whole group.
+        // body) - not a control. A container never takes the pressed look.
         bool container = false;
         Cursor cursor = Cursor::Arrow;
         std::function<void(const Mouse&)> down, dbl, right;
         std::function<void(float notches, unsigned mods)> wheel;
         // Tooltip (board Tooltips): title, keys, a line of description, why it is disabled (amber)
         std::string tip, tipKeys, tipBody, tipWhy;
-        float round = 4;  // its corners, for the mark of a press
+        float round = 4;  // its corners, for the ring of the keyboard
+        bool number = false;  // it is typed in with one press, and Tab goes from one to the next
         bool gives = false;  // it shows a press itself: it goes back under the finger (Pressed)
         bool mirrored = false;  // drawn from the right: its place, and the pointer it is given, count from there
     };
@@ -689,6 +699,10 @@ private:
         // A control that may be taken in hand: pressed and let go in one place it goes on following the pointer until
         // the next press. cancel gives back what was there (Escape).
         bool stays = false, inHand = false;
+        // A value that is pulled. The mouse tells of its moves far more often than the screen shows a picture, and each value
+        // makes a frame: so the last place alone is acted on, once for each picture. endless: a number, which has no end to
+        // its track - the pointer goes on from the other side of the screen.
+        bool paced = false, due = false, endless = false;
         bool mirrored = false;  // begun in a mirrored panel, whose places it goes on reading
         float x0 = 0, y0 = 0;
         std::function<void()> cancel;
@@ -731,6 +745,7 @@ private:
         qd_id group = 0;
         qd_id link = 0;  // what its picture and its sound share
         int label = 0;  // its own colour, 1..16
+        int soundKind = -1;  // what Essential Sound was told it is: speech, music, an effect, a place
         double volumeDb = 0;
         double opacity = 1;
         double fadeIn = 0, fadeOut = 0;
@@ -841,6 +856,9 @@ private:
     float held(const std::string& id) { return m_flow.to(id + "/held", m_pressed == id ? 1.f : 0.f); }
     Ink lit(const std::string& id, Color under, Color rest) { return {rest, under, over(id)}; }  // `under` the pointer
     void hoverGround(const std::string& id, const Rect& r, float radius, Color c, bool can = true);
+    // The one slider of the program: a thin line, open around the ring that stands at `k` (0..1). Nothing is filled: the
+    // number beside it says how much. `paint` colours a line that leads somewhere (blue to orange), by place 0..1.
+    void sliderMark(const std::string& id, float x0, float x1, float cy, double k, bool can = true, const std::function<Color(double)>& paint = {});
     // The triangle of something that opens: it turns from the side to down.
     void chevron(const std::string& id, bool open, const Rect& r, const Ink& c);
     // The box of a field that is typed in, and a picker: its ground, the words from `lead` on, its arrow. The size of both
@@ -1581,8 +1599,9 @@ private:
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     // The two buttons at the foot of a dialog: as wide as their words in this language need, and never touching.
-    draftui::Rect okRect(const draftui::Rect& card, float y) { const float w = buttonWidth("OK", 38, 600); return {card.right() - 16 - w, y, w, 24}; }
-    draftui::Rect cancelRect(const draftui::Rect& card, float y) { const float w = buttonWidth("Cancel", 59, 400); return {okRect(card, y).x - 7 - w, y, w, 24}; }
+    // The answer first and the way out after it, at the right end of the foot (Windows' order).
+    draftui::Rect cancelRect(const draftui::Rect& card, float y) { const float w = buttonWidth("Cancel", 59, 700); return {card.right() - 16 - w, y, w, 24}; }
+    draftui::Rect okRect(const draftui::Rect& card, float y) { const float w = buttonWidth("OK", 53, 700); return {cancelRect(card, y).x - 8 - w, y, w, 24}; }
     float buttonWidth(std::string_view label, float least, int weight) { return std::max({least, kButtonLeast * kSmall.height, std::ceil(measure(label, kSmall.font, std::max(weight, 700))) + kSmall.height}); }
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
     // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
@@ -1599,6 +1618,15 @@ private:
         std::shared_ptr<std::vector<struct PrefWidget>> widgets;
     };
     void paintPrefsPage(const Rect& card, const std::string& page);
+    float m_prefScroll = 0;  // how far a page that is longer than the window has gone up
+    int cacheLimit() const;
+    void resetPrefs();
+    double reservedRam() const;  // GB, for the rest of the computer
+    void applyMemory();
+    bool sendsTo(const std::string& screen) const;
+    std::vector<Host::Screen> outputs() const;  // the monitors the picture is on now, besides the program's own
+    bool m_front = true;
+    int m_outputW = 0, m_outputH = 0;  // pixels of the largest monitor the picture is sent to
     std::string prefKey(const std::string& page, const std::string& label) const;
     std::string liveText(const std::string& page, const std::string& s);
     void loadPrefs();
@@ -1649,9 +1677,12 @@ private:
     void endGesture();
     double onFrame(double t) const { return std::round(t * m_fps) / std::max(1.0, m_fps); }
     double gestureLimit(double delta) const;
-    std::vector<qd_id> partnersOf(const ClipView& c) const;  // the picture and the sound of one take, side by side
+    std::vector<qd_id> partnersOf(const ClipView& c) const;  // what is linked to it, while linked selection is on
+    bool anyLinked() const;  // among the selected clips
+    bool plays(const ClipView& c) const;
     struct Gesture {
         bool on = false, moved = false, copy = false;
+        bool only = false;  // a plain press on a clip: let go without moving, it is the one that is selected
         pointer::Edit edit = pointer::Edit::None;
         ClipView clip;
         std::set<qd_id> clips, partners;
@@ -2053,7 +2084,7 @@ private:
     Color m_pictureAccent{0}, m_words{0};  // m_words: the accent as words are written in it, where its own could not be read
     std::optional<draftui::ThemeTokens> m_tokens;
     Color readable(Color c) const;
-    Color focusColour() const;  // Preferences > Appearance > Focus indicators
+    Color focusColour() const;  // the ring that says where the keys go
     void applyLabels();
     qd::Json labelSet() const;
     void setLabels(const qd::Json& set);
@@ -2140,6 +2171,7 @@ private:
     std::string m_dragPanel;
     bool m_dragging = false;
     float m_dragX0 = 0, m_dragY0 = 0;
+    float m_dragGrab = 14;  // how far into its tab a carried panel is held
     Rect m_dropPreview;
     std::string m_dropStack, m_dropZone;
     std::vector<std::string> m_dragGroup;  // everything being carried: one tab, or a whole group
@@ -2381,6 +2413,10 @@ private:
     std::string viewDisabledReason(const std::string& cmd) const;
     std::optional<std::pair<int, Guide>> m_guideDrag;  // which one, and where it is now (below 0: off the picture)
     bool safeMargins() const { return prefBool("Monitor", "Safe Margins", false); }
+    bool titleMargins() const {  // while a title is worked on (Preferences > Graphics)
+        return prefBool("Graphics", "Show safe margins when a text layer is selected", true) &&
+               std::ranges::any_of(m_clips, [this](const ClipView& c) { return c.kind == "generator" && m_selected.count(c.id) != 0; });
+    }
     std::string* m_editText = nullptr;
 
     // Info / Metadata: what each file is (probed once)

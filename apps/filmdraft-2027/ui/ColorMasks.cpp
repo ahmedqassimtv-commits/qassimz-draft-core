@@ -753,13 +753,10 @@ void Editor::paintColourProperties(const Rect& b) {
     // A row of an effect's number: its name, a line with a ring, the number, and a diamond.
     const auto number = [&](const char* label, const std::string& key, double lo, double hi, double rest, double shownAs, const char* unit) {
         const double v = colourValue(key, rest), k = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
-        const float cy = y + 12, x1 = valueX - 14, kx = trackX + float(k) * (x1 - trackX), rx = trackX + float((rest - lo) / (hi - lo)) * (x1 - trackX);
+        const float cy = y + 12, x1 = valueX - 14, kx = trackX + float(k) * (x1 - trackX);
         const std::string id = "cp:" + key;
         text(label, {labelX, cy - 7, trackX - labelX - 6, 14}, 12, v != rest ? C::text : C::textMuted);
-        m_c->fillRect({trackX, cy - 1, x1 - trackX, 2}, T(C::sliderTrack));
-        if (std::fabs(kx - rx) > 1) m_c->fillRect({std::min(kx, rx), cy - 1, std::fabs(kx - rx), 2}, T(C::accent));
-        m_c->fillRoundRect({kx - 5, cy - 5, 10, 10}, 5, T(C::panel));
-        m_c->strokeRoundRect({kx - 4, cy - 4, 8, 8}, 4, 2, T(lit(id, C::textStrong, C::text)));
+        sliderMark(id, trackX, x1, cy, k);
         auto& h = hit({trackX - 8, cy - 11, x1 - trackX + 16, 22}, id, Cursor::SizeWE);
         h.down = [this, key, lo, hi, trackX, x1, kx](const Mouse& m) {
             const auto at = [=](float x) { return lo + std::clamp(double(x - trackX) / double(x1 - trackX), 0.0, 1.0) * (hi - lo); };

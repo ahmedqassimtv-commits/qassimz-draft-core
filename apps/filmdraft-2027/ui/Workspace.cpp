@@ -56,13 +56,14 @@ void Editor::carryPanels(std::vector<std::string> panels, const Mouse& m) {
     if (panels.empty()) return;
     m_dragPanel = panels.front();
     m_dragGroup = std::move(panels);
+    m_dragGrab = 14;
     m_carried = Carried::Panel;
     m_dragging = false;
     m_dragX0 = m.x;
     m_dragY0 = m.y;
     startDrag(
         [this](const Mouse& mm) {
-            if (!m_dragging && std::hypot(mm.x - m_dragX0, mm.y - m_dragY0) < 5) return;
+            if (!m_dragging && std::hypot(mm.x - m_dragX0, mm.y - m_dragY0) < 4) return;
             if (workspaceLocked()) return;
             m_dragging = true;
             findDrop(mm);
@@ -191,13 +192,15 @@ void Editor::paintCarried(docking::Clock::time_point now) {
     } else {
         m_light.hide();
     }
+    // Along its own row the tab itself goes with the hand (paintGroup); anywhere else it hangs from where it was taken.
+    if (m_dropZone == "tabs" && m_dragGroup.size() == 1 && groupOf(m_dragPanel) && groupOf(m_dragPanel)->stack == m_dropStack) return;
     std::string label = panelTitle(m_dragPanel);
     if (m_dragGroup.size() > 1) label += "  +" + std::to_string(m_dragGroup.size() - 1);
     const float tw = measure(label, 12, 600);
     const Mouse at = mouseIn(m_mirrored);
-    Rect tab{at.x + 14, at.y + 8, tw + 20, 24};
-    tab.x = std::min(tab.x, m_area.right() - tab.w - 4);
-    tab.y = std::min(tab.y, m_area.bottom() - tab.h - 4);
+    Rect tab{at.x - std::clamp(m_dragGrab, 6.f, tw) - 10, at.y - 12, tw + 20, 24};
+    tab.x = std::clamp(tab.x, 4.f, std::max(4.f, m_area.right() - tab.w - 4));
+    tab.y = std::clamp(tab.y, 4.f, std::max(4.f, m_area.bottom() - tab.h - 4));
     for (int i = 3; i > 0; --i)
         m_c->fillRoundRect({tab.x - float(i), tab.y - float(i) + 2, tab.w + 2.f * float(i), tab.h + 2.f * float(i)}, 6 + float(i), rgba(0x00000028));
     m_c->fillRoundRect(tab, 6, T(C::controlRaised));

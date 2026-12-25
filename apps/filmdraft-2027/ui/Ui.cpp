@@ -160,9 +160,18 @@ void Editor::endStep() {
 void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
     m_drag = Drag{std::move(move), std::move(up), cursor};
     m_drag->mirrored = m_handlesMirrored;
+    static constexpr std::string_view kValues[] = {"prop:", "lum:", "ec:", "es:", "cp:", "cm:", "sw:", "acm:", "mix:", "trk:", "tr:", "eg:", "exp:", "scope", "colour:", "pref:"};
+    // (A knob of the Color page reads its way in the first moves of the hand, so it is told of each.)
+    m_drag->paced = !m_pressed.starts_with("cm:knob:") && std::ranges::any_of(kValues, [this](std::string_view of) { return m_pressed.starts_with(of); });
     beginStep();
     m_host.capture(true);
     m_host.setCursor(cursor);
+}
+
+void Editor::dragNow() {
+    if (!m_drag || !std::exchange(m_drag->due, false) || !m_drag->move) return;
+    const auto move = m_drag->move;  // what it does can end the drag
+    move(mouseIn(m_drag->mirrored));
 }
 
 std::string Editor::menu(const std::vector<draftui::MenuItem>& items, float x, float y) {

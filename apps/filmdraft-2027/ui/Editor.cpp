@@ -80,6 +80,7 @@ bool Editor::load(std::string& error) {
     // every other failure - one writer, one file.
     draftui::setMenuErrorReporter([this](const std::string& what) { logEvent("Menu", what); });
     loadPrefs();
+    applyMemory();
     applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
     // First run: until the board FirstRun's Workspace step has been finished on this computer.
@@ -166,13 +167,7 @@ void Editor::rebuildColors() {
     if (!m_tokens)
         if (auto t = ThemeTokens::load(m_paths.tokens)) m_tokens = std::move(t.value());
     if (!m_tokens) return;
-    const auto part = [this](const char* label, float fallback) {
-        const std::string key = prefKey("Appearance", label);
-        return m_prefs.contains(key) && m_prefs.at(key).isNumber() ? std::clamp(float(m_prefs.at(key).asNumber()), 0.f, 1.f) : fallback;
-    };
     draftui::Adjust how;
-    how.brightness = part("Brightness", how.brightness);
-    how.controls = part("Interactive controls", how.controls);
     how.contrast = prefBool("Appearance", "Accessible colour contrast", false);
     m_colors = draftui::adjusted(m_tokens->boardColors(m_theme, accentId()), how, lightTheme());
     m_tonedKnown.fill(false);
@@ -194,9 +189,7 @@ void Editor::setTheme(const std::string& name) {
 }
 
 Color Editor::focusColour() const {
-    const std::string key = prefKey("Appearance", "Focus indicators");
-    const double k = m_prefs.contains(key) && m_prefs.at(key).isNumber() ? std::clamp(m_prefs.at(key).asNumber(), 0.0, 1.0) : 1.0;
-    return Color{(T(C::accent).rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(40 + 215 * k))};  // never gone: it says where the keys go
+    return T(C::accent);
 }
 
 // ---------------------------------------------------------------- workspace through the engine
@@ -555,6 +548,7 @@ void Editor::refresh() {
                 v.group = c.at("group").isNull() ? 0 : idOf(c.at("group"));
                 v.link = c.at("link").isNull() ? 0 : idOf(c.at("link"));
                 v.label = int(c.at("label").asNumber(0));
+                v.soundKind = int(c.at("soundKind").asNumber(-1));
                 v.volumeDb = c.at("volumeDb").asNumber(0);
                 v.opacity = c.at("opacity").asNumber(1);
                 v.fadeIn = c.at("fadeIn").asNumber(0);
@@ -1598,7 +1592,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "From Bin") return "select one Project item first";
     if (cmd == "layer:text" || cmd == "layer:caption") return "open a sequence first";
     if (cmd == "Ripple Delete") return "select a clip, or click an empty stretch of a track to select the gap";
-    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
+    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return "select a clip first";
     if (cmd == "Audio Gain…") return "select a clip first";
     if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
@@ -1606,6 +1600,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
     if (cmd == "Copy") return "select a clip first";
     if (cmd == "Paste" || cmd == "Paste Insert") return m_seq == 0 ? "open a sequence first" : "copy or cut a clip first";
+    if (cmd == "Unlink") return m_selected.empty() ? "select a clip first" : "it is linked to nothing: select what to link it with too";
     if (cmd == "Group") return "select two or more clips first";
     if (cmd == "Ungroup") return "select a clip that is in a group first";
     if (cmd == "Delete Tracks…") return "open a sequence first";
@@ -1654,7 +1649,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Ripple Delete") return idle && (!m_selected.empty() || m_gap.track != 0);
     if (cmd == "Select Label Group") return !m_selected.empty();
     if (cmd == "Clear" && pickedTransition()) return idle;
-    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
+    if (cmd == "Unlink") return idle && (anyLinked() || m_selected.size() >= 2);
+    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
@@ -1918,9 +1914,11 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
     if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
     if (cmd == "Deselect All") { m_selected.clear(); refresh(); return; }
-    if (cmd == "Unlink") {
-        std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
-        if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
+    if (cmd == "Unlink") {  // one command both ways: what is linked comes apart, what is not is joined
+        const std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
+        const bool apart = anyLinked();
+        if ((apart ? qd_clips_unlink : qd_clips_link)(m_project, m_seq, ids.data(), int(ids.size())) == 1) edited();
+        else m_host.ask(apart ? "Unlink" : "Link", lastError(), 1);
         return;
     }
     if (cmd == "Copy") { copyAttributes(); copyClips(); return; }
@@ -2182,7 +2180,8 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     m_mouse = {x, y, mods};
     m_mouseIn = true;
     if (m_drag) {
-        if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
+        if (m_drag->paced) m_drag->due = true;
+        else if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
         if (!holdPointer() && (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit))) m_host.setCursor(m_drag->cursor);
         m_host.invalidateMoving();
         return;
@@ -2232,6 +2231,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
 }
 
 void Editor::mouseUp(float x, float y, int) {
+    dragNow();
     m_mouse.x = x;
     m_mouse.y = y;
     if (!m_pressed.empty()) m_host.invalidate();  // back up on release
@@ -2277,6 +2277,15 @@ void Editor::wheel(float x, float y, float notches, unsigned mods) {
     if (fn) {
         fn(notches, mods);
         m_host.invalidate();
+    }
+}
+
+void Editor::wheelAcross(float x, float y, float notches) {
+    if (here("timeline") && x >= m_tlArea.x && x < m_tlArea.right() && y >= m_tlArea.y && y < m_tlArea.bottom() && !m_dialog && m_openBar < 0) {
+        viewTo(zoomGoal(), std::max(0.0, scrollGoal() + notches * 90 / zoomGoal()));
+        m_host.invalidate();
+    } else {
+        wheel(x, y, -notches, ModShift);  // a list that goes sideways does so with Shift
     }
 }
 

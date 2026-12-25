@@ -40,7 +40,7 @@ void Editor::commitTyping() {
     const double v = std::strtod(t.text.c_str(), &end);
     if (end == t.text.c_str() || !std::isfinite(v)) return;  // not a number: the value stays what it was
     t.set(std::clamp(v, t.lo, t.hi));
-    edited();
+    if (!m_dialog || m_dialog->kind != "preferences") edited();  // a preference is not the project's
 }
 
 // A number that is pulled or typed, with its unit after it. Returns where it ends.
@@ -69,21 +69,37 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
     if (over) m_c->fillRect({numberX, cy + 7, w - 1, 1}, T(C::accent));
     if (unitW > 0) text(unit, {unitX, cy - 7, unitW + 4, 14}, 12, on ? C::textMuted : C::textOff);
     const float end = x + w + (unitW > 0 ? 3 + unitW : 0);
-    auto& h = hit({x - 4, cy - 11, end - x + 8, 22}, id, on ? Cursor::SizeWE : Cursor::Arrow);
+    auto& h = hit({x - 4, cy - 11, end - x + 8, 22}, id, on ? Cursor::Number : Cursor::Arrow);
     if (!on) return end;
-    h.tip = shownText("Drag to change, double-click to type");
+    h.number = true;
+    h.tip = shownText("Drag to change, click to type");
     h.tipBody = shownText("Shift is faster, Ctrl is finer");
-    h.down = [this, value, lo, hi, perPx, set](const Mouse& m) {
-        startDrag([this, set, lo, hi, perPx, at = value, last = m.x](const Mouse& mm) mutable {
-            if (mm.x == last) return;
-            at = std::clamp(at + (mm.x - last) * perPx * (mm.mods & ModShift ? 10 : mm.mods & ModCtrl ? 0.1 : 1), lo, hi);
-            last = mm.x;
-            set(at);
-        }, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
-    };
-    h.dbl = [this, id, number, lo, hi, set](const Mouse&) {
+    const auto type = [this, id, number, lo, hi, set] {
         m_typing = Typing{id, number, lo, hi, set};
         typeInto(id, m_typing->text);
+    };
+    h.dbl = [type](const Mouse&) { type(); };
+    h.down = [this, type, value, lo, hi, perPx, set](const Mouse& m) {
+        // It moves once the hand does, and then by whole steps from where it stood; let go in one place, it is typed in.
+        struct Pull { double from, at, sent; float pressed, last; double step; bool moved = false; };
+        const auto p = std::make_shared<Pull>(Pull{value, value, value, m.x, m.x, 0});
+        startDrag([p, set, lo, hi, perPx](const Mouse& mm) {
+            if (!p->moved && std::fabs(mm.x - p->pressed) < 3) return;
+            p->moved = true;
+            const double step = perPx * (mm.mods & ModShift ? 10 : mm.mods & ModCtrl ? 0.1 : 1);
+            if (step != p->step) p->step = step, p->from = p->at = p->sent;
+            p->at += (mm.x - p->last) * step;
+            p->last = mm.x;
+            const double to = std::clamp(p->from + std::round((p->at - p->from) / step) * step, lo, hi);
+            // Past an end the hand has not to come all the way back before the number follows it again.
+            if (p->at < lo) p->at = lo;
+            if (p->at > hi) p->at = hi;
+            if (to != p->sent) set(p->sent = to);
+        }, [this, p, type](const Mouse&) {
+            if (!p->moved) return type();
+            if (!m_dialog || m_dialog->kind != "preferences") edited();  // a preference is not the project's
+        }, Cursor::Number);
+        m_drag->endless = true;
     };
     return end;
 }

@@ -30,6 +30,7 @@ enum class Edit {
     Insert,        // drop with Ctrl
     Pan, Zoom, ZoomOut, Text, Pen,
     Hold, HoldNo,  // something is in the hand: it can be let go here, or it cannot
+    Number,        // a number that is pulled to the sides
 };
 
 enum Mods : unsigned { Shift = 1, Ctrl = 2, Alt = 4 };
@@ -192,24 +193,31 @@ inline std::vector<Shape> shapes(Edit e) {
         v.insert(v.end(), under.begin(), under.end());
         return v;
     }
+    case Edit::Number:  // a finger on it, and the two ways it goes
+        return {{{{14, 6.4f}, {14.6f, 5.2f}, {15.8f, 4.7f}, {17, 5.2f}, {17.6f, 6.4f}, {17.6f, 13}, {19.2f, 12.6f}, {20.5f, 13.4f}, {21.8f, 13.4f}, {22.8f, 14.8f}, {22.8f, 19.4f}, {21.4f, 23},
+                  {21.4f, 25.6f}, {13.8f, 25.6f}, {13.4f, 23.4f}, {10.8f, 19.8f}, {9.6f, 17.2f}, {10.5f, 16}, {12, 16.4f}, {14, 18.4f}}, kWhite},
+                arrow(9.5f, 3, 9, kWhite), arrow(22, 28.5f, 9, kWhite)};
     case Edit::Insert: return {hand(8, 5, kWhite), box(19, 18, 1.5f, 9, kAmber), arrow(22, 30, 22.5f, kAmber)};
     default: return {};  // the system's own pointer says it
     }
 }
 }  // namespace detail
 
-// The picture for an edit at `scale` (1 = 100 %, 32 px). Empty when the system's own pointer already says it.
+// The pointers of a cutting room are larger than the arrow: the side of the cut they are on is read at a glance.
+inline constexpr float kSize = 1.4f;
+
+// The picture for an edit at `scale` (1 = 100 %, 45 px). Empty when the system's own pointer already says it.
 inline Picture draw(Edit e, float scale) {
     const auto shapes = detail::shapes(e);
     Picture out;
     if (shapes.empty()) return out;
-    scale = std::clamp(scale, 1.f, 8.f);
+    scale = std::clamp(scale, 1.f, 8.f) * kSize;
     const int n = int(std::lround(32 * scale));
     out.width = out.height = n;
     const bool tip = e == Edit::Copy || e == Edit::Insert, blade = e == Edit::Cut || e == Edit::CutAll || e == Edit::NoCut;
     const bool holds = e == Edit::Hold || e == Edit::HoldNo;  // by the middle of the hand
-    out.hotX = int(std::lround((tip ? 8 : blade ? 5.5f : holds ? 12.5f : 16) * scale));
-    out.hotY = int(std::lround((tip ? 5 : holds ? 13 : 16) * scale));
+    out.hotX = int(std::lround((tip ? 8 : blade ? 5.5f : holds ? 12.5f : e == Edit::Number ? 15.8f : 16) * scale));
+    out.hotY = int(std::lround((tip ? 5 : holds ? 13 : e == Edit::Number ? 6 : 16) * scale));
     out.rgba.assign(std::size_t(n) * std::size_t(n) * 4, 0);
     constexpr int kSub = 4;
     for (int y = 0; y < n; ++y)

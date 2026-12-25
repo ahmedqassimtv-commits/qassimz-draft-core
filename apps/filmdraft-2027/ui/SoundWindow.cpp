@@ -178,16 +178,12 @@ void Editor::soundSlider(const SoundView& v, const std::string& key, const std::
     const std::string id = "sw:" + std::to_string(v.effect) + ":" + key;
     const float labelW = std::min(150.f, r.w * 0.3f), valueW = 84, x0 = r.x + labelW + 8, w = r.w - labelW - valueW - 24, cy = r.y + 10;
     text(label, {r.x, r.y + 3, labelW, 14}, 12, C::text, 400, 2);
-    m_c->fillRoundRect({x0, cy - 1.5f, w, 3}, 1.5f, T(C::sliderTrack));
-    const double t = audiofx::toSlider(p.value, l), zero = l.lo < 0 && l.hi > 0 ? audiofx::toSlider(0, l) : 0;
-    m_c->fillRoundRect({x0 + float(std::min(t, zero)) * w, cy - 1.5f, float(std::fabs(t - zero)) * w, 3}, 1.5f, T(v.on ? C::accent : C::textOff));
+    sliderMark(id, x0, x0 + w, cy, audiofx::toSlider(p.value, l), v.on);
     for (const double at : ticksOf(l, w)) {
         const float x = x0 + float(audiofx::toSlider(at, l)) * w;
         m_c->fillRect({std::round(x), cy + 8, 1, 4}, T(C::rulerMinor));
         text(figure(at), {x - 20, cy + 13, 40, 11}, 9, C::textFaint, 400, 1, true);
     }
-    const float kx = x0 + float(t) * w;
-    m_c->fillRoundRect({kx - 6, cy - 6, 12, 12}, 6, T(lit(id, C::textStrong, C::text)));
     auto& h = hit({x0 - 8, cy - 9, w + 16, 20}, id, Cursor::Hand);
     h.down = [this, v, key, l, x0, w](const Mouse& m) {
         const auto set = [this, v, key, l, x0, w](const Mouse& mm) { sendSound(v, key, audiofx::fromSlider((mm.x - x0) / w, l)); };

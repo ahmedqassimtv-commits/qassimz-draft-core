@@ -129,6 +129,7 @@ class Sequence;
 struct SnapOptions {
     std::optional<Time> playhead;  // snap to the playhead too
     ObjectId exclude = 0;          // the clip being dragged (its own edges do not count)
+    std::set<ObjectId> moving{};   // or all of them, when several go together
     bool clipEdges = true;
     bool markers = true;           // sequence markers (start and end of ranged ones)
 };

@@ -99,7 +99,7 @@ constexpr size_t kPooledMin = size_t(4) << 20;
 struct FramePool {
     std::mutex mutex;
     std::multimap<size_t, void*> free;
-    size_t bytes = 0, limit = memory::recycledLimitFor(sys::systemInfo().ramBytes);
+    size_t bytes = 0, limit = memory::recycledLimitFor(memory::machineBytes());
     ~FramePool() {
         for (auto& [n, p] : free) ::operator delete(p);
     }

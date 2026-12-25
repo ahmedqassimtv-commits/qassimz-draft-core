@@ -691,7 +691,9 @@ bool Editor::acceptClipDialog() {
         for (const ClipView& c : m_clips)
             if (m_selected.count(c.id)) on.push_back(&c);
         std::ranges::stable_sort(on, {}, [](const ClipView* c) { return c->start; });
-        for (const ClipView* c : on) order.push_back(c->id);
+        std::set<qd_id> links;  // the picture and the sound of one take move as one: the engine takes the rest along
+        for (const ClipView* c : on)
+            if (!m_linked || !c->link || links.insert(c->link).second) order.push_back(c->id);
         ok = qd_clips_synchronize(m_project, m_seq, order.data(), int(order.size()), d.choice.at("by")) == 1;
         if (!ok) why = lastError();
     } else if (d.kind == "frame-hold") {

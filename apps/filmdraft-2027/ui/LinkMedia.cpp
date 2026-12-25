@@ -151,9 +151,9 @@ void Editor::paintLinkMedia(const Rect& card) {
     const float by = card.bottom() - 35;
     dialogButton("lm:offall", {card.x + 16, by, 71, 24}, "Offline All", false, [this] { finishLinkMedia(); });
     dialogButton("lm:off", {card.x + 95, by, 55, 24}, "Offline", false, [this] { nextLinkRow(); });
-    dialogButton("lm:cancel", {card.right() - 151, by, 59, 24}, "Cancel", false, [this] { finishLinkMedia(); });
+    dialogButton("lm:cancel", {card.right() - 75, by, 59, 24}, "Cancel", false, [this] { finishLinkMedia(); });
     d.primary = [this] { locateLinkRow(); };
-    dialogButton("lm:locate", {card.right() - 84, by, 68, 24}, "Locate…", true, [this] { locateLinkRow(); });
+    dialogButton("lm:locate", {card.right() - 155, by, 72, 24}, "Locate…", true, [this] { locateLinkRow(); });
 }
 
 }  // namespace fd

@@ -212,7 +212,12 @@ std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
         cmd == "What's New in 2027" || cmd == "Release Notes" || cmd == "Updates…" || cmd == "Send Feedback…")
         return true;
     if (cmd == "Close" || cmd == "Close All Projects" || cmd == "Save All") return m_project != nullptr && idle;
-    if (cmd == "Synchronize…" || cmd == "Synchronise…") return idle && m_selected.size() >= 2;
+    if (cmd == "Synchronize…" || cmd == "Synchronise…") {  // two takes, not the picture and the sound of one
+        std::set<qd_id> takes;
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) takes.insert(m_linked && c.link ? c.link : c.id);
+        return idle && takes.size() >= 2;
+    }
     if (cmd == "Frame Hold Options…") return idle && anySelectedOnTrack(true);
     if (cmd == "Add Frame Hold") return idle && oneSelectedAtPlayhead();
     if (cmd == "Add Chapter Marker…" || cmd == "Add Segmentation Marker…") return idle && m_seq != 0;
@@ -226,7 +231,7 @@ std::string Editor::viewDisabledReason(const std::string& cmd) const {
     if (m_exporting) return "wait for the export to finish";
     if (!m_seq) return "open a sequence first";
     if (cmd == "Clear Guides") return "there are no guides";
-    if (cmd == "Synchronize…" || cmd == "Synchronise…") return "select two or more clips first";
+    if (cmd == "Synchronize…" || cmd == "Synchronise…") return "select clips of two takes or more first";
     if (cmd == "Frame Hold Options…") return "select a video clip first";
     if (cmd == "Add Frame Hold") return "put the playhead inside a video clip first";
     return "open or make a project first";

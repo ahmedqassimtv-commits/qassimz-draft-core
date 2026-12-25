@@ -39,6 +39,7 @@
 #include <cstdio>
 
 #include "../shared/StartWindow.h"
+#include "FileTypes_win.h"
 #include "draftui/Assets.h"
 #include "Editor.h"
 #include "Version.h"
@@ -488,6 +489,26 @@ public:
             INT_PTR(ShellExecuteW(m_hwnd, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
             reveal(path);
     }
+    struct ScreenList { HMONITOR ours = nullptr; std::vector<Screen> found; };
+    static BOOL CALLBACK addScreen(HMONITOR monitor, HDC, LPRECT, LPARAM to) {
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof info;
+        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+        auto& list = *reinterpret_cast<ScreenList*>(to);
+        Screen s;
+        s.id = utf8(info.szDevice);
+        s.width = info.rcMonitor.right - info.rcMonitor.left;
+        s.height = info.rcMonitor.bottom - info.rcMonitor.top;
+        s.name = "Monitor " + std::to_string(list.found.size() + 1) + ": " + std::to_string(s.width) + " x " + std::to_string(s.height);
+        s.ours = list.ours == monitor;
+        list.found.push_back(std::move(s));
+        return TRUE;
+    }
+    std::vector<Screen> screens() override {
+        ScreenList list{m_hwnd ? MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST) : nullptr, {}};
+        EnumDisplayMonitors(nullptr, nullptr, addScreen, reinterpret_cast<LPARAM>(&list));
+        return std::move(list.found);
+    }
     void setFullScreen(bool on) override {
         if (on == m_full) return;
         if (on) {
@@ -594,6 +615,7 @@ private:
     std::map<std::string, std::unique_ptr<PanelWindow>> m_panels;
     HWND m_active = nullptr;   // the window the pointer last did something in: menus and drags belong to it
     HWND m_tracked = nullptr;  // the one that tells when the pointer leaves it
+    float m_wayRound = 0;      // how far a pulled number has gone past the edges of the screen
     int m_panelsOff = 0;       // questions that wait for an answer
     HWND activeWindow() { return m_active && (m_active == m_hwnd || panelWindow(m_active)) ? m_active : m_hwnd; }
     PanelWindow* panelWindow(HWND h);
@@ -1024,9 +1046,11 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
 }
 
 void AppShell::setCursor(fd::Cursor c) {
+    if (c == fd::Cursor::Number && setEditPointer(pointer::Edit::Number)) return;
     const wchar_t* id = IDC_ARROW;
     switch (c) {
     case fd::Cursor::Hand: id = IDC_HAND; break;
+    case fd::Cursor::Number:
     case fd::Cursor::SizeWE: id = IDC_SIZEWE; break;
     case fd::Cursor::SizeNS: id = IDC_SIZENS; break;
     case fd::Cursor::Move: id = IDC_SIZEALL; break;
@@ -1299,11 +1323,10 @@ struct AskDialog {
     std::function<Color(Color)> colors;  // the theme's; empty: the board's own
     float w = 400, h = 172;
     Rect button(int i) const {  // i: 0 Yes, 1 No, 2 Cancel
-        const float by = h - 36;
-        auto wOf = [&](int k) { return float(labels[std::size_t(k)].size()) * 6.6f + 22; };
-        if (i == 0) return {w - 16 - wOf(0), by, wOf(0), 24};
-        if (i == 2) return {button(0).x - 8 - wOf(2), by, wOf(2), 24};
-        return {16, by, wOf(1), 24};
+        const auto wide = [&](int k) { return std::max(53.f, float(labels[std::size_t(k)].size()) * 7.2f + 26); };
+        float right = w - 16;  // in the order they are read, the last of them at the end of the foot
+        for (int k = buttons - 1; k > i; --k) right -= wide(k) + 8;
+        return {right - wide(i), h - 37, wide(i), 24};
     }
 };
 
@@ -1331,12 +1354,13 @@ void paintAsk(AskDialog& d) {
         if ((d.buttons == 1 && i != 0) || (d.buttons == 2 && i == 2)) continue;
         const Rect r = d.button(i);
         const bool primary = i == 0, hot = d.hover == i;
-        c.fillRoundRect(r, 12, T(primary ? (hot ? rgb(0xF5B366) : rgb(0xF0A34A)) : (hot ? rgb(0x3A3A3A) : rgb(0x2C2C2C))));
+        if (primary) c.fillRoundRect(r, r.h / 2, T(hot ? rgb(0xF5B366) : rgb(0xF0A34A)));  // as in the program's dialogs (Editor::dialogButton)
+        else c.strokeRoundRect(r, r.h / 2, 2, T(hot ? rgb(0x8A8A8A) : rgb(0x444444)));
         TextStyle b;
         b.size = 12;
         b.align = Align::Center;
-        b.weight = primary ? Weight::SemiBold : Weight::Regular;
-        b.color = T(primary ? rgb(0x1C1206) : rgb(0xF2F2F2));
+        b.weight = Weight::Bold;
+        b.color = T(primary ? rgb(0x1C1206) : hot ? rgb(0xF2F2F2) : rgb(0xDBDBDB));
         (void)c.text(d.labels[std::size_t(i)], r, b);
     }
     (void)c.end();
@@ -1646,6 +1670,11 @@ void AppShell::paintFrame() {
     if (!m_canvas || !m_editor) return;
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
+    try {
+        m_editor->dragNow();  // first: it says what there is to paint again
+    } catch (const std::exception& e) {
+        paintFailure(e.what());
+    }
     m_canvas->begin();
     m_painting = true;
     const bool moving = std::exchange(m_moving, false) && !m_whole;
@@ -1674,7 +1703,7 @@ void AppShell::pointer(HWND from, UINT m, WPARAM w, LPARAM l) {
     POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
     if (m == WM_MOUSELEAVE) at = {};
     HWND over = from;
-    if (m == WM_MOUSEWHEEL) ScreenToClient(from, &at);
+    if (m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL) ScreenToClient(from, &at);
     else if ((m == WM_MOUSEMOVE || m == WM_LBUTTONUP || m == WM_RBUTTONUP) && m_editor->dragsAcross()) {
         POINT screen = at;
         ClientToScreen(from, &screen);
@@ -1690,6 +1719,21 @@ void AppShell::pointer(HWND from, UINT m, WPARAM w, LPARAM l) {
     const std::string surface = p ? p->panel : std::string();  // a copy: what follows can close the window
     m_active = over;
     m_editor->pointerOn(surface);
+    // A number has no end to its track: at the edge of the desktop the pointer goes on from the other side, and the way it
+    // has come is counted on.
+    if (m == WM_MOUSEMOVE && m_editor->dragsFar()) {
+        POINT screen{};
+        GetCursorPos(&screen);
+        const int left = GetSystemMetrics(SM_XVIRTUALSCREEN), wide = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        const float now = float(at.x) + m_wayRound;
+        if (wide > 400 && (screen.x <= left || screen.x >= left + wide - 1)) {
+            const int to = screen.x <= left ? left + wide - 3 : left + 2;
+            if (SetCursorPos(to, screen.y)) m_wayRound += float(screen.x - to);
+        }
+        m_editor->mouseMove(now / k, float(at.y) / k, mods(), true);
+        return;
+    }
+    m_wayRound = 0;
     const float x = float(at.x) / k, y = float(at.y) / k;
     switch (m) {
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
@@ -1709,6 +1753,7 @@ void AppShell::pointer(HWND from, UINT m, WPARAM w, LPARAM l) {
         m_editor->mouseLeave();
         break;
     case WM_MOUSEWHEEL: m_editor->wheel(x, y, GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods()); break;
+    case WM_MOUSEHWHEEL: m_editor->wheelAcross(x, y, GET_WHEEL_DELTA_WPARAM(w) / 120.0f); break;  // a touch pad, or a wheel that tilts
     }
 }
 
@@ -1759,6 +1804,22 @@ void AppShell::panelsEnabled(bool on) {
 
 // Makes the windows that should be there and closes the ones that should not. Called by the timer, never from inside
 // one of those windows' own messages.
+// Where a monitor is, in the pixels of the whole desktop.
+static bool screenRect(const std::string& id, RECT& at) {
+    struct Look { std::wstring id; RECT at{}; bool found = false; } look{wide(id)};
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM to) -> BOOL {
+        auto& l = *reinterpret_cast<Look*>(to);
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof info;
+        if (!GetMonitorInfoW(monitor, &info) || l.id != info.szDevice) return TRUE;
+        l.at = info.rcMonitor;
+        l.found = true;
+        return FALSE;
+    }, reinterpret_cast<LPARAM>(&look));
+    if (look.found) at = look.at;
+    return look.found;
+}
+
 void AppShell::matchPanels() {
     const auto wanted = m_editor->floating();
     for (auto it = m_panels.begin(); it != m_panels.end();) {
@@ -1775,9 +1836,12 @@ void AppShell::matchPanels() {
             if (at->second->title != title) SetWindowTextW(at->second->hwnd, (at->second->title = title).c_str());
             continue;
         }
-        constexpr DWORD kStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
+        const bool output = want.panel.starts_with(fd::Editor::kOutput);  // the picture alone, over a whole monitor
+        const DWORD kStyle = output ? DWORD(WS_POPUP) : DWORD(WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN);
         RECT r{LONG(want.x), LONG(want.y), LONG(want.x + want.w), LONG(want.y + want.h)};
-        if (!want.onScreen) {  // its place in this window, with the frame around it
+        if (output) {
+            if (!screenRect(want.panel.substr(fd::Editor::kOutput.size()), r)) continue;
+        } else if (!want.onScreen) {  // its place in this window, with the frame around it
             POINT at{LONG(want.x * f()), LONG(want.y * f())};
             ClientToScreen(m_hwnd, &at);
             r = {at.x, at.y, at.x + LONG(want.w * f()), at.y + LONG(want.h * f())};
@@ -1785,7 +1849,7 @@ void AppShell::matchPanels() {
         }
         // On a screen that is there: one can have been unplugged since.
         MONITORINFO screen{sizeof screen};
-        if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &screen)) {
+        if (!output && GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &screen)) {
             const RECT& free = screen.rcWork;
             const LONG w = std::min(r.right - r.left, free.right - free.left), h = std::min(r.bottom - r.top, free.bottom - free.top);
             r.left = std::clamp(r.left, free.left, free.right - w);
@@ -1796,7 +1860,7 @@ void AppShell::matchPanels() {
         auto p = std::make_unique<PanelWindow>();
         p->panel = want.panel;
         p->title = title;
-        p->hwnd = CreateWindowExW(0, L"FilmDraftPro2027Panel", title.c_str(), kStyle, r.left, r.top, r.right - r.left, r.bottom - r.top, m_hwnd, nullptr, m_inst, nullptr);
+        p->hwnd = CreateWindowExW(output ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : 0, L"FilmDraftPro2027Panel", title.c_str(), kStyle, r.left, r.top, r.right - r.left, r.bottom - r.top, m_hwnd, nullptr, m_inst, nullptr);
         if (!p->hwnd) {
             m_editor->dockPanel(want.panel);
             continue;
@@ -1804,7 +1868,7 @@ void AppShell::matchPanels() {
         const BOOL dark = !m_editor->lightTheme();
         DwmSetWindowAttribute(p->hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
         p->scale = scaleFor(GetDpiForWindow(p->hwnd));
-        auto c = Canvas::createForWindow(p->hwnd, p->scale);
+        auto c = Canvas::createForWindow(p->hwnd, p->scale, output);  // moving pictures come straight from the card
         if (!c) {
             DestroyWindow(p->hwnd);
             paintFailure(c.error().message);
@@ -1851,6 +1915,11 @@ LRESULT CALLBACK AppShell::panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 LRESULT AppShell::handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l) {
     const HWND h = p.hwnd;
+    if (p.panel.starts_with(fd::Editor::kOutput)) {  // it is looked at, not worked in
+        if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        if ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_MOUSELEAVE || m == WM_GETMINMAXINFO || m == WM_CLOSE) return DefWindowProcW(h, m == WM_CLOSE ? WM_NULL : m, w, l);
+        if (m == WM_SETCURSOR) { SetCursor(LoadCursorW(nullptr, IDC_ARROW)); return TRUE; }
+    }
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -1883,7 +1952,7 @@ LRESULT AppShell::handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
         break;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE:
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         if (m_fileModal) {
             if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN)
                 if (const HWND dh = m_fileDialogHwnd.load(std::memory_order_acquire); dh && IsWindow(dh)) SetForegroundWindow(dh);
@@ -1941,6 +2010,9 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_SETCURSOR:
         if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
+        break;
+    case WM_ACTIVATEAPP:
+        if (m_editor) m_editor->setForeground(w != FALSE);
         break;
     case WM_TIMER:
         if (w == kFrontTimer) {
@@ -2032,7 +2104,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE:
-    case WM_MOUSEWHEEL:
+    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         if (m_fileModal) {
             if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN)
                 if (const HWND dh = m_fileDialogHwnd.load(std::memory_order_acquire); dh && IsWindow(dh)) SetForegroundWindow(dh);
@@ -2168,11 +2240,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
         CoUninitialize();
         return 0;
     }
+    std::thread types;
+    if (!driven) types = std::thread(fd::showFileTypesInExplorer);
     int rc = 1;
     {
         AppShell shell;
         if (shell.init(inst, open)) rc = shell.run();
     }
+    if (types.joinable()) types.join();
     if (only) CloseHandle(only);
     CoUninitialize();
     return rc;

@@ -73,6 +73,8 @@ struct FakeHost : fd::Host {
     std::string copied;
     std::vector<std::string> raised;
     void raisePanel(const std::string& panel) override { raised.push_back(panel); }
+    std::vector<Screen> monitors;
+    std::vector<Screen> screens() override { return monitors; }
     void copyText(const std::string& text) override { copied = text; }
     std::string clipboardText() override { return copied; }
     int answer = 1;                  // what ask() answers
@@ -723,6 +725,9 @@ FTEST(filmdraft_properties_are_typed_keyed_and_cropped) {
     FCHECK(d.ed.pressControl("prop:scale-link"));
     d.paint();
     type("prop:ScaleY", "50", fd::KeyTab);
+    FCHECK(d.ed.typingForTests() == "prop:Rotation");  // Tab goes on to the next number
+    d.ed.key(fd::KeyEscape, 0);
+    d.paint();
     FCHECK(near(scale(0), 1.5) && near(scale(1), 0.5));
     FCHECK(d.ed.pressControl("prop:key:rotation"));
     FCHECK(clip().at("keyframes").at("rotation").size() == 1);
@@ -819,26 +824,23 @@ FTEST(filmdraft_labels_are_renamed_recoloured_and_kept) {
     FCHECK(draftui::kLabels[0].clip == first && draftui::kLabels[0].name == "Violet");
 }
 
-// The sliders of Appearance change what is drawn while they are pulled, and Cancel puts it back.
-FTEST(filmdraft_brightness_is_seen_while_it_is_pulled) {
+// Appearance is the themes and one switch: no sliders, and what an older version kept of them changes nothing.
+FTEST(filmdraft_a_theme_is_chosen_whole) {
     Desk d("fd_hand_brightness");
     if (!d.ready) return;
-    const auto panel = [&] { return d.ed.palette()(draftui::rgb(0x1E1E1E)).r(); };
-    const auto accent = [&] { return d.ed.palette()(draftui::rgb(0xF0A34A)).r(); };
-    const int from = panel(), strong = accent();
+    const auto panel = [&] { return d.ed.palette()(draftui::rgb(0x1E1E1E)).rgba; };
+    const auto before = panel();
+    std::ofstream(fs::path(d.host.settingsDir()) / "preferences.json") << R"({"Appearance/Brightness": 0.9, "Appearance/Interactive controls": 0.1})";
     d.ed.command("prefs:Appearance");
     d.paint();
-    const auto [x, y] = d.spot("pref:Appearance/Brightness");
-    d.drag(x, y, x + 80, y);
-    FCHECK(panel() > from + 15);
-    d.drag(x, y, x - 400, y);
-    FCHECK(panel() < from - 5);
-    const auto [cx, cy] = d.spot("pref:Appearance/Interactive controls");
-    d.drag(cx, cy, cx - 400, cy);
-    FCHECK(accent() < strong - 30);
+    for (const auto& [id, r] : d.ed.hitPlacesForTests()) FCHECK(id != "pref:Appearance/Brightness" && id != "pref:Appearance/Interactive controls" && id != "pref:Appearance/Focus indicators");
+    FCHECK(panel() == before);
+    FCHECK(d.ed.pressControl("pref:Appearance/Accessible colour contrast"));
+    d.paint();
+    FCHECK(d.ed.palette()(draftui::rgb(0x8A8A8A)).r() > 0x8A);  // the quieter words come forward
     FCHECK(d.ed.pressControl("pref:cancel"));
     d.paint();
-    FCHECK(panel() == from && accent() == strong);
+    FCHECK(panel() == before);
 }
 
 // Preferences > Labels: what is chosen there colours the next track and every clip nothing else has coloured; undo takes
@@ -919,13 +921,22 @@ FTEST(filmdraft_only_buttons_darken_when_pressed) {
     }
     d.ed.command("workspace:Editing");
     d.paint();
-    const auto [x, y] = d.spot("pgm:Safe Margins");
+    // A small button answers in its own shape: nothing is laid over it, its ground gets firmer while the finger is down.
+    const auto [x, y] = d.spot("pgm:Mark In");
+    const auto ground = [&, x = x, y = y] { return d.canvas->pixel(int(x) - 9, int(y) + 8).rgba; };
+    d.ed.mouseMove(x, y, 0, false);
+    d.paint();
+    d.paint();
+    const auto over = ground();
     d.ed.mouseDown(x, y, 0, false, 0);
     d.paint();
-    FCHECK(d.ed.pressMarkForTests().has_value());
+    d.paint();  // the first asks for the change, the second shows where it ends
+    FCHECK(!d.ed.pressMarkForTests());
+    FCHECK(ground() != over);
     d.ed.mouseUp(x, y, 0);
     d.paint();
-    FCHECK(!d.ed.pressMarkForTests());
+    d.paint();
+    FCHECK(ground() == over);
 }
 
 // What the owner met on 25 December: a dark block over a pressed tab, three tabs where seven had room, a tooltip that came
@@ -3046,4 +3057,177 @@ FTEST(filmdraft_adobe_drag_and_drop_works_across_panels) {
 
     for (const auto& ask : d.host.asks) std::printf("  asked: %s\n", ask.c_str());
     FCHECK(d.host.asks.empty());
+}
+
+// 25 December: Unlink seemed to do nothing. Clips were taken for linked by where they lie, and a press on one of several
+// that are selected left them all selected.
+FTEST(filmdraft_what_is_unlinked_is_picked_up_alone) {
+    Desk d("fd_hand_link");
+    if (!d.ready) return;
+    const auto press = [&](qd_id id) {
+        const auto [x, y] = d.ed.clipPointForTests(id);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    using Set = std::set<qd_id>;
+    press(d.a);
+    FCHECK(d.ed.selectedForTests() == Set{d.a});
+    FCHECK(!d.ed.enabledForTests("Unlink"));  // alone and linked to nothing
+    d.ed.selectForTests({d.a, d.c});
+    FCHECK(d.ed.enabledForTests("Unlink"));  // it would join them
+    d.ed.command("Unlink");
+    press(d.b);
+    press(d.a);
+    FCHECK((d.ed.selectedForTests() == Set{d.a, d.c}));
+    d.ed.command("Unlink");  // the same command takes them apart
+    FCHECK((d.ed.selectedForTests() == Set{d.a, d.c}));
+    press(d.c);  // one of the selected ones: now it alone
+    FCHECK(d.ed.selectedForTests() == Set{d.c});
+    // a group is picked up whole, and comes apart
+    d.ed.selectForTests({d.a, d.b});
+    d.ed.command("Group");
+    press(d.c);
+    press(d.b);
+    FCHECK((d.ed.selectedForTests() == Set{d.a, d.b}));
+    FCHECK(d.ed.enabledForTests("Ungroup"));
+    d.ed.command("Ungroup");
+    press(d.b);
+    FCHECK(d.ed.selectedForTests() == Set{d.b});
+}
+
+// A track that is hidden or muted shows it on its clips, not only on its button.
+FTEST(filmdraft_clips_of_a_hidden_track_are_faint) {
+    Desk d("fd_hand_faint");
+    if (!d.ready) return;
+    d.ed.selectForTests({});
+    d.paint();
+    const auto [x, y] = d.ed.clipPointForTests(d.b);
+    const auto colour = [&] { return d.canvas->pixel(int(x), int(y)); };
+    const auto strength = [](draftui::Color c) { return std::max({c.r(), c.g(), c.b()}) - std::min({c.r(), c.g(), c.b()}); };
+    const auto seen = colour();
+    FCHECK(qd_track_set(d.ed.projectForTests(), d.seq, d.v, "muted", 1) == 1);
+    d.ed.refreshForTests();
+    d.paint();
+    const auto hidden = colour();
+    FCHECK(strength(hidden) < strength(seen) * 2 / 3);
+    FCHECK(qd_track_set(d.ed.projectForTests(), d.seq, d.v, "muted", 0) == 1);
+    d.ed.refreshForTests();
+    d.paint();
+    FCHECK(colour().rgba == seen.rgba);
+}
+
+// The strips without tabs are carried too: by the grip at their top, or by any place with nothing on it.
+FTEST(filmdraft_the_tools_strip_is_carried_by_its_grip) {
+    Desk d("fd_hand_strip");
+    if (!d.ready) return;
+    d.ed.command("workspace:Editing");
+    d.paint();
+    const auto from = d.group("tools"), prog = d.group("program");
+    const auto [x, y] = d.spot("grip:tools");
+    d.drag(x, y, prog.right() - 12, prog.y + prog.h / 2);
+    const auto to = d.group("tools");
+    FCHECK(to.x > from.x + 100 && std::fabs(to.y - d.group("program").y) < 1);
+}
+
+// Preferences stay in sight under the colour that is asked from them.
+FTEST(filmdraft_a_colour_is_picked_over_the_preferences) {
+    Desk d("fd_hand_over");
+    if (!d.ready) return;
+    d.ed.command("prefs:Labels");
+    d.paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // it has come up
+    d.paint();
+    const auto [x, y] = d.spot("pref:page:General");
+    const auto there = d.canvas->pixel(int(x), int(y) + 60);
+    FCHECK(d.ed.pressControl("pref:label:0:colour"));
+    d.paint();
+    FCHECK(d.ed.dialogForTests() == "colour");
+    FCHECK(std::abs(int(d.canvas->pixel(int(x), int(y) + 60).r()) - int(there.r())) <= 2);  // the list of pages, as bright as it was
+    FCHECK(!d.ed.pressControl("pref:page:General"));                  // and it waits
+    FCHECK(d.ed.pressControl("dlg:cancel"));
+    d.paint();
+    FCHECK(d.ed.dialogForTests() == "preferences");
+    FCHECK(d.ed.pressControl("pref:cancel"));
+}
+
+// Clips carried together are not held by the places they leave.
+FTEST(filmdraft_a_take_is_not_caught_by_its_own_place) {
+    Desk d("fd_hand_own_place");
+    if (!d.ready) return;
+    double at = 0;
+    const qd_id two[] = {d.a, d.b};
+    FCHECK(qd_snap(d.ed.projectForTests(), d.seq, 2.02, 0.1, -1, d.a, &at) == 1);  // b's own start holds it
+    FCHECK(qd_snap_moving(d.ed.projectForTests(), d.seq, 2.02, 0.1, -1, two, 2, &at) == 0);
+    FCHECK(qd_snap_moving(d.ed.projectForTests(), d.seq, 4.02, 0.1, -1, two, 2, &at) == 1 && near(at, 4));
+}
+
+// The picture alone, over the monitor that was chosen for it, and gone when another program comes to the front.
+FTEST(filmdraft_the_picture_is_sent_to_another_monitor) {
+    Desk d("fd_hand_monitors");
+    if (!d.ready) return;
+    d.host.monitors = {{"one", "Monitor 1: 1920 x 1200", 1920, 1200, true}, {"two", "Monitor 2: 1920 x 1080", 1920, 1080, false}};
+    FCHECK(d.ed.floating().empty());
+    d.ed.command("prefs:Playback");
+    d.paint();
+    FCHECK(d.ed.pressControl("pref:screen:two"));
+    d.paint();
+    (void)d.ed.pressControl("pref:screen:one");  // where the program itself stands
+    const auto sent = d.ed.floating();
+    FCHECK(sent.size() == 1 && sent.front().panel == "output:two");
+    auto screen = draftui::Canvas::create(192, 108, draftui::Scale(1.0f));
+    FCHECK(screen.ok());
+    if (screen.ok()) {
+        screen.value()->begin();
+        d.ed.paintFloating(*screen.value(), "output:two", 192, 108);
+        FCHECK(bool(screen.value()->end()));
+    }
+    d.ed.setForeground(false);
+    FCHECK(d.ed.floating().empty());
+    d.ed.setForeground(true);
+    FCHECK(d.ed.floating().size() == 1);
+    d.paint();
+    FCHECK(d.ed.pressControl("pref:cancel"));
+    FCHECK(d.ed.floating().empty());
+}
+
+// A number under the hand: one press opens it for typing, a pull changes it by whole steps, once for each picture however
+// often the mouse speaks, and the arrows step it while it is typed in.
+FTEST(filmdraft_a_number_follows_the_hand) {
+    Desk d("fd_hand_number");
+    if (!d.ready) return;
+    d.ed.selectForTests({d.a});
+    d.ed.refreshForTests();
+    d.paint();
+    const auto scale = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value().at("result").at("motion").at("scale").asArray()[0].asNumber() * 100;
+    };
+    const auto [x, y] = d.spot("prop:Scale");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseMove(x + 1, y, 0, true);  // a hand is never quite still
+    d.ed.mouseUp(x + 1, y, 0);
+    FCHECK(d.ed.typingForTests() == "prop:Scale" && near(scale(), 100));
+    d.ed.key(fd::KeyUp, 0);
+    FCHECK(near(scale(), 101));
+    d.ed.key(fd::KeyDown, fd::ModShift);
+    FCHECK(near(scale(), 91));
+    d.ed.key(fd::KeyEnter, 0);
+    d.paint();
+    FCHECK(d.ed.typingForTests().empty() && near(scale(), 91));
+    d.ed.mouseDown(x, y, 0, false, 0);
+    for (int i = 1; i <= 200; ++i) d.ed.mouseMove(x + float(i) * 0.33f, y, 0, true);
+    FCHECK(near(scale(), 91));  // nothing is made for places no picture showed
+    d.paint();
+    FCHECK(near(scale(), 91 + 33));
+    d.ed.mouseMove(x - 4000, y, 0, true);  // past its end...
+    d.paint();
+    FCHECK(near(scale(), 0));
+    d.ed.mouseMove(x - 3980, y, 0, true);  // ...and back at once
+    d.paint();
+    FCHECK(near(scale(), 10));
+    d.ed.mouseUp(x - 3980, y, 0);
+    FCHECK(near(scale(), 10));
+    d.ed.key('Z', kCtrl);
+    FCHECK(near(scale(), 91));  // the whole pull is one step
 }

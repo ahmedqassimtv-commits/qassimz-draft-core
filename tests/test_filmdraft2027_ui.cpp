@@ -1296,7 +1296,7 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     FCHECK(fd::prefReadByCode("Graphics/Default size"));
     FCHECK(fd::prefReadByCode("Graphics/Paragraph direction"));
     FCHECK(std::string(fd::prefWhyNot("Graphics/Text engine")).size() > 0);
-    FCHECK(std::string(fd::prefWhyNot("Graphics/Show safe margins when a text layer is selected")).size() > 0);
+    FCHECK(fd::prefReadByCode("Graphics/Show safe margins when a text layer is selected"));  // they are drawn now
 }
 
 FTEST(filmdraft2027_theme_changes_the_colours) {

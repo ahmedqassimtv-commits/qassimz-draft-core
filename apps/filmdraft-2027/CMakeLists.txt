@@ -69,6 +69,7 @@ foreach(_fd_part MAJOR MINOR PATCH)
   endif()
 endforeach()
 set(FILMDRAFT_APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/assets/filmdraftpro.ico)
+set(FILMDRAFT_FILE_ICONS ${PROJECT_SOURCE_DIR}/installer/icons)  # what Explorer shows for the program's own files
 set(FILMDRAFT2027_RC ${CMAKE_CURRENT_BINARY_DIR}/FilmDraftPro2027.rc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/FilmDraftPro2027.rc.in ${FILMDRAFT2027_RC} @ONLY)
 
@@ -87,6 +88,7 @@ endif()
 
 add_executable(FilmDraftPro2027 WIN32
   main.cpp
+  FileTypes_win.cpp
   ../shared/StartWindow_win.cpp
   ${FILMDRAFT2027_RC}
   ${PROJECT_SOURCE_DIR}/engine/src/core/Json.cpp

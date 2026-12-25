@@ -724,11 +724,10 @@ void Editor::paintToolDialog(const Rect& card) {
             radio("dlg:as" + std::to_string(i), x, card.y + 58 + float(i) * 28, d.choice["as"] == i, kChannels[i], [this, i] { m_dialog->choice["as"] = i; });
     }
     d.primary = [this] { acceptDialog(); };
-    const float ow = buttonWidth(ok, 38, 600);
-    const Rect okAt{card.right() - 16 - ow, by, ow, 24};
     const char* away = d.kind == "find" ? "Close" : "Cancel";
-    const float cw = buttonWidth(away, 52, 400);
-    dialogButton("dlg:cancel", {okAt.x - 7 - cw, by, cw, 24}, away, false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+    const float ow = buttonWidth(ok, 53, 700), cw = buttonWidth(away, 59, 700);
+    const Rect awayAt{card.right() - 16 - cw, by, cw, 24}, okAt{awayAt.x - 8 - ow, by, ow, 24};
+    dialogButton("dlg:cancel", awayAt, away, false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
     dialogButton("dlg:ok", okAt, ok, true, [this] { acceptDialog(); });
 }
 

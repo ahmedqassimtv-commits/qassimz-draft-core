@@ -15,8 +15,27 @@ void Editor::hoverGround(const std::string& id, const Rect& r, float radius, Col
     if (t <= 0) return;
     Color shown = T(c);
     shown.rgba = (shown.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(shown.a() * t));
-    if (radius > 0) m_c->fillRoundRect(r, radius, shown);
-    else m_c->fillRect(r, shown);
+    if (radius <= 0) return m_c->fillRect(r, shown);
+    m_c->fillRoundRect(r, radius, shown);
+    if (const float down = held(id); down > 0) {  // a small button answers the press in its own shape: its ground gets firmer
+        Color firm = T(C::controlRaised);
+        firm.rgba = (firm.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(firm.a() * down));
+        m_c->fillRoundRect(r, radius, firm);
+    }
+}
+
+void Editor::sliderMark(const std::string& id, float x0, float x1, float cy, double k, bool can, const std::function<Color(double)>& paint) {
+    constexpr float kRing = 9, kOpen = 9;  // the ring across, and how far from its middle the line begins again
+    const float kx = x0 + float(std::clamp(k, 0.0, 1.0)) * (x1 - x0), down = can ? held(id) : 0;
+    const int pieces = paint ? std::max(1, int((x1 - x0) / 3)) : 1;
+    for (int i = 0; i < pieces; ++i) {
+        const float a = x0 + (x1 - x0) * float(i) / float(pieces), z = x0 + (x1 - x0) * float(i + 1) / float(pieces);
+        const Color line = paint ? paint((i + 0.5) / pieces) : T(C::sliderTrack);
+        for (const auto& [from, to] : {std::pair{a, std::min(z, kx - kOpen)}, std::pair{std::max(a, kx + kOpen), z}})
+            if (to > from) m_c->fillRect({from, cy - 1, to - from, 2}, can ? line : Color{(line.rgba & 0xFFFFFF00u) | 0x60u});
+    }
+    const float across = kRing + 1.5f * down;  // a little larger in the hand
+    m_c->strokeRoundRect({kx - across / 2, cy - across / 2, across, across}, across / 2, 2, T(can ? lit(id, C::textStrong, C::text) : Ink(C::textOff)));
 }
 
 void Editor::chevron(const std::string& id, bool open, const Rect& r, const Ink& c) {

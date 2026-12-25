@@ -276,10 +276,7 @@ void Editor::paintEffectControls(const Rect& b) {
                 return std::string(t);
             };
             const auto along = [&r, &n](double q) { return r.along ? r.along(q) : (q - n.lo) / std::max(1e-9, n.hi - n.lo); };
-            const float done = float(std::clamp(along(n.value), 0.0, 1.0)) * sw;
-            m_c->fillRoundRect({sx, sy - 1, sw, 2}, 1, T(C::fieldRing));
-            m_c->fillRoundRect({sx, sy - 1, done, 2}, 1, T(C::accent));
-            m_c->fillRoundRect({sx + done - 5, sy - 5, 10, 10}, 5, T(lit("ec:slider:" + id, C::textStrong, C::text)));
+            sliderMark("ec:slider:" + id, sx, sx + sw, sy, along(n.value));
             text(figure(n.lo), {sx, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 0, true);
             text(figure(n.hi), {sx + sw - 70, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 2, true);
             hit({sx - 6, sy - 9, sw + 12, 18}, "ec:slider:" + id, Cursor::Hand).down = [this, n, sx, sw, atPlace = r.atPlace](const Mouse& m) {

@@ -166,10 +166,38 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
 
 bool Editor::dialogKey(int vk, unsigned mods) {
     if (!m_dialog && (m_editId.empty() || !m_editText)) return false;
+    if (m_typing && m_editId == m_typing->id && (vk == KeyUp || vk == KeyDown)) {  // a step up or down, seen at once
+        char* end = nullptr;
+        const double now = std::strtod(m_typing->text.c_str(), &end);
+        if (end == m_typing->text.c_str() || !std::isfinite(now)) return true;
+        const double step = mods & ModShift ? 10 : mods & ModCtrl ? 0.1 : 1;
+        const double to = std::clamp(now + (vk == KeyUp ? step : -step), m_typing->lo, m_typing->hi);
+        char s[32];
+        std::snprintf(s, sizeof s, "%.10g", std::round(to * 100) / 100);
+        m_typing->text = s;
+        const auto set = m_typing->set;
+        beginStep();
+        set(to);
+        endStep();
+        if (m_typing) typeInto(m_typing->id, m_typing->text);
+        return true;
+    }
     if (fieldKey(vk, mods)) return true;
     if (m_dialog && keyedKey(vk, mods)) return true;
     if (m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
+        const std::string from = m_typing->id;
         commitTyping();
+        if (vk == KeyTab) {  // on to the number after it, or before it with Shift, in the same panel
+            const auto kind = [](const std::string& id) { return id.substr(0, id.find(':') + 1); };
+            std::vector<const Hit*> row;
+            std::size_t here = 0;
+            for (const Hit& h : m_hits) {
+                if (h.id == from && (row.empty() || row.back()->id != from)) here = row.size();
+                if (h.id == from ? row.empty() || row.back()->id != from : h.number && kind(h.id) == kind(from)) row.push_back(&h);
+            }
+            if (row.size() > 1)
+                if (const auto type = row[(here + (mods & ModShift ? row.size() - 1 : 1)) % row.size()]->dbl) type(m_mouse);
+        }
         m_host.invalidate();
         return true;
     }
@@ -196,12 +224,27 @@ bool Editor::dialogKey(int vk, unsigned mods) {
     return true;  // a dialog takes every key while it is open
 }
 
+// Three kinds, told apart at a glance: the answer a dialog waits for is filled, the way out of it is only its outline, and
+// a button that does something on the way (Browse, Help, Reset) is a low box like the fields beside it.
 void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action) {
-    const Pressed press(*this, id, r);
-    m_c->fillRoundRect(r, 12, T(primary ? lit(id, rgb(0xF5B366), C::accent) : lit(id, ControlInk::groundOver, ControlInk::ground)));
-    text(label, r, 12, primary ? Ink(C::onAccent) : lit(id, ControlInk::inkOver, ControlInk::ink), 700, 1);
+    const bool leaves = !primary && (id.find(":cancel") != std::string::npos || id == "acct:other" || id == "cr:new");
+    const float corner = primary || leaves ? r.h / 2 : kSmall.radius;
+    const Ink ink = primary ? Ink(C::onAccent) : action ? lit(id, ControlInk::inkOver, ControlInk::ink) : Ink(C::textOff);
+    {
+        const Pressed press(*this, id, r);
+        if (primary) {
+            m_c->fillRoundRect(r, corner, T(lit(id, rgb(0xF5B366), C::accent)));
+        } else if (leaves) {
+            hoverGround(id, r, corner, C::hoverFill);
+            m_c->strokeRoundRect(r, corner, kFieldBorder, T(lit(id, ControlInk::hint, ControlInk::borderOver)));
+        } else {
+            m_c->fillRoundRect(r, corner, T(ControlInk::field));
+            m_c->strokeRoundRect(r, corner, 1, T(lit(id, ControlInk::hint, ControlInk::border)));
+        }
+        text(label, r, 12, ink, primary || leaves ? 700 : 500, 1);
+    }
     auto& target = hit(r, id);
-    target.round = r.h / 2;
+    target.round = corner;
     target.gives = true;
     target.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
 }
@@ -270,9 +313,10 @@ void Editor::openDialog(const std::string& kind) {
         d.flag["bitdepth"] = false;
         d.flag["quality"] = false;
     } else if (kind == "preferences") {
-        d.w = 820;
-        d.h = 610;
-        d.page = "Appearance";
+        d.w = std::min(927.f, m_w - 40);
+        d.h = std::min(726.f, m_h - 40);
+        d.page = "General";
+        m_prefScroll = 0;
         loadPrefs();
         m_prefsBefore = m_prefs;
     }
@@ -287,6 +331,13 @@ void Editor::paintDialog(float w, float h) {
     // their clips, so it is free to be its own size and to overlap whatever it needs to.
     if (m_btnEdit.open) paintButtonEditor(w, h);
     if (!m_dialog) return;
+    if (m_dialogUnder) {  // the dialog this one was asked from stays in sight, and answers nothing until this one closes
+        std::optional<Dialog> above = std::exchange(m_dialog, std::exchange(m_dialogUnder, std::nullopt));
+        const std::size_t before = m_nextHits.size();
+        paintDialog(w, h);
+        m_nextHits.resize(before);
+        m_dialogUnder = std::exchange(m_dialog, std::move(above));
+    }
     if (m_dialog->kind == "palette") {  // the palette dims only below the header (board CommandPalette)
         paintPalette(w, h);
         return;
@@ -294,7 +345,7 @@ void Editor::paintDialog(float w, float h) {
     // Everything behind is dimmed and takes no input.
     const float come = easeOut(progress(m_dialog->openedAt, motion::openMs));
     if (come < 1) m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
-    m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0x99 * come))));
+    if (!m_dialogUnder) m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0x99 * come))));  // once, however many there are
     hit({0, 0, w, h}, "dlg:modal").down = [](const Mouse&) {};
     if (m_dialog->kind == "shortcuts") {  // the board is 1520 x 860: smaller windows draw it smaller
         m_dialog->w = std::min(1520.f, w - 40);
@@ -580,9 +631,9 @@ void Editor::paintNewProject(const Rect& card) {
     const float by = card.bottom() - 36;
     bool newWindow = false;
     checkBox("np:window", lx, by + 5, newWindow, "Open in a new window", false);
-    dialogButton("np:cancel", {card.right() - 141, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); });
+    dialogButton("np:cancel", {card.right() - 75, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); });
     d.primary = [this] { acceptDialog(); };
-    dialogButton("np:create", {card.right() - 75, by, 59, 24}, "Create", true, [this] { acceptDialog(); });
+    dialogButton("np:create", {card.right() - 142, by, 59, 24}, "Create", true, [this] { acceptDialog(); });
 }
 
 void Editor::acceptNewProject() {
@@ -690,6 +741,7 @@ void Editor::acceptDialog() {
         m_soundChanged = m_soundName != prefString("Audio Hardware", "Default output", kWindowsSound);
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         applyAccent();          // and so does the accent colour
+        applyMemory();
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
@@ -829,34 +881,62 @@ void Editor::paintNewSequence(const Rect& card) {
 }
 
 // ---------------------------------------------------------------- Preferences (board Preferences / Prefs-*)
+// Back to how the program starts: one page of it, or everything. It takes hold at OK; Cancel brings back what was set.
+void Editor::resetPrefs() {
+    const std::string page = m_dialog ? m_dialog->page : std::string();
+    const int which = m_host.ask("Reset Preferences", "Which settings go back to how the program starts?", 3, {"This page", "All pages", "Cancel"});
+    if (which != 0 && which != 1) return;
+    std::vector<std::string> gone;
+    for (const auto& [key, value] : m_prefs.asObject())
+        for (const char* p : {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Graphics", "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"})
+            if ((which == 1 || page == p) && key.rfind(std::string(p) + "/", 0) == 0) gone.push_back(key);
+    for (const std::string& key : gone) m_prefs.asObject().erase(key);
+    m_dialog->text.clear();
+    m_editId.clear();
+    m_editText = nullptr;
+    applyLabels();
+    applyAccent();
+    rebuildColors();
+}
+
 void Editor::paintPreferences(const Rect& card) {
     Dialog& d = *m_dialog;
     dialogFrame(card, "Preferences");
-    const char* pages[] = {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Capture", "Collaboration", "Graphics",
-                           "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"};
-    m_c->fillRect({card.x + 190, card.y + 41, 1, card.h - 90}, T(C::fieldRing));
-    float y = card.y + 51;
+    const char* pages[] = {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Collaboration", "Graphics", "Labels",
+                           "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"};
+    const Rect list{card.x + 20, card.y + 51, 210, card.h - 51 - 58};
+    m_c->fillRoundRect(list, 4, T(ControlInk::field));
+    m_c->strokeRoundRect(list, 4, 1, T(ControlInk::border));
+    float y = list.y + 2;
     for (const char* p : pages) {
         // Every page stays in the list. One that cannot change the program yet is greyed, cannot be opened, and says
         // why on hover (Editor::prefPageWhy); it opens by itself once one of its settings reaches something.
         const std::string why = prefPageWhy(p);
         const bool on = d.page == p && why.empty();
         const std::string id = std::string("pref:page:") + p;
-        if (on) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::control));
-        else if (why.empty() && hot(id)) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::hoverFill));
-        text(p, {card.x + 18, y + 6, 160, 14}, 12, on ? C::textStrong : why.empty() ? C::textMuted : C::textOff);
-        auto& h = hit({card.x + 8, y, 173, 26}, id);
-        if (why.empty()) h.down = [this, page = std::string(p)](const Mouse&) { m_dialog->page = page; };
+        const Rect row{list.x + 1, y, list.w - 2, 24};
+        if (on) m_c->fillRect(row, T(ControlInk::ground));
+        else if (why.empty()) hoverGround(id, row, 0, C::hoverFill);
+        text(p, {row.x + 6, y + 5, row.w - 12, 14}, 12, !why.empty() ? Ink(C::textOff) : on ? Ink(C::textStrong) : lit(id, C::textStrong, C::text));
+        auto& h = hit(row, id);
+        if (why.empty()) h.down = [this, page = std::string(p)](const Mouse&) {
+            m_dialog->page = page;
+            m_prefScroll = 0;
+            m_editId.clear();
+            m_editText = nullptr;
+        };
         else {
             h.tip = p;
             h.tipWhy = why;
         }
-        y += 27;
+        y += 24;
     }
     paintPrefsPage(card, d.page);
 
-    const float by = card.bottom() - 36;
-    dialogButton("pref:help", {card.x + 16, by, 45, 24}, "Help", false, nullptr);
+    const float by = card.bottom() - 37;
+    const float helpW = std::ceil(measure(shownText("Help"), 12, 500)) + 20;
+    dialogButton("pref:help", {card.x + 20, by, helpW, 24}, "Help", false, [this] { m_host.openUrl("https://help.effectdraft.com/"); });
+    dialogButton("pref:reset", {card.x + 20 + helpW + 8, by, std::ceil(measure(shownText("Reset…"), 12, 500)) + 20, 24}, "Reset…", false, [this] { resetPrefs(); });
     dialogButton("pref:cancel", cancelRect(card, by), "Cancel", false, [this] {
         m_prefs = m_prefsBefore;  // what was changed on the pages is put back
         applyLabels();

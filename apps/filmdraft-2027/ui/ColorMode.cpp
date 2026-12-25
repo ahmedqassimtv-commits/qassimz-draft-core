@@ -854,9 +854,8 @@ void Editor::paintClipGrid(const Rect& b) {
     // The size of the pictures
     m_c->fillRect({b.x, body.bottom(), b.w, 1}, T(C::barBorder));
     text(std::to_string(clips.size()) + " " + shownText(clips.size() == 1 ? "clip" : "clips"), {b.x + side, body.bottom() + 10, 100, 14}, 11.5f, C::textMuted);
-    const float x1 = b.right() - side - 6, x0 = std::max(b.x + side + 90, x1 - 110), cy = body.bottom() + 17, kx = x0 + float(size) * (x1 - x0);
-    m_c->fillRect({x0, cy - 1, x1 - x0, 2}, T(C::sliderTrack));
-    m_c->fillRoundRect({kx - 5, cy - 5, 10, 10}, 5, T(lit("grid:size", C::textStrong, C::text)));
+    const float x1 = b.right() - side - 6, x0 = std::max(b.x + side + 90, x1 - 110), cy = body.bottom() + 17;
+    sliderMark("grid:size", x0, x1, cy, size);
     hit({x0 - 8, cy - 11, x1 - x0 + 16, 22}, "grid:size", Cursor::Hand).down = [this, x0, x1](const Mouse& m) {
         const auto set = [this, x0, x1](const Mouse& mm) { m_prefs[prefKey("Clip Grid", "Size")] = std::clamp(double(mm.x - x0) / double(x1 - x0), 0.0, 1.0); };
         set(m);

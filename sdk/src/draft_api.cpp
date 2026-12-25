@@ -31,6 +31,7 @@
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
 #include "qd/core/Log.h"
+#include "qd/core/MemoryBudget.h"
 #include "qd/core/SafeFile.h"
 #include "qd/account/Account.h"
 #include "qd/hub/Hub.h"
@@ -3502,6 +3503,8 @@ const char* qd_decode_calibration_json(void) {
 
 void qd_decode_calibration_reset(void) { resetDecodeCalibration(); }
 
+void qd_memory_share_set(double gigabytes) { memory::setShare(gigabytes > 0 ? uint64_t(gigabytes * double(uint64_t(1) << 30)) : 0); }
+
 const char* qd_performance_profile_json(void) {
     try {
     static std::string out;
@@ -3927,6 +3930,7 @@ Json timelineJson(const Sequence& s) {
                 if (c->group) cj["group"] = Json(c->group);
                 if (c->linkGroup) cj["link"] = Json(c->linkGroup);
                 if (c->label) cj["label"] = c->label;
+                if (c->soundKind >= 0) cj["soundKind"] = c->soundKind;
                 cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
                 cj["volumeAnimated"] = c->volumeDb.isAnimated();
                 cj["opacity"] = double(c->motion.opacity.valueAt(Time{}));
@@ -5003,19 +5007,23 @@ int qd_media_relink(qd_project* p, const char* oldPath, const char* newPath) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
-int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhead, qd_id exclude, double* snapped) {
+int qd_snap_moving(qd_project* p, qd_id seq, double t, double tolerance, double playhead, const qd_id* moving, int count, double* snapped) {
     try {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     SnapOptions o;
     if (playhead >= 0) o.playhead = secs(playhead);
-    o.exclude = exclude;
+    for (int i = 0; moving && i < count; ++i) o.moving.insert(moving[i]);
     std::shared_lock pl(p->project->lock);
     auto r = snapTime(*s, secs(t), secs(tolerance), o);
     if (!r) return 0;
     if (snapped) *snapped = r->toDouble();
     return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhead, qd_id exclude, double* snapped) {
+    return qd_snap_moving(p, seq, t, tolerance, playhead, &exclude, 1, snapped);
 }
 
 const char* qd_match_frame_json(qd_project* p, qd_id seq, double t) {

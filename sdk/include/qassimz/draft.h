@@ -585,6 +585,8 @@ QD_API int qd_media_relink(qd_project* p, const char* old_path, const char* new_
 /* Snapping: the nearest clip edge / marker / playhead within tolerance seconds of t (playhead < 0: none;
  * exclude_clip: the clip being dragged). Returns 1 and writes *snapped, or 0 when nothing is close. */
 QD_API int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhead, qd_id exclude_clip, double* snapped);
+/* The same while several clips are carried: none of their own edges counts, so they are never held by the place they leave. */
+QD_API int qd_snap_moving(qd_project* p, qd_id seq, double t, double tolerance, double playhead, const qd_id* moving, int count, double* snapped);
 /* Match Frame: {"track": "...", "clip": "...", "path": "...", "sourceTime": 2.52} or "null". */
 QD_API const char* qd_match_frame_json(qd_project* p, qd_id seq, double t);
 /* Reverse Match Frame: [{"clip": "...", "time": 1.52}] where the sequence shows that source frame. */
@@ -904,6 +906,9 @@ QD_API const char* qd_hardware_info_json(void);
 /* {"machine": {...cores, RAM, GPU, codecs}, "profile": {...}} - the adaptive settings Draft Core picked for
  * this computer: tier, playback resolution budget, parallel frames, frame cache, automatic proxies. */
 QD_API const char* qd_performance_profile_json(void);
+/* How much of this computer's memory the program may use, in GB, out of what is installed; 0 = as the engine sees fit. The
+ * pictures kept to save work later are held to it from then on. */
+QD_API void qd_memory_share_set(double gigabytes);
 
 /* ---- interop: Adobe Photoshop */
 /* Opens a .psd/.psb and composites its layers. rgba = NULL to query size. */

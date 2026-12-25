@@ -91,14 +91,6 @@ qd_id Editor::addTrack(qd_id sequence, bool video) {
 
 std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, const char* none) const {
     std::vector<MenuItem> items;
-    MenuItem first;
-    first.label = none;
-    first.command = command + "0";
-    first.checked = now == 0;
-    items.push_back(first);
-    MenuItem line;
-    line.separator = true;
-    items.push_back(line);
     for (std::size_t i = 0; i < std::size(kLabels); ++i) {
         MenuItem it;
         it.label = kLabels[i].name;
@@ -107,6 +99,13 @@ std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, co
         it.swatch = kLabels[i].clip;
         items.push_back(it);
     }
+    MenuItem line, own;
+    line.separator = true;
+    own.label = none;
+    own.command = command + "0";
+    own.checked = now == 0;
+    items.push_back(line);
+    items.push_back(own);
     return items;
 }
 
@@ -279,7 +278,9 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         // Tell the playback engine the exact display pixel size BEFORE taking the first frame so frame 0 renders sharp.
         whole = lookRect(look, inner, program ? m_seqW : m_src.wide, program ? m_seqH : m_src.high);
         const float dots = m_c->scale().factor();
-        qd_playback_set_shown_size(pb, int(std::ceil(whole.w * dots)), int(std::ceil(whole.h * dots)));
+        if (program && m_outputW > 0 && outputs().empty()) m_outputW = m_outputH = 0;
+        // as large as the largest place it is seen in: the monitor here, or a whole screen it is sent to
+        qd_playback_set_shown_size(pb, std::max(program ? m_outputW : 0, int(std::ceil(whole.w * dots))), std::max(program ? m_outputH : 0, int(std::ceil(whole.h * dots))));
     }
     takePicture(program);
     const auto meet = [](const Rect& a, const Rect& b) {
@@ -327,7 +328,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         m_c->fillRoundRect(pic, 3, Color{(a.rgba & 0xFFFFFF00u) | 0x20u});
         m_c->strokeRoundRect(pic, 3, 1.5f, a);
     }
-    if (program && m_seq && safeMargins()) {  // where a caption is sure to be seen, and what may be cut
+    if (program && m_seq && (safeMargins() || titleMargins())) {  // where a caption is sure to be seen, and what may be cut
         const Rect f = lookRect(look, inner, m_seqW, m_seqH);
         m_c->pushClip(inner);
         for (const float part : {0.05f, 0.10f}) {
@@ -690,10 +691,7 @@ void Editor::paintProject(const Rect& b) {
     m_nextHits.back().tip = shownText("Freeform View");
     if (const float from = lx + 4 * step + 8, to = std::min(from + 70, rx - 5 * step - 8); to - from >= 40) {
         const Rect track{from, fy + 11, to - from, 2};
-        m_c->fillRoundRect(track, 1, T(C::sliderTrack));
-        const float kx = track.x + (m_tileZoom - 0.6f) / 1.4f * track.w;
-        m_c->fillRoundRect({kx - 5, fy + 7, 10, 10}, 5, T(C::panel));
-        m_c->strokeRoundRect({kx - 4.25f, fy + 7.75f, 8.5f, 8.5f}, 4.25f, 1.5f, T(C::text));
+        sliderMark("prj:zoom", track.x, track.right(), fy + 12, (m_tileZoom - 0.6f) / 1.4f);
         auto& zh = hit({track.x - 6, fy, track.w + 12, S::control}, "prj:zoom", Cursor::Hand);
         zh.down = [this, track](const Mouse& m) {
             auto set = [this, track](const Mouse& mm) { m_tileZoom = 0.6f + std::clamp((mm.x - track.x) / track.w, 0.f, 1.f) * 1.4f; };
@@ -1521,14 +1519,13 @@ void Editor::paintTimeline(const Rect& b) {
     says("Snap in Timeline", "S");
     iconButton("tl:link", "link", place(2), S::smallIcon, m_linked ? C::textStrong : C::textMuted, [this] { command("Linked Selection"); }, m_linked, C::controlRaised);
     says("Linked Selection", "");
-    iconButton("tl:marker", "marker2", place(3), S::smallIcon, C::textMuted, [this] { addMarker(); });
+    const bool follows = shows("Selection Follows Playhead", false);
+    iconButton("tl:follow", "follow-playhead", place(3), S::smallIcon, follows ? C::textStrong : C::textMuted, [this] { command("Selection Follows Playhead"); }, follows, C::controlRaised);
+    says("Selection Follows Playhead", "");
+    iconButton("tl:marker", "marker2", place(4), S::smallIcon, C::textMuted, [this] { addMarker(); });
     says("Add Marker", "M");
-    iconButton("tl:settings", "wrench", place(4), S::smallIcon, C::textMuted, [this, r = place(4)] { timelineView(r.x, r.bottom() + 4); });
+    iconButton("tl:settings", "wrench", place(5), S::smallIcon, C::textMuted, [this, r = place(5)] { timelineView(r.x, r.bottom() + 4); });
     says("Timeline display settings", "");
-    const bool canCaption = enabled("Create Captions…");
-    iconButton("tl:captions", "captions", place(5), S::smallIcon, canCaption ? C::textMuted : C::textOff, canCaption ? std::function<void()>([this] { command("Create Captions…"); }) : nullptr);
-    if (canCaption) says("Create Captions", "");
-    else says("Create Captions", "", itemDisabledReason("Create Captions…").c_str());
     // Areas: the headers; ruler to y + 54; tracks under it; scrollbars right (14) and bottom (12).
     const float hx = b.x + S::trackHeaders();
     const Rect ruler{hx, b.y, b.right() - S::vScroll - hx, 54};
@@ -1778,6 +1775,8 @@ void Editor::paintTimeline(const Rect& b) {
             }
     }
     const bool softer = prefBool("Appearance", "Reduce Contrast", false);
+    struct SoundBadge { std::string id; qd_id clip; Rect r; };
+    std::vector<SoundBadge> soundBadges;
     // What the clips' files are, looked up once: asking the whole project for every clip drawn cost clips times files.
     struct Facts { bool soundOnly = false, both = false, offline = false; double length = 0; };
     std::unordered_map<std::string_view, Facts> files;
@@ -1808,11 +1807,11 @@ void Editor::paintTimeline(const Rect& b) {
         const auto known = files.find(c.media);
         const Facts file = known != files.end() ? known->second : Facts{};
         const bool offline = file.offline;
-        // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a disabled clip is drawn at 40 %
-        const auto dim = [this, &c, shadow](Color col) {
+        // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a clip that is not seen or heard is drawn at 40 %
+        const auto dim = [this, runs = plays(c), shadow](Color col) {
             col = T(col);
             if (shadow) return Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.72f))};
-            return c.enabled ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
+            return runs ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
         };
         const Color label = offline ? rgb(0x5A2224) : clipLabel(c);
         // A sound clip is its label's colour made dark, and its waveform the same colour made light: whatever the label,
@@ -1826,7 +1825,7 @@ void Editor::paintTimeline(const Rect& b) {
         if (t.video && expanded && !shadow && !offline) paintPictures(c, {r.x, r.y + 14, r.w, r.h - 14});
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
-            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, look.wave);
+            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, dim(look.wave));
         }
         std::string name = (t.video ? shows("Show Video Names") : shows("Show Audio Names", false)) ? c.name : std::string();
         if (!name.empty() && file.both) name += t.video ? " [V]" : " [A]";  // one half of a file that has both
@@ -1839,10 +1838,10 @@ void Editor::paintTimeline(const Rect& b) {
         if (c.remapped && t.video) name += " · Time Remapping ▾";
         const Color nameColor = look.name;
         const bool badge = r.w > 30 && shows("Show FX Badges");
-        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (badge ? 28 : 12)), 13},
+        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (badge ? t.video ? 28 : 46 : 12)), 13},
              t.video ? 11.f : 10.5f, dim(nameColor));
         if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
-        if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays
+        if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && shows("Show Proxy Badges") && proxyFor(c.media)) {  // "PROXY" while a proxy plays
             const Rect badge{r.right() - 61, r.y + 2, 39, 12};
             m_c->fillRoundRect(badge, 2, rgba(0x000000AA));
             text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
@@ -1851,6 +1850,14 @@ void Editor::paintTimeline(const Rect& b) {
             // Always there: faint while the clip is as it came, as clear as its name once something was put on it or changed.
             const Color ink = dim(nameColor);
             icon("fx-clip", {r.right() - 18, r.y + 1, 13, 13}, c.fx || c.changed ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
+        }
+        if (badge && !t.video && expanded && r.w > 56 && shows("Show Audio Type Badges")) {  // what kind of sound it is; a press opens the panel that says it
+            static constexpr const char* kOf[] = {"mic", "music", "bell", "waves"};
+            const std::string id = "tl:sound:" + std::to_string(c.id);
+            const Color ink = dim(nameColor);
+            const Rect at{r.right() - 36, r.y + 1, 13, 13};
+            icon(c.soundKind >= 0 && c.soundKind < 4 ? kOf[c.soundKind] : "wave-audio", at, c.soundKind >= 0 || hot(id) ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
+            if (!shadow && at.x > m_tlArea.x) soundBadges.push_back({id, c.id, {at.x - 2, at.y, 17, 14}});
         }
         if (const auto late = m_outOfSync.find(c.id); !shadow && late != m_outOfSync.end() && r.w > 60) {
             // How far it has moved against what it came with, on red (Premiere).
@@ -1865,18 +1872,19 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->strokeRoundRect(r, 2, 1.5f, T(C::accent));
         } else if (sel) {
             m_c->fillRoundRect(r, 2, T(C::clipSelectedFill));
-            m_c->strokeRoundRect(r, 2, 1.5f, T(C::white));
+            m_c->strokeRoundRect({r.x + 1, r.y + 1, std::max(0.f, r.w - 2), r.h - 2}, 2, 2, T(C::white));
+            if (r.w > 12) m_c->strokeRoundRect({r.x + 2.5f, r.y + 2.5f, r.w - 5, r.h - 5}, 1, 1, rgba(0x00000073));  // the white is read on a pale clip too
         } else {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
         if (!shadow && expanded) paintFades(c, lineArea(c));
         if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
-        if (!shadow && r.w > 12) {  // a white corner: the file has nothing before its first frame, or after its last
+        if (!shadow && r.w > 12) {  // a white quarter in the corner: the file has nothing before its first frame, or after its last
             const double length = file.length;
             const double end = c.sourceIn + c.duration * std::fabs(c.speed), close = 0.5 / std::max(1.0, m_fps);
             const bool first = length > 0 && c.sourceIn < close, last = length > 0 && end > length - close;
-            if (c.reverse ? last : first) m_c->fillPolygon({{r.x, r.y}, {r.x + 5, r.y}, {r.x, r.y + 5}}, T(C::white));
-            if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 5, r.y}, {r.right(), r.y + 5}}, T(C::white));
+            if (c.reverse ? last : first) m_c->fillPolygon({{r.x, r.y}, {r.x + 6, r.y}, {r.x + 5.2f, r.y + 3}, {r.x + 3, r.y + 5.2f}, {r.x, r.y + 6}}, T(C::white));
+            if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 6, r.y}, {r.right() - 5.2f, r.y + 3}, {r.right() - 3, r.y + 5.2f}, {r.right(), r.y + 6}}, T(C::white));
         }
     }
     paintTransitions(pictures);
@@ -1941,6 +1949,17 @@ void Editor::paintTimeline(const Rect& b) {
         clipMenu(target, m.x, m.y);
     };
     ch.wheel = rh.wheel;
+    const auto over = ch.wheel;
+    for (const SoundBadge& s : soundBadges) {
+        auto& h = hit(s.r, s.id, Cursor::Hand);
+        h.tip = shownText("Essential Sound");
+        h.wheel = over;
+        h.down = [this, clip = s.clip](const Mouse&) {
+            m_selected = {clip};
+            refresh();
+            command("Essential Sound");
+        };
+    }
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
     const float vx = b.right() - S::vScroll;
     // One bar for the picture tracks and one for the sound: the bar is the stretch of tracks on screen, the circle at
@@ -2068,11 +2087,24 @@ bool Editor::toolDragClip(qd_id id, double delta) {
     return true;
 }
 
+// The rows of a clip in the timeline, in the order an editor's hand knows them. A row that cannot run now says why.
 void Editor::clipMenu(qd_id, float x, float y) {
-    const Menu* m = m_menus.contextMenu("CLIP IN TIMELINE");
-    if (!m) return;
-    auto items = m->items;
+    static constexpr std::array kRows{
+        "Cut", "Copy", "Paste Attributes…", "Remove Attributes…", "Clear", "Ripple Delete", "",
+        "Edit Original", "Replace With Clip>", "",
+        "Enable", "Unlink", "Group", "Ungroup", "Synchronize…", "Merge Clips…", "Nest…", "Make Subsequence", "Multi-Camera>", "",
+        "Label>", "",
+        "Speed/Duration…", "Scene Edit Detection…", "Audio Gain…", "Audio Channels…", "Frame Hold Options…", "Add Frame Hold", "Set to Frame Size", "Scale to Frame Size", "Adjustment Layer", "",
+        "Link Media…", "Make Offline…", "Rename…", "Make Subclip…", "Reveal in Finder…", "Reveal in Project", "Properties"};
     m_focus = "timeline";
+    std::vector<MenuItem> items;
+    for (std::string_view row : kRows) {
+        MenuItem it;
+        it.separator = row.empty();
+        it.submenu = row.ends_with('>');
+        it.label = std::string(it.submenu ? row.substr(0, row.size() - 1) : row);
+        items.push_back(std::move(it));
+    }
     itemRows(items, "clip:");
     bind(items);
     int now = -1;  // the colour they share, if they do
@@ -2080,13 +2112,11 @@ void Editor::clipMenu(qd_id, float x, float y) {
         if (m_selected.count(c.id)) now = now == -1 || now == c.label ? c.label : -2;
     for (auto& it : items)
         if (it.label == "Label") {
-            it.items = labelItems("label:", now, "By track or kind");
-            MenuItem line, group;
+            MenuItem group, line;
+            group.label = group.command = "Select Label Group";
             line.separator = true;
-            group.label = "Select Label Group";
-            group.command = "Select Label Group";
-            it.items.push_back(line);
-            it.items.push_back(group);
+            it.items = labelItems("label:", now, "By track or kind");
+            it.items.insert(it.items.begin(), {group, line});
             it.enabled = !m_exporting;
             it.reason.clear();
         }

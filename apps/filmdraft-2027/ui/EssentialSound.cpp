@@ -21,7 +21,7 @@ qd_id idOf(const Json& j) { return j.asU64(0); }
 
 enum Kind { None = -1, Dialogue, Music, Effects, Ambience };
 constexpr const char* kKinds[] = {"Dialogue", "Music", "SFX", "Ambience"};
-constexpr const char* kIcons[] = {"mic", "wave-audio", "fx", "review"};
+constexpr const char* kIcons[] = {"mic", "music", "bell", "waves"};
 // What each kind is brought to: speech over everything, the rest under it.
 constexpr double kLoudness[] = {-23, -25, -21, -30};
 
@@ -232,9 +232,7 @@ void Editor::paintEssentialSound(const Rect& all) {
             })();
         });
         const float t = float(std::clamp((v - lo) / (hi - lo), 0.0, 1.0)), cy = y + 8;
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        if (on) m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(on ? lit(id, C::textStrong, C::text) : C::textOff));
+        sliderMark(id, sliderX, sliderX + sliderW, cy, t, on);
         text(shownOf(v), {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, on ? C::accent : C::textOff, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, id, Cursor::Hand);
         h.down = [this, give, type, key, lo, hi, x = sliderX, w = sliderW, with, fresh = !n.id](const Mouse& m) {
@@ -300,9 +298,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         const float t = float(std::clamp(much, 0.0, 1.0)), cy = y + 8;
         const bool live = on && which >= 0;
         text("Amount", {b.x + 36, y + 1, 90, 14}, 12, live ? C::textMuted : C::textOff);
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        if (live) m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(live ? C::text : C::textOff));
+        sliderMark("es:" + type + ":much", sliderX, sliderX + sliderW, cy, t, live);
         char s[16];
         std::snprintf(s, sizeof s, "%.1f", much * 10);
         text(s, {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, live ? C::accent : C::textOff, 400, 2, true);
@@ -416,10 +412,8 @@ void Editor::paintEssentialSound(const Rect& all) {
     if (kind == Effects && part("Pan", {})) {
         const double pan = m_clipInfo.at("pan").asNumber();
         text("Position", {b.x + 26, y + 1, 90, 14}, 12, C::textMuted);
-        const float t = float(std::clamp((pan + 1) / 2, 0.0, 1.0)), cy = y + 8, mid = sliderX + sliderW / 2;
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        m_c->fillRect({std::min(mid, sliderX + sliderW * t), cy - 1, std::fabs(sliderX + sliderW * t - mid), 2}, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(C::text));
+        const float t = float(std::clamp((pan + 1) / 2, 0.0, 1.0)), cy = y + 8;
+        sliderMark("es:pan", sliderX, sliderX + sliderW, cy, t);
         const int v = int(std::lround(pan * 100));
         text(v == 0 ? std::string("0") : (v < 0 ? "L " : "R ") + std::to_string(std::abs(v)), {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, C::accent, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, "es:pan", Cursor::Hand);
@@ -448,10 +442,8 @@ void Editor::paintEssentialSound(const Rect& all) {
         text("Level", {b.x + 26, y + 1, 90, 14}, 12, C::textMuted);
         const auto along = [](double v) { return std::clamp((v + 40) / 55, 0.0, 1.0); };
         const float t = float(along(db)), cy = y + 8;
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRect({sliderX + sliderW * float(along(0)), cy - 5, 1, 10}, T(C::textFaint));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(C::text));
+        sliderMark("es:level", sliderX, sliderX + sliderW, cy, t);
+        if (std::fabs(along(0) - t) * sliderW > 9) m_c->fillRect({sliderX + sliderW * float(along(0)), cy - 5, 1, 10}, T(C::textFaint));
         char s[24];
         std::snprintf(s, sizeof s, "%.1f dB", std::fabs(db) < 0.05 ? 0.0 : db);
         text(s, {sliderX + sliderW + 4, y + 1, 62, 14}, 11.5f, C::accent, 400, 2, true);

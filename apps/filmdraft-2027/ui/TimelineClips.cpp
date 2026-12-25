@@ -77,6 +77,19 @@ void Editor::withGroups(std::set<qd_id>& ids) const {
         if (c.group && groups.count(c.group)) ids.insert(c.id);
 }
 
+bool Editor::anyLinked() const {
+    return std::ranges::any_of(m_clips, [this](const ClipView& c) {
+        return c.link && m_selected.count(c.id) && std::ranges::any_of(m_clips, [&](const ClipView& o) { return o.id != c.id && o.link == c.link; });
+    });
+}
+
+// Whether a clip is seen or heard: it is on, its track is not hidden or muted, and no other sound track plays alone.
+bool Editor::plays(const ClipView& c) const {
+    if (!c.enabled || c.track >= m_tracks.size()) return c.enabled;
+    const TrackView& t = m_tracks[c.track];
+    return !t.muted && (t.video || t.solo || std::ranges::none_of(m_tracks, [](const TrackView& o) { return !o.video && o.solo; }));
+}
+
 void Editor::groupSelected(bool on) {
     const std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
     if (!m_project || ids.empty()) return;
@@ -153,8 +166,9 @@ void Editor::timelineView(float x, float y) {
         items[i].enabled = shows("Show Video Thumbnails");
         if (!items[i].enabled) items[i].reason = "Turn on Show Video Thumbnails first.";
     }
-    row("Show Video Names");
     row("Show Opacity Line", false);
+    row("Show Video Names");
+    row("Show Video Fade Handles");
     line();
     row("Show Audio Waveforms");
     row("Rectified Audio Waveforms");
@@ -162,15 +176,19 @@ void Editor::timelineView(float x, float y) {
     row("Dynamic Audio Waveforms");
     row("Show Volume Line");
     row("Show Audio Names", false);
+    row("Show Audio Fade Handles");
+    row("Show Audio Type Badges");
+    row("Show Audio Channel Labels");
+    line();
+    row("Show Through Edits");
+    row("Show FX Badges");
+    row("Show Proxy Badges");
+    row("Show Clip Durations", false);
     line();
     row("Clips Take the Track's Colour");
     row("Fill Tracks", false);
     line();
-    row("Show Clip Durations", false);
-    row("Show Through Edits");
-    row("Show FX Badges");
-    line();
-    for (const char* label : {"Expand All Tracks", "Minimize All Tracks"}) {
+    for (const char* label : {"Minimize All Tracks", "Expand All Tracks"}) {
         MenuItem m;
         m.label = m.command = label;
         items.push_back(m);

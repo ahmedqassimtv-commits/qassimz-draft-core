@@ -635,8 +635,9 @@ Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& cli
             starts[i] = ref->start - Time(Rational(lag, kEnvelopeRate));
         }
     }
-    for (const auto& s : starts)
-        if (s < Time{}) return makeError("synchronizing would move a clip before the start of the sequence");
+    // One that began before the others would start before the sequence does: then all of them come later by that much.
+    if (const Time first = *std::ranges::min_element(starts); first < Time{})
+        for (Time& s : starts) s -= first;
     return edit(seq, "Synchronize", [this, &seq, clips, starts]() -> Result<void> {
         std::set<ObjectId> moved;
         for (std::size_t i = 0; i < clips.size(); ++i) {
@@ -1432,7 +1433,7 @@ std::vector<Time> snapPoints(const Sequence& seq, const SnapOptions& opts) {
     if (opts.clipEdges)
         for (const auto& t : allTracks(seq))
             for (const auto& c : t->clips)
-                if (c->id != opts.exclude) {
+                if (c->id != opts.exclude && !opts.moving.contains(c->id)) {
                     pts.push_back(c->start);
                     pts.push_back(c->end());
                 }
