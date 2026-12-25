@@ -394,8 +394,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // panel it is the gap that gives, not the string.
     const std::string tcPos = program ? shownTime(pos) : timecode(pos, fps), tcDur = program ? shownTime(dur) : timecode(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
-    const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(lookLabel(m_look[look]), 11)) + 30;
-    const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
+    const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = pickerWidth(lookLabel(m_look[look]), 20);
+    const float chipW = pickerWidth(qualityLabel(program ? m_quality : m_sourceQuality), 20);
     // Where the row has no air left for all of it the wrench goes: its menu is the picture's right-click too.
     const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - chipW - 14 >= 5 * 10;
     const float wrenchX = wrench ? durRight - durw - 12 - 14 : durRight - durw;

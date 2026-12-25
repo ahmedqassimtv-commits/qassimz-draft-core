@@ -906,6 +906,32 @@ FTEST(filmdraft_what_the_pointer_lights_comes_and_goes) {
     FCHECK(at(draw(true)) == rest);
 }
 
+// A dialog worked with the keyboard: Tab goes round its controls and comes back, and Enter on the one it is on is a press.
+FTEST(filmdraft_a_dialog_is_worked_with_the_keyboard) {
+    Desk d("fd_hand_keyed");
+    if (!d.ready) return;
+    d.ed.command("Sequence…");
+    d.paint();
+    std::set<std::string> seen;
+    std::string first;
+    for (int i = 0; i < 80; ++i) {
+        FCHECK(d.ed.key(fd::KeyTab, 0));
+        d.paint();
+        const std::string now = d.ed.keyedForTests();
+        FCHECK(!now.empty());
+        if (i == 0) first = now;
+        else if (now == first) break;
+        seen.insert(now);
+    }
+    FCHECK(seen.count("ns:cancel") == 1 && seen.size() >= 5);
+    FCHECK(d.ed.keyedForTests() == first);  // round once
+    for (int i = 0; i < 80 && d.ed.keyedForTests() != "ns:cancel"; ++i) d.ed.key(fd::KeyTab, kShift), d.paint();
+    FCHECK(d.ed.dialogForTests() == "new-sequence");
+    d.ed.key(fd::KeyEnter, 0);
+    d.paint();
+    FCHECK(d.ed.dialogForTests().empty());
+}
+
 FTEST(filmdraft_a_new_project_opens_on_its_files) {
     Desk d("fd_hand_new_project");
     if (!d.ready) return;

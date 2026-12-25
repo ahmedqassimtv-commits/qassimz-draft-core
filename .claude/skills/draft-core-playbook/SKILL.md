@@ -21,6 +21,7 @@ description: How work on Draft Core, DraftUI and FilmDraft Pro is actually done 
 | وقت حركة أو منحناها | `draftui/include/draftui/Motion.h` |
 | حاجة بتتحرك من حالة لحالة | `draftui::Flow` (`Flow.h`): اطلب القيمة، وهو يفتكر كانت فين |
 | زرار، مفتاح، سهم فتح، خط التاب | `apps/filmdraft-2027/ui/Moves.cpp` و`Ui.cpp` |
+| ارتفاع أو دوران أو مسافة في زرار أو خانة أو قائمة | `draftui/include/draftui/Component.h`، والرسم في `Editor::picker` و`fieldBox` |
 | مقاس أو لون من التصميم | `DesignTokens.h` (مولّد بـ `tools/draftui/gen_design_tokens.py`، ما يتعدلش بإيدك) |
 | الشاشة كلها والرسم الجزئي | `ui/Frame.cpp`: `paint` و`paintMoving` |
 | التايم لاين | `ui/Panels.cpp` (اللوحة)، `TimelineClips.cpp`، `TimelineEdit.cpp`، `TimelineLines.cpp`، `Transitions.cpp`، `TrackHeader.cpp` |
@@ -57,6 +58,8 @@ cmake --build --preset windows-release --target filmdraft # البرنامج ب�
 - **الرسم الجزئي لازم يطلع نفس الصورة** اللي الرسم الكامل بيطلعها، بكسل ببكسل. فيه اختبار بيقارن، وأول ثلاث رسمات كاملة لأن أول رسمة مقاساتها لسه بتتظبط.
 - **مسارين لنفس اللون لازم يحسبوا نفس الحساب.** محوّل FFmpeg بيقص الكسر والشيدر بيقرّب، فالمعاينة والتصدير طلعوا مختلفين بدرجة. الحساب بقى واحد في `FramePlanes::pixels` و`yuv_expand.comp`: لو غيّرت واحد غيّر التاني.
 - **ما تحسبش لون في النص قبل الثيم.** الثيم بيترجم ألوان محددة، واللون اللي في النص مش في الجدول. استخدم `Ink`.
+- **الكلام فوق اللون الأساسي** لازم يبقى مقروء على اللون اللي متظبط فعلاً: الأبيض بتاع الأزرق ما يتقراش على الكهرماني (`Theme.cpp`).
+- **أسماء زي `near` و`far` و`min`** ماكروهات في windows.h، وبتقع على Windows بس.
 - **أيقونة بلون جديد في كل فريم** معناها ملف SVG جديد يتجهز في كل فريم. عشان كده الخطوات 8 بس (`stepped`).
 - **آخر خطوة في الحركة لازم تترسم** بعد ما وقتها يخلص، وإلا العنصر بيقف قبل مكانه بشوية.
 - **MSVC مش GCC:** structured binding جوه lambda متداخلة بيعدّي هنا ويقع هناك.

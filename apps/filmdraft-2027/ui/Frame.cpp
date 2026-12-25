@@ -179,7 +179,9 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
                 wash(m_nextHits[i]);
                 break;
             }
+    m_dialogHits = m_nextHits.size();
     paintDialog(width, height);
+    paintKeyed();
     if (!m_pressed.empty())
         for (std::size_t i = washedBeforeDialog; i < m_nextHits.size(); ++i)
             if (m_nextHits[i].id == m_pressed) {

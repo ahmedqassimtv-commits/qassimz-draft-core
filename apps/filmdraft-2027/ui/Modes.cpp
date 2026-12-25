@@ -75,7 +75,7 @@ const char* const kGroupNames[] = {"Video", "Audio only", "Image sequence", "Sti
 }  // namespace
 
 void Editor::toggleSwitch(const std::string& id, float x, float y, bool& value, bool enabled) {
-    switchMark(id, {x, y, 26, 14}, value, enabled);
+    switchMark(id, {x + 26 - kSmall.switchWidth, y, kSmall.switchWidth, kSmall.switchHeight}, value, enabled);  // its end stays where it was
     if (!enabled) return;
     auto& h = hit({x - 2, y - 3, 30, 20}, id, Cursor::Hand);
     h.gives = true;
@@ -310,14 +310,12 @@ void Editor::paintImportPage(const Rect& a) {
     ry += 24;
     text("Name", {rx + 17, ry, 70, 14}, 12, C::textMuted);
     std::string pname = m_project ? m_projectName : "Untitled";
-    m_c->fillRoundRect({rx + 95, ry - 5, 209, 24}, 4, T(C::field));
-    m_c->strokeRoundRect({rx + 95, ry - 5, 209, 24}, 4, 1, T(C::fieldRing));
-    text(pname, {rx + 103, ry, 193, 14}, 12, C::text);
+    fieldBox("imp:", {rx + 95, ry - 5, 209, 24}, false);
+    text(pname, {rx + 105, ry, 189, 14}, 12, C::text);
     ry += 28;
     text("Location", {rx + 17, ry, 70, 14}, 12, C::textMuted);
-    m_c->fillRoundRect({rx + 95, ry - 5, 209, 24}, 4, T(C::field));
-    m_c->strokeRoundRect({rx + 95, ry - 5, 209, 24}, 4, 1, T(C::fieldRing));
-    text(m_projectPath.empty() ? std::string("Not saved yet") : u8s(u8p(m_projectPath).parent_path()), {rx + 103, ry, 193, 14}, 12,
+    fieldBox("imp:", {rx + 95, ry - 5, 209, 24}, false);
+    text(m_projectPath.empty() ? std::string("Not saved yet") : u8s(u8p(m_projectPath).parent_path()), {rx + 105, ry, 189, 14}, 12,
          m_projectPath.empty() ? C::textFaint : C::text);
     ry += 33;
     m_c->fillRect({rx + 17, ry, 287, 1}, T(C::barBorder));

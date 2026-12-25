@@ -50,20 +50,21 @@ bool mediaFile(const fs::path& p) {
 }  // namespace
 
 void Editor::searchField(const std::string& id, const Rect& r, std::string_view placeholder) {
-    m_c->fillRoundRect(r, 4, T(C::field));
-    m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
-    icon("search", {r.x + 8, r.y + 6, 13, 13}, C::textFaint);
-    text(placeholder, {r.x + 27, r.y + 5, r.w - 34, 14}, 12, C::textFaint);
+    fieldBox(id, r, false, true);
+    icon("search", {r.x + kSmall.edge, r.y + (r.h - kSmall.icon) / 2, kSmall.icon, kSmall.icon}, ControlInk::hint);
+    const float in = kSmall.edge + kSmall.icon + kSmall.gap;
+    text(placeholder, {r.x + in, r.y + (r.h - kSmall.line) / 2, r.w - in - kSmall.edge, kSmall.line}, kSmall.font, ControlInk::hint);
     hit(r, id, Cursor::IBeam);
 }
 
 void Editor::searchField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder) {
     const bool editing = m_editId == id;
-    m_c->fillRoundRect(r, 4, T(C::field));
-    m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : C::fieldRing));
-    icon("search", {r.x + 8, r.y + 6, 13, 13}, C::textFaint);
-    if (value.empty() && !editing) text(placeholder, {r.x + 27, r.y + 5, r.w - 34, 14}, 12, C::textFaint);
-    fieldLine(id, value, {r.x + 27, r.y + 5, r.w - 34, 14}, r, 12, C::text);
+    fieldBox(id, r, editing, true);
+    icon("search", {r.x + kSmall.edge, r.y + (r.h - kSmall.icon) / 2, kSmall.icon, kSmall.icon}, ControlInk::hint);
+    const float in = kSmall.edge + kSmall.icon + kSmall.gap;
+    const Rect line{r.x + in, r.y + (r.h - kSmall.line) / 2, r.w - in - kSmall.edge, kSmall.line};
+    if (value.empty() && !editing) text(placeholder, line, kSmall.font, ControlInk::hint);
+    fieldLine(id, value, line, r, kSmall.font, ControlInk::ink);
 }
 
 // ---------------------------------------------------------------- Markers

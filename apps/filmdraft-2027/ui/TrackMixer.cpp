@@ -25,13 +25,29 @@ enum Mode { Off, Read, Latch, Touch, Write };
 constexpr const char* kModes[] = {"Off", "Read", "Latch", "Touch", "Write"};
 constexpr int kSlots = 5;
 constexpr float kStrip = 112, kGap = 3, kSlot = 18, kRail = 20, kTransport = 30;
-constexpr double kTop = 6, kFloor = -60;  // the fader's two ends; at the bottom the strip is silent
+constexpr double kTop = 15, kFloor = -60;  // the fader's two ends; at the bottom the strip is silent
+constexpr double kMeterFloor = -60;
+// Where a level stands on the fader, 0 at the bottom: wide where a mix is made, narrow where it is nearly silent.
+constexpr std::pair<double, double> kTaper[] = {{-60, 0}, {-37, 0.063}, {-31, 0.096}, {-25, 0.142}, {-19, 0.211}, {-16, 0.257}, {-13, 0.314}, {-10, 0.383},
+                                                {-7, 0.471}, {-4, 0.575}, {-2, 0.659}, {0, 0.75}, {2, 0.789}, {4, 0.828}, {6, 0.862}, {8, 0.897}, {10, 0.929}, {13, 0.969}, {15, 1}};
 constexpr double kSilence = -96;
 
 qd_id idOf(const Json& j) { return j.asU64(0); }
 
-double dbAt(double t) { return t <= 0 ? kSilence : kFloor + t * (kTop - kFloor); }
-double alongOf(double db) { return std::clamp((db - kFloor) / (kTop - kFloor), 0.0, 1.0); }
+double dbAt(double t) {
+    if (t <= 0) return kSilence;
+    const auto up = std::ranges::find_if(kTaper, [t](const auto& p) { return p.second >= t; });
+    if (up == std::end(kTaper)) return kTop;
+    const auto low = up == std::begin(kTaper) ? up : up - 1;
+    return up == low ? low->first : low->first + (up->first - low->first) * (t - low->second) / (up->second - low->second);
+}
+double alongOf(double db) {
+    if (db <= kFloor) return 0;
+    const auto up = std::ranges::find_if(kTaper, [db](const auto& p) { return p.first >= db; });
+    if (up == std::end(kTaper)) return 1;
+    const auto low = up - 1;
+    return low->second + (up->second - low->second) * (db - low->first) / (up->first - low->first);
+}
 
 std::string dbText(double db) {
     if (db <= kFloor) return "-\u221e";
@@ -65,9 +81,9 @@ const Json& Editor::soundEffects() {
 
 // A round control: the arc of what it can be, the part up to its value, and its hand.
 void Editor::paintKnob(const std::string& id, float cx, float cy, float radius, double t, bool fromMiddle, bool live, std::function<void(double)> set,
-                       std::function<void()> let, std::function<void()> home) {
+                       std::function<void()> let, std::function<void()> home, bool ring) {
     t = std::clamp(t, 0.0, 1.0);
-    draftui::drawKnob(*m_c, {cx, cy, radius, t, fromMiddle, hot(id), live}, [this](Color c) { return T(c); });
+    draftui::drawKnob(*m_c, {cx, cy, radius, t, fromMiddle, hot(id), live, ring}, [this](Color c) { return T(c); });
     if (!live) return;
     auto& h = hit({cx - radius - 2, cy - radius - 2, 2 * radius + 4, 2 * radius + 4}, id, Cursor::SizeNS);
     h.down = [this, t, set, let](const Mouse& m) {
@@ -207,12 +223,13 @@ void Editor::paintAudioMixer(const Rect& b) {
     const Rect area{b.x + kRail, b.y, b.w - kRail, bottom - b.y};
     // Every strip holds the same things at the same heights; what is left over goes to the faders. Too low a panel scrolls.
     const float rackH = rack ? 2 * kSlots * kSlot + 8 + 66 + 8 : 0;
-    const float above = 8 + rackH + 24 + 66 + 24 + 26, below = 22 + 26, least = above + 110 + below;
+    const float above = 8 + rackH + 24 + 24 + 74 + 24 + 26, below = 22 + 26, least = above + 110 + below;
     const float high = std::max(area.h, least);
     m_mixerY = std::clamp(m_mixerY, 0.f, high - area.h);
-    const Rect mixR{area.right() - kStrip - 4, area.y, kStrip, area.h};
-    const Rect lane{area.x, area.y, std::max(0.f, mixR.x - kGap - area.x), area.h};
     const float wide = float(strips.size() - 1) * (kStrip + kGap);
+    // The mix stands right after the tracks, and at the edge when they do not all fit.
+    const Rect mixR{std::min(area.right() - kStrip - 4, area.x + wide), area.y, kStrip, area.h};
+    const Rect lane{area.x, area.y, std::max(0.f, mixR.x - kGap - area.x), area.h};
     m_mixerX = std::clamp(m_mixerX, 0.f, std::max(0.f, wide - lane.w));
     hit(area, "mix:area").wheel = [this, tall = high > area.h + 1](float notches, unsigned mods) {
         (tall && !(mods & ModShift) ? m_mixerY : m_mixerX) -= notches * 40;
@@ -255,7 +272,8 @@ void Editor::paintAudioMixer(const Rect& b) {
         const std::size_t firstHit = m_nextHits.size();
         m_c->pushClip(within);
         const Rect r{x, area.y + 4 - m_mixerY, kStrip, high - 8};
-        m_c->fillRoundRect(r, 4, T(master ? rgb(0x262626) : submix ? rgb(0x242424) : rgb(0x222222)));
+        if (submix) m_c->fillRect(r, T(rgb(0x222222)));
+        m_c->fillRect({r.right() + 1, r.y, 1, r.h}, T(C::divider));
         const float left = r.x + 6, w = kStrip - 12, cx = r.x + kStrip / 2;
         float y = r.y + 4;
         if (rack) {
@@ -394,6 +412,26 @@ void Editor::paintAudioMixer(const Rect& b) {
             }
             y = r.y + 4 + rackH;
         }
+        // What it records from: one device for all of them, the one in the preferences.
+        if (kind == "track") {
+            constexpr const char* kOwn = "Default microphone";
+            const std::string now = prefString("Audio Hardware", "Default input", kOwn);
+            dropdown("mix:in:" + sid, {left, y, w, 19}, now.empty() || now == kOwn ? shownText("System default") : now, [this, now, x0 = left, y0 = y + 19] {
+                std::vector<MenuItem> items{item("System default", kOwn, now.empty() || now == kOwn)};
+                (void)audioDevices();  // asks again when it has been a while; the list that is there is shown
+                {
+                    std::lock_guard lk(m_devices->m);
+                    if (m_devices->inputs.isArray())
+                        for (const Json& d : m_devices->inputs.asArray()) items.push_back(item(d.at("name").asString(), d.at("name").asString(), d.at("name").asString() == now));
+                }
+                const std::string pick = menu(items, x0, y0);
+                if (pick.empty()) return;
+                m_prefs[prefKey("Audio Hardware", "Default input")] = pick;
+                savePrefs();
+            });
+            m_nextHits.back().tip = shownText("Input");
+        }
+        y += 24;
         // Where its sound goes.
         if (!master)
             dropdown("mix:out:" + sid, {left, y, w, 19}, idOf(s.at("output")) ? name(idOf(s.at("output"))) : shownText("Mix"),
@@ -412,20 +450,22 @@ void Editor::paintAudioMixer(const Rect& b) {
         y += 24;
         // Balance.
         const double pan = s.at("pan").asNumber();
-        paintKnob("mix:pan:" + sid, cx, y + 22, 17, (pan + 1) / 2, true, true, [this, s](double t) { moveLevel(s, true, std::fabs(t - 0.5) < 0.012 ? 0 : t * 2 - 1); },
-                  [this, id] { releaseLevel(id, true); }, [this, s, id] { moveLevel(s, true, 0); releaseLevel(id, true); });
-        text("L", {cx - 34, y + 28, 12, 12}, 10, C::textFaint, 600, 1);
-        text("R", {cx + 22, y + 28, 12, 12}, 10, C::textFaint, 600, 1);
+        if (!master) {
+        paintKnob("mix:pan:" + sid, cx, y + 23, 20, (pan + 1) / 2, true, true, [this, s](double t) { moveLevel(s, true, std::fabs(t - 0.5) < 0.012 ? 0 : t * 2 - 1); },
+                  [this, id] { releaseLevel(id, true); }, [this, s, id] { moveLevel(s, true, 0); releaseLevel(id, true); }, true);
+        text("L", {cx - 36, y + 34, 12, 12}, 11, C::accent, 400, 1);
+        text("R", {cx + 24, y + 34, 12, 12}, 11, C::accent, 400, 1);
         {
             const double shown = std::round(pan * 1000) / 10;
             char figure[16];
             std::snprintf(figure, sizeof figure, "%g", shown);
-            valueCell("mix:panv:" + sid, cx - measure(figure, 12) / 2, y + 52, shown, "", -100, 100, 0.5, true, [this, s, id](double v) {
+            valueCell("mix:panv:" + sid, cx - measure(figure, 12) / 2, y + 58, shown, "", -100, 100, 0.5, true, [this, s, id](double v) {
                 moveLevel(s, true, v / 100);
                 releaseLevel(id, true);
             });
         }
-        y += 66;
+        }
+        y += 74;
         const int mode = int(s.at("automation").asNumber(Read));
         dropdown("mix:auto:" + sid, {left, y, w, 19}, shownText(kModes[std::clamp(mode, 0, 4)]), [this, id, mode, s, x0 = left, y0 = y + 19] {
             std::vector<MenuItem> items;
@@ -445,8 +485,9 @@ void Editor::paintAudioMixer(const Rect& b) {
             const auto button = [&](const char* l, float bx, bool on, Color onFill, const char* tip, std::function<void()> act) {
                 const Rect k{bx, y, 24, 18};
                 const std::string hid = std::string("mix:") + l + ":" + sid;
-                m_c->fillRoundRect(k, 3, T(on ? onFill : lit(hid, C::controlRaised, C::control)));
-                text(l, k, 10, on ? C::onAccent : C::textMuted, 700, 1);
+                if (on) m_c->fillRoundRect(k, 3, T(onFill));
+                else hoverGround(hid, k, 3, C::controlRaised);
+                text(l, k, 11, on ? C::onAccent : C::textMuted, on ? 700 : 400, 1);
                 auto& h = hit(k, hid, Cursor::Hand);
                 h.tip = shownText(tip);
                 h.down = [act = std::move(act)](const Mouse&) { act(); };
@@ -465,28 +506,38 @@ void Editor::paintAudioMixer(const Rect& b) {
         }
         y += 26;
         // The fader, its scale, and the meter of what is heard.
-        const float ft = y + 8, fb = r.bottom() - below - 6, h = std::max(20.f, fb - ft), fx0 = left + 16, sx = left + 30, mx = r.right() - 32;
+        const float ft = y + 8, fb = r.bottom() - below - 6, h = std::max(20.f, fb - ft), fx0 = left + 26, mx = left + 44, sx = mx + 26;
         const auto yOf = [&](double db) { return ft + float(1 - alongOf(db)) * h; };
-        const int every = h > 230 ? 6 : 12;
-        for (int db = int(kTop); db >= int(kFloor); db -= 3) {
-            const bool named = db % every == 0 || db == int(kTop);
-            m_c->fillRect({sx - 2, std::round(yOf(db)), named ? 7.f : 4.f, 1}, T(db == 0 ? C::textMuted : named ? C::rulerMajor : C::rulerMinor));
-            if (named) text(db == int(kFloor) ? "-\u221e" : std::to_string(db), {sx + 6, yOf(db) - 6, 22, 12}, 9.5f, db == 0 ? C::text : C::textFaint, 400, 2);
+        const auto meterAt = [&](double db) { return ft + float(std::clamp(db / kMeterFloor, 0.0, 1.0)) * h; };
+        // The fader's levels on its left, as many as there is room for; those of the meter on its right.
+        float last = -100;
+        for (auto p = std::rbegin(kTaper); p != std::rend(kTaper); ++p) {
+            const float at = std::round(yOf(p->first));
+            m_c->fillRect({fx0 - 7, at, 14, 1}, T(p->first == 0 ? C::textMuted : C::rulerMinor));
+            if (at - last < 13 || (p->first != 0 && std::fabs(at - yOf(0)) < 13) || (p->first > kFloor && yOf(kFloor) - at < 13)) continue;
+            last = at;
+            text(p->first <= kFloor ? "-\u221e" : std::to_string(int(p->first)), {left - 4, at - 6, 20, 12}, 10, p->first == 0 ? C::text : C::textMuted, 400, 2);
+        }
+        const int every = h > 170 ? 6 : 12;
+        for (int db = 0; db >= int(kMeterFloor); db -= 2) {
+            const bool named = db % every == 0;
+            m_c->fillRect({sx, std::round(meterAt(db)), named ? 5.f : 3.f, 1}, T(named ? C::rulerMajor : C::rulerMinor));
+            if (named) text(db == int(kMeterFloor) ? "dB" : std::to_string(db), {sx + 4, meterAt(db) - 6, 24, 12}, 10, C::textMuted, 400, 2);
         }
         const auto themed = [this](Color c) { return T(c); };
         draftui::drawFaderLine(*m_c, fx0, ft, h, themed);
         const StripLevel l = m_stripLevels.count(id) ? m_stripLevels[id] : StripLevel{};
-        for (std::size_t c = 0; c < 2; ++c) draftui::drawLevel(*m_c, {.x = mx + float(c) * 12, .top = ft, .height = h, .now = l.now[c], .held = l.held[c]}, yOf, themed);
+        for (std::size_t c = 0; c < 2; ++c) draftui::drawLevel(*m_c, {.x = mx + float(c) * 11.5f, .top = ft, .width = 10.5f, .height = h, .now = l.now[c], .held = l.held[c]}, meterAt, themed);
         const double db = s.at("volumeDb").asNumber();
         const std::string grip = "mix:fader:" + sid;
         const float gy = yOf(db);
         draftui::drawFaderGrip(*m_c, fx0, gy, hot(grip), themed);
         auto& hand = hit({fx0 - 13, ft - 8, 26, h + 16}, grip, Cursor::SizeNS);
         hand.down = [this, s, ft, h, id, gy](const Mouse& m) {
-            const float grab = std::fabs(m.y - gy) <= 9 ? m.y - gy : 0;  // on the grip it comes along as it was taken; elsewhere it jumps there
+            const float grab = std::fabs(m.y - gy) <= 14 ? m.y - gy : 0;  // on the grip it comes along as it was taken; elsewhere it jumps there
             const auto set = [this, s, ft, h, grab](const Mouse& mm) {
                 const double t = 1 - std::clamp((mm.y - grab - ft) / h, 0.f, 1.f), v = dbAt(t);
-                moveLevel(s, false, std::fabs(v) < 0.4 ? 0 : v);
+                moveLevel(s, false, std::fabs(t - alongOf(0)) * h < 3 ? 0 : v);  // it holds on to 0
             };
             startDrag(set, [this, id](const Mouse&) { releaseLevel(id, false); }, Cursor::SizeNS);
             if (grab == 0) set(m);
@@ -498,12 +549,12 @@ void Editor::paintAudioMixer(const Rect& b) {
         // The figure under it, and the name.
         const float vy = r.bottom() - below + 9;
         if (db <= kFloor) {
-            text(dbText(db), {left, vy - 7, w, 14}, 12, C::accent, 400, 1);
+            text(dbText(db), {fx0 - 20, vy - 7, 40, 14}, 12, C::accent, 400, 1);
         } else {
             const double shown = std::round(db * 10) / 10;
             char figure[16];
             std::snprintf(figure, sizeof figure, "%g", shown);
-            valueCell("mix:db:" + sid, cx - (measure(figure, 12) + 18) / 2, vy, shown, "dB", kSilence, kTop, 0.1, true, [this, s, id](double v) {
+            valueCell("mix:db:" + sid, fx0 - measure(figure, 12) / 2, vy, shown, "", kSilence, kTop, 0.1, true, [this, s, id](double v) {
                 moveLevel(s, false, v);
                 releaseLevel(id, false);
             });
@@ -511,7 +562,6 @@ void Editor::paintAudioMixer(const Rect& b) {
         const int label = int(s.at("label").asNumber(0));
         const Rect plate{left - 2, r.bottom() - 24, w + 4, 20};
         const Color ground = label > 0 && label <= int(std::size(kLabels)) ? kLabels[std::size_t(label - 1)].clip : master ? C::controlRaised : submix ? rgb(0x4B5563) : rgb(0x2F6F8F);
-        m_c->fillRoundRect(plate, 3, T(ground));
         std::string shown = master ? shownText("Mix") : s.at("name").asString();
         if (kind == "track") {
             int n = 0;
@@ -519,11 +569,14 @@ void Editor::paintAudioMixer(const Rect& b) {
                 if (t.at("kind").asString() == "track") ++n;
                 if (idOf(t.at("id")) == id) break;
             }
-            const std::string given = shown;
-            shown = "A" + std::to_string(n);
-            if (!given.empty() && given != shown) shown += "  " + given;
+            const std::string number = "A" + std::to_string(n);
+            text(number, {plate.x + 2, plate.y + 3, 22, 14}, 12, C::textMuted);
+            if (shown.empty()) shown = number;
         }
-        ownText(shown, {plate.x + 5, plate.y + 3, plate.w - 10, 14}, 11, master ? C::text : T(C::white), 600, 1);  // white in both themes on a coloured plate
+        // Its name on a line that says it can be written on, in the colour of its label.
+        const Rect named = kind == "track" ? Rect{plate.x + 26, plate.y, plate.w - 28, plate.h} : plate;
+        ownText(shown, {named.x + 2, named.y + 3, named.w - 4, 14}, 12, C::text, 400, 1);
+        if (!master) m_c->fillRect({named.x, named.bottom() - 1, named.w, label > 0 || submix ? 2.f : 1.f}, T(label > 0 || submix ? ground : C::fieldRing));
         if (!master) {
             auto& n = hit(plate, "mix:name:" + sid, Cursor::Hand);
             n.tip = shownText("Double-click to rename");
@@ -589,7 +642,8 @@ void Editor::paintAudioMixer(const Rect& b) {
     for (std::size_t i = 0; i < m_tracks.size(); ++i)
         if (m_tracks[i].id == m_armed && !m_tracks[i].video) armed = i;
     const float ty = b.bottom() - 22;
-    float tx = b.x + 8;
+    text(timecode(m_position, m_fps), {b.x + kRail + 4, ty + 2, 100, 14}, 12, C::accent, 400, 0, true);
+    float tx = std::max(b.x + kRail + 110, b.x + (b.w - 6 * 26) / 2);
     const auto transport = [&](const char* id, const char* glyph, const char* tip, bool live, bool on, Color ink, std::function<void()> act) {
         iconButton(std::string("mix:go:") + id, glyph, {tx, ty - 1, 22, 20}, 13, live ? (on ? ink : C::textMuted) : C::textOff, live ? std::move(act) : nullptr);
         m_nextHits.back().tip = shownText(tip);
@@ -607,7 +661,6 @@ void Editor::paintAudioMixer(const Rect& b) {
     const bool recording = m_voice.has_value(), ready = recording || armed < m_tracks.size();
     transport("record", "record", "Record", ready, recording, C::renderRed, [this, armed] { m_voice ? finishVoice(true) : startVoice(armed); });
     if (!ready) m_nextHits.back().tipWhy = shownText("Press R on the track to record on first.");
-    text(timecode(m_position, m_fps), {b.right() - 110, ty + 2, 100, 14}, 11.5f, C::accent, 400, 2, true);
 }
 
 }  // namespace fd

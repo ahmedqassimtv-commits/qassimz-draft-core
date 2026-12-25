@@ -3,6 +3,7 @@
 // C-Tabs, C-Menu, C-Transport, C-TrackHeader, C-Ruler, C-Clip, C-MeterScroll, C-ToolButton, C-Slider, Docking).
 // Each value names the board it comes from; colours are the boards' own (the amber theme) and are mapped to the
 // chosen theme when drawn.
+#include "draftui/Component.h"
 #include "draftui/Layout.h"
 #include "draftui/BoardColors.h"
 #include "draftui/Theme.h"

@@ -179,7 +179,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         };
     };
     const auto toggle = [&](const std::string& id, float x, float cy, bool on, std::function<void()> act) {  // a switch, its knob to the right when on
-        const Rect r{x, cy - 7, 26, 14};
+        const Rect r{x + 26 - kSmall.switchWidth, cy - kSmall.switchHeight / 2, kSmall.switchWidth, kSmall.switchHeight};
         switchMark(id, r, on, true);
         auto& h = hit({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, id, Cursor::Hand);
         h.gives = true;

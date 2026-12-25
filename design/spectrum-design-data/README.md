@@ -12,5 +12,10 @@ How long each kind of change takes, what moves in it and how far a pressed contr
 `draftui/Flow.h`) follow the components of `@react-spectrum/s2` 1.9.0, https://github.com/adobe/react-spectrum, under the
 same licence; none of its code is copied. The Spectrum site names the kinds of motion and leaves their times to these.
 
+The measures and the greys of each control by its size (`draftui/Component.h`: button, picker, text field, checkbox, radio,
+switch, menu, popover, tooltip, dialog, progress bar) are what this data's `relationships` say for a desktop in the dark theme.
+What was measured in the owner's recording of an editor (the timeline, the mixer, the strips under the monitors) keeps those
+measures.
+
 Not taken: Adobe's typefaces (they are not in these files and are not open source), names, logos and product icons.
 FilmDraft Pro keeps its own typeface and its amber accent.

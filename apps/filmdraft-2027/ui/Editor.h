@@ -35,6 +35,7 @@
 #include "draftui/Board.h"
 #include "Motion.h"
 #include "draftui/Canvas.h"
+#include "draftui/Component.h"
 #include "draftui/Menu.h"
 #include "qassimz/draft.h"
 #include "qd/core/Json.h"
@@ -59,6 +60,8 @@ bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
 using draftui::Color;
 using draftui::Rect;
+using draftui::kButtonLeast;
+using draftui::kSmall;
 
 // The name of a playback resolution: the Program monitor, the Source monitor and the Reference Monitor show it the same
 // way, and every resolution the engine can render is named rather than rounded to one of three (Panels.cpp).
@@ -553,6 +556,7 @@ public:
         return {-1, -1};
     }
     bool workingForTests() const { return m_rendering || m_exporting; }
+    const std::string& keyedForTests() const { return m_keyed; }
     std::string dialogForTests() const { return m_dialog ? m_dialog->kind : std::string(); }
     // A right-click menu as it would open now, by the start of its title.
     std::vector<draftui::MenuItem> contextItemsForTests(const std::string& name) {
@@ -826,6 +830,11 @@ private:
     void hoverGround(const std::string& id, const Rect& r, float radius, Color c, bool can = true);
     // The triangle of something that opens: it turns from the side to down.
     void chevron(const std::string& id, bool open, const Rect& r, const Ink& c);
+    // The box of a field that is typed in, and a picker: its ground, the words from `lead` on, its arrow. The size of both
+    // follows their height (Component.h). The place of the picker is handed back, for what a press on it does.
+    void fieldBox(const std::string& id, const Rect& r, bool editing, bool round = false);
+    float pickerWidth(std::string_view shown, float height);  // as wide as its words need
+    Hit& picker(const std::string& id, const Rect& r, std::string_view shown, bool can = true, float lead = 0);
     void switchMark(const std::string& id, const Rect& track, bool on, bool enabled);
     // The line under the chosen one of several, or the ground behind it: it goes over to the next one chosen. `in` is what
     // it belongs to; the place is kept from there, so a panel that is moved takes its line along at once.
@@ -848,6 +857,12 @@ private:
     Flow::Clock::time_point m_floatMoves{};             // and for the panels in windows of their own
     bool flowing();                                     // tick: whether a paint is due for any of it
     void hovered(const std::string& from, const std::string& to);
+    // The keyboard in a dialog: Tab goes from one control to the next, Shift+Tab back, Space and Enter do what a press
+    // does. The one it is on has a line round it; the pointer takes the line away.
+    std::string m_keyed;
+    std::size_t m_dialogHits = 0;  // where the dialog's own places begin in the hit list
+    bool keyedKey(int vk, unsigned mods);
+    void paintKeyed();
     Hit& hit(const Rect& r, std::string id, Cursor cursor = Cursor::Arrow);
     bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, const Ink& c,
                     std::function<void()> action, bool on = false, Color onFill = {0});
@@ -1063,7 +1078,7 @@ private:
     void paintAudioMixer(const Rect& b);
     static const qd::Json& soundEffects();  // every sound effect: type, name, category
     void paintKnob(const std::string& id, float cx, float cy, float radius, double t, bool fromMiddle, bool live, std::function<void(double)> set,
-                   std::function<void()> let, std::function<void()> home);
+                   std::function<void()> let, std::function<void()> home, bool ring = false);
     struct StripLevel { std::array<float, 2> heard{}, now{}, held{}; };
     std::map<qd_id, StripLevel> m_stripLevels;
     struct Riding {  // a level that is being written while the sequence plays
@@ -1555,7 +1570,7 @@ private:
     // The two buttons at the foot of a dialog: as wide as their words in this language need, and never touching.
     draftui::Rect okRect(const draftui::Rect& card, float y) { const float w = buttonWidth("OK", 38, 600); return {card.right() - 16 - w, y, w, 24}; }
     draftui::Rect cancelRect(const draftui::Rect& card, float y) { const float w = buttonWidth("Cancel", 59, 400); return {okRect(card, y).x - 7 - w, y, w, 24}; }
-    float buttonWidth(std::string_view label, float least, int weight) { return std::max(least, std::ceil(measure(label, 12, weight)) + 22); }
+    float buttonWidth(std::string_view label, float least, int weight) { return std::max({least, kButtonLeast * kSmall.height, std::ceil(measure(label, kSmall.font, std::max(weight, 700))) + kSmall.height}); }
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
     // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
     // go still types, and a field being typed in never scrubs. One rule for every number in the program.

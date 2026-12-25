@@ -101,16 +101,34 @@ bool Editor::iconButton(const std::string& id, std::string_view iconName, const 
     return h;
 }
 
+void Editor::fieldBox(const std::string& id, const Rect& r, bool editing, bool round) {
+    const float corner = round ? r.h / 2 : controlSize(r.h).radius;
+    m_c->fillRoundRect(r, corner, T(ControlInk::field));
+    m_c->strokeRoundRect(r, corner, kFieldBorder, T(editing ? Ink(C::accent) : lit(id, ControlInk::borderOver, ControlInk::border)));
+}
+
+float Editor::pickerWidth(std::string_view shown, float height) {
+    const ControlSize& z = controlSize(height);
+    return std::ceil(measure(shown, z.font)) + 2 * z.edge + z.gap + kChevron + 1;
+}
+
+Editor::Hit& Editor::picker(const std::string& id, const Rect& r, std::string_view shown, bool can, float lead) {
+    const ControlSize& z = controlSize(r.h);
+    const Ink ink = can ? lit(id, ControlInk::inkOver, ControlInk::ink) : Ink(C::textOff);
+    {
+        const Pressed press(*this, id, r);
+        m_c->fillRoundRect(r, z.radius, T(can ? lit(id, ControlInk::groundOver, ControlInk::ground) : Ink(ControlInk::ground)));
+        text(shown, {r.x + z.edge + lead, r.y + (r.h - z.line) / 2, r.w - 2 * z.edge - lead - z.gap - kChevron, z.line}, z.font, ink);
+        icon("chevron-down", {r.right() - z.edge - kChevron, r.y + (r.h - kChevron) / 2, kChevron, kChevron}, ink);
+    }
+    auto& h = hit(r, id);
+    h.gives = true;
+    h.round = z.radius;
+    return h;
+}
+
 void Editor::dropdown(const std::string& id, const Rect& r, std::string_view label, std::function<void()> open) {
-    // Board Main (monitor footers): 20 high, radius 4, #2A2A2A, 1 px #FFFFFF1A, text 11 at 8, chevron 10 at the end.
-    const Pressed press(*this, id, r);
-    m_c->fillRoundRect(r, 4, T(lit(id, C::control, C::pill)));
-    m_c->strokeRoundRect(r, 4, 1, T(lit(id, C::fieldRing, C::pillRing)));
-    text(label, {r.x + 8, r.y, r.w - 26, r.h}, 11, C::text);
-    icon("chevron-down", {r.right() - 18, r.y + (r.h - 10) / 2, 10, 10}, C::textMuted);
-    auto& ht = hit(r, id);
-    ht.gives = true;
-    ht.down = [open = std::move(open)](const Mouse&) { if (open) open(); };
+    picker(id, r, label).down = [open = std::move(open)](const Mouse&) { if (open) open(); };
 }
 
 // However many edits a drag makes on its way, it is one step to undo. A press that already changes something opens the

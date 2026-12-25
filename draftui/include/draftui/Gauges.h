@@ -14,6 +14,7 @@ struct KnobLook {
     double t = 0;
     bool fromMiddle = false;  // a balance: the arc grows out of the middle, not out of the start
     bool hot = false, live = true;
+    bool ring = false;  // a whole circle and its hand, without the arc (a balance)
 };
 void drawKnob(Canvas& c, const KnobLook& k, const Themed& theme);
 

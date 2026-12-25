@@ -116,9 +116,11 @@ std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme, std
     for (const auto& [token, c] : dark)
         if (c.a() == 0xFF) tokenOf.emplace(c.rgba, token);
     // The boards' amber is the default accent and stays as it is; the token accent replaces it.
-    if (accent != "amber")
+    // So do the words on it: the token's white is for the token's blue, and on amber nobody can read it.
+    if (accent != "amber") {
         for (const Accent& a : kAccents) tokenOf[a.amber.rgba] = a.token;
-    tokenOf[rgb(0x1C1206).rgba] = "on-accent-text-color";
+        tokenOf[rgb(0x1C1206).rgba] = "on-accent-text-color";
+    }
     std::map<std::uint32_t, Color> map;
     for (const auto& [rgbaKey, token] : tokenOf) map[rgbaKey] = color(theme, token, Color{rgbaKey});
     // The grey ramp, dark value -> target value, for greys the file does not name (#1E1E1E between gray-50 and

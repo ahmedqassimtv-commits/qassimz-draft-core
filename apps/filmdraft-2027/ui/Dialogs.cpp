@@ -52,13 +52,12 @@ std::string aspect(int w, int h) {
 
 // ---------------------------------------------------------------- fields
 void Editor::textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder) {
-    // C-Field: #111111, radius 4, 1 px #FFFFFF14; the field being typed in has a 1.5 px amber ring.
     const bool editing = m_editId == id;
-    const float in = r.h >= 30 ? 12.f : 8.f, y = r.h >= 30 ? r.y + (r.h - 14) / 2 : r.y + 5;
-    m_c->fillRoundRect(r, 4, T(C::field));
-    m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : lit(id, C::pillRing, C::fieldRing)));
-    if (value.empty() && !editing) text(placeholder, {r.x + in, y, r.w - 2 * in, 14}, 12, C::textFaint);
-    fieldLine(id, value, {r.x + in, y, r.w - 2 * in, 14}, r, 12, C::text);
+    const ControlSize& z = controlSize(r.h);
+    const Rect line{r.x + z.edge, r.y + (r.h - z.line) / 2, r.w - 2 * z.edge, z.line};
+    fieldBox(id, r, editing);
+    if (value.empty() && !editing) text(placeholder, line, z.font, ControlInk::hint);
+    fieldLine(id, value, line, r, z.font, ControlInk::ink);
 }
 
 namespace {
@@ -118,23 +117,26 @@ void Editor::numericField(const std::string& id, const Rect& r, std::string& val
 
 void Editor::checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled,
                       std::function<void(bool)> changed) {
-    // 14 x 14, radius 3; on = light with a dark check, so it is read as a mark and not as a button.
     const Rect box{x, y, 14, 14};
     const float on = m_flow.to(id + "/on", value ? 1.f : 0.f);
     {
         const Pressed press(*this, id, box);
-        const Color ink = T(!enabled ? Ink(C::textOff) : lit(id, C::textStrong, C::text));
-        if (on < 1) m_c->strokeRoundRect(box, 3, 1.5f, ink);
+        const Color ink = T(!enabled ? Ink(ControlInk::off) : lit(id, ControlInk::inkOver, ControlInk::ink));
+        if (on < 1) {
+            m_c->fillRoundRect(box, kSmall.boxRadius, T(ControlInk::field));
+            m_c->strokeRoundRect(box, kSmall.boxRadius, kFieldBorder, ink);
+        }
         if (on > 0) {
             m_c->pushMoved({.about = box, .opacity = on});
-            m_c->fillRoundRect(box, 3, ink);
+            m_c->fillRoundRect(box, kSmall.boxRadius, ink);
             icon("check", {x + 1.5f, y + 1.5f, 11, 11}, C::bar);
             m_c->popMoved();
         }
     }
-    text(label, {x + 22, y, 400, 14}, 12, enabled ? C::text : C::textOff);
+    const float labelX = kSmall.box + kSmall.boxGap;
+    text(label, {x + labelX, y, 400, 14}, kSmall.font, enabled ? lit(id, ControlInk::inkOver, ControlInk::ink) : Ink(C::textOff));
     if (!enabled) return;
-    auto& h = hit({x, y - 3, 22 + measure(label, 12), 20}, id);
+    auto& h = hit({x, y - 5, labelX + measure(label, 12), kSmall.height}, id);
     h.gives = true;
     if (changed) h.down = [changed, v = value](const Mouse&) { changed(!v); };
     else h.down = [&value](const Mouse&) { value = !value; };
@@ -142,21 +144,11 @@ void Editor::checkBox(const std::string& id, float x, float y, bool& value, std:
 
 void Editor::choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
                          std::function<void(int)> changed) {
-    // A tall one (30 and over) is a page's: on the page's own ground, with a wider margin and a larger arrow.
-    const bool tall = r.h >= 30;
-    m_c->fillRoundRect(r, 4, T(tall ? C::bar : C::field));
-    m_c->strokeRoundRect(r, 4, 1, T(lit(id, C::pillRing, C::fieldRing)));
+    // A picker: filled, with no line round it, its arrow in the colour of its words.
     const std::string shown = value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string();
-    if (tall) {
-        text(shown, {r.x + 12, r.y + (r.h - 15) / 2, r.w - 44, 15}, 12.5f, C::text);
-        icon("chevron-down", {r.right() - 25, r.y + (r.h - 14) / 2, 14, 14}, C::text);
-    } else {
-        text(shown, {r.x + 8, r.y + 5, r.w - 30, 14}, 12, C::text);
-        icon("chevron-down", {r.right() - 18, r.y + 7, 10, 10}, C::textMuted);
-    }
     // With `changed`, the choice is handed to it (the value may be a local of the paint); otherwise it is stored.
     int* target = changed ? nullptr : &value;
-    hit(r, id).down = [this, r, options, target, cur = value, changed](const Mouse&) {
+    picker(id, r, shown).down = [this, r, options, target, cur = value, changed](const Mouse&) {
         std::vector<MenuItem> items;
         for (std::size_t i = 0; i < options.size(); ++i) {
             MenuItem it;
@@ -175,6 +167,7 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
 bool Editor::dialogKey(int vk, unsigned mods) {
     if (!m_dialog && (m_editId.empty() || !m_editText)) return false;
     if (fieldKey(vk, mods)) return true;
+    if (m_dialog && keyedKey(vk, mods)) return true;
     if (m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
         commitTyping();
         m_host.invalidate();
@@ -204,10 +197,9 @@ bool Editor::dialogKey(int vk, unsigned mods) {
 }
 
 void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action) {
-    // C-Button: 24 high, radius 12; primary amber with #1C1206 semibold, secondary #2C2C2C.
     const Pressed press(*this, id, r);
-    m_c->fillRoundRect(r, 12, T(primary ? lit(id, rgb(0xF5B366), C::accent) : lit(id, C::controlRaised, C::control)));
-    text(label, r, 12, primary ? C::onAccent : C::textStrong, primary ? 600 : 400, 1);
+    m_c->fillRoundRect(r, 12, T(primary ? lit(id, rgb(0xF5B366), C::accent) : lit(id, ControlInk::groundOver, ControlInk::ground)));
+    text(label, r, 12, primary ? Ink(C::onAccent) : lit(id, ControlInk::inkOver, ControlInk::ink), 700, 1);
     auto& target = hit(r, id);
     target.round = r.h / 2;
     target.gives = true;
@@ -216,9 +208,9 @@ void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view
 
 Rect Editor::dialogFrame(const Rect& card, const std::string& title) {
     // The card: #1E1E1E, radius 6; a 41 px title bar and a 49 px footer, each with a 1 px #FFFFFF14 line.
-    m_c->fillRoundRect(card, 6, T(C::panel));
-    m_c->strokeRoundRect(card, 6, 1, T(C::panelRing));
-    text(title, {card.x + 16, card.y + 12, card.w - 32, 16}, 13, C::textStrong, 600);
+    m_c->fillRoundRect(card, kPopoverRadius, T(ControlInk::popover));
+    m_c->strokeRoundRect(card, kPopoverRadius, 1, T(C::panelRing));
+    text(title, {card.x + 16, card.y + 11, card.w - 32, 18}, design::fontSize100, C::textStrong, 700);
     m_c->fillRect({card.x, card.y + 40, card.w, 1}, T(C::fieldRing));
     m_c->fillRect({card.x, card.bottom() - 49, card.w, 1}, T(C::fieldRing));
     return {card.x, card.y + 41, card.w, card.h - 90};
@@ -234,6 +226,7 @@ void Editor::openDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
     d.openedAt = std::chrono::steady_clock::now();  // the dialog fades in over motion::openMs
+    m_keyed.clear();
     animatingFor(motion::openMs);
     if (kind == "new-project") {
         d.w = 560;
@@ -301,7 +294,7 @@ void Editor::paintDialog(float w, float h) {
     // Everything behind is dimmed and takes no input.
     const float come = easeOut(progress(m_dialog->openedAt, motion::openMs));
     if (come < 1) m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
-    m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0xA6 * come))));
+    m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0x99 * come))));
     hit({0, 0, w, h}, "dlg:modal").down = [](const Mouse&) {};
     if (m_dialog->kind == "shortcuts") {  // the board is 1520 x 860: smaller windows draw it smaller
         m_dialog->w = std::min(1520.f, w - 40);

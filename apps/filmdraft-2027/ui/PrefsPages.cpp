@@ -532,16 +532,9 @@ void Editor::paintLabelsPage(const Rect& card) {
         const Rect r{x + 228, y, edge - x - 228, S::control};
         const std::string id = std::string("pref:Labels/") + key;
         text(name, {x, y, 216, r.h}, 12, C::textMuted);
-        m_c->fillRoundRect(r, 4, T(C::field));
-        m_c->strokeRoundRect(r, 4, 1, T(lit(id, C::pillRing, C::fieldRing)));
-        float tx = r.x + 8;
-        if (now) {
-            m_c->fillRoundRect({tx, y + 6, 12, 12}, 2, T(kLabels[std::size_t(now - 1)].clip));
-            tx += 20;
-        }
-        text(now ? std::string(kLabels[std::size_t(now - 1)].name) : none, {tx, y, r.right() - tx - 26, r.h}, 12, now ? C::text : C::textMuted);
-        icon("chevron-down", {r.right() - 18, y + 7, 10, 10}, C::textMuted);
-        hit(r, id, Cursor::Hand).down = [this, r, now, none, key = std::string(key)](const Mouse&) {
+        auto& press = picker(id, r, now ? std::string(kLabels[std::size_t(now - 1)].name) : none, true, now ? 20.f : 0.f);
+        if (now) m_c->fillRoundRect({r.x + kSmall.edge, y + 6, 12, 12}, 2, T(kLabels[std::size_t(now - 1)].clip));
+        press.down = [this, r, now, none, key = std::string(key)](const Mouse&) {
             const std::string c = menu(labelItems("pref:", now, none), r.x, r.bottom() + 2);
             if (c.rfind("pref:", 0) == 0) m_prefs[prefKey("Labels", key)] = double(std::stoi(c.substr(5)));
         };
@@ -667,10 +660,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             const std::string def = prefDefault(page, w.label, w.value);
             if (!why.empty()) {
                 text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textOff);
-                m_c->fillRoundRect(r, 4, T(C::field));
-                m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
-                text(prefString(page, w.label, def), {r.x + 8, r.y + 5, r.w - 30, 14}, 12, C::textOff);
-                auto& h = hit(r, "pref:" + key);
+                auto& h = picker("pref:" + key, r, prefString(page, w.label, def), false);
                 h.tip = w.label;
                 h.tipWhy = why;
                 break;

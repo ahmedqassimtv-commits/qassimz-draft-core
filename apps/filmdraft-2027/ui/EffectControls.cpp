@@ -25,7 +25,7 @@ using qd::Json;
 std::string timecode(double seconds, double fps);  // Panels.cpp
 
 namespace {
-constexpr Color kRowSelected = rgba(0xF0A34A14), kHeaderOpen = rgba(0xF0A34A1F), kHeader = rgb(0x232323);
+constexpr Color kRowSelected = rgba(0xFFFFFF0A), kHeaderOpen = rgb(0x2C2C2C), kHeader = rgb(0x262626);
 constexpr Color kLine = rgba(0xFFFFFF14), kTick = rgba(0xFFFFFF40);
 }  // namespace
 
@@ -263,6 +263,8 @@ void Editor::paintEffectControls(const Rect& b) {
             icon("undo", {split - 66, y + 6, 12, 12}, lit("ec:back:" + id, C::text, C::textFaint));
             back.tip = "Reset Parameter";
             back.down = [go = r.reset](const Mouse&) { go(); };
+        } else {  // nothing to put back: the arrow is there and rests, so that the column is one column
+            icon("undo", {split - 66, y + 6, 12, 12}, ControlInk::off);
         }
         if (open) {  // the slider: the whole of what the setting can be, end to end
             Number n = r.numbers[0];
@@ -354,9 +356,10 @@ void Editor::paintEffectControls(const Rect& b) {
         const Rect row{b.x, y, b.w, 26};
         if (bar.fx) m_effectRows.push_back({id, bar.fx, bar.audio, bar.place, y});
         if (!seen(26)) { y += 26; return open; }
-        m_c->fillRect(row, T(chosen ? kHeaderOpen : kHeader));
+        if (chosen) m_c->fillRect(row, T(kHeaderOpen));
+        else hoverGround("ec:bar:" + id, row, 0, kHeader);
         chevron("ec:open:" + id, open, {b.x + 8, y + 8, 10, 10}, C::textMuted);
-        text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, bar.on ? C::textStrong : C::textOff, 600);
+        text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, bar.on ? C::text : C::textOff);
         m_c->fillRect({split, y, 1, 26}, T(kLine));
         auto& hh = hit({b.x, y, split - b.x, 26}, "ec:bar:" + id);
         hh.down = [this, id, bar](const Mouse& m) {
@@ -396,7 +399,7 @@ void Editor::paintEffectControls(const Rect& b) {
         };
         const Rect fx{b.x + 21, y + 4, 18, 18};
         hoverGround("ec:fx:" + id, fx, 3, C::hoverFill, bar.fx);
-        text("fx", {fx.x, y + 6, fx.w, 13}, 10, bar.on ? C::accent : C::textOff, 600, 1);
+        icon("fx-clip", {fx.x + 2, y + 6, 14, 14}, bar.on ? C::text : C::textOff);
         if (!bar.on) m_c->fillRect({fx.x + 3, y + 12.5f, 12, 1}, T(C::textOff));
         auto& fh = hit(fx, "ec:fx:" + id, bar.fx ? Cursor::Hand : Cursor::Arrow);
         fh.tip = bar.on ? "Turn this effect off" : "Turn this effect on";
@@ -547,14 +550,10 @@ void Editor::paintEffectControls(const Rect& b) {
             text("Blend Mode", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
             const std::string blend = mo.at("blend").asString();
             const Rect field{valueX, y + 1, std::min(150.f, S::fit(split - 14 - valueX)), 22};
-            m_c->fillRoundRect(field, 3, T(C::field));
-            m_c->strokeRoundRect(field, 3, 1, T(lit("ec:blend", C::pillRing, C::fieldRing)));
             std::string shown = "Normal";
             for (const auto& [k, n] : blendModes())
                 if (blend == k) shown = n;
-            text(shown, {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
-            icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
-            hit(field, "ec:blend", Cursor::Hand).down = [this, field, blend, clip](const Mouse&) {
+            picker("ec:blend", field, shown).down = [this, field, blend, clip](const Mouse&) {
                 std::vector<MenuItem> items;
                 for (const auto& [k, n] : blendModes()) {
                     MenuItem it;
@@ -734,11 +733,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     r.draw = [this, options, id, chosen = int(now[0]), put, key, when](const Rect& at) {
                         int value = chosen;
                         const Rect field{at.x, at.y + 1, std::min(190.f, at.w), 22};
-                        m_c->fillRoundRect(field, 3, T(C::field));
-                        m_c->strokeRoundRect(field, 3, 1, T(lit("ec:val:" + id, C::pillRing, C::fieldRing)));
-                        text(value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string(), {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
-                        icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
-                        hit(field, "ec:val:" + id, Cursor::Hand).down = [this, options, field, value, put, key, when](const Mouse&) {
+                        picker("ec:val:" + id, field, value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string()).down = [this, options, field, value, put, key, when](const Mouse&) {
                             std::vector<MenuItem> items;
                             for (std::size_t i = 0; i < options.size(); ++i) {
                                 MenuItem it;

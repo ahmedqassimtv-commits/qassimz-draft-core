@@ -1823,7 +1823,7 @@ void Editor::command(const std::string& cmd) {
                 {"source", "program"},        {"reference_monitor", "program"}, {"effect_controls", "source"},
                 {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
                 {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
-                {"essential_sound", "properties"}, {"audio_mixer", "essential_sound"}, {"events", "project"},
+                {"essential_sound", "properties"}, {"audio_mixer", "source"}, {"events", "project"},
                 {"export_queue", "properties"}};
             const auto near = kPanelNear.find(it->second);
             workspaceCall("workspace.open", "\"panel\":\"" + it->second +
@@ -2095,6 +2095,7 @@ void Editor::command(const std::string& cmd) {
 // ---------------------------------------------------------------- input
 void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     m_mouse = {x, y, mods};
+    m_keyed.clear();
     quietTip();
     if (!m_surface.empty() && m_dialog) return;  // a dialog of the program's window is waiting
     if (m_drag && m_drag->inHand) {  // this press puts down the control that is in hand, and does nothing else

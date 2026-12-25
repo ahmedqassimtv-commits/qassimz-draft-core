@@ -27,23 +27,29 @@ void drawKnob(Canvas& c, const KnobLook& k, const Themed& theme) {
         c.polyline(way, 2.5f, as(theme, ink));
     };
     const double t = std::clamp(k.t, 0.0, 1.0);
+    if (k.ring) {
+        c.strokeRoundRect({k.cx - k.radius, k.cy - k.radius, 2 * k.radius, 2 * k.radius}, k.radius, 1.5f, as(theme, !k.live ? P::textOff : k.hot ? P::textStrong : P::text));
+        c.polyline({spot(t, 1), spot(t, k.radius - 1)}, 2, as(theme, k.live ? P::textStrong : P::textOff));
+        return;
+    }
     arc(0, 1, P::sliderTrack);
     arc(k.fromMiddle ? std::min(0.5, t) : 0, k.fromMiddle ? std::max(0.5, t) : t, k.live ? P::accent : P::textOff);
     c.fillRoundRect({k.cx - k.radius + 4, k.cy - k.radius + 4, 2 * k.radius - 8, 2 * k.radius - 8}, k.radius - 4, as(theme, k.hot ? P::controlRaised : P::control));
     c.polyline({spot(t, 2), spot(t, k.radius - 5)}, 2, as(theme, k.live ? P::textStrong : P::textOff));
 }
 
-Rect faderGrip(float x, float y) { return {x - 11, y - 8, 22, 16}; }
+Rect faderGrip(float x, float y) { return {x - 6, y - 14, 12, 28}; }
 
 void drawFaderLine(Canvas& c, float x, float top, float height, const Themed& theme) {
-    c.fillRoundRect({x - 2, top - 4, 4, height + 8}, 2, as(theme, P::field));
+    c.fillRoundRect({x - 1.5f, top - 3, 3, height + 6}, 1.5f, as(theme, P::sliderTrack));
 }
 
 void drawFaderGrip(Canvas& c, float x, float y, bool hot, const Themed& theme) {
     const Rect g = faderGrip(x, y);
-    c.fillRoundRect({g.x, g.y + 2, g.w, g.h}, 3, rgba(0x00000066));
-    c.fillRoundRect(g, 3, as(theme, hot ? P::textStrong : P::text));
-    c.fillRect({g.x + 3, y - 0.5f, g.w - 6, 1.5f}, as(theme, P::panel));
+    const Color ink = as(theme, hot ? P::textStrong : P::text);
+    c.fillRoundRect(g, 3, as(theme, P::panel));
+    c.strokeRoundRect(g, 3, 2, ink);
+    c.fillRect({x - 2, y - 0.5f, 4, 1}, ink);
 }
 
 void drawLevel(Canvas& c, const LevelLook& l, const std::function<float(double)>& yOf, const Themed& theme) {

@@ -139,14 +139,14 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     }
     lv->canvas = std::move(c.value());
     (void)lv->canvas->loadFonts(run.opt->fontsDir);
-    lv->layout = layoutMenu(*lv->canvas, items, 0);
+    lv->layout = layoutMenu(*lv->canvas, items, 0, float(mi.rcWork.bottom - mi.rcWork.top) / lv->scale);
     const int w = int(std::lround(lv->layout.width * lv->scale)), h = int(std::lround(lv->layout.height * lv->scale));
     if (run.levels.empty() && run.opt->toTheLeft) x -= w;
     if (x + w > mi.rcWork.right) x = flipX >= 0 ? flipX - w : mi.rcWork.right - w;
     if (y + h > mi.rcWork.bottom) y = std::max(mi.rcWork.top, mi.rcWork.bottom - h);
     x = std::max<int>(x, mi.rcWork.left);
-    // Radius 4 (board C-Menu): Windows 11 rounds the window itself; elsewhere a rounded region.
-    const DWORD corner = 3;  // DWMWCP_ROUNDSMALL
+    // Windows 11 rounds the window itself; elsewhere a rounded region.
+    const DWORD corner = 2;  // DWMWCP_ROUND, 8 px
     if (FAILED(DwmSetWindowAttribute(lv->hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof corner))) {
         const int r = int(std::lround(2 * MenuStyle::radius * lv->scale));
         SetWindowRgn(lv->hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r), FALSE);

@@ -60,16 +60,18 @@ void Editor::paintEffects(const Rect& b) {
         auto r = Json::parse(qd_bridge_call(nullptr, "{\"id\":1,\"method\":\"effects.list\",\"params\":{}}", "project.read"));
         return r && r.value().at("result").isObject() ? r.value().at("result") : Json::object();
     }();
-    // search and filters
-    searchField("fx:search", {b.x + 8, b.y + 8, std::max(80.f, b.w - 128), 24}, m_fxSearch, "Search effects");
+    // search and filters, side by side
+    const float searchW = std::clamp(b.w * 0.45f, 80.f, 220.f);
+    searchField("fx:search", {b.x + 8, b.y + 8, searchW, 24}, m_fxSearch, "Search effects");
     const char* filters[] = {"effects/fx-gpu", "effects/fx32", "effects/fx-yuv", "effects/fx-star"};
     const char* tips[] = {"Accelerated effects", "32-bit colour effects", "YUV effects", "Favourites"};
     for (int i = 0; i < 4; ++i) {
-        const Rect r{b.right() - 114 + float(i) * 28, b.y + 9, 22, 22};
+        const Rect r{b.x + 8 + searchW + 10 + float(i) * 26, b.y + 8, 24, 24};
         const bool on = m_fxFilter & (1u << i);
-        if (on) m_c->fillRoundRect(r, 3, T(C::accentSoft));
-        else m_c->strokeRoundRect(r, 3, 1, T(C::pillRing));
-        icon(filters[i], {r.x + 4, r.y + 4, 13, 13}, on ? C::accent : C::textMuted);
+        const std::string fid = std::string("fx:filter:") + tips[i];
+        if (on) m_c->fillRoundRect(r, kSmall.radius, T(C::accentSoft));
+        else hoverGround(fid, r, kSmall.radius, C::hoverFill);
+        icon(filters[i], {r.x + 5, r.y + 5, 14, 14}, on ? Ink(C::accent) : lit(fid, C::textStrong, C::text));
         hit(r, std::string("fx:filter:") + tips[i], Cursor::Hand).down = [this, i](const Mouse&) { m_fxFilter ^= 1u << i; };
     }
     m_c->fillRect({b.x, b.y + 40, b.w, 1}, T(C::barBorder));
@@ -102,14 +104,13 @@ void Editor::paintEffects(const Rect& b) {
     m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41});
     float y = b.y + 49 - m_fxScroll;
     const bool searching = !m_fxSearch.empty() || m_fxFilter;
-    auto row = [&](float indent, const std::string& key, const std::string& label, bool folder, std::size_t count) {
+    auto row = [&](float indent, const std::string& key, const std::string& label, bool folder, std::size_t) {
         const bool open = searching || m_fxOpen.count(key);
         const std::string id = "fx:row:" + key;
         hoverGround(id, {b.x, y - 2, b.w, 22}, 0, C::hoverFill);
         chevron(id, open, {b.x + 8 + indent, y + 2, 10, 10}, C::textMuted);
         icon(folder ? "folder" : "folder", {b.x + 24 + indent, y + 1, 13, 13}, C::textMuted);
         text(label, {b.x + 43 + indent, y, b.w - 80 - indent, 14}, 12, C::text);
-        if (count) text(std::to_string(count), {b.right() - 40, y + 1, 30, 13}, 10.5f, C::textOff, 400, 2);
         hit({b.x, y - 2, b.w, 22}, id, Cursor::Hand).down = [this, key, open](const Mouse&) {
             if (open) m_fxOpen.erase(key);
             else m_fxOpen.insert(key);
@@ -117,24 +118,25 @@ void Editor::paintEffects(const Rect& b) {
         y += 22;
         return open;
     };
+    const float marks = std::max(b.x + 120, std::min(b.right() - 84, b.x + 262));  // one column for all, near the names
     auto effect = [&](float indent, const Item& it) {
         const std::string id = "fx:" + it.type;
         const bool sel = m_fxSelected == it.type;
-        if (sel) m_c->fillRect({b.x, y - 3, b.w, 22}, T(C::accent));
+        if (sel) m_c->fillRect({b.x, y - 3, b.w, 22}, T(ControlInk::groundOver));
         else hoverGround(id, {b.x, y - 3, b.w, 22}, 0, C::hoverFill);
         const Json* spec = fxSpec(it.type);
         const std::string s = spec ? spec->at("slug").asString() : slug(it.name);
         const bool own = draftui::assets::exists(m_paths.icons + "/effects/" + s + ".svg");
         const std::string ic = own ? "effects/" + s : it.kind == "audio" ? "effects/fx-audio" : it.kind == "transition" ? "effects/fx-transition" : "effects/fx-video";
-        icon(ic, {b.x + 54 + indent - 28, y, 13, 13}, sel ? C::onAccent : C::textMuted);
+        icon(ic, {b.x + 54 + indent - 28, y, 13, 13}, C::text);
         if (it.type == defaultTransition(it.type.rfind("atrans.", 0) == 0))  // the one the handles and Ctrl+D put in
-            m_c->strokeRoundRect({b.x + 52 + indent - 28, y - 2, 17, 17}, 3, 1, T(sel ? C::onAccent : C::accent));
-        text(it.name, {b.x + 73 + indent - 28, y - 1, b.w - 170 - indent, 14}, 12, sel ? C::onAccent : C::text);
+            m_c->strokeRoundRect({b.x + 52 + indent - 28, y - 2, 17, 17}, 3, 1, T(C::accent));
+        text(it.name, {b.x + 73 + indent - 28, y - 1, marks - b.x - 54 - indent, 14}, 12, sel ? C::textStrong : C::text);
         if (it.kind != "audio") {  // badges: accelerated, 32-bit (the engine works in float), YUV
-            if (it.gpu) icon("effects/fx-gpu", {b.right() - 76, y, 13, 13}, sel ? C::onAccent : C::accent);
-            icon("effects/fx32", {b.right() - 52, y, 13, 13}, sel ? C::onAccent : C::accent);
+            if (it.gpu) icon("effects/fx-gpu", {marks, y, 13, 13}, C::textMuted);
+            icon("effects/fx32", {marks + 26, y, 13, 13}, C::textMuted);
         }
-        if (favourite(it.type)) icon("effects/fx-star", {b.right() - 28, y, 13, 13}, sel ? C::onAccent : C::accent);
+        if (favourite(it.type)) icon("effects/fx-star", {marks + 52, y, 13, 13}, C::accent);
         auto& h = hit({b.x, y - 3, b.w, 22}, id, Cursor::Hand);
         h.tip = it.name;
         if (spec && !spec->at("description").asString().empty()) h.tipBody = spec->at("description").asString();

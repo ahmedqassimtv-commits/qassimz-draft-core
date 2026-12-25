@@ -251,11 +251,7 @@ void Editor::paintLumetri(const Rect& b) {
     };
     {   // The grade by its name, and what can be done with the whole of it.
         const Rect f{left, b.y + 75, b.w - S::stripInset - 2 * S::control - 32, 26};
-        m_c->fillRoundRect(f, 4, T(C::field));
-        m_c->strokeRoundRect(f, 4, 1, T(lit("lum:effect", C::pillRing, C::fieldRing)));
-        text("Draft Color", {f.x + 9, f.y + 6, f.w - 34, 14}, 12, C::text);
-        icon("chevron-down", {f.right() - 21, f.y + 7, 12, 12}, C::text);
-        hit(f, "lum:effect", Cursor::Hand).down = [this, f, any, on, each](const Mouse&) {
+        picker("lum:effect", f, "Draft Color").down = [this, f, any, on, each](const Mouse&) {
             const auto item = [](const char* label, const char* cmd, bool can, bool tick = false) {
                 MenuItem it;
                 it.label = label, it.command = cmd, it.enabled = can, it.checked = tick;

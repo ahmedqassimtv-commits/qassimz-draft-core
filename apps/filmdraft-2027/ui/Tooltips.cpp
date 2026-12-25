@@ -66,13 +66,13 @@ void Editor::paintTooltip(float w, float h) {
     if (title.empty()) return;
     if (why.empty() && !prefBool("General", "Show tool tips", true)) return;
     // size: title + keys chip on one line; description lines wrapped at 280
-    const float maxW = 280, pad = 9;
+    const float maxW = 280, pad = kSmall.edge;
     const float titleW = measure(title, design::fontSize75, 600) + (keys.empty() ? 0 : measure(keys, design::fontSize50) + 18);
     float bw = titleW;
     for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, design::fontSize75) + 1));
     if (!why.empty()) bw = std::max(bw, measure(why, design::fontSize75));
     bw = std::min(maxW - 2 * pad, bw) + 2 * pad;
-    float bh = 27;
+    float bh = kSmall.height;
     std::vector<float> lineH;
     for (const auto& l : lines) {
         const float lw = measure(l, design::fontSize75);
@@ -81,6 +81,7 @@ void Editor::paintTooltip(float w, float h) {
         bh += n * 15;
     }
     if (!why.empty()) bh += 18;
+    if (!lines.empty() || !why.empty()) bh += 4;
     if (m_mirrored != hov->mirrored) anchor.x = m_w - anchor.x - anchor.w;  // the tooltip is drawn with the rest of the screen
     float x = std::clamp(anchor.x, 4.f, w - bw - 4);
     float y = anchor.bottom() + design::spacing75;
@@ -92,25 +93,24 @@ void Editor::paintTooltip(float w, float h) {
         ~Coming() { if (c) c->popMoved(); }
     } coming{come < 1 ? m_c : nullptr};
     if (coming.c) m_c->pushMoved({.about = box, .dy = (1 - come) * (y < anchor.y ? motion::overlayRise : -motion::overlayRise), .opacity = come});
-    m_c->fillRoundRect(box, design::cornerRadius100, T(rgb(0x333333)));
-    text(title, {x + pad, y + 6, bw - 2 * pad, 14}, design::fontSize75, why.empty() ? C::textStrong : C::textMuted, lines.empty() && why.empty() ? 400 : 600);
+    m_c->fillRoundRect(box, design::cornerRadiusMediumDefault, T(ControlInk::ink));  // light on a dark screen, and the other way round
+    text(title, {x + pad, y + 4, bw - 2 * pad, 16}, design::fontSize75, why.empty() ? ControlInk::field : ControlInk::off, lines.empty() && why.empty() ? 400 : 600);
     if (!keys.empty()) {
         const float kx = x + pad + measure(title, design::fontSize75, 600) + 8, kw = measure(keys, design::fontSize50) + 10;
-        m_c->fillRoundRect({kx, y + 6, kw, 16}, 3, T(C::panel));
-        m_c->strokeRoundRect({kx, y + 6, kw, 16}, 3, 1, T(C::trackSplit));
-        text(keys, {kx, y + 6, kw, 16}, design::fontSize50, C::text, 400, 1);
+        m_c->fillRoundRect({kx, y + 4, kw, 16}, 3, T(rgb(0xAFAFAF)));
+        text(keys, {kx, y + 4, kw, 16}, design::fontSize50, ControlInk::field, 500, 1);
     }
-    float ly = y + 26;
+    float ly = y + 23;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         TextStyle st;
         st.size = design::fontSize75;
-        st.color = T(C::textMuted);
+        st.color = T(rgb(0x323232));
         st.wrap = true;
         st.lineHeight = 15;
         (void)m_c->text(lines[i], {x + pad, ly, bw - 2 * pad, lineH[i]}, st);
         ly += lineH[i];
     }
-    if (!why.empty()) text(why, {x + pad, ly + 2, bw - 2 * pad, 14}, design::fontSize75, C::peak);
+    if (!why.empty()) text(why, {x + pad, ly + 2, bw - 2 * pad, 14}, design::fontSize75, ControlInk::field, 600);
 }
 
 }  // namespace fd

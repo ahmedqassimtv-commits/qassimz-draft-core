@@ -65,12 +65,16 @@ DTTEST(draftui_darkest_is_dark_with_its_grounds_taken_down) {
     using P = BoardColors;
     DTCHECK(darkest(P::panel).r() < dark(P::panel).r() && darkest(P::control).r() < dark(P::control).r());
     DTCHECK(darkest(P::panel).r() > darkest(P::gutter).r());  // a panel still stands out of the gap
+    for (const char* theme : {"dark", "light"}) {  // words on the accent are read on the accent that is there
+        DTCHECK(t->boardColors(theme, "amber")(P::onAccent) == P::onAccent);
+        DTCHECK(t->boardColors(theme, "blue")(P::onAccent) == t->color(theme, "on-accent-text-color"));
+    }
     DTCHECK(darkest(P::text) == dark(P::text) && darkest(P::accent) == dark(P::accent) && darkest(P::meterGreen) == dark(P::meterGreen));
 }
 
 DTTEST(draftui_gauges_draw_in_any_program) {
     const Rect g = faderGrip(50, 40);
-    DTCHECK(g.x == 39 && g.y == 32 && g.w == 22 && g.h == 16);
+    DTCHECK(g.x == 44 && g.y == 26 && g.w == 12 && g.h == 28);
     auto made = Canvas::create(120, 100, Scale(1.0f));
     if (!made) return;  // no canvas on this machine
     Canvas& c = *made.value();

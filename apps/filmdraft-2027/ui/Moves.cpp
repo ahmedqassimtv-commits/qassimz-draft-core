@@ -6,6 +6,9 @@
 #include "Style.h"
 
 namespace fd {
+using draftui::ControlInk;
+using draftui::kFocusGap;
+using draftui::kFocusLine;
 
 void Editor::hoverGround(const std::string& id, const Rect& r, float radius, Color c, bool can) {
     const float t = can ? over(id) : 0;
@@ -26,8 +29,8 @@ void Editor::chevron(const std::string& id, bool open, const Rect& r, const Ink&
 
 void Editor::switchMark(const std::string& id, const Rect& track, bool on, bool enabled) {
     const float t = m_flow.to(id + "/on", on ? 1.f : 0.f), close = enabled ? over(id) : 0;
-    const Color rest = T(Ink(enabled ? C::textMuted : C::textOff, C::text, close)), full = T(enabled ? C::accent : C::textOff);
-    draftui::drawSwitch(*m_c, track, t, enabled ? held(id) : 0, {T(C::bar), rest, full, T(enabled ? C::onAccent : C::control)});
+    const Color rest = T(enabled ? Ink(ControlInk::ink, ControlInk::inkOver, close) : Ink(ControlInk::off)), full = T(enabled ? C::accent : ControlInk::off);
+    draftui::drawSwitch(*m_c, track, t, enabled ? held(id) : 0, {T(ControlInk::field), rest, full, T(ControlInk::field)});
 }
 
 Rect Editor::chosenPlace(const std::string& key, const Rect& in, const Rect& place) {
@@ -73,6 +76,48 @@ void Editor::hovered(const std::string& from, const std::string& to) {
         if (!found) m_restStale = true;
     }
     m_host.invalidateMoving();
+}
+
+bool Editor::keyedKey(int vk, unsigned mods) {
+    if (m_dialog->kind == "work" || m_dialog->kind == "palette" || m_dialog->kind == "shortcuts" || m_dialog->kind == "title-edit") return false;
+    const auto takes = [this](std::size_t i) { return m_hits[i].down && !m_hits[i].container && (m_hits[i].gives || m_hits[i].cursor == Cursor::IBeam); };
+    if (vk == KeyTab) {
+        std::vector<std::size_t> stops;
+        for (std::size_t i = m_dialogHits; i < m_hits.size(); ++i)
+            if (takes(i)) stops.push_back(i);
+        if (stops.empty()) return false;
+        const std::string from = m_editId.empty() ? m_keyed : m_editId;
+        const auto now = std::ranges::find_if(stops, [&](std::size_t i) { return m_hits[i].id == from; });
+        const std::size_t n = stops.size(), at = std::size_t(now - stops.begin());
+        const std::size_t next = now == stops.end() ? (mods & ModShift ? n - 1 : 0) : (at + (mods & ModShift ? n - 1 : 1)) % n;
+        m_editId.clear();
+        m_editText = nullptr;
+        const Hit to = m_hits[stops[next]];  // copied: the handler repaints, which rebuilds the list
+        m_keyed = to.id;
+        if (to.cursor == Cursor::IBeam) to.down({to.r.right() - 4, to.r.y + to.r.h / 2, 0});  // a field is written in at once
+        m_host.invalidate();
+        return true;
+    }
+    if (m_keyed.empty() || !m_editId.empty() || (vk != KeySpace && vk != KeyEnter)) return false;
+    for (std::size_t i = m_dialogHits; i < m_hits.size(); ++i)
+        if (m_hits[i].id == m_keyed && takes(i)) {
+            const Hit to = m_hits[i];
+            to.down({to.r.x + to.r.w / 2, to.r.y + to.r.h / 2, 0});
+            m_host.invalidate();
+            return true;
+        }
+    return false;
+}
+
+void Editor::paintKeyed() {
+    if (!m_dialog || m_keyed.empty() || m_keyed == m_editId) return;
+    for (std::size_t i = m_dialogHits; i < m_nextHits.size(); ++i) {
+        const Hit& h = m_nextHits[i];
+        if (h.id != m_keyed) continue;
+        constexpr float out = kFocusGap + kFocusLine;
+        m_c->strokeRoundRect({h.r.x - out, h.r.y - out, h.r.w + 2 * out, h.r.h + 2 * out}, std::min(h.round, h.r.h / 2) + out, kFocusLine, T(C::accent));
+        return;
+    }
 }
 
 }  // namespace fd
