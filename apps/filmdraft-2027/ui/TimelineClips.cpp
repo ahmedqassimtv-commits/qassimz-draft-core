@@ -221,7 +221,10 @@ std::string Editor::hintText() const {
                : m_gesture.insert ? "Let go to insert: what is here makes room."
                                   : "Let go to overwrite. Ctrl inserts, Alt copies, Ctrl+Alt swaps.";
     if (m_carried == Carried::Sequence) return m_nestDrops ? "Let go on a track to put the sequence in as one clip. Ctrl inserts." : "Let go on a track to put in the clips of the sequence. Ctrl inserts.";
-    if (m_carried == Carried::Media) return "Let go on a track to overwrite. Ctrl inserts, Alt on a clip replaces it.";
+    if (m_carried == Carried::Media) return "Let go on a track to overwrite, on Source to open, or on an empty timeline to create a sequence. Ctrl inserts, Alt replaces.";
+    if (m_carried == Carried::SourceBoth) return "Let go on a track to place Source In..Out (Video + Audio). Ctrl inserts.";
+    if (m_carried == Carried::SourceVideo) return "Let go on a video track to place Source video only. Ctrl inserts.";
+    if (m_carried == Carried::SourceAudio) return "Let go on an audio track to place Source audio only. Ctrl inserts.";
     if (m_hover == "tl:ruler") return "Drag to move the playhead; Shift goes from edit to edit.";
     if (m_hover != "tl:clips")
         return m_tool == "select" ? "Click to choose, or drag over empty space to choose several. Shift, Alt and Ctrl do more."
@@ -230,6 +233,7 @@ std::string Editor::hintText() const {
              : m_tool == "hand"   ? "Drag the timeline to move along it."
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";
+    if (const auto mix = transitionUnder(m_mouse)) return mix->part ? "Drag to change how long the transition is; Shift moves this end alone." : "Drag to move the transition over the cut; Delete takes it off; double-click for its settings.";
     if (fadeAt(m_mouse)) return "Drag into the clip to fade it; double-click takes the fade away.";
     if (const auto line = lineAt(m_mouse)) {
         if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";

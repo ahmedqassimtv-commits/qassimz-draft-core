@@ -83,7 +83,7 @@ void Editor::paint(Canvas& c, float width, float height) {
             m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, width - 2 * S::frameMargin,
                       height - S::menuBar - S::header - 2 * S::frameMargin - S::hintStrip};
             relayout();
-            if (colourMode() || std::any_of(m_groups.begin(), m_groups.end(), [](const Group& g) { return g.panels.size() && std::find(g.panels.begin(), g.panels.end(), "properties") != g.panels.end(); })) readColour();
+            if (colourMode() || std::any_of(m_groups.begin(), m_groups.end(), [](const Group& g) { return g.panels.size() && std::find(g.panels.begin(), g.panels.end(), "properties") != g.panels.end(); })) readColour(false);
             paintWorkspace(m_area);
             paintHints({0, height - S::hintStrip, width, S::hintStrip});
         }

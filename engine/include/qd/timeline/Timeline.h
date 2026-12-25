@@ -68,6 +68,9 @@ enum class FrameInterpolation { Sampling, Blending, OpticalFlow };
 struct Transition {
     std::string type = "transition.dissolve"; // node type with 2 inputs + "progress"
     Time duration{1, 2};
+    // How much of it is over before the cut: nothing starts at the cut, half is centred on it, all of it ends there. Both
+    // clips play on under it, past the cut, from what their files hold there. Only where two clips touch.
+    Time before{};
 };
 
 // Markers (Premiere): on the sequence, or on a clip (then `time` is in source media time, so they stay on
@@ -145,7 +148,8 @@ public:
     // Video
     ClipMotion motion;
     std::vector<NodePtr> effects; // chain of single-input nodes, applied in clip-local time
-    std::optional<Transition> transitionIn;
+    std::optional<Transition> transitionIn;   // at its start, with the clip that touches it there or from nothing
+    std::optional<Transition> transitionOut;  // at its end, to nothing; the next clip's own has the cut when they touch
     // How long the clip takes to come up from nothing and to go back to it: its picture's opacity, its sound's level.
     Time fadeIn, fadeOut;
     // How much of the clip there is at a clip-local time, 0..1. Two fades longer than the clip share it.
@@ -185,7 +189,7 @@ public:
         if (frameHold) return *frameHold;
         if (!timeRemap.empty() || !reverse) return sourceTime(t);
         const Time s = sourceIn + (duration - (t - start) - frameDuration) * speed;
-        return s < sourceIn ? sourceIn : s;
+        return s < sourceIn && t < end() ? sourceIn : s;
     }
     // sourceIn of the part of this clip that covers timeline-local [l0, l1) (trim / razor).
     Time sourceInFor(Time l0, Time l1) const {
@@ -241,6 +245,17 @@ public:
     void sortClips();
     ClipPtr clipAt(Time t) const;
     ClipPtr clipBefore(const Clip& c) const; // previous clip on this track
+    ClipPtr touching(const Clip& c, bool after) const;  // the clip that ends where this one starts, or starts where it ends
+    // Where the transition at a clip's start stands: [from, to).
+    struct Span { Time from, to; };
+    Span transitionSpan(const Clip& c) const;
+    // The transition at `t`: what goes, what comes (either may be nothing), and how far it is.
+    struct Joint {
+        ClipPtr from, to;
+        const Transition* how = nullptr;
+        double progress = 0;
+    };
+    std::optional<Joint> transitionAt(Time t) const;
     ClipPtr findClip(ObjectId id) const;
     bool overlaps(Time start, Time end, ObjectId ignore = 0) const;
     Time end() const;

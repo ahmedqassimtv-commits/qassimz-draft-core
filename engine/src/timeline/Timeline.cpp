@@ -358,7 +358,14 @@ Json Clip::toJson() const {
         Json t = Json::object();
         t["type"] = transitionIn->type;
         t["duration"] = timeToJson(transitionIn->duration);
+        if (transitionIn->before > Time{}) t["before"] = timeToJson(transitionIn->before);
         j["transitionIn"] = std::move(t);
+    }
+    if (transitionOut) {
+        Json t = Json::object();
+        t["type"] = transitionOut->type;
+        t["duration"] = timeToJson(transitionOut->duration);
+        j["transitionOut"] = std::move(t);
     }
     if (fadeIn > Time{}) j["fadeIn"] = timeToJson(fadeIn);
     if (fadeOut > Time{}) j["fadeOut"] = timeToJson(fadeOut);
@@ -433,10 +440,17 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         if (!n) return makeError("unknown effect type '" + ej.at("type").asString() + "'");
         c->effects.push_back(std::move(n));
     }
+    if (j.contains("transitionOut")) {
+        Transition t;
+        t.type = j.at("transitionOut").at("type").asString();
+        t.duration = timeFromJson(j.at("transitionOut").at("duration"));
+        c->transitionOut = t;
+    }
     if (j.contains("transitionIn")) {
         Transition t;
         t.type = j.at("transitionIn").at("type").asString();
         t.duration = timeFromJson(j.at("transitionIn").at("duration"));
+        if (j.at("transitionIn").contains("before")) t.before = timeFromJson(j.at("transitionIn").at("before"));
         c->transitionIn = t;
     }
     if (j.contains("fadeIn")) c->fadeIn = timeFromJson(j.at("fadeIn"));
@@ -474,6 +488,36 @@ ClipPtr Track::clipBefore(const Clip& clip) const {
         if (c->id != clip.id && c->start < clip.start) prev = c;
     }
     return prev;
+}
+
+ClipPtr Track::touching(const Clip& clip, bool after) const {
+    for (const auto& c : clips)
+        if (c->id != clip.id && (after ? c->start == clip.end() : c->end() == clip.start)) return c;
+    return nullptr;
+}
+
+Track::Span Track::transitionSpan(const Clip& c) const {
+    if (!c.transitionIn || c.transitionIn->duration <= Time{}) return {c.start, c.start};
+    const Transition& how = *c.transitionIn;
+    const ClipPtr prev = how.before > Time{} ? touching(c, false) : nullptr;
+    const Time before = prev ? std::min({how.before, how.duration, prev->duration}) : Time{};
+    return {c.start - before, std::min(c.start - before + how.duration, c.end())};
+}
+
+std::optional<Track::Joint> Track::transitionAt(Time t) const {
+    const ClipPtr c = clipAt(t);
+    if (!c) return std::nullopt;
+    const auto along = [t](Span s, const Transition& how) { return std::clamp(((t - s.from) / how.duration).toDouble(), 0.0, 1.0); };
+    if (c->transitionIn)
+        if (const Span s = transitionSpan(*c); t < s.to) return Joint{touching(*c, false), c, &*c->transitionIn, along(s, *c->transitionIn)};
+    const ClipPtr next = touching(*c, true);
+    if (next && next->transitionIn) {
+        if (const Span s = transitionSpan(*next); t >= s.from && s.from < s.to) return Joint{c, next, &*next->transitionIn, along(s, *next->transitionIn)};
+    } else if (c->transitionOut && c->transitionOut->duration > Time{}) {
+        const Time from = std::max(c->start, c->end() - c->transitionOut->duration);
+        if (t >= from) return Joint{c, nullptr, &*c->transitionOut, along({from, c->end()}, *c->transitionOut)};
+    }
+    return std::nullopt;
 }
 
 ClipPtr Track::findClip(ObjectId cid) const {

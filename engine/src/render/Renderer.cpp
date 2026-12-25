@@ -342,7 +342,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         if (img->width() != pw || img->height() != ph) img = std::make_shared<Image>(ops::resize(*img, pw, ph));
         return img;
     };
-    const Time ts = clip.sourceFrameTime(t, seq.frameRate.frameDuration());
+    const Time ts = std::max(Time{}, clip.sourceFrameTime(t, seq.frameRate.frameDuration()));
     auto img = info.isStill ? fetch(ts)
                             : interpolatedSource(clip, ts, info.frameRate,
                                                  "media:" + clip.mediaPath + info.interpretation + (proxy ? ":proxy:" : ":") + std::to_string(quality) + (forDisplay ? ":shown" : ""), fetch);
@@ -580,28 +580,42 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     ops::composite(*layer, *src, tr.matrix(), 1.0f, BlendMode::Normal);
 
-    // Transition in: mix with the previous clip on the same track.
-    if (clip.transitionIn && lt < clip.transitionIn->duration) {
-        float progress = static_cast<float>((lt / clip.transitionIn->duration).toDouble());
-        ConstImagePtr prevImg;
-        if (ClipPtr prev = track.clipBefore(clip)) {
-            // Hold the previous clip's last frame if we're past its end.
-            Time pt = std::min(t, prev->end() - seq.frameRate.frameDuration());
-            auto pr = clipImage(seq, track, *prev, pt, quality);
-            if (pr) prevImg = pr.value();
-        }
-        NodePtr tnode = NodeRegistry::instance().create(clip.transitionIn->type);
-        if (tnode && tnode->inputCount() == 2) {
-            tnode->setFloat("progress", progress);
-            RenderContext ctx;
-            ctx.width = seq.width;
-            ctx.height = seq.height;
-            ctx.quality = quality;
-            ConstImagePtr in[2] = {prevImg, layer};
-            if (ImagePtr mixed = tnode->process(ctx, in)) layer = mixed;
-        }
-    }
     return ConstImagePtr(layer);
+}
+
+namespace {
+// One side of a transition: a clip with a picture of its own.
+const Clip* sideOf(const ClipPtr& c) { return c && c->enabled && c->useVideo && c->kind != Clip::Kind::Adjustment ? c.get() : nullptr; }
+float opacityAt(const Clip& c, Time t) { return clamp01(c.motion.opacity.valueAt(c.effectTime(t))) * c.fadeAt(c.localTime(t)); }
+
+NodePtr transitionNode(const Track::Joint& joint, const Sequence& seq, float quality, RenderContext& ctx) {
+    NodePtr node = NodeRegistry::instance().create(joint.how->type);
+    if (!node || node->inputCount() != 2) return nullptr;
+    node->setFloat("progress", static_cast<float>(joint.progress));
+    ctx.width = seq.width;
+    ctx.height = seq.height;
+    ctx.quality = quality;
+    return node;
+}
+}  // namespace
+
+Result<ConstImagePtr> Renderer::jointImage(const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality) {
+    const int cw = std::max(1, static_cast<int>(seq.width * quality)), ch = std::max(1, static_cast<int>(seq.height * quality));
+    const auto side = [&](const ClipPtr& c) -> ConstImagePtr {
+        const Clip* clip = sideOf(c);
+        auto layer = clip ? clipImage(seq, track, *clip, t, quality) : Result<ConstImagePtr>(ConstImagePtr());
+        if (!layer || !layer.value()) return std::make_shared<Image>(cw, ch);
+        const float o = opacityAt(*clip, t);
+        if (o >= 1.0f) return layer.value();
+        auto faint = std::make_shared<Image>(cw, ch);
+        ops::composite(*faint, *layer.value(), Mat3::identity(), o, BlendMode::Normal);
+        return faint;
+    };
+    ConstImagePtr in[2] = {side(joint.from), side(joint.to)};
+    RenderContext ctx;
+    if (const NodePtr node = transitionNode(joint, seq, quality, ctx))
+        if (ImagePtr mixed = node->process(ctx, in)) return ConstImagePtr(mixed);
+    return in[joint.progress < 0.5 ? 0 : 1];
 }
 
 void Renderer::releaseIdleMemory() {
@@ -747,36 +761,33 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     tr.anchor = Vec2{cur->width() * 0.5f, cur->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * sourceQuality;
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     dev.composite(*layer, *cur, tr.matrix(), 1.0f, BlendMode::Normal);
-
-    if (clip.transitionIn && lt < clip.transitionIn->duration) {
-        float progress = static_cast<float>((lt / clip.transitionIn->duration).toDouble());
-        gpu::TexturePtr prevTex;
-        if (ClipPtr prev = track.clipBefore(clip)) {
-            Time pt = std::min(t, prev->end() - seq.frameRate.frameDuration());
-            auto pr = clipLayerGpu(dev, seq, track, *prev, pt, quality, forDisplay);
-            if (pr) prevTex = pr.value();
-        }
-        if (!prevTex) prevTex = dev.create(cw, ch);
-        NodePtr tnode = NodeRegistry::instance().create(clip.transitionIn->type);
-        if (tnode && tnode->inputCount() == 2) {
-            tnode->setFloat("progress", progress);
-            RenderContext ctx;
-            ctx.width = seq.width;
-            ctx.height = seq.height;
-            ctx.quality = quality;
-            gpu::TexturePtr mixed;
-            if (tnode->supportsGpu()) {
-                gpu::Texture* in[2] = {prevTex.get(), layer.get()};
-                mixed = tnode->processGpu(dev, ctx, in);
-            }
-            if (!mixed) {
-                ConstImagePtr in[2] = {std::make_shared<Image>(dev.download(*prevTex)), std::make_shared<Image>(dev.download(*layer))};
-                if (ImagePtr out = tnode->process(ctx, in)) mixed = dev.upload(*out);
-            }
-            if (mixed) layer = mixed;
-        }
-    }
     return layer;
+}
+
+Result<gpu::TexturePtr> Renderer::jointGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality,
+                                           bool forDisplay) {
+    const int cw = std::max(1, static_cast<int>(seq.width * quality)), ch = std::max(1, static_cast<int>(seq.height * quality));
+    const auto side = [&](const ClipPtr& c) -> gpu::TexturePtr {
+        const Clip* clip = sideOf(c);
+        auto layer = clip ? clipLayerGpu(dev, seq, track, *clip, t, quality, forDisplay) : Result<gpu::TexturePtr>(gpu::TexturePtr());
+        const float o = clip ? opacityAt(*clip, t) : 1.0f;
+        if (layer && layer.value() && o >= 1.0f) return layer.value();
+        auto empty = dev.create(cw, ch);
+        dev.fill(*empty, {0, 0, 0, 0});
+        if (layer && layer.value()) dev.composite(*empty, *layer.value(), Mat3::identity(), o, BlendMode::Normal);
+        return empty;
+    };
+    const gpu::TexturePtr from = side(joint.from), to = side(joint.to);
+    RenderContext ctx;
+    if (const NodePtr node = transitionNode(joint, seq, quality, ctx)) {
+        if (node->supportsGpu()) {
+            gpu::Texture* in[2] = {from.get(), to.get()};
+            if (auto mixed = node->processGpu(dev, ctx, in)) return mixed;
+        }
+        ConstImagePtr in[2] = {std::make_shared<Image>(dev.download(*from)), std::make_shared<Image>(dev.download(*to))};
+        if (ImagePtr out = node->process(ctx, in)) return dev.upload(*out);
+    }
+    return joint.progress < 0.5 ? from : to;
 }
 
 // What Transparency Grid shows through: forty squares down the frame.
@@ -801,6 +812,11 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(ft);
+        if (const auto joint = track->transitionAt(ft); joint && (sideOf(joint->from) || sideOf(joint->to))) {
+            if (auto both = jointGpu(dev, seq, *track, *joint, ft, rs.quality, rs.forDisplay && t_nestDepth == 0); both && both.value())
+                dev.composite(*canvas, *both.value(), Mat3::identity(), 1.0f, clip->motion.blend);
+            continue;
+        }
         if (!clip || !clip->enabled || !clip->useVideo) continue;
         if (clip->kind == Clip::Kind::Adjustment) {  // no layer of its own: it re-renders what is already below
             applyAdjustmentGpu(dev, seq, *clip, canvas, ft, rs.quality);
@@ -913,6 +929,11 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(ft);
+        if (const auto joint = track->transitionAt(ft); joint && (sideOf(joint->from) || sideOf(joint->to))) {
+            if (auto both = jointImage(seq, *track, *joint, ft, rs.quality); both && both.value())
+                ops::composite(*canvas, *both.value(), Mat3::identity(), 1.0f, clip->motion.blend);
+            continue;
+        }
         if (!clip || !clip->enabled || !clip->useVideo) continue;
         if (clip->kind == Clip::Kind::Adjustment) {  // no layer of its own: it re-renders what is already below
             applyAdjustmentCpu(seq, *clip, canvas, ft, rs.quality);
@@ -1078,9 +1099,27 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             // An echo or a reverb goes on after the clip has ended, over whatever follows it: the clip is heard as
             // silence going through its effects until the last of it has died away.
             const double tail = chainTailSeconds(clip->audioEffects);
-            const Time heardEnd = tail > 0 ? clip->end() + Rational(static_cast<int64_t>(std::ceil(tail * 1000)), 1000) : clip->end();
-            if (heardEnd <= start || clip->start >= end) continue;
-            Time os = std::max(start, clip->start), oe = std::min(end, heardEnd);
+            // Under a crossfade both clips play on past the cut.
+            struct Cross { const Transition* how; Track::Span at; bool in; };
+            std::vector<Cross> crosses;
+            const auto isCross = [](const std::optional<Transition>& how) { return how && how->duration > Time{} && how->type.rfind("atrans.", 0) == 0; };
+            Time heardStart = clip->start, ownEnd = clip->end();
+            if (isCross(clip->transitionIn)) {
+                crosses.push_back({&*clip->transitionIn, track.transitionSpan(*clip), true});
+                heardStart = crosses.back().at.from;
+            }
+            const ClipPtr next = track.touching(*clip, true);
+            if (next && next->transitionIn) {
+                if (isCross(next->transitionIn)) {
+                    crosses.push_back({&*next->transitionIn, track.transitionSpan(*next), false});
+                    ownEnd = std::max(ownEnd, crosses.back().at.to);
+                }
+            } else if (isCross(clip->transitionOut)) {
+                crosses.push_back({&*clip->transitionOut, {clip->end() - clip->transitionOut->duration, clip->end()}, false});
+            }
+            const Time heardEnd = tail > 0 ? ownEnd + Rational(static_cast<int64_t>(std::ceil(tail * 1000)), 1000) : ownEnd;
+            if (heardEnd <= start || heardStart >= end) continue;
+            Time os = std::max(start, heardStart), oe = std::min(end, heardEnd);
             int64_t i0 = static_cast<int64_t>(std::llround(((os - start) * Rational(fmt.sampleRate)).toDouble()));
             int64_t i1 = static_cast<int64_t>(std::llround(((oe - start) * Rational(fmt.sampleRate)).toDouble()));
             i1 = std::min<int64_t>(i1, static_cast<int64_t>(frames));
@@ -1097,7 +1136,7 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                 if (!reader.value()->info().hasAudio) continue;
             }
             // Where the clip itself stops, inside this stretch.
-            const int64_t own = std::clamp(static_cast<int64_t>(std::llround(((clip->end() - start) * Rational(fmt.sampleRate)).toDouble())), i0, i1);
+            const int64_t own = std::clamp(static_cast<int64_t>(std::llround(((ownEnd - start) * Rational(fmt.sampleRate)).toDouble())), i0, i1);
             auto buf = own > i0 ? clipAudio(*clip, os, static_cast<size_t>(own - i0), fmt) : Result<AudioBuffer>(AudioBuffer(0, fmt.channels));
             if (!buf) return buf.error();
             if (own < i1) {
@@ -1135,21 +1174,16 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                     for (int c = 0; c < fmt.channels; ++c) sd[k * static_cast<size_t>(fmt.channels) + static_cast<size_t>(c)] *= g;
                 }
             }
-            // Audio transition-in envelope (Constant Gain / Constant Power / Exponential Fade).
-            if (clip->transitionIn && clip->transitionIn->duration > Rational(0) &&
-                clip->transitionIn->type.rfind("atrans.", 0) == 0) {
-                const double td = clip->transitionIn->duration.toDouble();
-                const double osSec = (os - clip->start).toDouble();
-                if (osSec < td) {
-                    float* sd = slice.data();
-                    const double invSr = 1.0 / static_cast<double>(fmt.sampleRate);
-                    for (size_t k = 0; k < slice.frames(); ++k) {
-                        const double ltSec = osSec + static_cast<double>(k) * invSr;
-                        if (ltSec >= td) break;
-                        float outG = 1.0f, inG = 1.0f;
-                        audioTransitionGains(clip->transitionIn->type, static_cast<float>(ltSec / td), outG, inG);
-                        for (int c = 0; c < fmt.channels; ++c) sd[k * fmt.channels + c] *= inG;
-                    }
+            // The crossfades it is in (Constant Gain, Constant Power, Exponential Fade).
+            for (const Cross& x : crosses) {
+                const double from = (os - x.at.from).toDouble(), length = x.how->duration.toDouble(), step = 1.0 / fmt.sampleRate;
+                float* sd = slice.data();
+                for (size_t k = 0; k < slice.frames(); ++k) {
+                    const double at = (from + static_cast<double>(k) * step) / length;
+                    if (x.in ? at >= 1 : at <= 0) continue;
+                    float outG = 1.0f, inG = 1.0f;
+                    audioTransitionGains(x.how->type, static_cast<float>(at), outG, inG);
+                    for (int c = 0; c < fmt.channels; ++c) sd[k * static_cast<size_t>(fmt.channels) + static_cast<size_t>(c)] *= x.in ? inG : outG;
                 }
             }
             float* d = bus.data() + i0 * fmt.channels;
@@ -1452,6 +1486,7 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(t);
+        if (track->transitionAt(t)) return false;
         if (!clip || !clip->enabled || !clip->useVideo) continue;
         if (only) return false;  // two layers: composited
         only = clip.get();
@@ -1462,7 +1497,6 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
         if (fx->enabled()) return false;
     if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty() || c.frameHold) return false;
     const Time lt = c.localTime(t);
-    if (c.transitionIn && lt < c.transitionIn->duration) return false;
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
     if (pos.x != 0 || pos.y != 0 || scale.x != 1 || scale.y != 1 || anchor.x != 0 || anchor.y != 0) return false;
     if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.fadeAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
@@ -1580,16 +1614,16 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(t);
-        if (!clip || !clip->enabled || !clip->useVideo) continue;
+        const auto joint = track->transitionAt(t);
+        const Clip *from = joint ? sideOf(joint->from) : nullptr, *to = joint ? sideOf(joint->to) : nullptr;
+        if (!from && !to && (!clip || !clip->enabled || !clip->useVideo)) continue;
         ++layers;
-        uint64_t lh = clipPart(*clip, t);
-        const Time lt = clip->localTime(t);
-        if (clip->transitionIn && lt < clip->transitionIn->duration) {
+        uint64_t lh = 0;
+        if (from || to) {
             *weight += 1;
-            if (ClipPtr prev = track->clipBefore(*clip)) {
-                const Time pt = std::min(t, prev->end() - seq.frameRate.frameDuration());
-                lh = hashKey(lh, clipPart(*prev, pt), 0x7472616e, 0);
-            }
+            lh = hashKey(from ? clipPart(*from, t) : 0, to ? clipPart(*to, t) : 0, fnv64(joint->how->type), uint64_t(std::llround(joint->progress * 1e6)));
+        } else {
+            lh = clipPart(*clip, t);
         }
         h = hashKey(h, lh, uint64_t(layers), 0);
     }

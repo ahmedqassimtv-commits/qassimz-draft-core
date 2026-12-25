@@ -1210,17 +1210,26 @@ int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double 
 }
 
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
+    return qd_clip_set_transition_at(p, seq, clip, 0, type, duration, 0);
+}
+
+int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type, double duration, double before) {
     try {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     std::string t = type ? type : "";
     if (!t.empty()) {
-        NodePtr n = NodeRegistry::instance().create(t);
-        if (!n || n->inputCount() != 2) return fail("not a transition type: " + t);
+        if (t.rfind("atrans.", 0) == 0) {
+            if (!AudioEffectRegistry::instance().create(t)) return fail("not a transition type: " + t);
+        } else {
+            NodePtr n = NodeRegistry::instance().create(t);
+            if (!n || n->inputCount() != 2) return fail("not a transition type: " + t);
+        }
     }
     auto r = p->editor->modifyClip(*s, clip, "Transition", [=](Clip& c) {
-        if (t.empty() || duration <= 0) c.transitionIn.reset();
-        else c.transitionIn = Transition{t, secs(duration)};
+        auto& at = at_end ? c.transitionOut : c.transitionIn;
+        if (t.empty() || duration <= 0) at.reset();
+        else at = Transition{t, secs(duration), at_end ? Time{} : secs(std::clamp(before, 0.0, duration))};
     });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
@@ -3844,7 +3853,14 @@ Json timelineJson(const Sequence& s) {
                     Json tr = Json::object();
                     tr["type"] = c->transitionIn->type;
                     tr["duration"] = c->transitionIn->duration.toDouble();
+                    tr["before"] = std::max(0.0, (c->start - t->transitionSpan(*c).from).toDouble());
                     cj["transitionIn"] = std::move(tr);
+                }
+                if (c->transitionOut) {
+                    Json tr = Json::object();
+                    tr["type"] = c->transitionOut->type;
+                    tr["duration"] = c->transitionOut->duration.toDouble();
+                    cj["transitionOut"] = std::move(tr);
                 }
                 cs.push(std::move(cj));
             }

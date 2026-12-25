@@ -448,7 +448,6 @@ void Editor::rememberRecent(const std::string& path) {
 // ---------------------------------------------------------------- the sequence
 void Editor::refresh() {
     if (!m_project) return;
-    m_renderBar.at = {};
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     const Json info = parse(qd_project_info_json(m_project));
     m_sequences.clear();
@@ -526,6 +525,9 @@ void Editor::refresh() {
                 v.opacity = c.at("opacity").asNumber(1);
                 v.fadeIn = c.at("fadeIn").asNumber(0);
                 v.fadeOut = c.at("fadeOut").asNumber(0);
+                for (const bool out : {false, true})
+                    if (const Json& mix = c.at(out ? "transitionOut" : "transitionIn"); mix.isObject())
+                        (out ? v.transOut : v.transIn) = ClipView::Mix{mix.at("type").asString(), mix.at("duration").asNumber(0), mix.at("before").asNumber(0)};
                 for (const bool picture : {false, true}) {
                     const Json& from = c.at(picture ? "opacityCurve" : "volumeCurve");
                     if (!from.isArray()) continue;
@@ -541,6 +543,7 @@ void Editor::refresh() {
     };
     take(tl.at("videoTracks"), true);
     take(tl.at("audioTracks"), false);
+    collectTransitions();
     m_media.clear();
     m_bins.clear();
     const Json panel = parse(qd_panel_json(m_project));
@@ -597,6 +600,22 @@ void Editor::refresh() {
         const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) +
                                "\",\"clip\":\"" + std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
         m_clipInfo = parse(qd_bridge_call(m_project, q.c_str(), "project.read")).at("result");
+    }
+    ++m_uiRevision;
+    m_renderBar.clear();
+    m_renderBarRev = ~0ULL;
+    m_throughEdits.clear();
+    if (m_clips.size() > 1 && !m_tracks.empty()) {
+        std::vector<std::vector<const ClipView*>> perTrack(m_tracks.size());
+        for (const auto& c : m_clips)
+            if (c.track < m_tracks.size()) perTrack[c.track].push_back(&c);
+        for (std::size_t ti = 0; ti < perTrack.size(); ++ti) {
+            auto& row = perTrack[ti];
+            if (row.size() < 2) continue;
+            std::sort(row.begin(), row.end(), [](const ClipView* a, const ClipView* b) { return a->start < b->start; });
+            for (std::size_t k = 0; k + 1 < row.size(); ++k)
+                if (throughEdit(*row[k], *row[k + 1])) m_throughEdits.emplace_back(ti, row[k + 1]->start);
+        }
     }
     m_host.invalidate();
 }
@@ -994,10 +1013,62 @@ void Editor::drainSandbox() {
     if (!accepted.empty()) {
         const std::size_t before = m_media.size();
         importFiles(accepted);
+        std::vector<int> droppedItems;
+        for (const std::string& p : accepted) {
+            int found = -1;
+            for (std::size_t k = before; k < m_media.size(); ++k)
+                if (m_media[k].path == p) { found = int(k); break; }
+            if (found < 0)
+                for (std::size_t k = 0; k < m_media.size(); ++k)
+                    if (m_media[k].path == p) { found = int(k); break; }
+            if (found >= 0 && std::find(droppedItems.begin(), droppedItems.end(), found) == droppedItems.end())
+                droppedItems.push_back(found);
+        }
         if (m_sandboxSelectFirst) {
             m_sandboxSelectFirst = false;
-            if (m_media.size() > before) m_selectedMedia = int(before);
+            if (!droppedItems.empty()) m_selectedMedia = droppedItems.front();
+            else if (m_media.size() > before) m_selectedMedia = int(before);
         }
+        if (m_pendingDrop && !droppedItems.empty()) {
+            PendingDrop pd = *m_pendingDrop;
+            if (pd.where == PendingDrop::Where::Source) {
+                openInSource(droppedItems.front());
+                m_pendingDrop.reset();  // open the first file only
+            } else if (pd.where == PendingDrop::Where::Timeline) {
+                const double stillLen = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+                double span = 0;
+                for (int idx : droppedItems)
+                    if (idx >= 0 && idx < int(m_media.size()))
+                        span += m_media[std::size_t(idx)].duration > 0 ? m_media[std::size_t(idx)].duration : stillLen;
+                if (!m_seq) {
+                    createSequenceForMedia(droppedItems);
+                    pd.at = span;
+                    pd.video = pd.audio = 0;
+                    pd.newTrack = 0;
+                } else {
+                    Drop d;
+                    d.at = pd.at;
+                    d.video = pd.video;
+                    d.audio = pd.audio;
+                    d.newTrack = pd.newTrack;
+                    placeMediaOnTimeline(droppedItems, d, pd.insert);
+                    pd.at += span;
+                    pd.newTrack = 0;
+                }
+                if (m_sandboxBusy) m_pendingDrop = pd;
+                else m_pendingDrop.reset();
+            } else if (pd.bin != 0) {
+                std::vector<qd_id> ids;
+                for (int idx : droppedItems)
+                    if (idx >= 0 && idx < int(m_media.size())) ids.push_back(m_media[std::size_t(idx)].id);
+                if (!ids.empty() && qd_panel_move(m_project, ids.data(), int(ids.size()), pd.bin) == 1) edited();
+                if (!m_sandboxBusy) m_pendingDrop.reset();
+            } else if (!m_sandboxBusy) {
+                m_pendingDrop.reset();
+            }
+        }
+    } else if (!m_sandboxBusy) {
+        m_pendingDrop.reset();
     }
     if (!refused.empty()) m_host.ask("Import", "Some files were not imported:" + refused, 1);
     if (!stopped.empty())
@@ -1006,11 +1077,38 @@ void Editor::drainSandbox() {
     m_host.invalidate();
 }
 
-void Editor::dropFiles(const std::vector<std::string>& paths, float, float) {
+void Editor::dropFiles(const std::vector<std::string>& paths, float x, float y) {
+    if (paths.empty()) return;
     if (!m_project && !newProject()) return;
+    const auto hitRect = [](const Rect& r, float px, float py) {
+        return r.w > 0 && r.h > 0 && px >= r.x && py >= r.y && px < r.right() && py < r.bottom();
+    };
     const std::size_t before = m_media.size();
-    m_focus = "project";
-    // The files are checked first, so the selection is made when they arrive rather than here.
+    PendingDrop pd;
+    pd.paths = paths;
+    if (hitRect(m_tlDropArea, x, y)) {
+        pd.where = PendingDrop::Where::Timeline;
+        m_focus = "timeline";
+        if (m_seq && hitRect(m_tlArea, x, y)) {
+            if (const auto d = timelineDropFor(true, true, 1.0, Mouse{x, y, 0})) {
+                pd.at = d->at;
+                pd.video = d->video;
+                pd.audio = d->audio;
+                pd.newTrack = d->newTrack;
+            }
+        }
+    } else if (hitRect(m_srcDropArea, x, y)) {
+        pd.where = PendingDrop::Where::Source;
+        m_focus = "source";
+    } else {
+        pd.where = PendingDrop::Where::Project;
+        m_focus = "project";
+        const float px = m_rtl ? m_w - x : x;
+        for (const auto& place : m_binPlaces)
+            if (hitRect(place.second, px, y)) { pd.bin = place.first; break; }
+    }
+    m_pendingDrop = std::move(pd);
+    // The files are checked first, so the selection and drop action run when they arrive rather than here.
     m_sandboxSelectFirst = true;
     m_sandboxSelectFrom = before;
     checkThenImport(paths);
@@ -1042,6 +1140,7 @@ void Editor::askThumb(const MediaView& m) {
             t.px = std::move(px);
             t.w = w;
             t.h = h;
+            t.stamp = ++m_thumbStamp;
         }
         m_host.post([this] { m_host.invalidate(); });
     });
@@ -1277,20 +1376,6 @@ bool Editor::anySelectedOnTrack(bool video) const {
     return false;
 }
 
-// Clip > Apply Video/Audio Transition: the cross dissolve the engine ships, at each selected clip's in point. A clip
-// shorter than the default takes half of itself, so the transition always fits inside the clip it belongs to.
-void Editor::applyTransition(bool video) {
-    if (!m_project || m_selected.empty()) return;
-    bool any = false;
-    for (const auto& c : m_clips) {
-        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].video != video) continue;
-        const double len = std::min(1.0, c.duration * 0.5);
-        if (len <= 0) continue;
-        if (qd_clip_set_transition(m_project, m_seq, c.id, "transition.dissolve", len) == 1) any = true;
-    }
-    if (any) edited();
-}
-
 // A marker over the selection, In to Out on the sequence (Premiere's Mark Selection): it keeps its range through
 // an edit before it, where a point marker at the same place would not.
 void Editor::markSelection() {
@@ -1524,6 +1609,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Ripple Delete") return idle && (!m_selected.empty() || m_gap.track != 0);
     if (cmd == "Select Label Group") return !m_selected.empty();
+    if (cmd == "Clear" && pickedTransition()) return idle;
     if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
@@ -1766,6 +1852,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Exit") { m_host.quit(); return; }
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
+    if (cmd == "Clear" && removeTransition()) return;
     if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return; }
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
     if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
@@ -2045,7 +2132,9 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             cursor = it->cursor;
             break;
         }
-    if (over == "tl:clips" && fadeAt(m_mouse)) {
+    if (const auto mix = over == "tl:clips" ? transitionUnder(m_mouse) : std::nullopt) {
+        m_host.setCursor(mix->part ? Cursor::SizeWE : Cursor::Arrow);
+    } else if (over == "tl:clips" && fadeAt(m_mouse)) {
         m_host.setCursor(Cursor::SizeWE);
     } else if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
         m_host.setCursor(line->point >= 0 ? Cursor::Move : Cursor::SizeNS);

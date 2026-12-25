@@ -1189,6 +1189,7 @@ Result<ClipPtr> Editor::splitClip(Sequence& seq, ObjectId clipId, Time t) {
             const Time cut = t - left->start;
             right->sourceIn = left->sourceInFor(cut, left->duration);
             right->transitionIn.reset();
+            left->transitionOut.reset();
             right->fadeIn = left->fadeOut = Time{};
             right->shiftKeyframes(Time{} - cut);
             if (!left->timeRemap.empty()) {

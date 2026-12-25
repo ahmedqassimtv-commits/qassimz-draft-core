@@ -44,8 +44,8 @@ struct MenuSet {
 // Sizes and colours of the boards (design px).
 struct MenuStyle {
     static constexpr float barHeight = 28, barPadX = 8, barGap = 18, barPill = 24;
-    static constexpr float pad = 4, row = 24, separator = 9, textX = 32, checkX = 10, shortcutRight = 14;
-    static constexpr float radius = 4, rowRadius = 3, inset = 4, minWidth = 200;
+    static constexpr float pad = 4, row = 22, separator = 7, textX = 26, checkX = 8, shortcutRight = 12;
+    static constexpr float radius = 4, rowRadius = 3, inset = 4, minWidth = 64;  // as wide as what is in it: a list of "Full", "1/2" is a narrow one
     static constexpr float labelSize = 12, shortcutSize = 10.5f, barTextSize = 12;
     static constexpr float reasonMaxWidth = 300;  // how much of a disabled row's reason the menu shows
     static constexpr Color fill = rgb(0x2C2C2C), text = rgb(0xDBDBDB), shortcut = rgb(0x8A8A8A);
@@ -74,6 +74,7 @@ void drawMenu(Canvas& canvas, float x, float y, const std::vector<MenuItem>& ite
 // caller opens that menu instead (Premiere's sliding between menus).
 struct PopupOptions {
     void* owner = nullptr;  // HWND
+    float scale = 0;        // device pixels to a design pixel; 0: what Windows shows this screen at
     std::string fontsDir, iconsDir;
     std::function<Color(Color)> colors;
     std::function<int(int screenX, int screenY)> barSwitch;

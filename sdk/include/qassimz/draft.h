@@ -327,6 +327,10 @@ QD_API int qd_clip_cut_at(qd_project* p, qd_id seq, qd_id clip, const double* ti
  * (hold_filters = 1 also stops its effects and motion there); on = 0 releases it. Audio plays on. */
 QD_API int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double at, int hold_filters);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
+/* The same at the clip's start or its end (at_end), with `before` seconds of it before the cut when another clip ends
+ * there: 0 starts at the cut, half the duration is centred on it, all of it ends at it. Both clips play on under it.
+ * Sound clips take the "atrans." types. An empty type takes it off. */
+QD_API int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type, double duration, double before);
 
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);

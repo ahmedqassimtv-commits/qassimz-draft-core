@@ -84,6 +84,10 @@ std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::
 }
 
 void Editor::paintEffectControls(const Rect& b) {
+    if (const TransitionView* mix = pickedTransition()) {
+        paintTransitionControls(b, *mix);
+        return;
+    }
     if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
         text(m_project ? "Select a clip in the Timeline to see its effects" : "", {b.x + 10, b.y + b.h / 2 - 8, b.w - 20, 16}, 12,
              C::textOff, 400, 1);

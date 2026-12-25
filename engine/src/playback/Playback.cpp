@@ -237,7 +237,12 @@ void PlaybackEngine::setShownSize(int width, int height) {
     std::lock_guard lk(m_mutex);
     const float was = qualityLocked();
     m_shownW = std::max(0, width), m_shownH = std::max(0, height);
-    if (qualityLocked() != was) m_wakeVideo.notify_all();
+    if (qualityLocked() != was) {
+        m_frames.clear();
+        m_passedOver = -1;
+        m_framesQuality = qualityLocked();
+        m_wakeVideo.notify_all();
+    }
 }
 
 float PlaybackEngine::effectiveQuality() const {

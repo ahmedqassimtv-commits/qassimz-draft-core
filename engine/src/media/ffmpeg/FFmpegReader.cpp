@@ -269,7 +269,7 @@ public:
         }
         if (m_ctx && key == m_key) return m_ctx.get();
         m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), outWidth, outHeight, dst,
-                                   outWidth < f.width ? SWS_BILINEAR : SWS_BICUBIC, nullptr, nullptr, nullptr));
+                                   outWidth < f.width ? SWS_AREA : SWS_BICUBIC, nullptr, nullptr, nullptr));
         m_key = key;
         if (m_ctx && yuv)
             sws_setColorspaceDetails(m_ctx.get(), sws_getCoefficients(key.matrix), key.fullRange ? 1 : 0,

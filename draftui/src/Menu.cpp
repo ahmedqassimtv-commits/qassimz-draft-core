@@ -95,6 +95,7 @@ MenuLayout layoutMenu(Canvas& canvas, const std::vector<MenuItem>& items, float 
             w = std::max(w, MenuStyle::textX + canvas.measureText(it.label, labelStyle(MenuStyle::text)) + 24 + rw + MenuStyle::shortcutRight);
         }
         if (it.submenu) w += 24;
+        if (it.swatch.a()) w += 18;
         widest = std::max(widest, w);
     }
     l.height = y + MenuStyle::pad;

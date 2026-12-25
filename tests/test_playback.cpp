@@ -575,3 +575,38 @@ PTEST(playback_user_audio_offset_delays_the_picture_by_exactly_that_much) {
     PCHECK(std::abs(pe.userAudioOffset() - 1.0) < 1e-12);
     pe.pause();
 }
+
+// Growing the monitor's shown size invalidates the smaller cached frame and re-renders at the sharper resolution right away.
+PTEST(playback_shown_size_growth_refreshes_resolution_immediately) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    PCHECK(fx.ok);
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.setShownSize(80, 45);  // quarter-size monitor
+    pe.seek(Rational(1, 2));
+    PCHECK(pe.waitForFrame(12, 5000));
+    int64_t idx = -1;
+    auto small = pe.frame(&idx);
+    PCHECK(small && idx == 12 && small->width() == 320);  // standing still it is looked at: the whole frame, however small the monitor
+    PCHECK(pe.effectiveQuality() == 1.0f);
+}
+
+PTEST(playback_shown_size_growth_while_playing_makes_larger_frames) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    PCHECK(fx.ok);
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.setShownSize(80, 45);
+    pe.play();
+    PCHECK(pe.effectiveQuality() == 0.5f);
+    PCHECK(waitUntil([&] { auto f = pe.frame(); return f && f->width() == 160; }, 5000));
+    const uint64_t picBefore = pe.picture();
+    pe.setShownSize(320, 180);  // full-size monitor
+    PCHECK(waitUntil([&] {
+        int64_t now = -1;
+        auto big = pe.frame(&now);
+        return pe.picture() > picBefore && big && big->width() == 320 && big->height() == 180;
+    }, 5000));
+}

@@ -153,6 +153,9 @@ public:
 private:
     Result<ConstImagePtr> renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs);
     Result<ConstImagePtr> renderFrameGpu(gpu::Device& dev, const Sequence& seq, Time t, const RenderSettings& rs);
+    // Two clips under a transition, each with its own opacity.
+    Result<ConstImagePtr> jointImage(const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality);
+    Result<gpu::TexturePtr> jointGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality, bool forDisplay);
     Result<gpu::TexturePtr> clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality,
                                          bool forDisplay = false);
     // Source picture at preview scale (quality), plus its authoring size (what effect parameters are written for).

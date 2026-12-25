@@ -79,6 +79,7 @@ ClipPtr cutAt(Track& track, const ClipPtr& c, Time t) {
     right->linkGroup = c->linkGroup;
     (void)setIn(*right, t);
     right->transitionIn.reset();
+    c->transitionOut.reset();
     right->fadeIn = c->fadeOut = Time{};  // a cut is not a fade: each half keeps its own end of them
     (void)setOut(*c, t);
     track.clips.push_back(right);
@@ -151,12 +152,14 @@ void clearRange(Track& t, Time a, Time b) {
             right->linkGroup = 0;
             (void)setIn(*right, b);
             right->transitionIn.reset();
+            c->transitionOut.reset();
             right->fadeIn = c->fadeOut = Time{};
             (void)setOut(*c, a);
             keep.push_back(c);
             add.push_back(right);
         } else if (c->start < a) {
             (void)setOut(*c, a);
+            c->transitionOut.reset();
             c->fadeOut = Time{};
             keep.push_back(c);
         } else {

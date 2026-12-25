@@ -217,6 +217,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         paintMulticam(b);
         return;
     }
+    if (!program) m_srcDropArea = b;
     const std::string side = program ? "pgm" : "src";
     // The picture lies on the panel's own surface with a wide margin, so two monitors side by side are two panels
     // whatever is on them. A short panel gives up the zoom bar and then the ruler before the picture gets small.
@@ -235,10 +236,16 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     int& fh = program ? m_frameH : m_src.h;
     long long& fi = program ? m_frameIndex : m_src.index;
     unsigned long long& picture = program ? m_framePicture : m_src.picture;
-    takePicture(program);
     const Rect inner = program && m_seq ? insideRulers(pic) : pic;
     const LookAt look = program ? LookProgram : LookSource;
     Rect whole{0, 0, 0, 0};  // the whole picture, where it stands: larger than the monitor when it is looked at from near
+    if (pb) {
+        // Tell the playback engine the exact display pixel size BEFORE taking the first frame so frame 0 renders sharp.
+        whole = lookRect(look, inner, program ? m_seqW : m_src.wide, program ? m_seqH : m_src.high);
+        const float dots = m_c->scale().factor();
+        qd_playback_set_shown_size(pb, int(std::ceil(whole.w * dots)), int(std::ceil(whole.h * dots)));
+    }
+    takePicture(program);
     const auto meet = [](const Rect& a, const Rect& b) {
         const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
         return Rect{x, y, std::max(0.f, std::min(a.right(), b.right()) - x), std::max(0.f, std::min(a.bottom(), b.bottom()) - y)};
@@ -246,11 +253,6 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
     if (pb && !frame.empty() && fi >= 0) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
-        whole = lookRect(look, inner, program ? m_seqW : m_src.wide, program ? m_seqH : m_src.high);
-        // The engine makes no more of the picture than stands here: at a third of its size a whole frame costs four times
-        // the work and looks the same.
-        const float dots = m_c->scale().factor();
-        qd_playback_set_shown_size(pb, int(std::ceil(whole.w * dots)), int(std::ceil(whole.h * dots)));
         m_c->pushClip(inner);
         m_c->fillRect(whole, T(C::black));
         m_c->drawImage(frame.data(), fw, fh, fw * 4, whole, program ? "program" : "source", picture);
@@ -282,7 +284,12 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         text("Link Media…", {link.x, link.y + 4, link.w, 15}, 12, C::onAccent, 600, 1);
         hit(link, "src:link").down = [this](const Mouse&) { command("Link Media…"); };
     } else if (!program) {
-        text(m_opening && !program ? "Opening…" : m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
+        text(m_opening && !program ? "Opening…" : m_project ? "Double-click or drop a clip from Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
+    }
+    if (!program && m_carried == Carried::Media && here("source") && inside(m_srcDropArea, m_mouse.x, m_mouse.y)) {
+        const Color a = T(C::accent);
+        m_c->fillRoundRect(pic, 3, Color{(a.rgba & 0xFFFFFF00u) | 0x20u});
+        m_c->strokeRoundRect(pic, 3, 1.5f, a);
     }
     if (program && m_seq && safeMargins()) {  // where a caption is sure to be seen, and what may be cut
         const Rect f = lookRect(look, inner, m_seqW, m_seqH);
@@ -309,10 +316,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     ph.down = [this, program, look, near = whole.w > inner.w + 0.5f || whole.h > inner.h + 0.5f](const Mouse& m) {
         m_sourceActive = !program;
         m_focus = program ? "program" : "source";
-        if (!near || m_tool != "hand") return;
-        startDrag([this, look, from = m_look[look], x = m.x, y = m.y](const Mouse& mm) {
-            m_look[look].dx = from.dx + mm.x - x, m_look[look].dy = from.dy + mm.y - y;
-        }, nullptr, Cursor::Move);
+        if (near && m_tool == "hand") {
+            startDrag([this, look, from = m_look[look], x = m.x, y = m.y](const Mouse& mm) {
+                m_look[look].dx = from.dx + mm.x - x, m_look[look].dy = from.dy + mm.y - y;
+            }, nullptr, Cursor::Move);
+            return;
+        }
+        if (!program && !m_src.path.empty() && !m_src.offline && !m_opening) carrySource(0, m);
     };
     if (whole.w > 0)
         ph.wheel = [this, look, inner, whole](float notches, unsigned mods) {
@@ -536,6 +546,21 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             }
             command(menu(items, o.x, o.bottom() + 4));
         };
+    } else {  // Premiere-style Drag Video Only & Drag Audio Only handles on Source monitor
+        const bool ready = !m_src.path.empty() && !m_src.offline && !m_opening;
+        const auto dragBtn = [&](const std::string& id, const char* ic, float x, bool can, int mode, const char* tip, const char* why) {
+            const Rect r{x, sideY, S::control, S::control};
+            if (can && hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
+            icon(ic, {r.x + (r.w - S::smallIcon) / 2, r.y + (r.h - S::smallIcon) / 2, S::smallIcon, S::smallIcon}, can ? (hot(id) ? C::textStrong : C::text) : C::textOff);
+            auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
+            h.tip = shownText(tip);
+            if (!can) h.tipWhy = shownText(why);
+            else h.down = [this, mode](const Mouse& m) { carrySource(mode, m); };
+        };
+        dragBtn("src:drag-video", "film", b.x + S::stripInset, ready && m_src.hasVideo, 1, "Drag Video Only",
+                ready ? "This clip has no video stream" : "Open a clip in Source to drag video");
+        dragBtn("src:drag-audio", "wave-audio", b.x + S::stripInset + S::control + S::controlGap, ready && m_src.hasAudio, 2, "Drag Audio Only",
+                ready ? "This clip has no audio stream" : "Open a clip in Source to drag audio");
     }
     iconButton(side + ":buttons", "plus", {b.right() - S::stripInset - S::control, sideY, S::control, S::control}, S::smallIcon, C::text,
                [this, program] { if (m_btnEdit.open) closeButtonEditor(false); else openButtonEditor(program); }, editingBar, C::controlRaised);
@@ -1045,7 +1070,10 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
             askThumb(m);
             std::lock_guard lock(m_thumbMutex);
             const Thumb& t = m_thumbs[m.path];
-            if (!t.px.empty()) m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, tile, "tile:" + m.path, std::uint64_t(t.w) * 4099u + std::uint64_t(t.h) + t.px.size());
+            if (!t.px.empty()) {
+                const std::string slot = "thumb:" + m.path;
+                m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, tile, slot.c_str(), t.stamp);
+            }
         } else {
             icon("wave-audio", {x + tw / 2 - 12, y + th / 2 - 12, 24, 24}, C::textFaint);
         }
@@ -1076,6 +1104,81 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         };
 }
 
+bool Editor::createSequenceForMedia(const std::vector<int>& items) {
+    if (!m_project || items.empty()) return false;
+    std::vector<MediaView> list;
+    for (int idx : items)
+        if (idx >= 0 && idx < int(m_media.size())) list.push_back(m_media[std::size_t(idx)]);
+    if (list.empty()) return false;
+    const MediaView* lead = &list.front();
+    for (const auto& mv : list)
+        if (mv.hasVideo && !mv.still && mv.width > 0 && mv.height > 0) { lead = &mv; break; }
+    const auto [num, den] = rateOf(lead->hasVideo && !lead->still && lead->fps > 0 ? lead->fps : m_fps);
+    const int w = lead->hasVideo && lead->width > 0 ? lead->width : 1920;
+    const int h = lead->hasVideo && lead->height > 0 ? lead->height : 1080;
+    const qd_id before = m_seq;
+    createSequence(lead->name, w, h, num, den);
+    if (m_seq == before || m_seq == 0) return false;
+    qd_id v = 0, a = 0;
+    for (const TrackView& t : m_tracks) {
+        if (t.label == "V1") v = t.id;
+        if (t.label == "A1") a = t.id;
+    }
+    const double stillLen = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+    double at = 0;
+    {
+        Step step(*this);
+        for (const MediaView& md : list) {
+            const double len = md.duration > 0 ? md.duration : stillLen;
+            qd_id made[8];
+            if (qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in,
+                                         md.sub || md.still ? len : 0, made, 8) >= 1)
+                at += len;
+        }
+    }
+    edited();
+    return true;
+}
+
+void Editor::placeMediaOnTimeline(const std::vector<int>& items, const Drop& dropIn, bool insert) {
+    if (!m_project || !m_seq || items.empty()) return;
+    std::vector<MediaView> list;
+    for (int idx : items)
+        if (idx >= 0 && idx < int(m_media.size())) list.push_back(m_media[std::size_t(idx)]);
+    if (list.empty()) return;
+    Drop drop = dropIn;
+    const double stillLen = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+    bool anyFailed = false;
+    {
+        Step step(*this);
+        if (drop.newTrack > 0) {
+            if (const qd_id nt = addTrack(m_seq, true)) drop.video = nt;
+        } else if (drop.newTrack < 0) {
+            if (const qd_id nt = addTrack(m_seq, false)) drop.audio = nt;
+        }
+        // Fallback track IDs if drop came from an OS drop with empty target tracks
+        for (const auto& t : m_tracks) {
+            if (!drop.video && t.video) drop.video = t.id;
+            if (!drop.audio && !t.video) drop.audio = t.id;
+        }
+        double at = std::max(0.0, drop.at);
+        const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
+        for (const MediaView& md : list) {
+            const double len = md.duration > 0 ? md.duration : stillLen;
+            qd_id ids[8];
+            const qd_id v = md.hasVideo ? drop.video : 0;
+            const qd_id a = md.hasAudio ? drop.audio : 0;
+            if (!v && !a) continue;
+            if (put(m_project, m_seq, md.path.c_str(), md.in, md.in + len, at, v, a, ids, 8) < 0)
+                anyFailed = true;
+            else
+                at += len;
+        }
+    }
+    if (anyFailed) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
+    edited();
+}
+
 void Editor::carryMedia(int i, const Mouse& m0) {
     pickMedia(i, m0.mods);
     m_pickedSequence = 0;
@@ -1083,8 +1186,18 @@ void Editor::carryMedia(int i, const Mouse& m0) {
     m_focus = "project";
     // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
     startDrag(
-        [this, m0](const Mouse& mm) {
-            if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
+        [this, i, m0](const Mouse& mm) {
+            if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4 && m_carried != Carried::Media) {
+                m_carried = Carried::Media;
+                const auto picked = pickedMedia();
+                if (picked.size() > 1) {
+                    m_carriedName = std::to_string(picked.size()) + " clips";
+                    m_carriedIcon = "film";
+                } else if (i >= 0 && i < int(m_media.size())) {
+                    m_carriedName = m_media[std::size_t(i)].name;
+                    m_carriedIcon = m_media[std::size_t(i)].hasVideo ? "film" : "wave-audio";
+                }
+            }
             if (m_carried == Carried::Media) (void)mediaDrop(m_selectedMedia, m_mouse);  // for the line where it snaps
         },
         [this, i, m0](const Mouse& seen) {
@@ -1094,6 +1207,8 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                 return;
             }
             m_carried = Carried::None;
+            m_carriedName.clear();
+            m_carriedIcon.clear();
             m_snapLine.reset();
             if (i >= int(m_media.size())) return;
             for (const auto& place : m_binPlaces)  // onto a bin: into it
@@ -1121,13 +1236,24 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                 if (qd_panel_place(m_project, ids.data(), xs.data(), ys.data(), int(ids.size())) == 1) edited();
                 return;
             }
-            if (!here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return;
+            if (here("source") && inside(m_srcDropArea, mm.x, mm.y)) {  // Premiere: drop onto Source Monitor to load it
+                openInSource(i);
+                return;
+            }
+            std::vector<int> items = pickedMedia();
+            if (items.empty()) items.push_back(i);
+            if (!m_seq && here("timeline") && inside(m_tlDropArea, mm.x, mm.y)) {  // Premiere: drop onto empty timeline creates sequence
+                createSequenceForMedia(items);
+                return;
+            }
+            const bool inTimelineDrop = here("timeline") && mm.x >= m_tlArea.x && mm.x < m_tlArea.right() &&
+                                        mm.y >= m_tlArea.y - 18.f && mm.y < m_tlArea.bottom();
+            if (!inTimelineDrop) return;
             const MediaView md = m_media[std::size_t(i)];
             if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
                 for (const auto& c : m_clips) {
                     if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it is not drawn or hit
                     const TrackView& t = m_tracks[c.track];
-                    const float ry = m_tlArea.y + t.y;
                     if (onTrack(t, mm.y) && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
                         if (qd_clip_replace_source(m_project, m_seq, c.id, md.path.c_str(), md.in) != 1)
                             m_host.ask("Replace", "The clip was not replaced:\n" + std::string(qd_last_error()), 1);
@@ -1136,37 +1262,128 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                     }
                 }
             }
-            const auto drop = mediaDrop(i, mm);
+            const auto drop = mediaDrop(items.front(), mm);
             m_snapLine.reset();
             if (!drop) return;
-            qd_id ids[8];
-            const bool insert = (mm.mods & ModCtrl) != 0;  // Ctrl: what is there makes room
-            const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
-            if (put(m_project, m_seq, md.path.c_str(), md.in, md.in + drop->length, drop->at, drop->video, drop->audio, ids, 8) < 0)
-                m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
-            edited();
+            placeMediaOnTimeline(items, *drop, (mm.mods & ModCtrl) != 0);
         },
         Cursor::Arrow);
 }
 
-std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
+std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& mm) {
     m_snapLine.reset();
-    if (item < 0 || item >= int(m_media.size()) || !m_seq || !here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
-    const MediaView& md = m_media[std::size_t(item)];
+    if (!m_seq || !here("timeline") || mm.x < m_tlArea.x || mm.x >= m_tlArea.right() ||
+        mm.y < m_tlArea.y - 18.f || mm.y >= m_tlArea.bottom())
+        return std::nullopt;
     Drop d;
-    for (const auto& t : m_tracks)
-        if (const float y = m_tlArea.y + t.y; mm.y >= y && mm.y < y + t.h) (t.video ? d.video : d.audio) = t.id;
+    bool hitVideo = false, hitAudio = false;
+    float topVideoY = 1e9f, bottomAudioY = -1e9f;
+    for (const auto& t : m_tracks) {
+        const float y = m_tlTracks.y + t.y;
+        if (t.video) topVideoY = std::min(topVideoY, y);
+        else bottomAudioY = std::max(bottomAudioY, y + t.h);
+        if (onTrack(t, mm.y)) {
+            if (t.video) { d.video = t.id; hitVideo = true; }
+            else { d.audio = t.id; hitAudio = true; }
+        }
+    }
+    if (hasVideo && !hitVideo && topVideoY < 1e8f && mm.y >= m_tlArea.y - 18.f && mm.y < topVideoY)
+        d.newTrack = 1;
+    else if (hasAudio && !hitAudio && mm.y >= m_audioLanes.y && mm.y < m_audioLanes.bottom() && bottomAudioY > -1e8f && mm.y >= bottomAudioY)
+        d.newTrack = -1;
+    else if (mm.y < m_tlArea.y)
+        return std::nullopt;
     for (const auto& t : m_tracks) {  // the other half goes to the first track of its kind
         if (!d.video && t.video) d.video = t.id;
         if (!d.audio && !t.video) d.audio = t.id;
     }
-    if (!md.hasVideo) d.video = 0;
-    if (!md.hasAudio) d.audio = 0;
+    if (!hasVideo) d.video = 0;
+    if (!hasAudio) d.audio = 0;
     d.at = xToTime(mm.x);
-    d.length = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+    d.length = length;
     double s = 0;
     if (m_snap && qd_snap(m_project, m_seq, d.at, 8 / m_pxPerSec, m_position, 0, &s) == 1) m_snapLine = d.at = s;
     return d;
+}
+
+std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
+    if (item < 0 || item >= int(m_media.size())) return std::nullopt;
+    const MediaView& md = m_media[std::size_t(item)];
+    const double len = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+    return timelineDropFor(md.hasVideo, md.hasAudio, len, mm);
+}
+
+std::optional<Editor::Drop> Editor::sourceDrop(int mode, const Mouse& mm) {
+    if (m_src.path.empty() || m_src.offline) return std::nullopt;
+    const bool wantV = mode != 2 && m_src.hasVideo;
+    const bool wantA = mode != 1 && m_src.hasAudio;
+    if (!wantV && !wantA) return std::nullopt;
+    const double in = m_src.in >= 0 ? m_src.in : 0;
+    const double out = m_src.out > in ? m_src.out : m_src.duration;
+    return timelineDropFor(wantV, wantA, std::max(0.04, out - in), mm);
+}
+
+void Editor::carrySource(int mode, const Mouse& m0) {
+    if (m_src.path.empty() || m_src.offline || m_opening) return;
+    const Carried kind = mode == 1 ? Carried::SourceVideo : mode == 2 ? Carried::SourceAudio : Carried::SourceBoth;
+    startDrag(
+        [this, mode, kind, m0](const Mouse& mm) {
+            if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4 && m_carried != kind) {
+                m_carried = kind;
+                m_carriedIcon = mode == 2 ? "wave-audio" : "film";
+                m_carriedName = m_src.name + (mode == 1 ? " (Video)" : mode == 2 ? " (Audio)" : "");
+            }
+            if (m_carried == kind) (void)sourceDrop(mode, m_mouse);
+        },
+        [this, mode, kind](const Mouse&) {
+            const Mouse mm = m_mouse;
+            if (m_carried != kind) return;
+            m_carried = Carried::None;
+            m_carriedName.clear();
+            m_carriedIcon.clear();
+            m_snapLine.reset();
+            if (!m_project || m_src.path.empty() || m_src.offline) return;
+            const bool wantV = mode != 2 && m_src.hasVideo;
+            const bool wantA = mode != 1 && m_src.hasAudio;
+            if (!wantV && !wantA) return;
+            const double in = m_src.in >= 0 ? m_src.in : 0;
+            const double out = m_src.out > in ? m_src.out : m_src.duration;
+            if (!m_seq && here("timeline") && inside(m_tlDropArea, mm.x, mm.y)) {
+                const auto [num, den] = rateOf(m_src.fps > 0 ? m_src.fps : m_fps);
+                const int w = m_src.wide > 0 ? m_src.wide : 1920, h = m_src.high > 0 ? m_src.high : 1080;
+                const std::string path = m_src.path, name = m_src.name;
+                const double base = m_src.base;
+                const qd_id before = m_seq;
+                createSequence(name, w, h, num, den);
+                if (m_seq == before || !m_seq) return;
+                qd_id v = 0, a = 0;
+                for (const TrackView& t : m_tracks) {
+                    if (t.label == "V1") v = t.id;
+                    if (t.label == "A1") a = t.id;
+                }
+                qd_id ids[8];
+                qd_edit_overwrite(m_project, m_seq, path.c_str(), base + in, base + out, 0, wantV ? v : 0, wantA ? a : 0, ids, 8);
+                edited();
+                return;
+            }
+            const auto drop = sourceDrop(mode, mm);
+            m_snapLine.reset();
+            if (!drop) return;
+            Drop d = *drop;
+            const bool insert = (mm.mods & ModCtrl) != 0;
+            int n = 0;
+            {
+                Step step(*this);
+                if (d.newTrack > 0) { if (const qd_id nt = addTrack(m_seq, true)) d.video = nt; }
+                else if (d.newTrack < 0) { if (const qd_id nt = addTrack(m_seq, false)) d.audio = nt; }
+                qd_id ids[8];
+                const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
+                n = put(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, d.at, wantV ? d.video : 0, wantA ? d.audio : 0, ids, 8);
+            }
+            if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
+            edited();
+        },
+        Cursor::Arrow);
 }
 
 void Editor::paintProjectEmpty(const Rect& area) {
@@ -1225,20 +1442,29 @@ void Editor::projectItemMenu(int item, float x, float y) {
 
 // ---------------------------------------------------------------- Timeline (Main, C-TrackHeader, C-Ruler, C-Clip)
 void Editor::paintTimeline(const Rect& b) {
+    m_tlDropArea = b;
     if (!m_project || m_seq == 0) {
         // Board States: an empty timeline, with the dashed amber area a clip is dropped in to make a sequence.
         const Rect drop{b.x + 12, b.y + 12, b.w - 24, b.h - 24};
+        const bool dropping = (m_carried == Carried::Media || m_carried == Carried::SourceBoth ||
+                               m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio) &&
+                              here("timeline") && inside(b, m_mouse.x, m_mouse.y);
+        if (dropping) {
+            const Color a = T(C::accent);
+            m_c->fillRoundRect(drop, 4, Color{(a.rgba & 0xFFFFFF00u) | 0x22u});
+        }
+        const Color dash = T(dropping ? C::accent : C::accentSoft);
         for (float x = drop.x; x < drop.right(); x += 10) {
             const float w = std::min(6.f, drop.right() - x);
-            m_c->fillRect({x, drop.y, w, 1}, T(C::accentSoft));
-            m_c->fillRect({x, drop.bottom() - 1, w, 1}, T(C::accentSoft));
+            m_c->fillRect({x, drop.y, w, dropping ? 2.f : 1.f}, dash);
+            m_c->fillRect({x, drop.bottom() - (dropping ? 2.f : 1.f), w, dropping ? 2.f : 1.f}, dash);
         }
         for (float y = drop.y; y < drop.bottom(); y += 10) {
             const float h = std::min(6.f, drop.bottom() - y);
-            m_c->fillRect({drop.x, y, 1, h}, T(C::accentSoft));
-            m_c->fillRect({drop.right() - 1, y, 1, h}, T(C::accentSoft));
+            m_c->fillRect({drop.x, y, dropping ? 2.f : 1.f, h}, dash);
+            m_c->fillRect({drop.right() - (dropping ? 2.f : 1.f), y, dropping ? 2.f : 1.f, h}, dash);
         }
-        text("Drop media here to create a sequence", {b.x, b.y + b.h / 2 - 18, b.w, 18}, 13, C::textStrong, 600, 1);
+        text("Drop media here to create a sequence", {b.x, b.y + b.h / 2 - 18, b.w, 18}, 13, dropping ? C::accent : C::textStrong, 600, 1);
         text("The sequence takes the frame size and rate of the first clip.", {b.x, b.y + b.h / 2 + 4, b.w, 16}, 12, C::textMuted, 400, 1);
         hit(drop, "tl:drop").dbl = [this](const Mouse&) { importDialog(); };
         return;
@@ -1286,23 +1512,38 @@ void Editor::paintTimeline(const Rect& b) {
         for (int k = 1; k < 5; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 5)), b.y + 47, 1, 4}, T(C::rulerMinor));
         text(shownTime(t), {x + 3, b.y + 17, 90, 11}, 9.5f, C::textMuted, 400, 0, true);
     }
-    // Render bar (3 px): what plays as it is, should play, may not play in real time, is rendered.
-    // Asked for again after an edit and a few times a second, not in every paint: it looks at every clip there is.
-    const auto barNow = std::chrono::steady_clock::now();
-    const double barEnd = xToTime(ruler.right()), barSpan = barEnd - m_scrollSec;
-    if (m_renderBar.sequence != m_seq || m_renderBar.from > m_scrollSec || m_renderBar.to < barEnd || barNow - m_renderBar.at > std::chrono::milliseconds(500)) {
-        const double from = std::max(0.0, m_scrollSec - barSpan / 2), to = barEnd + barSpan / 2;
-        auto runs = Json::parse(qd_render_bar_json(m_project, m_seq, from, to));
-        m_renderBar = {m_seq, from, to, std::chrono::steady_clock::now(), runs ? runs.value() : Json::array()};
-    }
-    if (const Json& bar = m_renderBar.runs; bar.isArray())
-        for (const auto& run : bar.asArray()) {
-            const std::string st = run.at("state").asString();
-            if (st == "none") continue;
-            const Color c = st == "green" ? C::renderGreen : st == "red" ? C::renderRed : C::renderYellow;
-            const float a = float(timeToX(run.at("start").asNumber())), z = float(timeToX(run.at("end").asNumber()));
+    // Render bar (3 px): cached across frames over a padded time window so scrolling and playback do not parse JSON every paint.
+    {
+        const double visFrom = m_scrollSec, visTo = xToTime(ruler.right());
+        const auto now = std::chrono::steady_clock::now();
+        const bool stale = m_renderBarRev != m_uiRevision || m_renderBarSeq != m_seq ||
+                           visFrom < m_renderBarFrom || visTo > m_renderBarTo ||
+                           (m_rendering && now - m_renderBarAt > std::chrono::milliseconds(150));
+        if (stale) {
+            const double pad = std::max(5.0, visTo - visFrom);
+            m_renderBarFrom = std::max(0.0, visFrom - pad);
+            m_renderBarTo = visTo + pad;
+            m_renderBarRev = m_uiRevision;
+            m_renderBarSeq = m_seq;
+            m_renderBarAt = now;
+            m_renderBar.clear();
+            const auto parsed = Json::parse(qd_render_bar_json(m_project, m_seq, m_renderBarFrom, m_renderBarTo));
+            if (parsed && parsed.value().isArray()) {
+                for (const auto& run : parsed.value().asArray()) {
+                    const std::string st = run.at("state").asString();
+                    if (st == "none") continue;
+                    const int code = st == "green" ? 1 : st == "red" ? 3 : 2;
+                    m_renderBar.push_back({run.at("start").asNumber(), run.at("end").asNumber(), code});
+                }
+            }
+        }
+        for (const auto& run : m_renderBar) {
+            if (run.end < visFrom || run.start > visTo) continue;
+            const Color c = run.state == 1 ? C::renderGreen : run.state == 3 ? C::renderRed : C::renderYellow;
+            const float a = float(timeToX(run.start)), z = float(timeToX(run.end));
             m_c->fillRect({a, b.y + 51, z - a, 3}, T(c));
         }
+    }
     // In / Out on the ruler, sequence markers.
     if (m_in >= 0 || m_out >= 0) {
         const float a = float(timeToX(m_in >= 0 ? m_in : 0)), z = float(timeToX(m_out >= 0 ? m_out : m_duration));
@@ -1556,16 +1797,9 @@ void Editor::paintTimeline(const Rect& b) {
             text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
         }
         if (badge) {
-            // Always there, faint while the clip is as it came. Yellow: what every clip has was changed; purple: effects
-            // were added; green: both.
-            const Rect at{r.right() - 19, r.y + 2, 15, 11};
-            if (c.fx || c.changed) {
-                m_c->fillRoundRect(at, 2, dim(c.fx && c.changed ? rgb(0x5FCB6B) : c.fx ? rgb(0xB79BFF) : rgb(0xF2C744)));
-                text("fx", {at.x, at.y - 1, at.w, 12}, 9.5f, dim(rgb(0x16161A)), 700, 1);
-            } else {
-                const Color faint = dim(nameColor);
-                text("fx", {at.x, at.y - 1, at.w, 12}, 9.5f, Color{(faint.rgba & 0xFFFFFF00u) | std::uint32_t(faint.a() * 2 / 5)}, 600, 1);
-            }
+            // Always there: faint while the clip is as it came, as clear as its name once something was put on it or changed.
+            const Color ink = dim(nameColor);
+            icon("fx-clip", {r.right() - 18, r.y + 1, 13, 13}, c.fx || c.changed ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
         }
         const bool sel = m_selected.count(c.id) > 0;
         if (shadow) {
@@ -1588,18 +1822,20 @@ void Editor::paintTimeline(const Rect& b) {
             if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 5, r.y}, {r.right(), r.y + 5}}, T(C::white));
         }
     }
+    paintTransitions(pictures);
     m_c->popClip();
     }
     if (shows("Show Through Edits"))  // a cut with nothing missing: the two halves still run on
-        for (const ClipView& a : m_clips)
-            for (const ClipView& z : m_clips)
-                if (throughEdit(a, z) && a.track < m_tracks.size()) {
-                    const TrackView& t = m_tracks[a.track];
-                    const float x = float(timeToX(z.start)), y0 = tracks.y + t.y;
-                    if (x < m_tlArea.x || x > m_tlArea.right() || t.h < 20) continue;
-                    m_c->fillPolygon({{x - 4, y0 + 2}, {x, y0 + 6}, {x - 4, y0 + 10}}, T(C::white));
-                    m_c->fillPolygon({{x + 4, y0 + 2}, {x, y0 + 6}, {x + 4, y0 + 10}}, T(C::white));
-                }
+        for (const auto& [ti, at] : m_throughEdits) {
+            if (ti >= m_tracks.size()) continue;
+            const TrackView& t = m_tracks[ti];
+            const float x = float(timeToX(at)), y0 = tracks.y + t.y;
+            if (x < m_tlArea.x || x > m_tlArea.right() || t.h < 20) continue;
+            if (std::ranges::any_of(m_transitions, [&](const TransitionView& mix) { return mix.track == ti && std::fabs(mix.cut - at) < 1e-3; })) continue;
+            const Color ink = rgba(0xFFFFFFB0);
+            m_c->fillPolygon({{x - 5, y0 + 4}, {x - 1, y0 + 8}, {x - 5, y0 + 12}}, ink);
+            m_c->fillPolygon({{x + 6, y0 + 4}, {x + 2, y0 + 8}, {x + 6, y0 + 12}}, ink);
+        }
     paintTimelineGesture(tracks);
     // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
     // On whole pixels, line and head together: between two pixels it would blur and sharpen by turns as it goes.
@@ -1636,6 +1872,10 @@ void Editor::paintTimeline(const Rect& b) {
             }
         }
         if (target == 0) return;
+        if (const auto mix = transitionUnder(m)) {
+            transitionMenu(*mix, m.x, m.y);
+            return;
+        }
         if (const auto line = lineAt(m); line && (line->point >= 0 || line->onLine)) {
             lineMenu(*line, m.x, m.y);
             return;
