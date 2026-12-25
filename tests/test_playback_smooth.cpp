@@ -13,8 +13,10 @@
 #include <set>
 #include <vector>
 
+#include "qd/gpu/Gpu.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/media/Media.h"
+#include "qd/perf/Stages.h"
 #include "qd/image/ImageOps.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Project.h"
@@ -360,4 +362,70 @@ PTEST(playback_a_picture_on_the_card_is_fetched_only_when_read) {
     const auto lost = std::make_shared<FakeCard>();
     lost->gone = true;
     PCHECK(Image::fromCard(lost, 4, 2).pixel(3, 1).a == 0);
+}
+
+// Dragging back through a file with few key frames: the frames that were passed on the way to where the hand was are still
+// there, so going back over them decodes nothing. And they are the right ones.
+PTEST(playback_going_back_reads_nothing_again) {
+    const std::string file = longGop();
+    if (file.empty()) return;
+    auto there = openMediaReader(file), straight = openMediaReader(file);
+    PCHECK(there && straight);
+    if (!there || !straight) return;
+    std::vector<float> right;
+    for (int i = 0; i <= 45; ++i) {
+        auto f = straight.value()->videoFrame(Rational(i, 25));
+        right.push_back(f ? f.value()->pixel(100, 90).r : -1);
+    }
+    PCHECK(bool(there.value()->videoFrame(Rational(45, 25))));
+    perf::enableStageTiming(true);
+    perf::resetStageTimes();
+    bool same = true;
+    for (int i = 44; i >= 0; --i) {
+        auto f = there.value()->videoFrame(Rational(i, 25));
+        same = same && f && std::abs(f.value()->pixel(100, 90).r - right[std::size_t(i)]) < 1e-4f;
+    }
+    PCHECK(same);
+    PCHECK(perf::stageMillis()[std::size_t(perf::Stage::Decode)] == 0);
+    perf::enableStageTiming(false);
+}
+
+// Decoded video goes to the graphics card as its file codes it and is turned into colour there. It is the picture the
+// processor makes of the same frame, to a code or two, at odd sizes as well.
+PTEST(playback_video_turned_into_colour_on_the_card_is_the_same) {
+    const auto dev = gpu::defaultDevice();
+    if (!dev) { std::printf("  (no GPU/driver available - skipped)\n"); return; }
+    const auto dir = std::filesystem::temp_directory_path() / "qd_playback_smooth";
+    std::filesystem::create_directories(dir);
+    const std::string file = (dir / "colours.mp4").string();
+    EncodeSettings es;
+    es.width = 642, es.height = 362, es.frameRate = FrameRate{Rational(25)}, es.crf = 8;
+    auto w = createMediaWriter(file, es);
+    PCHECK(bool(w));
+    if (!w) return;
+    Image bars = ops::linearGradient(642, 362, Color(0.9f, 0.05f, 0.1f, 1), Color(0.05f, 0.3f, 0.95f, 1));
+    ops::drawRect(bars, Vec2(100, 60), Vec2(300, 200), Color(0.1f, 0.8f, 0.15f, 1));
+    ops::drawRect(bars, Vec2(420, 200), Vec2(560, 300), Color(1, 1, 1, 1));
+    for (int i = 0; i < 3; ++i) PCHECK(bool(w.value()->writeVideo(bars)));
+    PCHECK(bool(w.value()->finish()));
+    auto reader = openMediaReader(file);
+    PCHECK(bool(reader));
+    if (!reader) return;
+    const auto frame = reader.value()->videoFrame(Rational(1, 25));
+    PCHECK(frame && frame.value()->planes());
+    if (!frame || !frame.value()->planes()) return;
+    const std::size_t size = 642 * 362 * 4;
+    std::vector<std::uint8_t> card(size), here(size);
+    dev->downloadSrgb8(*dev->uploadImage(*frame.value())).toRGBA8(card.data(), 642 * 4);
+    frame.value()->toRGBA8(here.data(), 642 * 4);
+    int worst = 0;
+    double sum = 0;
+    for (std::size_t i = 0; i < size; ++i) {
+        const int off = std::abs(int(card[i]) - int(here[i]));
+        worst = std::max(worst, off);
+        sum += off;
+    }
+    std::printf("  colour on the card: %d codes off at most, %.3f on average\n", worst, sum / double(size));
+    PCHECK(worst <= 3);
+    PCHECK(sum / double(size) < 1.0);  // the processor's converter cuts where this rounds
 }

@@ -239,8 +239,11 @@ public:
         std::vector<VkQueueFamilyProperties> qf(qn);
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, qf.data());
         m_family = UINT32_MAX;
-        for (uint32_t i = 0; i < qn; ++i)
-            if (qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { m_family = i; break; }
+        // One that only computes, where the card has it: the other is where Windows draws every window, this program's too, and
+        // a frame waited there behind them.
+        for (const bool alone : {true, false})
+            for (uint32_t i = 0; i < qn && m_family == UINT32_MAX; ++i)
+                if ((qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && !(alone && (qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))) m_family = i;
         if (m_family == UINT32_MAX) return false;
 
         float prio = 1.0f;
@@ -380,14 +383,18 @@ public:
     }
 
     TexturePtr uploadBytes(const void* data, size_t bytes) override {
+        return uploadFilled(bytes, [&](uint8_t* to) { std::memcpy(to, data, bytes); });
+    }
+
+    TexturePtr uploadFilled(size_t bytes, const std::function<void(uint8_t*)>& fill) override {
         perf::ScopedStage stage(perf::Stage::Upload);
         const VkDeviceSize size = VkDeviceSize((bytes + 15) / 16 * 16);
         auto b = makeBuffer(size, false);
         if (b->mapped) {
-            std::memcpy(b->mapped, data, bytes);
+            fill(static_cast<uint8_t*>(b->mapped));
         } else {
             auto staging = makeBuffer(size, true);
-            std::memcpy(staging->mapped, data, bytes);
+            fill(static_cast<uint8_t*>(staging->mapped));
             std::lock_guard lock(m_mutex);
             beginLocked();
             VkBufferCopy region{0, 0, size};

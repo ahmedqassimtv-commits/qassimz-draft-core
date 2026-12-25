@@ -273,13 +273,13 @@ void Image::expand() const {
 }
 
 void Image::fetchLocked() const {
-    if (!m_onlyOnCard.get()) return;
+    if (!m_elsewhere.get()) return;
     auto s = std::make_shared<Srgb8>();
-    s->bytes = m_card->pixels();
+    s->bytes = m_card ? m_card->pixels() : m_planes->pixels();
     s->bytes.resize(pixelCount() * 4);  // a card that is gone leaves black, not a read past the end
     s->stride = m_width * 4;
     m_srgb8 = std::move(s);
-    m_onlyOnCard.clear();
+    m_elsewhere.clear();
 }
 
 void Image::fetch() const {
@@ -294,7 +294,18 @@ Image Image::fromCard(std::shared_ptr<const OnCard> picture, int width, int heig
     img.m_card = std::move(picture);
     if (img.empty() || !img.m_card) return img;
     img.m_unexpanded.set();
-    img.m_onlyOnCard.set();
+    img.m_elsewhere.set();
+    return img;
+}
+
+Image Image::fromPlanes(std::shared_ptr<const Planes> frame, int width, int height) {
+    Image img;
+    img.m_width = width;
+    img.m_height = height;
+    img.m_planes = std::move(frame);
+    if (img.empty() || !img.m_planes) return img;
+    img.m_unexpanded.set();
+    img.m_elsewhere.set();
     return img;
 }
 
@@ -307,13 +318,14 @@ Image& Image::operator=(const Image& other) {
     m_width = other.m_width;
     m_height = other.m_height;
     m_card = other.m_card;
+    m_planes = other.m_planes;
     m_srgb8 = other.m_srgb8;
     m_srgb8Stale = other.m_srgb8Stale;
     const bool unexpanded = other.m_unexpanded.get();
     if (unexpanded) m_pixels.clear();
     else m_pixels = other.m_pixels;
     m_unexpanded = other.m_unexpanded;
-    m_onlyOnCard = other.m_onlyOnCard;
+    m_elsewhere = other.m_elsewhere;
     return *this;
 }
 
