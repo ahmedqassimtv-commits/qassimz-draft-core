@@ -270,4 +270,4 @@ $F/foto-bench 4000 3000 3 /tmp
 | التاريخ | المرحلة | الفرع | الحالة |
 |---|---|---|---|
 | 25 ديسمبر 2026 | قبل البداية | `foto/start` | الخطة و`foto-bench` و`foto-ui-pictures` جاهزين |
-| 25 ديسمبر 2026 | 0 و1 | `foto/stage0-inventory` ← `foto/stage1-psd-by-rows` ← `foto/stage1-brush` ← `foto/stage1-place-on-layer` | الجرد، PSD بالصفوف، الفرشة، وصورة على طبقة. اللي بعده: الفتح والحفظ والفلاتر بره خيط الواجهة |
+| 25 ديسمبر 2026 | 0 و1 | `foto/stage0-inventory` ← `foto/stage1-speed` | الجرد، PSD بالصفوف، الفرشة، وصورة على طبقة. اللي بعده: الفتح والحفظ والفلاتر بره خيط الواجهة |
