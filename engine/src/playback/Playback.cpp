@@ -19,6 +19,8 @@ namespace {
 double secondsSince(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 constexpr size_t kAudioBlock = 1024;
 constexpr double kIdleSeconds = 20;      // paused with nothing to render for this long: memory kept for speed is given back
+constexpr double kKeptThroughAnEdit = 0.08;  // seconds of the sound already mixed that an edit while it plays leaves alone
+constexpr std::chrono::milliseconds kQuietAfterEdit{200};
 constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the wall clock
 } // namespace
 
@@ -170,6 +172,28 @@ void PlaybackEngine::seek(Time t) {
     flushAudioLocked(s);
     m_passedOver = -1;
     m_seekRequest = frameOf(s);
+    m_wakeVideo.notify_all();
+}
+
+// Something in the sequence was changed. The clock is not touched: going back to where the window last saw the playhead
+// threw away the sound that was ready and set the playhead back a little, every time a control moved while it played.
+void PlaybackEngine::refresh() {
+    double duration;
+    {
+        std::shared_lock pl(m_project->lock);
+        duration = m_seq->duration().toDouble();
+    }
+    std::lock_guard lk(m_mutex);
+    m_duration = duration;
+    if (m_state != PlayState::Playing) {
+        const double s = std::clamp(clockSecondsLocked(), 0.0, std::max(0.0, m_duration));
+        reanchorLocked(s);
+        m_audioDriven = false;
+        flushAudioLocked(s);  // what play() would start with is of before the edit...
+        m_audioQuietUntil = Clock::now() + kQuietAfterEdit;  // ...and is mixed once the hand rests, not for each move of it
+        m_passedOver = -1;
+        m_seekRequest = frameOf(s);
+    }
     m_wakeVideo.notify_all();
 }
 
@@ -706,6 +730,7 @@ void PlaybackEngine::audioLoop() {
             std::unique_lock lk(m_mutex);
             auto needWork = [&] {
                 if (m_rate != 1.0 && m_state == PlayState::Playing) return false;  // shuttle: no audio
+                if (m_state != PlayState::Playing && Clock::now() < m_audioQuietUntil) return false;
                 // Device watchdog: if nobody has pulled audio for a while, the wall clock takes over again.
                 if (m_state == PlayState::Playing && m_audioDriven && secondsSince(m_anchorWall) > kDeviceTimeout) {
                     const double pos = m_anchorSec + double(m_samplesSinceAnchor) / sr;
@@ -740,9 +765,11 @@ void PlaybackEngine::audioLoop() {
         }
         if (rev != m_audioRevision) {
             if (m_audioRevision != 0 && m_ringFill > 0) {
-                // Edited while playing: re-mix from the read head so the change is heard right away.
-                m_audioCursor -= int64_t(m_ringFill);
-                m_ringRead = m_ringFill = 0;
+                // Edited: mixed again from a moment after the read head. What lies before that is played as it is, so a
+                // control that is dragged while it plays is heard at once and never empties the ring under the device.
+                const size_t kept = std::min(m_ringFill, size_t(kKeptThroughAnEdit * sr));
+                m_audioCursor -= int64_t(m_ringFill - kept);
+                m_ringFill = kept;
                 m_audioRevision = rev;
                 ++m_audioGeneration;
                 continue;

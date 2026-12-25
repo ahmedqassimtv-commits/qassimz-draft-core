@@ -472,7 +472,7 @@ void Editor::paintEssentialGraphics(const Rect& b) {
         h.down = [this, now, set, key, alpha = light[3]](const Mouse&) {
             pickFrom(now, [this, set, key, alpha](const std::array<double, 3>& c) {
                 set(key, {lightOf(c[0]), lightOf(c[1]), lightOf(c[2]), alpha > 0 ? alpha : 1.0});
-                if (m_pb) qd_playback_seek(m_pb, m_position);
+                if (m_pb) qd_playback_refresh(m_pb);
             });
         };
     };

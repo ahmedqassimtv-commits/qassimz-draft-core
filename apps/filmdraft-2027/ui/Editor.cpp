@@ -664,7 +664,7 @@ void Editor::edited() {
     ++m_changesSinceSave;
     m_snapshotDue = std::chrono::steady_clock::now();
     refresh();
-    if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
+    if (m_pb) qd_playback_refresh(m_pb);  // the picture under the playhead may have changed
 }
 
 namespace {

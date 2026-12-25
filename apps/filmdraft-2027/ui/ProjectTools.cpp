@@ -737,7 +737,7 @@ bool Editor::toolCommand(const std::string& cmd) {
     } else if (cmd == "Refresh All Projects") {
         const int n = qd_media_refresh(m_project);
         refresh();
-        if (m_pb) qd_playback_seek(m_pb, m_position);
+        if (m_pb) qd_playback_refresh(m_pb);
         logEvent("Project refreshed", std::to_string(std::max(0, n)) + " files read again");
     } else if (cmd == "Ripple Sequence Markers") {
         m_prefs[prefKey("Timeline view", "Ripple Sequence Markers")] = !shows("Ripple Sequence Markers", false);

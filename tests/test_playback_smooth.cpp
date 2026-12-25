@@ -175,6 +175,58 @@ PTEST(playback_a_drag_is_seen_while_it_goes) {
     PCHECK(std::abs(last - 0.1f) <= 0.05f);
 }
 
+// A control dragged while it plays: the device never runs dry and the playhead only goes forwards.
+PTEST(playback_goes_on_under_a_dragged_control) {
+    auto p = std::make_shared<Project>();
+    auto s = p->addSequence("s", 64, 36, FrameRate{Rational(25)});
+    if (s->videoTracks.empty()) s->videoTracks.push_back(std::make_shared<Track>());
+    auto c = solid({1, 1, 1, 1}, Time(0), Time(60));
+    s->videoTracks[0]->clips.push_back(c);
+    s->touch();
+    PlaybackEngine::Options o;
+    o.backend = RenderBackend::Cpu;
+    PlaybackEngine pb(p, s, o);
+    pb.seek(Rational(1));
+    PCHECK(pb.waitForFrame(25, 5000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // the sound to begin with is mixed
+    pb.play();
+    // The device: ten milliseconds of sound every ten milliseconds, on a clock of its own.
+    std::atomic<bool> stop{false};
+    std::thread device([&] {
+        std::vector<float> buf(480 * 2);
+        for (auto at = std::chrono::steady_clock::now(); !stop; at += std::chrono::milliseconds(10)) {
+            std::this_thread::sleep_until(at);
+            pb.pullAudio(buf.data(), 480);
+        }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto dry = pb.stats().audioUnderruns;
+    double was = pb.position().toDouble();
+    const double from = was;
+    int back = 0;
+    const auto began = std::chrono::steady_clock::now();
+    for (int i = 1; i <= 100; ++i) {
+        {
+            std::unique_lock lock(p->lock);
+            c->motion.opacity.set(1.0f - 0.005f * float(i));
+            s->touch();
+        }
+        pb.refresh();
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        const double now = pb.position().toDouble();
+        if (now < was - 1e-6) ++back;
+        was = now;
+    }
+    const double real = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    const auto ran = pb.stats().audioUnderruns - dry;
+    stop = true;
+    device.join();
+    std::fprintf(stderr, "in %.2f s it went %.2f s, ran dry %d times, went back %d times\n", real, was - from, int(ran), back);
+    PCHECK(back == 0);
+    PCHECK(ran == 0);
+    PCHECK(std::abs((was - from) - real) < 0.12);
+}
+
 namespace {
 // 12 s, one key frame in every 250, each frame a grey of its own.
 std::string longGop() {

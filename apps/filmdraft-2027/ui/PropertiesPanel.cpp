@@ -217,7 +217,7 @@ void Editor::paintProperties(const Rect& all) {
     const auto again = [this] {
         m_dirty = true;
         reloadClip();
-        if (m_pb) qd_playback_seek(m_pb, m_position);
+        if (m_pb) qd_playback_refresh(m_pb);
         m_host.invalidate();
     };
     const auto timesOf = [&ci](const char* prop) {
