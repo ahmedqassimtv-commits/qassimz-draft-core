@@ -19,10 +19,10 @@ enum class ScopeKind : unsigned { Waveform, RgbParade, RgbWaveform, Vectorscope,
 // followed by any of ";clamp", ";601", ";2020". False if unknown.
 bool scopeKindFromName(const std::string& name, ScopeKind& out);
 
-// Engine-drawn scope of the sequence frame at t. The frame is rendered at `quality` (0.5 is plenty and
-// shares the preview cache).
+// Engine-drawn scope of the sequence frame at t. The frame is measured at its full size: a smaller one is an
+// average of its pixels, which draws in the highest and lowest of them and fills codes the picture does not have.
 Result<Image> renderScope(Renderer& renderer, const Sequence& seq, Time t, ScopeKind kind, int width, int height,
-                          float quality = 0.5f);
+                          float quality = 1.0f);
 
 struct LoudnessReport {
     double integrated = 0;    // LUFS

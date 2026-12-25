@@ -592,18 +592,18 @@ PTEST(playback_shown_size_growth_refreshes_resolution_immediately) {
     PCHECK(pe.effectiveQuality() == 1.0f);
 }
 
-PTEST(playback_shown_size_growth_while_playing_makes_larger_frames) {
+PTEST(playback_more_quality_while_playing_makes_larger_frames) {
     if (!mediaBackendAvailable()) return;
     Fixture fx;
     PCHECK(fx.ok);
     if (!fx.ok) return;
     PlaybackEngine pe(fx.project, fx.seq, opts());
-    pe.setShownSize(80, 45);
+    pe.setQuality(0.5f);
     pe.play();
     PCHECK(pe.effectiveQuality() == 0.5f);
     PCHECK(waitUntil([&] { auto f = pe.frame(); return f && f->width() == 160; }, 5000));
     const uint64_t picBefore = pe.picture();
-    pe.setShownSize(320, 180);  // full-size monitor
+    pe.setQuality(1);
     PCHECK(waitUntil([&] {
         int64_t now = -1;
         auto big = pe.frame(&now);

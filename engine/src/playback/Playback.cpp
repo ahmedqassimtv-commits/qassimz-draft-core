@@ -136,6 +136,8 @@ void PlaybackEngine::play(double rate) {
     if (rate < 0 && pos <= rangeIn() + 1e-9) pos = lastFrame;
     m_rate = rate;
     m_state = PlayState::Playing;
+    m_eased = false;
+    m_lateFrames = 0;
     m_audioDriven = false;
     reanchorLocked(pos);
     // Pre-roll: while paused the audio thread already mixed from the playhead; keep it if it still starts here.
@@ -252,8 +254,21 @@ void PlaybackEngine::setLoop(bool loop) {
 
 void PlaybackEngine::setQuality(float q) {
     std::lock_guard lk(m_mutex);
-    m_opt.quality = std::clamp(q, 0.1f, 1.0f);
+    m_opt.quality = std::clamp(q, 0.0625f, 1.0f);
+    m_eased = false;
+    m_lateFrames = 0;
     m_frames.clear();
+    m_framesQuality = qualityLocked();
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setPausedQuality(float q) {
+    std::lock_guard lk(m_mutex);
+    const float was = qualityLocked();
+    m_pausedQuality = q <= 0 ? 0 : std::clamp(q, 0.0625f, 1.0f);
+    if (qualityLocked() == was) return;
+    m_frames.clear();
+    m_framesQuality = qualityLocked();
     m_wakeVideo.notify_all();
 }
 
@@ -274,11 +289,12 @@ float PlaybackEngine::effectiveQuality() const {
     return qualityLocked();
 }
 
-// While it plays, half or a quarter of the frame when that still has half as many pixels again as its place on the
-// screen. Standing still it is always the whole frame: that is when it is looked at.
+// What was asked for: one size while it plays, one standing still. Playing too slowly at it, half or a quarter of the frame
+// when that still has half as many pixels again as its place on the screen.
 float PlaybackEngine::qualityLocked() const {
     float q = m_opt.quality;
-    if (m_state == PlayState::Playing && m_shownW > 0 && m_shownH > 0)
+    if (m_state != PlayState::Playing) return m_pausedQuality > 0 ? m_pausedQuality : q;
+    if (m_eased && m_shownW > 0 && m_shownH > 0)
         for (; q > 0.26f && float(m_frameW) * q * 0.5f >= 1.5f * float(m_shownW) && float(m_frameH) * q * 0.5f >= 1.5f * float(m_shownH);) q *= 0.5f;
     return q;
 }
@@ -661,6 +677,11 @@ void PlaybackEngine::videoLoop(size_t worker) {
         ++m_stats.framesRendered;
         m_renderMsTotal += ms;
         m_recentMs = m_recentMs > 0 ? m_recentMs * 0.8 + ms * 0.2 : ms;
+        if (m_state == PlayState::Playing && !m_eased) {
+            const double shownMs = 1000.0 / std::max(1e-6, m_fps.toDouble() * std::abs(m_rate));
+            m_lateFrames = m_recentMs / double(m_videoRenderers.size()) > shownMs * 1.05 ? m_lateFrames + 1 : 0;
+            if (m_lateFrames >= 6) m_eased = true;
+        }
         m_stats.backend = renderer.lastBackend();
         if (m_seekRequest == target) m_seekRequest.reset();
         m_frameReady.notify_all();

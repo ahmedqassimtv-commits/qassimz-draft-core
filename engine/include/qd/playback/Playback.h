@@ -80,8 +80,9 @@ public:
     void setRange(std::optional<Time> in, std::optional<Time> out);  // in/out points
     void setLoop(bool loop);
     void setQuality(float quality); // drops buffered frames
-    // How large the picture stands on the screen, in its pixels: no more of it is made than can be seen there (a half, a
-    // quarter of the frame). 0, 0: all of it.
+    void setPausedQuality(float quality);  // standing still; 0: as while it plays
+    // How large the picture stands on the screen, in its pixels. What was asked for is what is made; only when this computer
+    // cannot make it in time while it plays is less made, and never less than can be seen there. 0, 0: always all of it.
     void setShownSize(int width, int height);
     float effectiveQuality() const;
     void setMuteEffects(bool on);   // the clips without their effects; drops buffered frames
@@ -181,6 +182,9 @@ private:
     std::map<int64_t, ConstImagePtr> m_frames;
     int m_shownW = 0, m_shownH = 0, m_frameW = 0, m_frameH = 0;  // on the screen; the sequence's own
     float qualityLocked() const;
+    float m_pausedQuality = 0;
+    int m_lateFrames = 0;          // made slower than they are shown, one after the other
+    bool m_eased = false;          // too slow at the size asked for: made at the size that is seen, until it plays again
     double m_recentMs = 0;          // what a frame has been taking lately
     uint64_t m_frameBytes = 0;      // what the last one takes in memory: how many are made ahead goes by it
     std::chrono::steady_clock::time_point m_lastRender{};

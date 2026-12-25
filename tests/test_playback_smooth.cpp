@@ -71,7 +71,7 @@ PTEST(playback_draws_from_a_copy_that_looks_the_same) {
     PCHECK(after && after.value()->pixel(5, 5).g > 0.9f);
 }
 
-PTEST(playback_makes_no_more_than_is_seen) {
+PTEST(playback_makes_the_size_that_was_chosen) {
     auto p = std::make_shared<Project>();
     auto s = p->addSequence("s", 1920, 1080, FrameRate{Rational(25)});
     if (s->videoTracks.empty()) s->videoTracks.push_back(std::make_shared<Track>());
@@ -83,13 +83,17 @@ PTEST(playback_makes_no_more_than_is_seen) {
     pb.setShownSize(558, 314);
     PCHECK(pb.effectiveQuality() == 1.0f);  // standing still: all of it
     pb.play();
-    PCHECK(pb.effectiveQuality() == 0.5f);  // 960 wide: still half as much again as is shown
-    pb.setShownSize(700, 394);
-    PCHECK(pb.effectiveQuality() == 1.0f);
-    pb.setShownSize(300, 169);
-    PCHECK(pb.effectiveQuality() == 0.25f);
+    PCHECK(pb.effectiveQuality() == 1.0f);  // Full is Full, however small the monitor, while this computer keeps up
+    for (const float q : {0.5f, 0.25f, 0.125f, 0.0625f}) {
+        pb.setQuality(q);
+        PCHECK(pb.effectiveQuality() == q);
+    }
+    pb.setPausedQuality(1);
     pb.pause();
-    PCHECK(pb.effectiveQuality() == 1.0f);
+    PCHECK(pb.effectiveQuality() == 1.0f);  // standing still it has a size of its own
+    pb.setPausedQuality(0.5f);
+    PCHECK(pb.effectiveQuality() == 0.5f);
+    pb.setPausedQuality(1);
     pb.seek(Time(1));
     PCHECK(pb.waitForFrame(25, 5000));
     const auto f = pb.frame();

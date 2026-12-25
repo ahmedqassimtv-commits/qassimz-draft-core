@@ -302,8 +302,6 @@ std::vector<MenuItem> Editor::barItems(int index) {
                                  "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"})
             p->items.push_back(row(std::string(page) + "…", std::string("prefs:") + page));
     }
-    if (auto* q = sub("Playback Resolution"))
-        q->items = {row("Full", "quality:1"), row("1/2", "quality:0.5"), row("1/4", "quality:0.25")};
     if (auto* l = sub("Label")) {
         // The label colours of the clip context menu (board ContextMenus), for the selected Project items.
         l->items = labelItems("label:", -1, "None");
@@ -338,7 +336,13 @@ void Editor::bind(std::vector<MenuItem>& items) {
                 m.label = label;
                 return m;
             };
-            if (it.label == "Replace With Clip")
+            if (it.label == "Playback Resolution" || it.label == "Paused Resolution") {
+                const std::string what = it.label == "Playback Resolution" ? "quality:" : "paused:";
+                for (const auto& [name, size] : {std::pair{"Full", "1"}, std::pair{"1/2", "0.5"}, std::pair{"1/4", "0.25"}, std::pair{"1/8", "0.125"}, std::pair{"1/16", "0.0625"}}) {
+                    it.items.push_back(row(name));
+                    it.items.back().command = what + size;
+                }
+            } else if (it.label == "Replace With Clip")
                 it.items = {row("From Source Monitor"), row("From Source Monitor, Match Frame"), row("From Bin")};
             else if (it.label == "Multi-Camera") {
                 it.items = {row("Multi-Camera View")};
