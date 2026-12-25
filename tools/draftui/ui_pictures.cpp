@@ -1,6 +1,6 @@
 // qd-ui-pictures: FilmDraft Pro's interface drawn into pictures on a developer's Linux machine.
 //
-//   qd-ui-pictures <folder> <width> <height> <scale> <dark|light> <steps.json>
+//   qd-ui-pictures <folder> <width> <height> <scale> <dark|light[:accent]> <steps.json>
 //
 // The steps are the ones the picture checks use (ui/AcceptanceScript.cpp); every {"ui.shot"} writes <folder>/<path>.png and
 // prints the texts of that screen that are cut by an edge or run into one another. Width and height are device pixels.
@@ -120,7 +120,7 @@ struct PictureHost final : fd::Host {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 7) return std::fprintf(stderr, "qd-ui-pictures <folder> <width> <height> <scale> <dark|light> <steps.json>\n"), 2;
+    if (argc != 7) return std::fprintf(stderr, "qd-ui-pictures <folder> <width> <height> <scale> <dark|light[:accent]> <steps.json>\n"), 2;
     PictureHost host;
     host.folder = argv[1];
     host.home = host.folder / "home";
@@ -144,7 +144,12 @@ int main(int argc, char** argv) {
     host.editor = &editor;
     std::string error;
     if (!editor.load(error)) return std::fprintf(stderr, "%s\n", error.c_str()), 1;
-    editor.setTheme(argv[5]);
+    {  // "light", or "light:Blue" for another accent than the design's
+        const std::string look = argv[5];
+        const auto colon = look.find(':');
+        editor.setTheme(look.substr(0, colon));
+        if (colon != std::string::npos) editor.setAccentForTests(look.substr(colon + 1));
+    }
     std::ifstream in(argv[6]);
     std::stringstream steps;
     steps << in.rdbuf();

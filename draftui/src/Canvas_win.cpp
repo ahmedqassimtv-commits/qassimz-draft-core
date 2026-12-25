@@ -1,5 +1,6 @@
 // DraftUI - Canvas on Direct2D (WIC bitmap target) and DirectWrite (fonts loaded from files, Arabic falling back to
 // Vazirmatn). The software target is used so a test draws the same pixels on any machine, GPU or not.
+#include "draftui/Recolour.h"
 #include "draftui/Assets.h"
 #include "draftui/Canvas.h"
 
@@ -135,7 +136,9 @@ struct Canvas::Impl {
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     std::map<std::string, std::array<float, 10>, std::less<>> digits;  // the figures' own widths, by font, weight and size
     void evenDigits(IDWriteTextLayout* layout, IDWriteTextFormat* format, std::wstring_view text, const TextStyle& style);
-    ComPtr<ID2D1Bitmap> picture(const std::string& path);
+    Color accent{0};  // setPictureAccent
+    ComPtr<ID2D1Bitmap> picture(const std::string& path, Color as = {0});
+    HRESULT recoloured(IWICBitmapSource* from, Color as, ComPtr<ID2D1Bitmap>& to);
     // Pixels as a bitmap of this target, into the one given when it has the same size.
     ComPtr<ID2D1Bitmap> upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into);
     ID2D1Bitmap* stamped(const std::uint8_t* rgba, int width, int height, int stride, std::string_view slot, std::uint64_t stamp);
@@ -419,9 +422,21 @@ bool Canvas::drawCard(void* handle, std::uint64_t serial, const Rect& r) {
     return true;
 }
 
+// The decoded picture with its amber in another accent.
+HRESULT Canvas::Impl::recoloured(IWICBitmapSource* from, Color as, ComPtr<ID2D1Bitmap>& to) {
+    UINT w = 0, h = 0;
+    if (const HRESULT hr = from->GetSize(&w, &h); FAILED(hr)) return hr;
+    if (w == 0 || h == 0 || w > 16384 || h > 16384) return E_INVALIDARG;
+    std::vector<BYTE> px(std::size_t(w) * h * 4);
+    if (const HRESULT hr = from->CopyPixels(nullptr, w * 4, UINT(px.size()), px.data()); FAILED(hr)) return hr;
+    recolourAmber(px.data(), std::size_t(w) * h, as, true);
+    return target->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4,
+                                D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &to);
+}
+
 // A picture file as a bitmap of this target, decoded once and kept; null when it cannot be read.
-ComPtr<ID2D1Bitmap> Canvas::Impl::picture(const std::string& path) {
-    auto& bmp = images[path];
+ComPtr<ID2D1Bitmap> Canvas::Impl::picture(const std::string& path, Color as) {
+    auto& bmp = images[as.a() ? path + "#" + std::to_string(as.rgba) : path];
     if (!bmp) {
         if (!wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
         ComPtr<IWICBitmapDecoder> dec;
@@ -436,7 +451,7 @@ ComPtr<ID2D1Bitmap> Canvas::Impl::picture(const std::string& path) {
             FAILED(dec->GetFrame(0, &frame)) || FAILED(wic->CreateFormatConverter(&conv)) ||
             FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom)) ||
-            FAILED(target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
+            FAILED(as.a() ? recoloured(conv.Get(), as, bmp) : target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
             // A picture that cannot be decoded draws a placeholder, not nothing. An empty rectangle reads as a design
             // choice, which is how 231 .webp board assets drew as nothing on every machine without the Store's WebP
             // package and reached the owner's screen before anyone saw it. The line in the log is the part that makes
@@ -448,8 +463,10 @@ ComPtr<ID2D1Bitmap> Canvas::Impl::picture(const std::string& path) {
     return bmp;
 }
 
+void Canvas::setPictureAccent(Color accent) { m->accent = accent; }
+
 void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
-    const auto bmp = m->picture(path);
+    const auto bmp = m->picture(path, m->accent);
     if (!bmp) {
         const Color back = rgba(0x2A2A2AFF), mark = rgba(0xFFFFFF33);
         fillRect(r, back);

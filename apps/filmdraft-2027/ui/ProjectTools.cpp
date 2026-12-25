@@ -182,13 +182,54 @@ void Editor::findNext(const std::string& words, bool timeline) {
 void Editor::openSequence(qd_id seq) {
     if (!m_project || !seq || seq == m_seq) return;
     stopPlayback();
+    leaveSequence();
     m_seq = seq;
     m_in = m_out = -1;
     m_selected.clear();
+    m_gap = {};
     qd_project_set_active_sequence(m_project, seq);
+    const auto known = std::ranges::find(m_openSeqs, seq, &OpenSequence::id);
+    const OpenSequence was = known != m_openSeqs.end() ? *known : OpenSequence{};
+    if (was.left) m_position = was.position;  // open already: it is as it was left
     refresh();
     startPlayback();
-    zoomToSequence();
+    if (was.left) {
+        m_view.stop();
+        m_pxPerSec = was.pxPerSec;
+        m_scrollSec = was.scroll;
+        m_in = was.in;
+        m_out = was.out;
+        m_videoScroll = was.videoScroll;
+        m_audioScroll = was.audioScroll;
+        seek(was.position);
+    } else zoomToSequence();
+    m_host.invalidate();
+}
+
+void Editor::leaveSequence() {
+    const auto it = std::ranges::find(m_openSeqs, m_seq, &OpenSequence::id);
+    if (m_seq && it != m_openSeqs.end()) *it = {m_seq, true, m_position, m_scrollSec, m_pxPerSec, m_in, m_out, m_videoScroll, m_audioScroll};
+}
+
+// Its tab goes; the sequence stays in the project. The last one leaves the timeline empty.
+void Editor::closeSequence(qd_id seq) {
+    const auto it = std::ranges::find(m_openSeqs, seq, &OpenSequence::id);
+    if (it == m_openSeqs.end()) return;
+    const std::size_t at = std::size_t(it - m_openSeqs.begin());
+    m_openSeqs.erase(it);
+    if (seq == m_seq) {
+        if (!m_openSeqs.empty()) {
+            openSequence(m_openSeqs[std::min(at, m_openSeqs.size() - 1)].id);
+        } else {
+            stopPlayback();
+            m_seq = 0;
+            m_in = m_out = -1;
+            m_position = 0;
+            m_selected.clear();
+            m_gap = {};
+            refresh();
+        }
+    }
     m_host.invalidate();
 }
 

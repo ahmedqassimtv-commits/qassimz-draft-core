@@ -594,12 +594,14 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd == "Expand All Tracks" || cmd == "Minimize All Tracks") {
         m_videoHeight = m_audioHeight = cmd == "Expand All Tracks" ? 2.f : 0.6f;
+        keepTrackHeights();
         m_host.invalidate();
         return true;
     }
     if (cmd.find(" Tracks Height") != std::string::npos) {
         float& h = cmd.find("Video") != std::string::npos ? m_videoHeight : m_audioHeight;
         h = std::clamp(h * (cmd.rfind("Increase", 0) == 0 ? 1.25f : 0.8f), 0.6f, 6.f);
+        keepTrackHeights();
         m_host.invalidate();
         return true;
     }

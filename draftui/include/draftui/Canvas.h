@@ -93,6 +93,8 @@ public:
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
+    // The accent those files are drawn in from now on: what is amber in them becomes this (Recolour.h). Alpha 0: as they are.
+    void setPictureAccent(Color accent);
     // A photo that fills r whatever its shape (cut, never stretched), with rounded corners. `zoom` (1 = just filling) and
     // `focus` (0..1 of what is left over, 0.5 the middle) move by less than a pixel, so a slow travel does not shake.
     void drawPhoto(const std::string& path, const Rect& r, float radius, float zoom = 1, Point focus = {0.5f, 0.5f}, float opacity = 1);

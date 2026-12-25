@@ -22,6 +22,7 @@ void Canvas::setMirror(bool on) { m->mirror = on; }
 bool Canvas::mirror() const { return m->mirror; }
 void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&) {}
 void Canvas::fillPolygon(const std::vector<Point>&, Color) {}
+void Canvas::setPictureAccent(Color) {}
 void Canvas::drawImageFile(const std::string&, const Rect&, float) {}
 void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&, std::string_view, std::uint64_t) {}
 bool Canvas::drawsFromCard() const { return false; }

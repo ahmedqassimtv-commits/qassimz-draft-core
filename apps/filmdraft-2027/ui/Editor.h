@@ -36,6 +36,7 @@
 #include "Motion.h"
 #include "draftui/Canvas.h"
 #include "draftui/Component.h"
+#include "draftui/Theme.h"
 #include "draftui/Menu.h"
 #include "qassimz/draft.h"
 #include "qd/core/Json.h"
@@ -112,6 +113,7 @@ public:
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
     virtual std::string clipboardText() { return {}; }              // the words on it
     virtual void interfaceScaleChanged() {}  // read again from the editor
+    virtual void themeChanged() {}           // light or dark, for what Windows draws of the window
     virtual void invalidate() = 0;
     // Only what follows the playhead and the view of the timeline has changed: the pictures, the timeline, the meters and
     // the values at the playhead. Menus, header and the panels of files and effects stay as they are on the screen.
@@ -185,6 +187,10 @@ public:
         const char* id;
     };
     static const std::vector<AccentChoice>& accentChoices();
+    // The colours for a window that is not painted here (a menu, a question); empty: the boards' own colours.
+    const std::function<Color(Color)>& palette() const { return m_colors; }
+    bool lightTheme() const { return m_theme == "light"; }
+    Color pictureAccent() const { return m_pictureAccent; }  // what the program's own pictures are drawn in; alpha 0: as they are
     // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
     // to survive a restart, and for the column to go - with the Recent table taking its width - when the last card
     // is dismissed. The board draws no close control on these cards, so the control is the one the board already
@@ -331,6 +337,7 @@ public:
     bool pressControl(const std::string& id);
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
+    void openSequenceForTests(qd_id seq) { openSequence(seq); }
     draftui::Rect pictureForTests() const { return m_picture; }
     std::vector<std::pair<double, bool>> guidesForTests() const {
         std::vector<std::pair<double, bool>> all;
@@ -1764,8 +1771,25 @@ private:
     std::string hintText() const;
     void paintHints(const Rect& r);
     Rect m_tlTracks;
-    static constexpr float kAudioHeight = 1.6f;  // of a track: room for a waveform that can be read under the clip's name
-    float m_videoHeight = 1, m_audioHeight = kAudioHeight;
+    static constexpr float kOpenTrack = 1.6f;  // of a track: room for its buttons, its name and its keyframes, and for a picture and a waveform that can be read
+    static constexpr float kMixRow = 26;
+    float m_videoHeight = kOpenTrack, m_audioHeight = kOpenTrack;
+    void keepTrackHeights();  // as the person left them, the next time too
+    void paintMixRow(const Rect& row);
+    qd::Json m_mixStrip;  // the mix as the mixer has it, read again when the project changed
+    std::uint64_t m_mixStripRev = ~0ull;
+    qd_id m_mixStripSeq = 0;
+    // The sequences that are open in the timeline, each as it was left: where the playhead stood and what was on screen.
+    struct OpenSequence {
+        qd_id id = 0;
+        bool left = false;
+        double position = 0, scroll = 0, pxPerSec = 0, in = -1, out = -1;
+        float videoScroll = 0, audioScroll = 0;
+    };
+    std::vector<OpenSequence> m_openSeqs;
+    void leaveSequence();
+    void closeSequence(qd_id seq);
+    Color sequenceColour() const;  // of its label in the project
     struct StillsCloser { void operator()(qd_stills* s) const { qd_stills_free(s); } };
     std::unique_ptr<qd_stills, StillsCloser> m_stills;  // the pictures on the clips
     void paintPictures(const ClipView& c, const Rect& area);
@@ -2011,6 +2035,17 @@ private:
     Paths m_paths;
     Canvas* m_c = nullptr;  // during paint
     std::function<Color(Color)> m_colors;
+    mutable std::array<std::pair<std::uint32_t, Color>, 512> m_toned{};  // T's last answers, by colour
+    mutable std::array<bool, 512> m_tonedKnown{};
+    Color m_pictureAccent{0}, m_words{0};  // m_words: the accent as words are written in it, where its own could not be read
+    std::optional<draftui::ThemeTokens> m_tokens;
+    Color readable(Color c) const;
+    Color focusColour() const;  // Preferences > Appearance > Focus indicators
+    void applyLabels();
+    qd::Json labelSet() const;
+    void setLabels(const qd::Json& set);
+    int labelOf(const std::string& what) const;  // what a thing of this kind is when nobody chose: 1..16
+    int labelOf(const MediaView& m) const;
     std::map<std::string, std::function<Color(Color)>> m_themeCards;  // each theme in small, by its name and the accent
     // Dark and light only: the accent is a setting of its own, so "amber" is no longer a theme - a saved one falls
     // back to dark, which draws the same greys the boards do with the accent on top.
@@ -2275,6 +2310,8 @@ private:
     void fitToFirst(int width, int height, double fps);
 
     std::optional<Dialog> m_dialog;
+    std::optional<Dialog> m_dialogUnder;  // the dialog a question or a colour was asked from: it is back when that closes
+    void askOver(const std::function<void()>& open);
     std::string m_editId;  // the text field being typed in
     std::size_t m_caret = 0;
     // FieldEdit.cpp: what every field one types in has in common. The selection runs from `anchor` to the caret, and is

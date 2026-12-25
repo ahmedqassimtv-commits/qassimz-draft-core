@@ -493,6 +493,16 @@ void Editor::acceptAddTracks() {
     edited();
 }
 
+void Editor::askOver(const std::function<void()>& open) {
+    m_dialogUnder = std::move(m_dialog);
+    m_dialog.reset();
+    open();
+    if (!m_dialog) {
+        m_dialog = std::move(m_dialogUnder);
+        m_dialogUnder.reset();
+    }
+}
+
 void Editor::askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done) {
     Dialog d;
     d.kind = "edit-text";
@@ -600,6 +610,7 @@ void Editor::acceptNewProject() {
     if (m_project) qd_project_free(m_project);
     m_project = qd_project_new(name.c_str());
     m_seq = 0;
+    m_openSeqs.clear();
     m_home = false;
     m_selectedMedia = -1;
     createSequence("Sequence 01", p.w, p.h, p.fpsNum, p.fpsDen);
@@ -705,6 +716,7 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
         for (int i = 0; i < 3; ++i) addTrack(seq, false);
     }
     stopPlayback();
+    leaveSequence();
     m_seq = seq;
     m_position = 0;
     m_in = m_out = -1;
@@ -847,6 +859,8 @@ void Editor::paintPreferences(const Rect& card) {
     dialogButton("pref:help", {card.x + 16, by, 45, 24}, "Help", false, nullptr);
     dialogButton("pref:cancel", cancelRect(card, by), "Cancel", false, [this] {
         m_prefs = m_prefsBefore;  // what was changed on the pages is put back
+        applyLabels();
+        rebuildColors();
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;

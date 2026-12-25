@@ -377,7 +377,7 @@ void Editor::paintFades(const ClipView& c, const Rect& a) {
     if (a.w < 28 || m_tool != "select" || m_tracks[c.track].locked) return;
     const bool over = m_mouseIn && m_mouse.x >= a.x && m_mouse.x < a.right() && m_mouse.y >= a.y - 14 && m_mouse.y < a.bottom() && !m_drag;
     for (const bool out : {false, true}) {
-        if (!over && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
+        if (!over && !m_selected.count(c.id) && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
         if (m_fadeNow >= 0 && !m_selected.count(c.id)) continue;
         if (m_tracks[c.track].video && endTaken(c, out)) continue;
         const Rect h = fadeHandle(c, out);

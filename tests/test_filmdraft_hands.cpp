@@ -379,6 +379,60 @@ FTEST(filmdraft_the_zoom_handles_keep_the_other_end) {
     FCHECK(std::fabs(d.ed.trackHeightForTests(d.v) - 2 * t0) < 2);
 }
 
+// Every open sequence has a tab and is as it was left; closing the last one leaves an empty timeline to come back from.
+FTEST(filmdraft_open_sequences_have_a_tab_each) {
+    Desk d("fd_hand_sequences");
+    if (!d.ready) return;
+    const qd_id one = d.ed.sequenceForTests();
+    const qd_id two = qd_sequence_add(d.ed.projectForTests(), "Second", 1280, 720, 25, 1);
+    d.ed.refreshForTests();
+    d.paint();
+    float x = 0, y = 0;
+    FCHECK(!d.ed.controlPoint("tab:seq:" + std::to_string(two), &x, &y));  // in the project, not open
+    auto [hx, hy] = d.spot("tl:hright");
+    d.drag(hx, hy, hx - 200, hy);
+    d.ed.seekForTests(1);
+    d.paint();
+    const float second = d.ed.timeXForTests(1) - d.ed.timeXForTests(0);
+    d.ed.openSequenceForTests(two);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == two);
+    const auto [bx, by] = d.spot("tab:seq:" + std::to_string(one));
+    d.ed.mouseDown(bx, by, 0, false, 0);
+    d.ed.mouseUp(bx, by, 0);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == one);
+    FCHECK(std::fabs(d.ed.positionForTests() - 1) < 1e-6);
+    FCHECK(std::fabs(d.ed.timeXForTests(1) - d.ed.timeXForTests(0) - second) < 0.01f);
+    for (const qd_id gone : {one, two}) {
+        const auto [cx, cy] = d.spot("tab:close:" + std::to_string(gone));
+        d.ed.mouseDown(cx, cy, 0, false, 0);
+        d.ed.mouseUp(cx, cy, 0);
+        d.paint();
+        FCHECK(d.ed.sequenceForTests() == (gone == one ? two : 0));
+    }
+    FCHECK(d.ed.controlPoint("tl:drop", &x, &y));
+    d.ed.command("Play");  // nothing to play, and nothing falls over
+    d.paint();
+    d.ed.openSequenceForTests(one);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == one && d.ed.clipCountForTests() > 0);
+}
+
+// The mix has a row under the sound tracks, and its level there is the mixer's.
+FTEST(filmdraft_the_mix_is_under_the_sound_tracks) {
+    Desk d("fd_hand_mix_row");
+    if (!d.ready) return;
+    const auto level = [&] {
+        const auto all = qd::Json::parse(qd_mixer_json(d.ed.projectForTests(), d.ed.sequenceForTests(), 0));
+        return all.value().asArray().back().at("volumeDb").asNumber();
+    };
+    FCHECK(std::fabs(level()) < 1e-9);
+    const auto [x, y] = d.spot("trk:mix");
+    d.drag(x, y, x - 40, y);
+    FCHECK(level() < -1);
+}
+
 FTEST(filmdraft_effect_controls_every_control_acts) {
     Desk d("fd_hand_effects");
     if (!d.ready) return;
@@ -702,6 +756,54 @@ FTEST(filmdraft_tracks_and_clips_are_coloured) {
     FCHECK(drawn(d.a) == draftui::kLabels[11].clip);
     pick("colour:0", hx, hy);
     FCHECK(drawn(d.a) == kind && drawn(d.b) == kind);
+}
+
+// The labels are the person's: a name typed on the page, a colour chosen over it, a set kept by its name; Cancel puts all
+// of it back, and the page is there again after a colour was asked for.
+FTEST(filmdraft_labels_are_renamed_recoloured_and_kept) {
+    Desk d("fd_hand_labels");
+    if (!d.ready) return;
+    const auto first = draftui::kLabels[0].clip;
+    const auto press = [&](const char* id) { const bool ok = d.ed.pressControl(id); d.paint(); return ok; };
+    d.ed.command("prefs:Labels");
+    d.paint();
+    (*d.ed.dialogTextForTests())["label:0"] = "Interview";
+    d.ed.pressControl("pref:label:0");
+    for (const char* c = "s"; *c; ++c) d.ed.character(std::uint32_t(*c));
+    d.paint();
+    FCHECK(draftui::kLabels[0].name != "Violet");
+    FCHECK(press("pref:label:0:colour"));
+    FCHECK(d.ed.controlPoint("colour:ok", nullptr, nullptr) || d.ed.dialogTextForTests()->count("hex"));
+    d.ed.key(fd::KeyEscape, 0);
+    d.paint();
+    FCHECK(draftui::kLabels[0].clip == first);  // the colour was not taken
+    d.host.answers = {"Deep"};
+    FCHECK(press("pref:Labels/preset"));
+    FCHECK(!(draftui::kLabels[0].clip == first));
+    FCHECK(press("pref:cancel"));
+    FCHECK(draftui::kLabels[0].clip == first && draftui::kLabels[0].name == "Violet");
+}
+
+// The sliders of Appearance change what is drawn while they are pulled, and Cancel puts it back.
+FTEST(filmdraft_brightness_is_seen_while_it_is_pulled) {
+    Desk d("fd_hand_brightness");
+    if (!d.ready) return;
+    const auto panel = [&] { return d.ed.palette()(draftui::rgb(0x1E1E1E)).r(); };
+    const auto accent = [&] { return d.ed.palette()(draftui::rgb(0xF0A34A)).r(); };
+    const int from = panel(), strong = accent();
+    d.ed.command("prefs:Appearance");
+    d.paint();
+    const auto [x, y] = d.spot("pref:Appearance/Brightness");
+    d.drag(x, y, x + 80, y);
+    FCHECK(panel() > from + 15);
+    d.drag(x, y, x - 400, y);
+    FCHECK(panel() < from - 5);
+    const auto [cx, cy] = d.spot("pref:Appearance/Interactive controls");
+    d.drag(cx, cy, cx - 400, cy);
+    FCHECK(accent() < strong - 30);
+    FCHECK(d.ed.pressControl("pref:cancel"));
+    d.paint();
+    FCHECK(panel() == from && accent() == strong);
 }
 
 // Preferences > Labels: what is chosen there colours the next track and every clip nothing else has coloured; undo takes
@@ -1078,6 +1180,15 @@ FTEST(filmdraft_an_open_tracks_header_does_its_work) {
     Desk d("fd_hand_header");
     if (!d.ready) return;
     const auto press = [&](const char* id) { const bool ok = d.ed.pressControl(id); d.paint(); return ok; };
+    FCHECK(press("trk:key:V1"));  // a track is open from the start
+    d.ed.key('Z', kCtrl);
+    {
+        const auto [lowX, lowY] = d.spot("trk:target:V1");
+        d.host.answers = {"height:Small"};
+        d.ed.mouseDown(lowX, lowY, 1, false, 0);
+        d.ed.mouseUp(lowX, lowY, 1);
+    }
+    d.paint();
     FCHECK(!press("trk:key:V1"));  // a low track has no room for it
     for (int i = 0; i < 6; ++i) d.ed.key(fd::KeyPlus, kCtrl), d.ed.key(fd::KeyPlus, fd::ModAlt);
     d.paint();
@@ -2881,6 +2992,14 @@ FTEST(filmdraft_adobe_drag_and_drop_works_across_panels) {
     FCHECK(d.ed.clipCountForTests() == clipsBeforeSrc + 2);  // audio only
 
     // 5. Dragging a Project clip above the top video track auto-creates a new video track (V4).
+    // all of them on screen, and the room above them
+    {
+        const auto [lowX, lowY] = d.spot("trk:target:V1");
+        d.host.answers = {"height:Small"};
+        d.ed.mouseDown(lowX, lowY, 1, false, 0);
+        d.ed.mouseUp(lowX, lowY, 1);
+    }
+    d.paint();
     const qd_id hadV4 = d.ed.trackForTests("V4");
     FCHECK(hadV4 == 0);
     d.ed.pickMediaForTests(0, 0);

@@ -116,6 +116,31 @@ void Editor::paintTrackKeys(std::size_t ti, float left, float cy) {
     button("next-key", after, "Next keyframe", "There is no keyframe that way.", [this, ti] { jumpToKey(ti, 1); });
 }
 
+// ---------------------------------------------------------------- the mix
+// Under the sound tracks, what they end in: its level, which is the mixer's Mix, and the line of it along the time.
+void Editor::paintMixRow(const Rect& row) {
+    const float hx = row.x + S::trackHeaders(), cy = row.y + row.h / 2;
+    m_c->fillRect({row.x, row.y, S::trackHeaders(), row.h}, T(C::panel));
+    m_c->fillRect({row.x, row.bottom(), row.w, 1}, T(C::trackLine));
+    if (row.bottom() < m_audioLanes.y || row.y > m_audioLanes.bottom()) return;
+    if (m_mixStripRev != m_uiRevision || m_mixStripSeq != m_seq || !m_riding.empty()) {
+        const auto all = qd::Json::parse(qd_mixer_json(m_project, m_seq, m_position));
+        m_mixStrip = all && all.value().isArray() && all.value().size() ? all.value().asArray().back() : qd::Json();
+        m_mixStripRev = m_uiRevision;
+        m_mixStripSeq = m_seq;
+    }
+    if (!m_mixStrip.isObject()) return;
+    const double db = m_mixStrip.at("volumeDb").asNumber();
+    text(shownText("Mix"), {row.x + S::headerStep(2), cy - 7, S::headerStep(3) - S::headerStep(2) + 12, 14}, 11.5f, C::text);
+    valueCell("trk:mix", row.x + S::headerStep(3) + 16, cy, std::round(db * 10) / 10, "dB", -60, 15, 0.1, true, [this, strip = m_mixStrip](double v) {
+        moveLevel(strip, false, v);
+        releaseLevel(strip.at("id").asU64(0), false);
+    });
+    // Its level along the time: in the middle at 0 dB, on the scale of a clip's own line.
+    const float level = std::clamp(cy - float(db) * (row.h / 2 - 4) / (db > 0 ? 15.f : 60.f), row.y + 3, row.bottom() - 3);
+    m_c->fillRect({hx, std::round(level), row.right() - hx, 1}, T(C::textOff));
+}
+
 // ---------------------------------------------------------------- voice-over
 void Editor::startVoice(std::size_t track) {
     if (m_voice || track >= m_tracks.size() || m_tracks[track].locked || m_exporting || !m_project) return;

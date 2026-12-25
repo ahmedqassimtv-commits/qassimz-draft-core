@@ -115,7 +115,7 @@ void Editor::paintKeyed() {
         const Hit& h = m_nextHits[i];
         if (h.id != m_keyed) continue;
         constexpr float out = kFocusGap + kFocusLine;
-        m_c->strokeRoundRect({h.r.x - out, h.r.y - out, h.r.w + 2 * out, h.r.h + 2 * out}, std::min(h.round, h.r.h / 2) + out, kFocusLine, T(C::accent));
+        m_c->strokeRoundRect({h.r.x - out, h.r.y - out, h.r.w + 2 * out, h.r.h + 2 * out}, std::min(h.round, h.r.h / 2) + out, kFocusLine, focusColour());
         return;
     }
 }

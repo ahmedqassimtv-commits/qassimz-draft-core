@@ -150,4 +150,35 @@ std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme, std
     };
 }
 
+std::function<Color(Color)> adjusted(std::function<Color(Color)> colors, const Adjust& how, bool light) {
+    if (!how.any()) return colors;
+    return [colors = std::move(colors), how, light](Color c) {
+        const Color as = colors ? colors(c) : c;
+        const int top = std::max({as.r(), as.g(), as.b()}), low = std::min({as.r(), as.g(), as.b()});
+        const auto each = [&as](auto&& f) {
+            const auto one = [&f](std::uint8_t v) { return std::uint32_t(std::lround(std::clamp(f(float(v)), 0.f, 255.f))); };
+            return Color{(one(as.r()) << 24) | (one(as.g()) << 16) | (one(as.b()) << 8) | as.a()};
+        };
+        const Color opaque{c.rgba | 0xFFu};
+        if (std::any_of(std::begin(kAccents), std::end(kAccents), [opaque](const Accent& a) { return a.amber == opaque; })) {
+            const float k = 1 + (how.controls - Adjust::kControls) * 0.7f;
+            return k == 1 ? as : each([k](float v) { return v * k; });
+        }
+        if (top - low > 8 || as.a() < 0xFF) return as;  // a colour of its own, or a veil over what is under it
+        const float v = float(top);
+        const bool surface = light ? low >= 0xD0 : top < 0x60;
+        if (surface) {
+            // The deep ones move less when it gets darker, so that black stays black and the steps between them stay.
+            const float b = how.brightness - Adjust::kBrightness;
+            float to = v;
+            if (light) to = b < 0 ? v + b / Adjust::kBrightness * 40 : v + (255 - v) * b / (1 - Adjust::kBrightness);
+            else to = b < 0 ? v * (1 + b / Adjust::kBrightness * 0.45f * (1 - v / 160)) : v + b / (1 - Adjust::kBrightness) * 46;
+            if (how.contrast && !light && top >= 0x34) to += 26;  // the lines round things
+            return each([d = to - v](float x) { return x + d; });
+        }
+        if (!how.contrast) return as;
+        return light ? each([](float x) { return x * 0.55f; }) : each([](float x) { return x + (255 - x) * 0.45f; });
+    };
+}
+
 }  // namespace draftui

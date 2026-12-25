@@ -218,6 +218,9 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Audio/Play audio while scrubbing",
     "Transcription/Caption line length",
     "Transcription/Language",
+    "Appearance/Brightness",
+    "Appearance/Interactive controls",
+    "Appearance/Focus indicators",
     "Labels/Audio",
     "Labels/Graphic",
     "Labels/New audio tracks",
@@ -347,9 +350,18 @@ void Editor::loadPrefs() {
         for (const char* label : {"Default output", "Audio device", "Master clock"}) m_prefs.asObject().erase(prefKey("Audio Hardware", label));
         m_prefs[told] = true;
     }
+    for (const auto& [label, to] : {std::pair{"Picture tracks' height", &m_videoHeight}, std::pair{"Sound tracks' height", &m_audioHeight}})
+        if (const Json& h = m_prefs.at(prefKey("Timeline view", label)); h.isNumber()) *to = std::clamp(float(h.asNumber()), 0.6f, 6.f);
     applyInterfaceFonts();
+    applyLabels();
     applyAccent();
     m_host.interfaceScaleChanged();
+}
+
+void Editor::keepTrackHeights() {
+    m_prefs[prefKey("Timeline view", "Picture tracks' height")] = double(m_videoHeight);
+    m_prefs[prefKey("Timeline view", "Sound tracks' height")] = double(m_audioHeight);
+    savePrefs();
 }
 
 // Appearance > Interface font / Numbers font: any family in the fonts folder (so a font an update adds there can
@@ -524,40 +536,212 @@ const char* Editor::prefPageWhy(const std::string& page) {
     return cache.emplace(page, why).first->second.c_str();
 }
 
-// Preferences > Labels: the sixteen colours, what a new track starts in, and what a clip is when nothing chose for it.
+// Preferences > Labels: the sixteen labels - each its name and its colour, both to be changed - what a thing is when
+// nobody chose for it, what a new track starts in, and sets of labels that are kept by a name.
+namespace {
+struct LabelKind {
+    const char* name;
+    int start;  // of the sixteen
+};
+constexpr LabelKind kLabelKinds[] = {{"Movie", 1}, {"Video", 1}, {"Audio", 3}, {"Still", 2}, {"Sequence", 5}, {"Graphic", 6}};
+constexpr const char* kLabelNow = "Names and colours";
+constexpr const char* kLabelSets = "Presets";
+
+std::string hexOf(Color c) {
+    char s[8];
+    std::snprintf(s, sizeof s, "#%06X", unsigned(c.rgba >> 8));
+    return s;
+}
+// The colour taken towards black (by < 0) or white, and its saturation times `sat`.
+Color toned(Color c, float by, float sat) {
+    const float mid = (float(c.r()) + float(c.g()) + float(c.b())) / 3;
+    const auto one = [&](std::uint8_t v) {
+        const float full = mid + (float(v) - mid) * sat;
+        return std::uint32_t(std::lround(std::clamp(by < 0 ? full * (1 + by) : full + (255 - full) * by, 0.f, 255.f)));
+    };
+    return rgb(one(c.r()) << 16 | one(c.g()) << 8 | one(c.b()));
+}
+// The sets that come with the program: as they are, deeper, and softer.
+Json startSet(float by, float sat) {
+    Json all = Json::array();
+    for (const auto& l : kLabelStarts) {
+        Json one = Json::object();
+        one["name"] = std::string(l.name);
+        one["colour"] = hexOf(toned(l.clip, by, sat));
+        all.push(std::move(one));
+    }
+    return all;
+}
+const std::pair<const char*, Json (*)()> kOwnSets[] = {
+    {"Default", [] { return startSet(0, 1); }}, {"Deep", [] { return startSet(-0.35f, 1.35f); }}, {"Soft", [] { return startSet(0.18f, 0.75f); }}};
+}  // namespace
+
+int Editor::labelOf(const std::string& what) const {
+    if (const int chosen = labelPref(what)) return chosen;
+    for (const LabelKind& k : kLabelKinds)
+        if (what == k.name) return k.start;
+    return 1;
+}
+int Editor::labelOf(const MediaView& m) const {
+    return m.label ? std::clamp(m.label, 1, int(std::size(kLabels))) : labelOf(m.still ? "Still" : !m.hasVideo ? "Audio" : m.hasAudio ? "Movie" : "Video");
+}
+
+Json Editor::labelSet() const {
+    Json all = Json::array();
+    for (const auto& l : kLabels) {
+        Json one = Json::object();
+        one["name"] = l.name;
+        one["colour"] = hexOf(l.clip);
+        all.push(std::move(one));
+    }
+    return all;
+}
+
+void Editor::setLabels(const Json& set) {
+    m_prefs[prefKey("Labels", kLabelNow)] = set;
+    applyLabels();
+}
+
+// The labels as Preferences has them. What cannot be read of one stays as it starts.
+void Editor::applyLabels() {
+    const Json& set = m_prefs.at(prefKey("Labels", kLabelNow));
+    for (std::size_t i = 0; i < kLabels.size(); ++i) {
+        kLabels[i] = {std::string(kLabelStarts[i].name), kLabelStarts[i].clip, kLabelStarts[i].wave};
+        if (!set.isArray() || i >= set.size()) continue;
+        const Json& one = set.asArray()[i];
+        if (one.at("name").isString() && !one.at("name").asString().empty()) kLabels[i].name = one.at("name").asString();
+        bool ok = false;
+        const Color c = one.at("colour").isString() ? draftui::parseHexColor(one.at("colour").asString(), &ok) : Color{0};
+        if (ok) kLabels[i].clip = c, kLabels[i].wave = toned(c, -0.5f, 1);
+    }
+    m_host.invalidate();
+}
+
 void Editor::paintLabelsPage(const Rect& card) {
-    const float x = card.x + 206, edge = card.right() - 16;
-    const auto row = [&](const char* name, const char* key, const char* none, float y) {
-        const int now = labelPref(key);
-        const Rect r{x + 228, y, edge - x - 228, S::control};
+    Dialog& d = *m_dialog;
+    const float x = card.x + 206, edge = card.right() - 16, top = card.y + 54;
+    text("LABEL COLOURS", {x, top, 190, 13}, 11, C::textFaint, 600);
+    for (std::size_t i = 0; i < kLabels.size(); ++i) {
+        const float y = top + 21 + float(i) * 28;
+        const std::string key = "label:" + std::to_string(i);
+        std::string& name = d.text[key];
+        if (m_editId != "pref:" + key) name = kLabels[i].name;
+        textField("pref:" + key, {x, y, 124, 24}, name);
+        if (!name.empty() && name != kLabels[i].name) {
+            Json set = labelSet();
+            set.asArray()[i]["name"] = name;
+            setLabels(set);
+        }
+        const Rect box{x + 132, y, 54, 24};
+        const std::string id = "pref:" + key + ":colour";
+        m_c->fillRoundRect(box, kSmall.radius, kLabels[i].clip);
+        m_c->strokeRoundRect(box, kSmall.radius, hot(id) ? 2.f : 1.f, T(hot(id) ? ControlInk::inkOver : ControlInk::borderOver));
+        auto& press = hit(box, id, Cursor::Hand);
+        press.tip = "Change the colour";
+        press.down = [this, i](const Mouse&) {
+            const Color c = kLabels[i].clip;
+            askOver([&] {
+                pickFrom({c.r() / 255.0, c.g() / 255.0, c.b() / 255.0}, [this, i](const std::array<double, 3>& to) {
+                    const auto part = [&](std::size_t k) { return std::uint32_t(std::lround(std::clamp(to[k], 0.0, 1.0) * 255)); };
+                    Json set = labelSet();
+                    set.asArray()[i]["colour"] = hexOf(rgb(part(0) << 16 | part(1) << 8 | part(2)));
+                    setLabels(set);
+                });
+            });
+        };
+    }
+    const float x2 = x + 218, labelW = 150, field = x2 + labelW + 8;
+    const auto row = [&](const char* name, const char* key, int now, const char* none, float y) {
+        const Rect r{field, y, edge - field, 24};
         const std::string id = std::string("pref:Labels/") + key;
-        text(name, {x, y, 216, r.h}, 12, C::textMuted);
-        auto& press = picker(id, r, now ? std::string(kLabels[std::size_t(now - 1)].name) : none, true, now ? 20.f : 0.f);
-        if (now) m_c->fillRoundRect({r.x + kSmall.edge, y + 6, 12, 12}, 2, T(kLabels[std::size_t(now - 1)].clip));
+        text(name, {x2, y + 5, labelW, 14}, 12, C::textMuted);
+        auto& press = picker(id, r, now ? kLabels[std::size_t(now - 1)].name : none, true, now ? 20.f : 0.f);
+        if (now) m_c->fillRoundRect({r.x + kSmall.edge, y + 6, 12, 12}, 2, kLabels[std::size_t(now - 1)].clip);
         press.down = [this, r, now, none, key = std::string(key)](const Mouse&) {
             const std::string c = menu(labelItems("pref:", now, none), r.x, r.bottom() + 2);
             if (c.rfind("pref:", 0) == 0) m_prefs[prefKey("Labels", key)] = double(std::stoi(c.substr(5)));
         };
     };
-    float y = card.y + 58;
+    float y = top;
     const auto header = [&](const char* s) {
-        text(s, {x, y, 400, 13}, 11, C::textFaint, 600);
-        y += 25;
+        text(s, {x2, y, 300, 13}, 11, C::textFaint, 600);
+        y += 21;
     };
-    header("NEW TRACKS");
-    for (const auto& [name, key] : {std::pair{"Video tracks", "New video tracks"}, std::pair{"Audio tracks", "New audio tracks"}}) row(name, key, "None", y), y += 32;
-    text("A track that is there already changes from a right-click on its header.", {x, y, edge - x, 14}, 11, C::textFaint);
-    y += 36;
     header("LABEL DEFAULTS");
-    for (const auto& [name, key] : {std::pair{"Video", "Video"}, std::pair{"Audio", "Audio"}, std::pair{"Sequence", "Sequence"}, std::pair{"Graphic", "Graphic"}}) row(name, key, "Standard", y), y += 32;
-    y += 14;
-    header("COLOURS");
-    const float wide = (edge - x) / 4;
-    for (std::size_t i = 0; i < std::size(kLabels); ++i) {
-        const float cx = x + float(i % 4) * wide, cy = y + float(i / 4) * 28;
-        m_c->fillRoundRect({cx, cy + 1, 14, 14}, 3, T(kLabels[i].clip));
-        text(std::string(kLabels[i].name), {cx + 22, cy, wide - 30, 16}, 12, C::textMuted);
-    }
+    static constexpr std::pair<const char*, const char*> kRows[] = {{"Movie (audio and video)", "Movie"}, {"Video", "Video"}, {"Audio", "Audio"},
+                                                                    {"Still image", "Still"}, {"Sequence", "Sequence"}, {"Graphic", "Graphic"}};
+    for (const auto& [name, key] : kRows) row(name, key, labelOf(key), "Standard", y), y += 28;
+    y += 12;
+    header("NEW TRACKS");
+    for (const auto& [name, key] : {std::pair{"Video tracks", "New video tracks"}, std::pair{"Audio tracks", "New audio tracks"}}) row(name, key, labelPref(key), "None", y), y += 28;
+    y += 12;
+    header("LABEL COLOUR PRESETS");
+    // Which set these are: one of the program's, one that was kept, or neither.
+    const Json& kept = m_prefs.at(prefKey("Labels", kLabelSets));
+    const std::string now = labelSet().dump(0);
+    std::string shown = "Custom";
+    bool own = false;
+    for (const auto& [name, make] : kOwnSets)
+        if (make().dump(0) == now) shown = name;
+    if (kept.isObject())
+        for (const auto& [name, set] : kept.asObject())
+            if (set.dump(0) == now) shown = name, own = true;
+    const Rect r{x2, y, edge - x2, 24};
+    picker("pref:Labels/preset", r, shown).down = [this, r, shown](const Mouse&) {
+        std::vector<MenuItem> items;
+        const auto add = [&](const std::string& name) {
+            MenuItem it;
+            it.label = it.command = name;
+            it.checked = name == shown;
+            items.push_back(it);
+        };
+        for (const auto& [name, make] : kOwnSets) add(name);
+        if (const Json& mine = m_prefs.at(prefKey("Labels", kLabelSets)); mine.isObject())
+            for (const auto& [name, set] : mine.asObject()) add(name);
+        const std::string c = menu(items, r.x, r.bottom() + 2);
+        if (c.empty()) return;
+        for (const auto& [name, make] : kOwnSets)
+            if (c == name) return setLabels(make());
+        const Json set = m_prefs.at(prefKey("Labels", kLabelSets)).at(c);
+        setLabels(set);
+    };
+    y += 32;
+    auto tool = [&, at = x2](const char* id, const char* mark, const char* tip, bool can, std::function<void()> act) mutable {
+        iconButton(std::string("pref:labels:") + id, mark, {at, y, 24, 24}, 14, can ? C::textMuted : C::textOff, can ? std::move(act) : nullptr);
+        m_nextHits.back().tip = tip;
+        at += 30;
+    };
+    tool("reset", "undo", "Reset the labels", shown != "Default", [this] { setLabels(startSet(0, 1)); });
+    tool("save", "export", "Save these labels as a preset", true, [this] {
+        askOver([this] {
+            askText("Save Label Preset", "My labels", [this](const std::string& name) {
+                if (name.empty()) return;
+                Json all = m_prefs.at(prefKey("Labels", kLabelSets));
+                if (!all.isObject()) all = Json::object();
+                all[name] = labelSet();
+                m_prefs[prefKey("Labels", kLabelSets)] = all;
+            });
+        });
+    });
+    tool("export", "import", "Export the labels to a file", true, [this] {
+        const std::string path = m_host.saveFile("Export Label Colours", {{"Label colours", "*.json"}}, "json", "Label colours");
+        if (!path.empty()) writeOwned(path, labelSet().dump(2) + "\n", "the label colours");
+    });
+    tool("import", "folder", "Import labels from a file", true, [this] {
+        const auto files = m_host.openFiles("Import Label Colours", {{"Label colours", "*.json"}}, false);
+        if (files.empty()) return;
+        std::ifstream in(std::filesystem::path(std::u8string(files.front().begin(), files.front().end())), std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const auto set = Json::parse(ss.str());
+        if (set && set.value().isArray() && set.value().size() > 0) setLabels(set.value());
+        else m_host.ask("Import Label Colours", "There are no label colours in that file.", 1);
+    });
+    tool("delete", "trash", "Delete this preset", own, [this, shown] {
+        Json all = m_prefs.at(prefKey("Labels", kLabelSets));
+        all.asObject().erase(shown);
+        m_prefs[prefKey("Labels", kLabelSets)] = all;
+    });
 }
 
 void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
@@ -639,6 +823,12 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         const std::string soft = prefKey(page, "Reduce Contrast");
         bool softer = prefBool(page, "Reduce Contrast", false);
         checkBox("pref:" + soft, cx, 333 + oy, softer, "Reduce Contrast", true, [this, soft](bool on) { m_prefs[soft] = on; });
+        const std::string sharp = prefKey(page, "Accessible colour contrast");
+        bool sharper = prefBool(page, "Accessible colour contrast", false);
+        checkBox("pref:" + sharp, cx + 170, 333 + oy, sharper, "Accessible colour contrast", true, [this, sharp](bool on) {
+            m_prefs[sharp] = on;
+            rebuildColors();
+        });
     }
     Dialog& d = *m_dialog;
     (void)d;
@@ -717,8 +907,16 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             m_c->fillRoundRect({r.x, r.y, float(r.w * v), 4}, 2, T(C::accent));
             m_c->fillRoundRect({r.x + float(r.w * v) - 7, r.y - 5, 14, 14}, 7, T(C::textStrong));
             text(std::to_string(int(std::lround(v * 100))), {r.right() + 8, r.y - 5, card.right() - 16 - r.right() - 8, 13}, 11, C::accent, 400, 2);
-            hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:" + key, Cursor::Hand).down = [this, r, key](const Mouse& m) {
-                auto set = [this, r, key](const Mouse& mm) { m_prefs[key] = std::clamp(double(mm.x - r.x) / r.w, 0.0, 1.0); };
+            auto& slide = hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:" + key, Cursor::Hand);
+            slide.dbl = [this, key](const Mouse&) {  // back to what it starts from
+                m_prefs.asObject().erase(key);
+                rebuildColors();
+            };
+            slide.down = [this, r, key](const Mouse& m) {
+                auto set = [this, r, key](const Mouse& mm) {
+                    m_prefs[key] = std::clamp(double(mm.x - r.x) / r.w, 0.0, 1.0);
+                    rebuildColors();  // it is seen while it is looked for
+                };
                 set(m);
                 startDrag(set, nullptr, Cursor::Hand);
             };

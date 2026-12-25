@@ -49,7 +49,7 @@ void Editor::pickFrom(const std::array<double, 3>& now, std::function<void(const
     d.kind = "colour";
     d.w = 452;
     d.h = 352;
-    d.hold = std::make_shared<Step>(*this);
+    if (!m_dialogUnder) d.hold = std::make_shared<Step>(*this);  // a colour of the program itself is no step of the project
     m_colourPick = {};
     m_colourPick.first = m_colourPick.now = now;
     readHsb(now, m_colourPick.hue, m_colourPick.sat, m_colourPick.value);
@@ -164,6 +164,16 @@ void Editor::paintColourPicker(const Rect& card) {
 void Editor::closeColourPicker(bool keep) {
     if (!m_dialog) return;
     const bool changed = m_colourPick.now != m_colourPick.first;
+    if (m_dialogUnder) {
+        if (!keep && m_colourPick.set) m_colourPick.set(m_colourPick.first);
+        m_colourPick.set = nullptr;
+        m_typing.reset();
+        m_dialog.reset();
+        m_editId.clear();
+        m_editText = nullptr;
+        m_host.invalidate();
+        return;
+    }
     if (!keep) qd_history_drop(m_project);
     m_colourPick.set = nullptr;
     m_typing.reset();

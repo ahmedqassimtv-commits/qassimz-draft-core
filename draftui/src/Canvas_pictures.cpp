@@ -21,6 +21,7 @@
 #include <numbers>
 #include <utility>
 
+#include "draftui/Recolour.h"
 #include "draftui/Assets.h"
 
 namespace draftui {
@@ -127,13 +128,17 @@ struct Canvas::Impl {
         paint(pic, p, k, -(w * k - p.w) * focus.x, -(h * k - p.h) * focus.y, radius * scale.factor(), opacity);
         if (opacity >= 0.99f) cover(p, rgba(0xFF));
     }
-    const Picture* file(const std::string& path) {
-        auto [at, fresh] = files.try_emplace(path);
+    Color accent{0};  // setPictureAccent
+    const Picture* file(const std::string& path, Color as = {0}) {
+        auto [at, fresh] = files.try_emplace(as.a() ? path + "#" + std::to_string(as.rgba) : path);
         if (fresh) {
             const auto bytes = assets::read(path);
             GdkPixbufLoader* loader = gdk_pixbuf_loader_new();
             if (bytes && !bytes->empty() && gdk_pixbuf_loader_write(loader, bytes->data(), bytes->size(), nullptr) && gdk_pixbuf_loader_close(loader, nullptr)) {
                 const Object<GdkPixbuf> plain(gdk_pixbuf_add_alpha(gdk_pixbuf_loader_get_pixbuf(loader), FALSE, 0, 0, 0));
+                if (as.a())
+                    for (int y = 0; y < gdk_pixbuf_get_height(plain.get()); ++y)
+                        recolourAmber(gdk_pixbuf_get_pixels(plain.get()) + std::size_t(y) * std::size_t(gdk_pixbuf_get_rowstride(plain.get())), std::size_t(gdk_pixbuf_get_width(plain.get())), as, false);
                 at->second = fromPixels(gdk_pixbuf_get_pixels(plain.get()), gdk_pixbuf_get_width(plain.get()), gdk_pixbuf_get_height(plain.get()), gdk_pixbuf_get_rowstride(plain.get()));
             } else {
                 gdk_pixbuf_loader_close(loader, nullptr);
@@ -338,9 +343,10 @@ bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp)
     m->paint(it->second.picture, {int(p.x + (p.w - width * k) / 2), int(p.y + (p.h - height * k) / 2), int(width * k + 0.5), int(height * k + 0.5)}, k, 0, 0, 0, 1);
     return true;
 }
+void Canvas::setPictureAccent(Color accent) { m->accent = accent; }
 void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
     const PixelRect p = m->box(r);
-    if (const Picture* pic = m->file(path)) {
+    if (const Picture* pic = m->file(path, m->accent)) {
         const double w = cairo_image_surface_get_width(pic->surface), h = cairo_image_surface_get_height(pic->surface);
         cairo_save(m->cr);
         cairo_rectangle(m->cr, p.x, p.y, p.w, p.h);

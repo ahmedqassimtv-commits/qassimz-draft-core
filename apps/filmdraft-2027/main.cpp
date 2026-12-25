@@ -568,6 +568,12 @@ private:
     float f() const { return m_scale.factor(); }
     // Windows' own scale of the screen, times the person's (Preferences > Appearance > Interface scale).
     Scale scaleFor(unsigned dpi) const { return Scale(Scale::fromDpi(dpi).factor() * (m_editor ? m_editor->interfaceScale() : 1.f)); }
+    void themeChanged() override {
+        if (!m_editor) return;
+        const BOOL dark = !m_editor->lightTheme();  // the title bar is Windows' to draw
+        for (const HWND h : {m_hwnd}) DwmSetWindowAttribute(h, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
+        for (const auto& [panel, p] : m_panels) DwmSetWindowAttribute(p->hwnd, 20, &dark, sizeof dark);
+    }
     void interfaceScaleChanged() override {
         if (!m_canvas) return;
         m_scale = scaleFor(GetDpiForWindow(m_hwnd));
@@ -704,22 +710,37 @@ void AppShell::openStartScreen() {
     look.height = m_splashBoard.h;
     look.fonts = m_paths.fonts;
     look.icon = LoadIconW(m_inst, MAKEINTRESOURCEW(1));
-    look.paint = [this](Canvas& c, const start::Progress::Now& now, double shown, double seconds, bool still) {
+    // The editor is not there yet, so the accent is read here: the opening picture, its mark and its words are of one
+    // colour, the one everything after them is in. It is a dark picture, whatever the theme.
+    std::function<Color(Color)> colours;
+    Color accent{0};
+    {
+        std::ifstream in(std::filesystem::path(wide(settingsDir())) / "preferences.json", std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto prefs = qd::Json::parse(text);
+        const std::string chosen = prefs && prefs.value().isObject() && prefs.value().at("Appearance/Accent colour").isString() ? prefs.value().at("Appearance/Accent colour").asString() : "";
+        for (const auto& a : fd::Editor::accentChoices())
+            if (chosen == a.label && a.id != "amber")
+                if (const auto t = draftui::ThemeTokens::load(m_paths.tokens)) colours = t.value().boardColors("dark", a.id), accent = colours(kDark.accent);
+    }
+    look.paint = [this, colours, accent](Canvas& c, const start::Progress::Now& now, double shown, double seconds, bool still) {
+        const auto T = [&colours](Color as) { return colours ? colours(as) : as; };
+        c.setPictureAccent(accent);
         // The design as it is (board "Splash"); only its line of words and the filled part of its bar are the program's.
         const BoardItem* status = m_splashBoard.findText("Loading audio plug-ins…");
         c.begin();
         c.clear(rgb(0x0D0B09));
-        drawBoard(c, m_splashBoard, 0, 0, 1, [&](const BoardItem& it) { return &it == status || (it.kind == BoardItem::Kind::Box && it.fill == kDark.accent && it.r.h <= 3); });
+        drawBoard(c, m_splashBoard, 0, 0, 1, [&](const BoardItem& it) { return &it == status || (it.kind == BoardItem::Kind::Box && it.fill == kDark.accent && it.r.h <= 3); }, colours);
         if (status) {
             TextStyle t;
             t.size = status->size;
-            t.color = status->color;
+            t.color = T(status->color);
             (void)c.text(now.slow ? now.text + "  (this is taking longer than usual)" : now.text, {status->r.x, status->r.y, 480, status->r.h}, t);
         }
         for (const auto& it : m_splashBoard.items)
             if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200) {
                 const float full = it.r.w * float(std::clamp(shown, 0.0, 1.0));
-                if (full >= 0.5f) c.fillRect({it.r.x, it.r.y, full, it.r.h}, kDark.accent);
+                if (full >= 0.5f) c.fillRect({it.r.x, it.r.y, full, it.r.h}, T(kDark.accent));
                 // How much is left of a stage is not known. While one goes on, a light passes over the whole of the bar: it
                 // is at work, and nothing is said of how far it is.
                 if (!still && now.running > 1.5 && !now.ready) {
@@ -997,6 +1018,7 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
             const int i = m_editor->barTitleAt(float(p.x) / f(), float(p.y) / f());
             return i == barIndex ? -1 : i;
         };
+    if (m_editor) o.colors = m_editor->palette();  // a menu is in the theme and the accent of what it opened from
     return draftui::popupMenu(items, pt.x, pt.y, o);
 }
 
@@ -1273,6 +1295,7 @@ struct AskDialog {
     std::vector<std::string> labels;  // Yes, No, Cancel order
     int buttons = 1, result = 2, hover = -1;
     bool done = false;
+    std::function<Color(Color)> colors;  // the theme's; empty: the board's own
     float w = 400, h = 172;
     Rect button(int i) const {  // i: 0 Yes, 1 No, 2 Cancel
         const float by = h - 36;
@@ -1287,31 +1310,32 @@ LRESULT CALLBACK askProc(HWND h, UINT m, WPARAM w, LPARAM l);
 
 void paintAsk(AskDialog& d) {
     Canvas& c = *d.canvas;
+    const auto T = [&d](Color as) { return d.colors ? d.colors(as) : as; };
     c.begin();
-    c.clear(rgb(0x1E1E1E));
+    c.clear(T(rgb(0x1E1E1E)));
     TextStyle t;
     t.size = 13;
     t.weight = Weight::SemiBold;
-    t.color = rgb(0xF2F2F2);
+    t.color = T(rgb(0xF2F2F2));
     (void)c.text(d.title, {16, 12, d.w - 32, 16}, t);
-    c.fillRect({0, 40, d.w, 1}, rgba(0xFFFFFF14));
+    c.fillRect({0, 40, d.w, 1}, T(rgba(0xFFFFFF14)));
     TextStyle m;
     m.size = 12.5f;
-    m.color = rgb(0xDBDBDB);
+    m.color = T(rgb(0xDBDBDB));
     m.wrap = true;
     m.lineHeight = 18;
     (void)c.text(d.text, {50, 56, d.w - 66, d.h - 56 - 56}, m);
-    c.fillRect({0, d.h - 49, d.w, 1}, rgba(0xFFFFFF14));
+    c.fillRect({0, d.h - 49, d.w, 1}, T(rgba(0xFFFFFF14)));
     for (int i = 0; i < 3; ++i) {
         if ((d.buttons == 1 && i != 0) || (d.buttons == 2 && i == 2)) continue;
         const Rect r = d.button(i);
         const bool primary = i == 0, hot = d.hover == i;
-        c.fillRoundRect(r, 12, primary ? (hot ? rgb(0xF5B366) : rgb(0xF0A34A)) : (hot ? rgb(0x3A3A3A) : rgb(0x2C2C2C)));
+        c.fillRoundRect(r, 12, T(primary ? (hot ? rgb(0xF5B366) : rgb(0xF0A34A)) : (hot ? rgb(0x3A3A3A) : rgb(0x2C2C2C))));
         TextStyle b;
         b.size = 12;
         b.align = Align::Center;
         b.weight = primary ? Weight::SemiBold : Weight::Regular;
-        b.color = primary ? rgb(0x1C1206) : rgb(0xF2F2F2);
+        b.color = T(primary ? rgb(0x1C1206) : rgb(0xF2F2F2));
         (void)c.text(d.labels[std::size_t(i)], r, b);
     }
     (void)c.end();
@@ -1323,6 +1347,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     // and a message nobody can read afterwards is the same as no message.
     fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message: " + title, text);
     AskDialog d;
+    if (m_editor) d.colors = m_editor->palette();
     d.title = title;
     d.text = text;
     d.buttons = std::clamp(buttons, 1, 3);
@@ -1432,27 +1457,29 @@ struct AboutDialog {
     std::map<std::string, std::string> live;  // board text -> what this machine says
     std::string hover;
     bool done = false;
-    std::string iconsDir;
-    std::function<Color(Color)> colors;
+    std::function<Color(Color)> colors;  // the theme's
+    Color accent{0};                     // of its pictures
 };
 
 LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l);
 
 void paintAbout(AboutDialog& d) {
+    const auto T = [&d](Color as) { return d.colors ? d.colors(as) : as; };
     d.canvas->begin();
-    d.canvas->clear(rgb(0x1E1E1E));
+    d.canvas->setPictureAccent(d.accent);
+    d.canvas->clear(T(rgb(0x1E1E1E)));
     drawBoard(*d.canvas, d.board, -d.card.x, -d.card.y, 1, [&](const BoardItem& it) {
         if (it.r.x < d.card.x - 1 || it.r.y < d.card.y - 1 || it.r.right() > d.card.right() + 1 || it.r.bottom() > d.card.bottom() + 1)
             return true;  // the board's backdrop
         return it.kind == BoardItem::Kind::Text && d.live.count(it.text) > 0;
-    });
+    }, d.colors);
     for (const auto& it : d.board.items) {
         if (it.kind != BoardItem::Kind::Text) continue;
         auto f = d.live.find(it.text);
         if (f == d.live.end()) continue;
         TextStyle t;
         t.size = it.size;
-        t.color = it.color;
+        t.color = T(it.color);
         t.align = it.align;
         t.weight = it.weight >= 650 ? Weight::Bold : it.weight >= 550 ? Weight::SemiBold : Weight::Regular;
         // The live line is longer than the board's example, so it gets room to the right - but a centred line stays
@@ -1467,7 +1494,7 @@ void paintAbout(AboutDialog& d) {
     for (const char* label : {"Copy system info", "OK"}) {
         const BoardItem* t = d.board.findText(label);
         if (!t || d.hover != label) continue;
-        d.canvas->strokeRoundRect({t->r.x - d.card.x - 10, t->r.y - d.card.y - 5, t->r.w + 20, 24}, 12, 1, rgba(0xFFFFFF33));
+        d.canvas->strokeRoundRect({t->r.x - d.card.x - 10, t->r.y - d.card.y - 5, t->r.w + 20, 24}, 12, 1, T(rgba(0xFFFFFF33)));
     }
     (void)d.canvas->end();
 }
@@ -1476,6 +1503,7 @@ void AppShell::about() {
     auto b = loadBoard(m_paths.boards, "About");
     if (!b) return;
     AboutDialog d;
+    if (m_editor) d.colors = m_editor->palette(), d.accent = m_editor->pictureAccent();
     d.board = std::move(b.value());
     for (const auto& it : d.board.items)
         if (it.kind == BoardItem::Kind::Box && it.radius >= 6 && it.r.w > 300 && it.r.w < d.board.w - 10) { d.card = it.r; break; }
@@ -1772,7 +1800,7 @@ void AppShell::matchPanels() {
             m_editor->dockPanel(want.panel);
             continue;
         }
-        const BOOL dark = TRUE;
+        const BOOL dark = !m_editor->lightTheme();
         DwmSetWindowAttribute(p->hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
         p->scale = scaleFor(GetDpiForWindow(p->hwnd));
         auto c = Canvas::createForWindow(p->hwnd, p->scale);

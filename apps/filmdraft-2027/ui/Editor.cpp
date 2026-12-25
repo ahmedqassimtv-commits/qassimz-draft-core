@@ -97,8 +97,9 @@ bool Editor::load(std::string& error) {
         std::string saved;
         std::ifstream in(u8path(m_host.settingsDir()) / "theme.txt");
         if (std::getline(in, saved) && t.value().hasTheme(saved) && saved != "amber") m_theme = saved;
-        m_colors = t.value().boardColors(m_theme, accentId());
         S::take(t.value());
+        m_tokens = std::move(t.value());
+        rebuildColors();
     }
     // Home's "New in 2027" cards that were put away, beside the theme and the recent list.
     {
@@ -162,18 +163,40 @@ std::string Editor::accentId() const {
 void Editor::applyAccent() { rebuildColors(); }
 
 void Editor::rebuildColors() {
-    if (auto t = ThemeTokens::load(m_paths.tokens)) m_colors = t.value().boardColors(m_theme, accentId());
+    if (!m_tokens)
+        if (auto t = ThemeTokens::load(m_paths.tokens)) m_tokens = std::move(t.value());
+    if (!m_tokens) return;
+    const auto part = [this](const char* label, float fallback) {
+        const std::string key = prefKey("Appearance", label);
+        return m_prefs.contains(key) && m_prefs.at(key).isNumber() ? std::clamp(float(m_prefs.at(key).asNumber()), 0.f, 1.f) : fallback;
+    };
+    draftui::Adjust how;
+    how.brightness = part("Brightness", how.brightness);
+    how.controls = part("Interactive controls", how.controls);
+    how.contrast = prefBool("Appearance", "Accessible colour contrast", false);
+    m_colors = draftui::adjusted(m_tokens->boardColors(m_theme, accentId()), how, lightTheme());
+    m_tonedKnown.fill(false);
+    const Color accent = T(C::accent);
+    m_pictureAccent = accent == C::accent ? Color{0} : accent;
+    // Amber cannot be read on white, nor the deep blue on the dark greys: a word takes the step that can.
+    m_words = accentId() == "amber" ? (lightTheme() ? rgb(0xA8620D) : Color{0}) : lightTheme() ? Color{0} : m_tokens->color("dark", "accent-visual-color", accent);
+    m_host.themeChanged();
     m_host.invalidate();
 }
 
 void Editor::setTheme(const std::string& name) {
-    auto t = ThemeTokens::load(m_paths.tokens);
-    if (!t || !t.value().hasTheme(name)) return;
+    if (!m_tokens) rebuildColors();
+    if (!m_tokens || !m_tokens->hasTheme(name)) return;
     m_theme = name;
-    m_colors = t.value().boardColors(name, accentId());
+    rebuildColors();
     // The file is written the way main writes it now: one step, and a write that cannot happen is said out loud.
     writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
-    m_host.invalidate();
+}
+
+Color Editor::focusColour() const {
+    const std::string key = prefKey("Appearance", "Focus indicators");
+    const double k = m_prefs.contains(key) && m_prefs.at(key).isNumber() ? std::clamp(m_prefs.at(key).asNumber(), 0.0, 1.0) : 1.0;
+    return Color{(T(C::accent).rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(40 + 215 * k))};  // never gone: it says where the keys go
 }
 
 // ---------------------------------------------------------------- workspace through the engine
@@ -280,6 +303,7 @@ bool Editor::newProject() {
     stopPlayback();
     if (m_project) qd_project_free(m_project);
     m_project = qd_project_new("Untitled");
+    m_openSeqs.clear();
     m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
     // Premiere's new sequence: three video tracks over three audio tracks.
     if (parse(qd_sequence_tracks_json(m_project, m_seq)).size() == 0) {
@@ -326,6 +350,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     stopPlayback();
     if (m_project) qd_project_free(m_project);
     m_project = p;
+    m_openSeqs.clear();
     m_seq = qd_project_active_sequence(m_project);
     if (!m_seq) {
         m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
@@ -466,6 +491,8 @@ void Editor::refresh() {
     }
     // The open one can go by a redo of its removal: another takes its place.
     if (m_seq && !m_sequences.empty() && std::ranges::find(m_sequences, m_seq, &SequenceView::id) == m_sequences.end()) return openSequence(m_sequences.front().id);
+    std::erase_if(m_openSeqs, [this](const OpenSequence& o) { return std::ranges::find(m_sequences, o.id, &SequenceView::id) == m_sequences.end(); });
+    if (m_seq && std::ranges::find(m_openSeqs, m_seq, &OpenSequence::id) == m_openSeqs.end()) m_openSeqs.push_back({.id = m_seq});
     m_duration = qd_sequence_duration(m_project, m_seq);
     {
         int w = 0, h = 0, num = 0, den = 0;
@@ -495,7 +522,7 @@ void Editor::refresh() {
             if (a[i].at("solo").isBool()) t.solo = a[i].at("solo").asBool();
             if (a[i].at("volumeDb").isNumber()) t.volumeDb = a[i].at("volumeDb").asNumber();
             if (a[i].at("pan").isNumber()) t.pan = a[i].at("pan").asNumber();
-            t.target = i == 0;  // V1 and A1 are the targets of a new sequence (Premiere)
+            t.target = i == 0 || !video;  // V1 and every sound track are the targets of a new sequence (Premiere)
             for (const auto& b : before)
                 if (b.id == t.id) {  // its target and its place on screen, until the next paint sets them
                     t.target = b.target;

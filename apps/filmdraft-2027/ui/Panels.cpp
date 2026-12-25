@@ -49,13 +49,6 @@ std::string minsec(double seconds) {
     std::snprintf(buf, sizeof buf, "%02lld:%02lld", s / 60, s % 60);
     return buf;
 }
-// Label colours (C-LabelColors) by what a clip is, as the board's clips are coloured.
-Color clipColor(const std::string& kind, bool video, bool audioOnlyFile) {
-    if (kind == "generator") return kLabels[5].clip;   // Mango: titles and graphics
-    if (kind == "nested") return kLabels[6].clip;      // Rose: sequences
-    if (video) return kLabels[0].clip;                 // Violet: video
-    return audioOnlyFile ? kLabels[3].clip : kLabels[2].clip;  // Cerulean: audio files; Caribbean: a video's sound
-}
 // The colour taken towards black (by < 0) or white (by > 0).
 Color shade(Color c, float by) {
     const auto to = [by](std::uint8_t v) { return std::uint32_t(std::lround(by < 0 ? v * (1 + by) : v + (255 - v) * by)); };
@@ -69,16 +62,16 @@ Color Editor::clipLabel(const ClipView& c) const {
     const bool known = c.track < m_tracks.size();
     if (c.label) return of(c.label);
     if (known && m_tracks[c.track].colour && shows("Clips Take the Track's Colour")) return of(m_tracks[c.track].colour);
-    bool soundOnly = false;
-    for (const auto& m : m_media) {
-        if (m.path != c.media) continue;
-        if (m.label) return of(m.label);
-        soundOnly = !m.hasVideo;
-    }
-    const bool picture = known && m_tracks[c.track].video;
-    if (const int chosen = labelPref(c.kind == "generator" ? "Graphic" : c.kind == "nested" ? "Sequence" : picture ? "Video" : "Audio")) return of(chosen);
-    return clipColor(c.kind, picture, soundOnly);
+    if (c.kind == "generator") return of(labelOf("Graphic"));
+    if (c.kind == "nested") return sequenceColour();
+    // The picture and the sound of one file are one thing in the project, so they have one colour (Premiere).
+    if (!c.media.empty())
+        for (const auto& m : m_media)
+            if (m.path == c.media) return of(labelOf(m));
+    return of(labelOf(known && !m_tracks[c.track].video ? "Audio" : "Video"));
 }
+
+Color Editor::sequenceColour() const { return kLabels[std::size_t(labelOf("Sequence") - 1)].clip; }
 
 // A colour chosen in Preferences > Labels: 1 to 16, or 0 for none.
 int Editor::labelPref(const std::string& what) const {
@@ -108,7 +101,7 @@ std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, co
     items.push_back(line);
     for (std::size_t i = 0; i < std::size(kLabels); ++i) {
         MenuItem it;
-        it.label = std::string(kLabels[i].name);
+        it.label = kLabels[i].name;
         it.command = command + std::to_string(i + 1);
         it.checked = now == int(i) + 1;
         it.swatch = kLabels[i].clip;
@@ -984,8 +977,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         } else {
             // Its label, what it is, and its name.
             const MediaView* m = r.sequence || r.item < 0 ? nullptr : &m_media[std::size_t(r.item)];
-            const Color label = m && m->label ? kLabels[std::size_t(std::clamp(m->label, 1, int(std::size(kLabels))) - 1)].clip
-                                : r.sequence ? kLabels[6].clip : m && !m->hasVideo ? kLabels[3].clip : kLabels[0].clip;
+            const Color label = m ? kLabels[std::size_t(labelOf(*m) - 1)].clip : sequenceColour();
             m_c->fillRoundRect({area.x + 8, y + 8, 10, 10}, 2, T(label));
             const Color ink = r.offline ? C::renderRed : selected ? C::white : C::text;
             icon(r.sequence ? "sequence" : m && m->still ? "image" : m && !m->hasVideo ? "wave-audio" : "film", {x, y + 7, 12, 12}, r.sequence && r.id == m_seq ? C::accent : C::textMuted);
@@ -1546,16 +1538,16 @@ void Editor::paintTimeline(const Rect& b) {
     // A view that stands, or goes along with the playhead, begins on a whole pixel: all the clips then move by the same
     // number of pixels, instead of each rounding for itself and trembling against its neighbour.
     if (!m_view.on()) m_scrollSec = std::max(0.0, std::round(m_scrollSec * m_pxPerSec * m_c->scale().factor()) / m_c->scale().factor() / m_pxPerSec);
-    // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
+    // Ruler: a labelled mark every N s (labels at least 110 px apart), nine small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
-        if ((stepSec = s) * m_pxPerSec >= (shows("Show Audio Time Units", false) ? 100 : 80)) break;  // samples take more room
+        if ((stepSec = s) * m_pxPerSec >= (shows("Show Audio Time Units", false) ? 130 : 110)) break;  // samples take more room
     m_c->pushClip(ruler);
     for (double t = std::floor(m_scrollSec / stepSec) * stepSec; timeToX(t) < ruler.right(); t += stepSec) {
         const float x = float(timeToX(t));
         m_c->fillRect({x, b.y + 42, 1, 9}, T(C::rulerMajor));
-        for (int k = 1; k < 5; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 5)), b.y + 47, 1, 4}, T(C::rulerMinor));
-        text(shownTime(t), {x + 3, b.y + 17, 90, 11}, 9.5f, C::textMuted, 400, 0, true);
+        for (int k = 1; k < 10; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 10)), b.y + 47, 1, 4}, T(C::rulerMinor));
+        text(shownTime(t), {x - 60, b.y + 17, 120, 11}, 9.5f, C::textMuted, 400, 1, true);  // over its mark
     }
     // Render bar (3 px): cached across frames over a padded time window so scrolling and playback do not parse JSON every paint.
     {
@@ -1642,12 +1634,14 @@ void Editor::paintTimeline(const Rect& b) {
         t.h = std::round(std::max(24.f, S::trackHeight * (t.video ? m_videoHeight : m_audioHeight)));
         tall[t.video] += t.h + 1;
     }
+    tall[0] += kMixRow + 1;  // under the last sound track, what they end in
+    constexpr float kAbove = 22;  // over the last picture track, where a clip is dropped to make another one
     // The line between them: where the person put it, or low enough for the picture tracks while the sound keeps a share.
     const float share = m_split >= 0 ? m_split * tracks.h : std::min(tall[1], std::max(tracks.h * 0.35f, tracks.h - tall[0] - S::trackLine));
     const float line = std::round(std::clamp(share, std::min(24.f, tracks.h), std::max(24.f, tracks.h - 26)));
     m_videoLanes = {tracks.x, tracks.y, tracks.w, line};
     m_audioLanes = {tracks.x, tracks.y + line + S::trackLine, tracks.w, std::max(0.f, tracks.h - line - S::trackLine)};
-    m_trackScrollMax = std::max(0.f, tall[1] - line);
+    m_trackScrollMax = tall[1] > line ? tall[1] + kAbove - line : 0;
     m_audioScrollMax = std::max(0.f, tall[0] - m_audioLanes.h);
     scrollTracks(true, 0);
     scrollTracks(false, 0);
@@ -1658,6 +1652,7 @@ void Editor::paintTimeline(const Rect& b) {
         t.y = y;
         y += t.h + 1;
     }
+    const float mixY = tracks.y + ay;
     m_tlTracks = tracks;
     m_c->pushClip(tracks);
     for (const bool pictures : {true, false}) {
@@ -1764,6 +1759,7 @@ void Editor::paintTimeline(const Rect& b) {
         }
         hit(head, "trk:head:" + t.label).right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
     }
+    if (!pictures) paintMixRow({b.x, mixY, tracks.w, kMixRow});
     m_c->popClip();
     clipHits(firstHit, view);
     }
@@ -1782,12 +1778,13 @@ void Editor::paintTimeline(const Rect& b) {
     }
     const bool softer = prefBool("Appearance", "Reduce Contrast", false);
     // What the clips' files are, looked up once: asking the whole project for every clip drawn cost clips times files.
-    struct Facts { bool soundOnly = false, offline = false; double length = 0; };
+    struct Facts { bool soundOnly = false, both = false, offline = false; double length = 0; };
     std::unordered_map<std::string_view, Facts> files;
     files.reserve(m_media.size());
     for (const auto& m : m_media) {
         Facts& f = files[m.path];
         f.soundOnly = f.soundOnly || !m.hasVideo;
+        f.both = f.both || (m.hasVideo && m.hasAudio);
         f.offline = f.offline || !m.online;
         if (!m.still) f.length = m.duration;
     }
@@ -1830,11 +1827,12 @@ void Editor::paintTimeline(const Rect& b) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
             if (shows("Show Audio Waveforms")) paintWaveform(c, wave, look.wave);
         }
-        std::string name = shows(t.video ? "Show Video Names" : "Show Audio Names") ? c.name : std::string();
+        std::string name = (t.video ? shows("Show Video Names") : shows("Show Audio Names", false)) ? c.name : std::string();
+        if (!name.empty() && file.both) name += t.video ? " [V]" : " [A]";  // one half of a file that has both
         if (shows("Show Clip Durations", false) && r.w > 110) name += (name.empty() ? "" : "  ") + timecode(c.duration, m_fps);
-        if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150 %]", reversed "[-100 %]"
+        if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150%]", reversed "[-100%]"
             char pct[32];
-            std::snprintf(pct, sizeof pct, " [%s%g %%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
+            std::snprintf(pct, sizeof pct, " [%s%g%%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
             name += pct;
         }
         if (c.remapped && t.video) name += " · Time Remapping ▾";
@@ -1887,20 +1885,20 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->fillPolygon({{x + 6, y0 + 4}, {x + 2, y0 + 8}, {x + 6, y0 + 12}}, ink);
         }
     paintTimelineGesture(tracks);
-    // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
+    // The playhead: an amber line through the tracks, one pixel wide with a dark edge so that it reads on any clip.
     // On whole pixels, line and head together: between two pixels it would blur and sharpen by turns as it goes.
     const float px = m_c->onPixel(float(timeToX(m_position)));
     if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
-        m_c->fillRect({px - 1, tracks.y, 4, tracks.h}, rgba(0x00000059));
-        m_c->fillRect({px, tracks.y, 2, tracks.h}, T(C::accent));
+        m_c->fillRect({px - 1, tracks.y, 3, tracks.h}, rgba(0x00000059));
+        m_c->fillRect({px, tracks.y, 1, tracks.h}, T(C::accent));
     }
     m_c->popClip();
     m_c->popClip();
     // Playhead head on the ruler (11 x 16, pointing down).
     if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
         const float yb = b.y + 54;
-        m_c->fillPolygon({{px - 5, yb - 16}, {px + 7, yb - 16}, {px + 7, yb - 6}, {px + 1, yb}, {px - 5, yb - 6}}, T(C::accent));
-        m_c->fillRect({px, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
+        m_c->fillPolygon({{px - 5, yb - 16}, {px + 6, yb - 16}, {px + 6, yb - 6}, {px + 0.5f, yb}, {px - 5, yb - 6}}, T(C::accent));
+        m_c->fillRect({px, yb - 4, 1, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
     }
     // Clip interaction: one hit for the whole lane area (tools decide).
     auto& ch = hit(m_tlArea, "tl:clips", Cursor::Arrow);
@@ -1970,9 +1968,12 @@ void Editor::paintTimeline(const Rect& b) {
                 const float y0 = m.y, h0 = pictures ? m_videoHeight : m_audioHeight;
                 startDrag([this, pictures, top, y0, h0](const Mouse& mm) {
                     (pictures ? m_videoHeight : m_audioHeight) = std::clamp(h0 * std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f), 0.6f, 6.f);
-                }, nullptr, Cursor::SizeNS);
+                }, [this](const Mouse&) { keepTrackHeights(); }, Cursor::SizeNS);
             };
-            end.dbl = [this, pictures](const Mouse&) { (pictures ? m_videoHeight : m_audioHeight) = pictures ? 1.f : kAudioHeight; };
+            end.dbl = [this, pictures](const Mouse&) {
+                (pictures ? m_videoHeight : m_audioHeight) = kOpenTrack;
+                keepTrackHeights();
+            };
         }
     }
     // The line between them moves; a double-click puts it back where the tracks want it.
@@ -2148,6 +2149,7 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
     }
     if (c.rfind("height:", 0) == 0) {
         height = kHeights.at(c.substr(7));
+        keepTrackHeights();
         m_host.invalidate();
     } else if (c == "track:Rename") {
         const TrackView& t = m_tracks[track];

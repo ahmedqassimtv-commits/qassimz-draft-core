@@ -90,6 +90,7 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     const OnSurface on(*this, "");
     m_paintedPosition = m_position;
     m_c = &c;
+    c.setPictureAccent(m_pictureAccent);
     if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
     m_paintedOn = &c, m_paintedScale = c.scale().factor();
     m_flow.begin();
@@ -180,6 +181,10 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
                 break;
             }
     m_dialogHits = m_nextHits.size();
+    if (!m_dialog && m_dialogUnder) {
+        m_dialog = std::move(m_dialogUnder);
+        m_dialogUnder.reset();
+    }
     paintDialog(width, height);
     paintKeyed();
     if (!m_pressed.empty())
@@ -791,14 +796,44 @@ void Editor::paintGroup(const Group& g) {
     float x = r.x + S::tabX;
     bool overflow = false;
     std::vector<int> hidden;
+    constexpr float kSeqLead = 32;  // a sequence's tab: what closes it, and its colour in the project
+    const auto seqTab = [&](qd_id seq, float at, const std::string& name, const Ink& ink) {
+        const std::string close = "tab:close:" + std::to_string(seq);
+        const Rect box{at + kSeqLead, r.y + S::tabTextY, std::min(measure(name, 12), r.w - 60) + 1, 14};
+        hoverGround(close, {at - 3, box.y - 1, 16, 16}, 3, C::hoverFill);
+        iconOnLabel("close", at, box, 10, lit(close, C::textStrong, C::textMuted));
+        m_c->fillRect({at + 17, box.y + 2, 9, 9}, T(sequenceColour()));
+        text(name, box, 12, ink);
+        return box;
+    };
+    const auto seqClose = [&](qd_id seq, float at) {
+        auto& h = hit({at - 4, r.y + 4, 17, S::tabRow - 8}, "tab:close:" + std::to_string(seq));
+        h.tip = "Close the sequence's tab";
+        h.down = [this, seq](const Mouse&) { closeSequence(seq); };
+    };
+    // The other sequences that are open have a tab each beside the one on screen (Premiere).
+    const auto others = [&](bool before) {
+        std::vector<std::pair<qd_id, std::string>> out;
+        bool past = false;
+        for (const OpenSequence& o : m_openSeqs) {
+            if (o.id == m_seq) past = true;
+            else if (past != before)
+                if (const auto s = std::ranges::find(m_sequences, o.id, &SequenceView::id); s != m_sequences.end()) out.emplace_back(o.id, s->name);
+        }
+        return out;
+    };
+    std::vector<std::pair<qd_id, std::string>> hiddenSeqs;
     const auto tabNeed = [&](int i) {
         const std::string& p = g.panels[std::size_t(i)];
-        return (p == "timeline" ? 16.f : 0.f) + std::min(measure(panelTitle(p), 12), r.w - 60) + (i == std::clamp(g.active, 0, int(g.panels.size()) - 1) ? 6 + S::tabMenuIcon : 0.f);
+        return (p == "timeline" && m_seq ? kSeqLead : 0.f) + std::min(measure(panelTitle(p), 12), r.w - 60) + (i == std::clamp(g.active, 0, int(g.panels.size()) - 1) ? 6 + S::tabMenuIcon : 0.f);
     };
     // Only the tab in front has a menu beside its name, so only it takes the room of one; and the arrows for the rest take
     // theirs only when there is a rest.
     float every = S::tabX;
     for (int i = 0; i < int(g.panels.size()); ++i) every += tabNeed(i) + S::tabGap;
+    if (std::ranges::find(g.panels, "timeline") != g.panels.end())
+        for (const bool before : {true, false})
+            for (const auto& [seq, name] : others(before)) every += kSeqLead + measure(name, 12) + S::tabGap;
     const float end = every - S::tabGap <= r.w - 8 ? r.right() - 8 : r.right() - 40;
     // The panel in front always has its tab in the row: the ones before it give way when there is no room for all.
     const int front = std::clamp(g.active, 0, int(g.panels.size()) - 1);
@@ -808,8 +843,32 @@ void Editor::paintGroup(const Group& g) {
         const std::string title = panelTitle(p);
         const bool active = i == g.active, isTimeline = p == "timeline";
         const float tw = std::min(measure(title, 12), r.w - 60);
-        const float lead = isTimeline ? 16.f : 0.f;  // the sequence tab's close button (C-Tabs)
+        const float lead = isTimeline && m_seq ? kSeqLead : 0.f;
         const float need = tabNeed(i);
+        const auto paintOthers = [&](bool before) {
+            for (const auto& [seq, name] : others(before)) {
+                const float w = kSeqLead + std::min(measure(name, 12), r.w - 60);
+                if (overflow || x + w + S::tabGap + (before ? need : 0) > end) {
+                    overflow = true;
+                    hiddenSeqs.emplace_back(seq, name);
+                    continue;
+                }
+                const std::string sid = "tab:seq:" + std::to_string(seq);
+                seqTab(seq, x, name, lit(sid, C::textStrong, C::textMuted));
+                hit({x - 4, r.y, w + 8, S::tabRow}, sid).down = [this, seq](const Mouse&) {
+                    m_focus = "timeline";
+                    workspaceCall("workspace.activate", "\"panel\":\"timeline\"");
+                    openSequence(seq);
+                };
+                seqClose(seq, x);
+                x += w + S::tabGap;
+            }
+        };
+        const bool full = overflow;
+        if (isTimeline) {
+            paintOthers(true);
+            overflow = overflow && full;  // the one on screen has its place whatever did not fit before it
+        }
         const float keep = i < front ? frontNeed : 0;
         if (i != front && (overflow || x + need + keep > end)) {
             overflow = true;
@@ -818,10 +877,11 @@ void Editor::paintGroup(const Group& g) {
         }
         const std::string id = "tab:" + p;
         const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
-        if (isTimeline) iconOnLabel("close", x, tabLabel, 10, C::textMuted);
-        text(title, tabLabel, 12, active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted));
+        const Ink ink = active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted);
+        if (lead > 0) seqTab(m_seq, x, title, ink);
+        else text(title, tabLabel, 12, ink);
         if (active) {
-            m_c->fillRect(chosenPlace("tabline:" + g.stack, r, {x, r.y + S::tabUnderlineY, need, 1}), T(C::accent));
+            if (!isTimeline) m_c->fillRect(chosenPlace("tabline:" + g.stack, r, {x, r.y + S::tabUnderlineY, need, 1}), T(C::accent));
             const Rect mr{x + lead + tw + 6, r.y + S::tabTextY, S::tabMenuIcon, S::tabMenuIcon};
             iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, lit("tabmenu:" + p, C::textStrong, C::textMuted));
             auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
@@ -836,15 +896,17 @@ void Editor::paintGroup(const Group& g) {
         };
         ht.dbl = [this](const Mouse&) { command("Maximize Frame"); };
         ht.right = [this, p](const Mouse& m) { panelMenu(p, m.x, m.y); };
+        if (lead > 0) seqClose(m_seq, x);
         x += need + S::tabGap;
+        if (isTimeline) paintOthers(false);
     }
-    if (overflow) {
+    if (overflow || !hiddenSeqs.empty()) {
         const Rect o{r.right() - 28, r.y + 7, 24, 12};
         m_c->fillRect({r.right() - 36, r.y + 5, 1, 16}, T(C::divider));
         icon("chevron-right", {o.x, o.y, 12, 12}, C::textMuted);
         icon("chevron-right", {o.x + 7, o.y, 12, 12}, C::textMuted);
         auto& oh = hit({o.x - 4, r.y + 2, 32, 26}, "overflow:" + g.stack);
-        oh.down = [this, g, hidden, o](const Mouse&) {
+        oh.down = [this, g, hidden, hiddenSeqs, o](const Mouse&) {
             std::vector<MenuItem> items;
             for (int i : hidden) {
                 MenuItem it;
@@ -852,7 +914,14 @@ void Editor::paintGroup(const Group& g) {
                 it.command = "activate:" + g.panels[std::size_t(i)];
                 items.push_back(it);
             }
+            for (const auto& [seq, name] : hiddenSeqs) {
+                MenuItem it;
+                it.label = name;
+                it.command = "seq:" + std::to_string(seq);
+                items.push_back(it);
+            }
             const std::string c = menu(items, o.x, o.bottom() + 6);
+            if (c.rfind("seq:", 0) == 0) openSequence(qd_id(std::strtoull(c.c_str() + 4, nullptr, 10)));
             if (c.rfind("activate:", 0) == 0) {
                 m_focus = c.substr(9);
                 workspaceCall("workspace.activate", "\"panel\":\"" + m_focus + "\"");
@@ -875,7 +944,7 @@ void Editor::paintGroup(const Group& g) {
     m_c->popClip();
     // The focused group (keyboard goes here): a 1 px amber ring (C-Panel), drawn last so it is never covered.
     if (std::find(g.panels.begin(), g.panels.end(), m_focus) != g.panels.end())
-        m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::accent));
+        m_c->strokeRoundRect(r, S::panelRadius, 1, focusColour());
 }
 
 void Editor::panelMenu(const std::string& panel, float x, float y) {

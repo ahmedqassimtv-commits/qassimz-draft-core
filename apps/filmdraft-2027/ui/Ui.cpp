@@ -6,7 +6,20 @@
 namespace fd {
 using namespace draftui;
 
-Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
+Color Editor::T(Color c) const {
+    if (!m_colors) return c;
+    const std::size_t at = (c.rgba * 2654435761u) >> 23;  // asked for thousands of times a paint, about a hundred colours
+    if (!m_tonedKnown[at] || m_toned[at].first != c.rgba) {
+        m_toned[at] = {c.rgba, m_colors(c)};
+        m_tonedKnown[at] = true;
+    }
+    return m_toned[at].second;
+}
+
+// The accent as a word: amber cannot be read on a light ground, so there the word is a deeper one.
+Color Editor::readable(Color c) const {
+    return m_words.a() && (c.rgba | 0xFFu) == C::accent.rgba ? Color{(m_words.rgba & 0xFFFFFF00u) | c.a()} : T(c);
+}
 
 Color Editor::accentColorForTests() const { return T(C::accent); }
 Color Editor::gutter() const { return m_theme == "light" ? C::gutterLight : C::gutter; }
@@ -22,7 +35,7 @@ void Editor::text(std::string_view s, const Rect& r, float size, const Ink& c, i
     t.evenDigits = mono && Fonts::evenDigits(shown);
     if (ar) t.lineHeight = size + 2;
     t.size = size;
-    t.color = T(c);
+    t.color = c.t <= 0 ? readable(c.rest) : c.t >= 1 ? readable(c.there) : draftui::blend(readable(c.rest), readable(c.there), c.t);
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
     t.ellipsis = true;
