@@ -424,9 +424,10 @@ QD_API void qd_playback_refresh(qd_playback* pb);
 QD_API void qd_playback_step(qd_playback* pb, int frames);
 QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* negative = no in/out point */
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
-/* How large the picture stands on the screen, in its pixels: no more of it is made than can be seen (0, 0: all of it). */
+/* How large the picture stands on the screen, in its pixels: what is made when the asked quality cannot be made in time. */
 QD_API void qd_playback_set_shown_size(qd_playback* pb, int width, int height);
-QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
+QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* while it plays: 1, 0.5 ... 0.0625 */
+QD_API void qd_playback_set_paused_quality(qd_playback* pb, float quality); /* standing still; 0: as while it plays */
 QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
 QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */

@@ -13,7 +13,22 @@ namespace {
 
 constexpr float kKr = 0.2126f, kKb = 0.0722f, kKg = 1.0f - kKr - kKb;
 
-float encode(float linear) { return linear < 0 ? -linearToSrgb(-linear) : linearToSrgb(linear); }
+// linearToSrgb from a table: a scope asks for it three times for every pixel of the frame. Read between its entries it is
+// within 0.000002 of the formula everywhere.
+constexpr int kEncodeSteps = 16384;
+float encode(float linear) {
+    static const std::vector<float> table = [] {
+        std::vector<float> t(kEncodeSteps + 2);
+        for (size_t i = 0; i < t.size(); ++i) t[i] = linearToSrgb(static_cast<float>(i) / kEncodeSteps);
+        return t;
+    }();
+    const float v = std::fabs(linear);
+    if (!(v <= 1.0f)) return linear < 0 ? -linearToSrgb(v) : linearToSrgb(v);
+    const float at = v * kEncodeSteps;
+    const size_t i = static_cast<size_t>(at);
+    const float e = table[i] + (table[i + 1] - table[i]) * (at - static_cast<float>(i));
+    return linear < 0 ? -e : e;
+}
 
 int levelBin(float v, int levels) { // v in 0..1 nominal
     const float ire = v * 100.0f;

@@ -63,8 +63,9 @@ Result<Image> renderScope(Renderer& renderer, const Sequence& seq, Time t, Scope
         scopes::TraceOptions opt;
         opt.clamp = (v & kClampBit) != 0;
         opt.matrix = static_cast<scopes::Matrix>((v >> kMatrixShift) & 3u);
-        // Half a million pixels are more than a scope can show: a larger frame is sampled down to that, evenly.
-        opt.step = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(img.width()) * img.height() / 5.0e5)));
+        // Every pixel of an HD frame, and every second one each way of a 4K one: a trace made of fewer has gaps and grain that
+        // the picture does not.
+        opt.step = std::max(1, static_cast<int>(std::lround(std::sqrt(static_cast<double>(img.width()) * img.height() / 2.4e6))));
         return scopes::drawTrace(img, static_cast<scopes::Trace>((v >> kTraceShift) & 0xFFu), width, height, opt);
     }
     switch (kind) {

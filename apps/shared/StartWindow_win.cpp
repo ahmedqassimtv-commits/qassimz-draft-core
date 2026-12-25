@@ -25,7 +25,9 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     if (m == WM_PAINT) {  // it is drawn by its own clock
-        ValidateRect(h, nullptr);
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);  // this and not ValidateRect: it also takes back a paint that was asked for with nothing to paint
+        EndPaint(h, &ps);
         return 0;
     }
     return DefWindowProcW(h, m, w, l);
@@ -57,7 +59,7 @@ std::string Window::close(bool softly) {
         if (std::chrono::duration<double>(Clock::now() - asked).count() < kGo + kPatience) continue;
         if (const HWND hwnd = static_cast<HWND>(m_state->hwnd.load())) ShowWindowAsync(hwnd, SW_HIDE);
         m_thread.detach();
-        return std::string("the start screen did not close; it was ") + m_state->doing.load();
+        return std::string("the start screen did not close; it was ") + m_state->doing.load() + " (message " + std::to_string(m_state->message.load()) + ")";
     }
     m_thread.join();
     return {};
@@ -105,7 +107,10 @@ void Window::run(State& s) {
         const auto since = [](Clock::time_point from) { return std::chrono::duration<double>(Clock::now() - from).count(); };
         for (;;) {
             s.doing = "answering its messages";
-            for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+            // A few at a time: one that always comes back must not keep the window from its picture, or from closing.
+            int left = 32;
+            for (MSG msg; left-- > 0 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+                s.message = msg.message;
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }

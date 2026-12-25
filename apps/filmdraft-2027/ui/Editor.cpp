@@ -689,6 +689,7 @@ bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_outp
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
+    qd_playback_set_paused_quality(m_pb, m_pausedQuality);
     qd_playback_set_loop(m_pb, shows("Loop", false) ? 1 : 0);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
@@ -1597,7 +1598,7 @@ bool Editor::enabled(const std::string& cmd) const {
     static const std::set<std::string, std::less<>> always{"Open Project…", "Project…", "Exit", "About FilmDraft Pro…",
                                                            "Maximize Frame", "Copy System Info"};
     if (always.count(cmd) || cmd == "Sequence…" || cmd.rfind("prefs:", 0) == 0 || cmd.rfind("open:", 0) == 0 || cmd.rfind("theme:", 0) == 0 || cmd.rfind("workspace:", 0) == 0 ||
-        cmd.rfind("quality:", 0) == 0 || cmd.rfind("label:", 0) == 0)
+        cmd.rfind("quality:", 0) == 0 || cmd.rfind("paused:", 0) == 0 || cmd.rfind("label:", 0) == 0)
         return true;
     if (kPanelOf.count(cmd)) return true;
     if (cmd == "Reset to Saved Layout" || cmd == "Save Changes to this Workspace" || cmd == "Save as New Workspace…" || cmd == "Lock Workspace") return true;
@@ -1700,6 +1701,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
     if (cmd.rfind("quality:", 0) == 0) return std::fabs(std::stof(cmd.substr(8)) - m_quality) < 1e-3;
+    if (cmd.rfind("paused:", 0) == 0) return std::fabs(std::stof(cmd.substr(7)) - m_pausedQuality) < 1e-3;
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end() && floats(it->second)) return true;
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
         // In the workspace: in one of the layout's stacks.
@@ -1774,6 +1776,12 @@ void Editor::command(const std::string& cmd) {
         });
         return;
     }
+    if (cmd.rfind("paused:", 0) == 0) {
+        m_pausedQuality = std::stof(cmd.substr(7));
+        if (m_pb) qd_playback_set_paused_quality(m_pb, m_pausedQuality);
+        m_host.invalidate();
+        return;
+    }
     if (cmd.rfind("quality:", 0) == 0) {
         m_quality = std::stof(cmd.substr(8));
         if (m_pb) qd_playback_set_quality(m_pb, m_quality);
@@ -1802,7 +1810,8 @@ void Editor::command(const std::string& cmd) {
         const auto group = std::find_if(m_groups.begin(), m_groups.end(), [&](const Group& g) {
             return std::find(g.panels.begin(), g.panels.end(), it->second) != g.panels.end();
         });
-        const bool behind = group != m_groups.end() && group->panels[std::size_t(std::clamp(group->active, 0, int(group->panels.size()) - 1))] != it->second;
+        // In the layout and in no group yet: nothing was painted since the layout changed, so nobody has seen it either.
+        const bool behind = group == m_groups.end() ? !floats(it->second) : group->panels[std::size_t(std::clamp(group->active, 0, int(group->panels.size()) - 1))] != it->second;
         if (checked(cmd) && behind) workspaceCall("workspace.activate", "\"panel\":\"" + it->second + "\"");
         else if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
         else {

@@ -11,6 +11,8 @@ extern "C" {
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -84,7 +86,6 @@ public:
         // A writer whose open() failed never wrote a header: there is nothing to flush (its encoder may not even
         // be open), so it is only freed.
         if (!m_finished && m_fmt && m_headerWritten) (void)finish();
-        if (m_sws) sws_freeContext(m_sws);
         if (m_swr) swr_free(&m_swr);
         if (m_converted) av_audio_fifo_free(m_converted);
         av_frame_free(&m_vframe);
@@ -222,15 +223,6 @@ public:
         m_vframe->color_trc = m_venc->color_trc;
         m_vframe->colorspace = m_venc->colorspace;
         m_vframe->color_range = m_venc->color_range;
-        av_frame_get_buffer(m_vframe, 0);
-        m_sws = sws_getContext(s.width, s.height, AV_PIX_FMT_RGBA, s.width, s.height, inFmt,
-                               SWS_BICUBIC, nullptr, nullptr, nullptr);
-        // RGB -> YUV with the matrix and range the file declares, instead of a fixed BT.709 / limited pair: the tags
-        // above and the conversion here have to agree, or the file says one thing and holds another.
-        const int* srcCoeffs = sws_getCoefficients(SWS_CS_ITU709);  // the render path's RGB is Rec.709
-        const int* dstCoeffs = sws_getCoefficients(swsMatrix(s.matrix));
-        sws_setColorspaceDetails(m_sws, srcCoeffs, 1, dstCoeffs, s.range == EncodeRange::Full ? 1 : 0, 0, 1 << 16,
-                                 1 << 16);
 
         // ---- audio
         if (s.withAudio) {
@@ -300,7 +292,34 @@ public:
         return {};
     }
 
-    Result<void> writeVideo(const Image& frame) override {
+    struct Picture final : PreparedFrame {
+        AVFrame* frame = av_frame_alloc();
+        ~Picture() override { av_frame_free(&frame); }
+    };
+
+    // Each thread that prepares takes a converter from the pool, or makes one more.
+    struct ConverterFree { void operator()(SwsContext* c) const { sws_freeContext(c); } };
+    using Converter = std::unique_ptr<SwsContext, ConverterFree>;
+    Converter converter() {
+        {
+            std::lock_guard lock(m_converters);
+            if (!m_free.empty()) {
+                Converter c = std::move(m_free.back());
+                m_free.pop_back();
+                return c;
+            }
+        }
+        // RGB -> YUV with the matrix and range the file declares, instead of a fixed BT.709 / limited pair: the tags
+        // of the stream and the conversion here have to agree, or the file says one thing and holds another.
+        const AVPixelFormat to = AVPixelFormat(m_vframe->format);
+        Converter c(sws_getContext(m_settings.width, m_settings.height, AV_PIX_FMT_RGBA, m_settings.width, m_settings.height, to, SWS_BICUBIC, nullptr, nullptr, nullptr));
+        if (c)  // the render path's RGB is Rec.709
+            sws_setColorspaceDetails(c.get(), sws_getCoefficients(SWS_CS_ITU709), 1, sws_getCoefficients(swsMatrix(m_settings.matrix)),
+                                     m_settings.range == EncodeRange::Full ? 1 : 0, 0, 1 << 16, 1 << 16);
+        return c;
+    }
+
+    Result<std::shared_ptr<PreparedFrame>> prepareVideo(const Image& frame) override {
         if (!m_venc) return makeError("this export has no video stream (audio only)");
         if (frame.width() != m_settings.width || frame.height() != m_settings.height)
             return makeError("frame size does not match export settings");
@@ -314,16 +333,43 @@ public:
             for (int x = 0; x < frame.width(); ++x) {
                 // toRGBA8 un-premultiplies; re-apply alpha over black.
                 uint8_t* px = row + x * 4;
+                if (px[3] == 255) continue;
                 const float a = px[3] / 255.0f;
-                if (a < 1.0f) for (int c = 0; c < 3; ++c) px[c] = static_cast<uint8_t>(px[c] * a);
+                for (int c = 0; c < 3; ++c) px[c] = static_cast<uint8_t>(px[c] * a);
             }
         }
-        av_frame_make_writable(m_vframe);
+        auto made = std::make_shared<Picture>();
+        AVFrame* to = made->frame;
+        if (!to) return makeError("out of memory");
+        to->format = m_vframe->format;
+        to->width = m_vframe->width;
+        to->height = m_vframe->height;
+        to->color_primaries = m_vframe->color_primaries;
+        to->color_trc = m_vframe->color_trc;
+        to->colorspace = m_vframe->colorspace;
+        to->color_range = m_vframe->color_range;
+        if (av_frame_get_buffer(to, 0) < 0) return makeError("out of memory");
+        Converter sws = converter();
+        if (!sws) return makeError("colour conversion for the encoder could not be set up");
         const uint8_t* src[4] = {rgba.data(), nullptr, nullptr, nullptr};
-        int srcStride[4] = {stride, 0, 0, 0};
-        sws_scale(m_sws, src, srcStride, 0, frame.height(), m_vframe->data, m_vframe->linesize);
-        m_vframe->pts = m_videoPts++;
-        return encode(m_venc, m_vst, m_vframe);
+        const int srcStride[4] = {stride, 0, 0, 0};
+        sws_scale(sws.get(), src, srcStride, 0, frame.height(), to->data, to->linesize);
+        std::lock_guard lock(m_converters);
+        m_free.push_back(std::move(sws));
+        return std::shared_ptr<PreparedFrame>(std::move(made));
+    }
+
+    Result<void> writePrepared(PreparedFrame& prepared) override {
+        auto* picture = dynamic_cast<Picture*>(&prepared);
+        if (!picture) return makeError("a picture prepared by another writer");
+        picture->frame->pts = m_videoPts++;
+        return encode(m_venc, m_vst, picture->frame);
+    }
+
+    Result<void> writeVideo(const Image& frame) override {
+        auto made = prepareVideo(frame);
+        if (!made) return made.error();
+        return writePrepared(*made.value());
     }
 
     CompressedFormat videoFormat() const override { return m_format; }
@@ -435,7 +481,8 @@ private:
     AVStream *m_vst = nullptr, *m_ast = nullptr;
     AVFrame *m_vframe = nullptr, *m_aframe = nullptr;
     AVPacket* m_pkt = nullptr;
-    SwsContext* m_sws = nullptr;
+    std::mutex m_converters;
+    std::vector<Converter> m_free;
     SwrContext* m_swr = nullptr;
     AVAudioFifo* m_converted = nullptr;  // sound ready for the encoder
     std::vector<float> m_audioFifo;

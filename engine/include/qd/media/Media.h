@@ -199,10 +199,19 @@ struct EncodeSettings {
     std::string container;
 };
 
+// A picture in the form its writer encodes, made ahead of its turn.
+struct PreparedFrame {
+    virtual ~PreparedFrame() = default;
+};
+
 class MediaWriter {
 public:
     virtual ~MediaWriter() = default;
     virtual Result<void> writeVideo(const Image& frame) = 0;
+    // The same in two steps: the picture is prepared on any thread, several at once, and written in its turn. A writer that
+    // cannot answers null, and takes the picture itself.
+    virtual Result<std::shared_ptr<PreparedFrame>> prepareVideo(const Image&) { return std::shared_ptr<PreparedFrame>(); }
+    virtual Result<void> writePrepared(PreparedFrame&) { return makeError("not supported"); }
     virtual Result<void> writeAudio(const AudioBuffer& samples) = 0;
     virtual Result<void> finish() = 0;
     virtual std::string encoderName() const { return {}; } // the FFmpeg encoder actually used

@@ -2040,6 +2040,7 @@ private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
     bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
+    float m_pausedQuality = 1.f;  // Paused Resolution: the Program monitor standing still
     float m_quality = 1.f, m_sourceQuality = 1.f;  // playback resolution of the Program and Source monitors: Full until a person asks for less
     std::vector<TrackView> m_tracks;
     std::vector<ClipView> m_clips;

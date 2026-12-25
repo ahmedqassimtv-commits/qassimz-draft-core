@@ -837,7 +837,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         dev.composite(*floor, *canvas, Mat3::identity(), 1.0f, BlendMode::Normal);
         canvas = floor;
     }
-    if (rs.forDisplay && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
+    if ((rs.forDisplay || rs.eightBit) && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).
     return ConstImagePtr(std::make_shared<Image>(dev.downloadHalf(*canvas)));
@@ -860,7 +860,7 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
-                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u) + (rs.transparencyGrid && t_nestDepth == 0 ? 1u << 24 : 0u));  // proxy frames never stand in for originals
+                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u) + (rs.eightBit ? 1u << 25 : 0u) + (rs.transparencyGrid && t_nestDepth == 0 ? 1u << 24 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
@@ -1373,13 +1373,20 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         return c.reader ? &c : nullptr;
     };
 
+    RenderSettings asked;
+    asked.quality = quality;
+    asked.eightBit = true;  // every writer takes its pictures in 8 bits
     // Render ahead on worker threads (each with its own Renderer) while this thread encodes in order.
     int workers = opts.renderWorkers > 0 ? opts.renderWorkers : perf::currentProfile().renderWorkers;
     workers = int(std::clamp<int64_t>(workers, 1, std::min<int64_t>(8, total)));
     struct Ahead {
         std::mutex m;
         std::condition_variable cv;
-        std::map<int64_t, Result<ConstImagePtr>> done;
+        struct Made {
+            Result<ConstImagePtr> picture;
+            std::shared_ptr<PreparedFrame> prepared;  // ready for the encoder, when the writer can do that aside
+        };
+        std::map<int64_t, Made> done;
         int64_t next = 0;      // next frame a worker takes
         int64_t consumed = 0;  // frames the encoder has taken
         bool stop = false;
@@ -1408,9 +1415,19 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
                         f = ahead.next++;
                     }
                     Result<ConstImagePtr> img = ConstImagePtr{};  // copied by the encoder thread: nothing to render
-                    if (!copyFrame(f)) img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {quality});
+                    std::shared_ptr<PreparedFrame> prepared;
+                    if (!copyFrame(f)) {
+                        img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), asked);
+                        // Its colours are turned into the file's here, beside the others, and not in the one thread that
+                        // encodes: that one had more to do than all the renderers together, and they waited for it.
+                        if (img && img.value())
+                            if (auto p = writer.prepareVideo(*img.value()); p && p.value()) {
+                                prepared = std::move(p.value());
+                                img = ConstImagePtr{};
+                            }
+                    }
                     std::lock_guard lk(ahead.m);
-                    ahead.done.emplace(f, std::move(img));
+                    ahead.done.emplace(f, Ahead::Made{std::move(img), std::move(prepared)});
                     ahead.cv.notify_all();
                 }
             });
@@ -1430,15 +1447,17 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         if (opts.cancel && opts.cancel->load()) return makeError("export cancelled");
         Time t = seq.frameRate.timeOfFrame(f);
         Result<ConstImagePtr> img = makeError("not rendered");
+        std::shared_ptr<PreparedFrame> prepared;
         if (workers > 1) {
             std::unique_lock lk(ahead.m);
             ahead.cv.wait(lk, [&] { return ahead.done.count(f) > 0; });
-            img = std::move(ahead.done.at(f));
+            img = std::move(ahead.done.at(f).picture);
+            prepared = std::move(ahead.done.at(f).prepared);
             ahead.done.erase(f);
             ahead.consumed = f + 1;
             ahead.cv.notify_all();
         } else {
-            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, {quality});
+            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, asked);
         }
         if (!img) return img.error();
         bool copied = false;
@@ -1451,8 +1470,10 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
                 QD_WARN("smart render: frame {} not copied ({}), rendering it", f, packet.error().message);
             }
         }
-        if (!copied) {
-            if (!img.value()) img = renderFrame(seq, t, {quality});  // planned as a copy but the copy failed
+        if (!copied && prepared) {
+            if (auto r = writer.writePrepared(*prepared); !r) return r;
+        } else if (!copied) {
+            if (!img.value()) img = renderFrame(seq, t, asked);  // planned as a copy but the copy failed
             if (!img) return img.error();
             if (auto r = writer.writeVideo(*img.value()); !r) return r;
         }

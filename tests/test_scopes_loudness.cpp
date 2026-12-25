@@ -144,6 +144,35 @@ STEST(a_waveform_trace_puts_every_level_on_the_row_its_range_says) {
     SCHECK(r.low == -20 && r.high == 120 && scopes::traceRange(Trace::ParadeYuv).high == 100);
 }
 
+// Two levels that change with every pixel are two lines on the scope. Measured from a picture made smaller they were one,
+// half way between, where the frame has nothing at all.
+STEST(a_scope_measures_the_pixels_of_the_frame_and_not_their_average) {
+    if (!mediaBackendAvailable()) return;
+    Image img(640, 360, Color(0, 0, 0, 1));
+    for (int y = 0; y < 360; ++y)
+        for (int x = 0; x < 640; ++x) {
+            const float v = (x + y) % 2 ? 0.25f : 0.75f;
+            img.setPixel(x, y, display(v, v, v));
+        }
+    const std::string file = (fs::temp_directory_path() / "qd_scope_checks.png").string();
+    MUST(writeImage(img, file));
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 640, 360, FrameRate{Rational(25)});
+    auto v1 = ed.addTrack(*seq, TrackType::Video).value();
+    MUST(ed.addMediaClip(*seq, v1->id, file, Rational(0)));
+    Renderer r(*project);
+    ScopeKind k;
+    SCHECK(scopeKindFromName("trace:rgb", k));
+    const auto t = renderScope(r, *seq, Rational(1), k, 200, 101);
+    SCHECK(t.ok());
+    if (!t.ok()) return;
+    for (int x : {20, 100, 180}) {
+        SCHECK(lit(t.value(), x, 25) > 0.5f && lit(t.value(), x, 75) > 0.5f);
+        SCHECK(lit(t.value(), x, 50) < 0.01f);
+    }
+}
+
 STEST(a_trace_keeps_left_and_right_and_its_channels_apart) {
     using scopes::Trace;
     Image img(200, 50, display(0, 0, 0));
