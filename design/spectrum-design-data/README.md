@@ -1,0 +1,12 @@
+# Spectrum design data
+
+Source files, unchanged, from Adobe's open-source Spectrum Design Data, under the Apache License 2.0 (`LICENSE`, `COPYRIGHT`):
+
+- `tokens/`: `@adobe/spectrum-tokens` 15.9.1, https://github.com/adobe/spectrum-design-data
+- `global-vars.css`: `@spectrum-css/tokens` 16.0.2 (only its animation durations and curves are read), https://github.com/adobe/spectrum-css
+
+`tools/draftui/gen_design_tokens.py` reads them and writes `draftui/include/draftui/DesignTokens.h`: the sizes, spaces,
+corners, type sizes, shadows and motion DraftUI draws with, by name. That header is a modified work of these files.
+
+Not taken: Adobe's typefaces (they are not in these files and are not open source), names, logos and product icons.
+FilmDraft Pro keeps its own typeface and its amber accent.

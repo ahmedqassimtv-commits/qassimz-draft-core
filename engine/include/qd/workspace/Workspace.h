@@ -26,6 +26,9 @@ struct PanelType {
     std::vector<std::string> apps; // apps that offer it: "effect", "motion", "foto", "sound" (empty = all)
 };
 
+// A divider stops here: a panel of a wider minimum may be made as small as this by hand, and goes back when there is room.
+inline constexpr int kNarrowest = 140, kLowest = 90;
+
 struct Rect { int x = 0, y = 0, w = 0, h = 0; };
 
 struct Node {

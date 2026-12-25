@@ -1,6 +1,16 @@
 // Draft Core engine (EffectDraft Suite) - Vulkan compute backend.
 // Works on every vendor with a Vulkan 1.1 driver (NVIDIA, AMD, Intel, Qualcomm, ARM),
 // on macOS/iOS through MoltenVK, and on machines without a GPU through lavapipe/SwiftShader.
+#ifdef _WIN32
+#define VK_USE_PLATFORM_WIN32_KHR
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+#endif
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -167,7 +177,53 @@ struct Pipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
 };
 
-class VulkanDevice final : public Device {
+#ifdef _WIN32
+// The pictures a window draws from the card. The window's side of Windows draws with Direct3D and cannot open what Vulkan
+// makes, while Vulkan can open what Direct3D makes: so each picture is a Direct3D 11 texture on the same card, and the
+// finished frame is copied into it there. A frame used to go to memory and back up again, twice over.
+struct Shared {
+    std::shared_ptr<Core> core;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    HANDLE handle = nullptr;  // of the older kind: it belongs to the texture and is not closed
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    int w = 0, h = 0;
+    std::uint64_t serial = 0;
+    std::size_t bytes() const { return std::size_t(w) * std::size_t(h) * 4; }
+    Shared() = default;
+    Shared(const Shared&) = delete;
+    Shared& operator=(const Shared&) = delete;
+    ~Shared() {
+        if (image) vkDestroyImage(core->dev, image, nullptr);
+        if (memory) vkFreeMemory(core->dev, memory, nullptr);
+    }
+};
+
+struct SharedPool {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<Shared>> free;
+    std::size_t bytes = 0, cap = 0;  // of all there are, in use or waiting
+    std::uint64_t serial = 0;
+    std::unique_ptr<Shared> take(int w, int h) {
+        std::lock_guard lock(mutex);
+        const auto it = std::ranges::find_if(free, [&](const auto& s) { return s->w == w && s->h == h; });
+        if (it == free.end()) return nullptr;
+        auto out = std::move(*it);
+        free.erase(it);
+        return out;
+    }
+    void give(std::unique_ptr<Shared> s) {
+        std::lock_guard lock(mutex);
+        free.push_back(std::move(s));
+    }
+    void trimLocked() {
+        for (const auto& s : free) bytes -= s->bytes();
+        free.clear();
+    }
+};
+#endif
+
+class VulkanDevice final : public Device, public std::enable_shared_from_this<VulkanDevice> {
 public:
     bool init(VkPhysicalDevice pd, int index) {
         m_info = describe(pd, index);
@@ -199,6 +255,11 @@ public:
         const char* dexts[] = {"VK_KHR_portability_subset"};
         dci.enabledExtensionCount = 1;
         dci.ppEnabledExtensionNames = dexts;
+#endif
+#ifdef _WIN32
+        const char* shareWith[] = {VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME};
+        const bool canShare = hasExtension(pd, shareWith[0]);
+        if (canShare) dci.enabledExtensionCount = 1, dci.ppEnabledExtensionNames = shareWith;
 #endif
         if (vkCreateDevice(pd, &dci, nullptr, &m_core->dev) != VK_SUCCESS) return false;
         vkGetDeviceQueue(m_core->dev, m_family, 0, &m_queue);
@@ -245,6 +306,9 @@ public:
                                          : std::min<VkDeviceSize>(std::max<uint64_t>(m_info.memoryBytes / 8, 128ull << 20), 512ull << 20);
         m_pool->cap[1] = 256ull << 20;
         m_dummy = makeBuffer(64, true);
+#ifdef _WIN32
+        if (canShare && !m_info.software) openWindowsSide();
+#endif
         QD_INFO("GPU: {} ({}, {}, {} MB, {})", m_info.name, m_info.vendor, m_info.api, m_info.memoryBytes >> 20,
                 m_core->zeroCopy ? "zero-copy memory" : "VRAM + staging");
         return true;
@@ -255,6 +319,12 @@ public:
         vkDeviceWaitIdle(m_core->dev);
         m_inFlight.clear();
         m_dummy.reset();
+#ifdef _WIN32
+        if (m_sharedPool) {
+            std::lock_guard lock(m_sharedPool->mutex);
+            m_sharedPool->trimLocked();
+        }
+#endif
         m_pool.reset();  // frees the recycled buffers (textures still alive delete themselves)
         for (auto& [name, p] : m_pipelines) {
             vkDestroyPipeline(m_core->dev, p.pipeline, nullptr);
@@ -435,7 +505,213 @@ public:
     }
 
     bool lost() const override { return m_lost.load(std::memory_order_relaxed); }
-    void releaseIdleMemory() override { trimPool(); }
+    void releaseIdleMemory() override {
+        trimPool();
+#ifdef _WIN32
+        if (m_sharedPool) {
+            std::lock_guard lock(m_sharedPool->mutex);
+            m_sharedPool->trimLocked();
+        }
+#endif
+    }
+
+#ifdef _WIN32
+    bool sharesWithWindows() const override { return m_sharedPool && !m_cannotShare.load(std::memory_order_relaxed); }
+
+protected:
+    std::shared_ptr<const Image::OnCard> share(Texture& packed, int w, int h) override {
+        std::unique_ptr<Shared> s = m_sharedPool->take(w, h);
+        if (!s) s = makeShared(w, h);
+        if (!s) return nullptr;
+        const BufferPtr from = static_cast<VkTexture&>(packed).buffer;
+        {
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            // What was in it is of no use, so its layout before is not either.
+            turnLocked(s->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
+            const VkBufferImageCopy all = wholeOf(w, h);
+            vkCmdCopyBufferToImage(m_cmd, from->buf, s->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &all);
+            turnLocked(s->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, m_family, VK_QUEUE_FAMILY_EXTERNAL);
+            m_inFlight.push_back(from);
+            flushLocked();  // whole before anybody is told of it
+        }
+        return std::make_shared<Kept>(weak_from_this(), m_sharedPool, std::move(s));
+    }
+
+private:
+    // One picture in somebody's hands; its texture goes back to the pool with the last of them.
+    class Kept final : public Image::OnCard {
+    public:
+        Kept(std::weak_ptr<VulkanDevice> device, std::shared_ptr<SharedPool> pool, std::unique_ptr<Shared> s)
+            : m_device(std::move(device)), m_pool(std::move(pool)), m_shared(std::move(s)) {}
+        ~Kept() override { m_pool->give(std::move(m_shared)); }
+        Kept(const Kept&) = delete;
+        Kept& operator=(const Kept&) = delete;
+        void* handle() const override { return m_shared->handle; }
+        std::uint64_t serial() const override { return m_shared->serial; }
+        std::vector<std::uint8_t> pixels() const override {
+            const auto device = m_device.lock();
+            try {
+                return device ? device->fetchShared(*m_shared) : std::vector<std::uint8_t>{};
+            } catch (const std::exception& e) {
+                QD_WARN("GPU: a picture could not be fetched: {}", e.what());
+                return {};
+            }
+        }
+
+    private:
+        std::weak_ptr<VulkanDevice> m_device;
+        std::shared_ptr<SharedPool> m_pool;
+        std::unique_ptr<Shared> m_shared;
+    };
+
+    static VkBufferImageCopy wholeOf(int w, int h) {
+        VkBufferImageCopy all{};
+        all.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        all.imageExtent = {std::uint32_t(w), std::uint32_t(h), 1};
+        return all;
+    }
+    void turnLocked(VkImage image, VkImageLayout from, VkImageLayout to, std::uint32_t giver, std::uint32_t taker) {
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcAccessMask = b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = giver;
+        b.dstQueueFamilyIndex = taker;
+        b.image = image;
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(m_cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    }
+    std::vector<std::uint8_t> fetchShared(const Shared& s) {
+        auto staging = makeBuffer(VkDeviceSize(s.bytes()), true);
+        {
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            turnLocked(s.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, m_family);
+            const VkBufferImageCopy all = wholeOf(s.w, s.h);
+            vkCmdCopyImageToBuffer(m_cmd, s.image, VK_IMAGE_LAYOUT_GENERAL, staging->buf, 1, &all);
+            turnLocked(s.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, m_family, VK_QUEUE_FAMILY_EXTERNAL);
+            barrierLocked();
+            m_inFlight.push_back(staging);
+            flushLocked();
+        }
+        const auto* data = static_cast<const std::uint8_t*>(staging->mapped);
+        return {data, data + s.bytes()};
+    }
+
+    static bool hasExtension(VkPhysicalDevice pd, const char* name) {
+        std::uint32_t n = 0;
+        vkEnumerateDeviceExtensionProperties(pd, nullptr, &n, nullptr);
+        std::vector<VkExtensionProperties> all(n);
+        vkEnumerateDeviceExtensionProperties(pd, nullptr, &n, all.data());
+        return std::ranges::any_of(all, [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
+    }
+
+    static constexpr auto kHandleKind = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
+
+    // A Direct3D device on the very card Vulkan is on: a texture cannot be opened on another.
+    void openWindowsSide() {
+        using Microsoft::WRL::ComPtr;
+        VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+        vkGetPhysicalDeviceProperties2(m_core->phys, &props);
+        VkPhysicalDeviceExternalImageFormatInfo kind{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO, nullptr, kHandleKind};
+        VkPhysicalDeviceImageFormatInfo2 what{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2, &kind};
+        what.format = VK_FORMAT_R8G8B8A8_UNORM;
+        what.type = VK_IMAGE_TYPE_2D;
+        what.tiling = VK_IMAGE_TILING_OPTIMAL;
+        what.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VkExternalImageFormatProperties shared{VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+        VkImageFormatProperties2 answer{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2, &shared};
+        if (!id.deviceLUIDValid || vkGetPhysicalDeviceImageFormatProperties2(m_core->phys, &what, &answer) != VK_SUCCESS ||
+            !(shared.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT)) {
+            QD_INFO("GPU: this driver does not share pictures with windows; they go through memory");
+            return;
+        }
+        ComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return;
+        ComPtr<IDXGIAdapter1> adapter;
+        for (UINT i = 0; factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf()) == S_OK; ++i) {
+            DXGI_ADAPTER_DESC1 d{};
+            if (FAILED(adapter->GetDesc1(&d)) || std::memcmp(&d.AdapterLuid, id.deviceLUID, sizeof d.AdapterLuid) != 0) continue;
+            if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                         D3D11_SDK_VERSION, &m_d3d, nullptr, nullptr)))
+                return;
+            m_sharedPool = std::make_shared<SharedPool>();
+            m_sharedPool->cap = std::size_t(std::min<std::uint64_t>(m_info.memoryBytes / 6, std::uint64_t(1) << 30));
+            QD_INFO("GPU: finished pictures stay on the card for the window (up to {} MB)", m_sharedPool->cap >> 20);
+            return;
+        }
+    }
+
+    // Null when there is no room for one more, and then this picture goes through memory; or when the driver would not, and
+    // then all of them do from here on.
+    std::unique_ptr<Shared> makeShared(int w, int h) {
+        const std::size_t size = std::size_t(w) * std::size_t(h) * 4;
+        auto s = std::make_unique<Shared>();
+        {
+            std::lock_guard lock(m_sharedPool->mutex);
+            if (m_sharedPool->bytes + size > m_sharedPool->cap) m_sharedPool->trimLocked();  // those of another size
+            if (m_sharedPool->bytes + size > m_sharedPool->cap) return nullptr;
+            m_sharedPool->bytes += size;
+            s->serial = ++m_sharedPool->serial;
+        }
+        s->core = m_core;
+        s->w = w;
+        s->h = h;
+        if (fillShared(*s)) return s;
+        {
+            std::lock_guard lock(m_sharedPool->mutex);
+            m_sharedPool->bytes -= size;
+        }
+        if (!m_cannotShare.exchange(true)) QD_WARN("GPU: a picture could not be shared with the window; they go through memory from here on");
+        return nullptr;
+    }
+    bool fillShared(Shared& s) {
+        using Microsoft::WRL::ComPtr;
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = UINT(s.w);
+        d.Height = UINT(s.h);
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        d.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+        ComPtr<IDXGIResource> resource;
+        if (FAILED(m_d3d->CreateTexture2D(&d, nullptr, &s.texture)) || FAILED(s.texture.As(&resource)) || FAILED(resource->GetSharedHandle(&s.handle)) || !s.handle)
+            return false;
+        VkExternalMemoryImageCreateInfo from{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr, kHandleKind};
+        VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &from};
+        ici.imageType = VK_IMAGE_TYPE_2D;
+        ici.format = VK_FORMAT_R8G8B8A8_UNORM;
+        ici.extent = {std::uint32_t(s.w), std::uint32_t(s.h), 1};
+        ici.mipLevels = ici.arrayLayers = 1;
+        ici.samples = VK_SAMPLE_COUNT_1_BIT;
+        ici.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ici.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (vkCreateImage(m_core->dev, &ici, nullptr, &s.image) != VK_SUCCESS) return false;
+        VkMemoryRequirements need{};
+        vkGetImageMemoryRequirements(m_core->dev, s.image, &need);
+        std::uint32_t types = need.memoryTypeBits;
+        const auto ask = reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(vkGetDeviceProcAddr(m_core->dev, "vkGetMemoryWin32HandlePropertiesKHR"));
+        VkMemoryWin32HandlePropertiesKHR of{VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
+        if (ask && ask(m_core->dev, kHandleKind, s.handle, &of) == VK_SUCCESS && (types & of.memoryTypeBits)) types &= of.memoryTypeBits;
+        for (std::uint32_t type = 0; type < m_core->mem.memoryTypeCount; ++type) {
+            if (!(types & (1u << type))) continue;
+            VkMemoryDedicatedAllocateInfo own{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, nullptr, s.image, VK_NULL_HANDLE};
+            VkImportMemoryWin32HandleInfoKHR import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR, &own, kHandleKind, s.handle, nullptr};
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &import, need.size, type};
+            if (vkAllocateMemory(m_core->dev, &mai, nullptr, &s.memory) == VK_SUCCESS)
+                return vkBindImageMemory(m_core->dev, s.image, s.memory, 0) == VK_SUCCESS;
+        }
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11Device> m_d3d;
+    std::shared_ptr<SharedPool> m_sharedPool;
+    std::atomic<bool> m_cannotShare{false};
+#endif
 
 private:
     static constexpr uint32_t kMaxSets = 1024;

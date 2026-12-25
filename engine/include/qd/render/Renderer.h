@@ -30,6 +30,7 @@ struct RenderSettings {
     float quality = 1.0f; // 1.0 full res, 0.5 half (preview), 0.25 quarter
     RenderBackend backend = RenderBackend::Auto; // Auto = GPU when a device exists, else CPU
     bool forDisplay = false;  // only going to a window: it comes back in 8 bits, quicker to fetch and a quarter of the memory
+    bool onCard = false;      // with forDisplay: the window can draw it from the graphics card (Image::onCard)
     bool eightBit = false;    // for a file of 8-bit pictures: at full quality, and fetched as forDisplay is
     bool muteEffects = false;  // the clips without their effects (Global FX Mute): to look at, never to export
     bool transparencyGrid = false;  // a chequered floor where nothing covers the frame, instead of the background; the same
@@ -56,6 +57,7 @@ private:
         size_t bytes = 0;    // counted when it was put in
         uint64_t used = 0;   // when it was last asked for, on one clock for every cache
     };
+    static constexpr std::size_t kKeptOnCard = 12;
     static void makeRoom();
     uint64_t oldest();       // UINT64_MAX when there is nothing
     void dropOldest();

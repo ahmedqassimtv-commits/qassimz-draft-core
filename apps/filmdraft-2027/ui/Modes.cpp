@@ -91,7 +91,7 @@ void Editor::askProbe(const std::string& path) {
         if (m_probe[path].done || m_probeAsked.count(path)) return;
         m_probeAsked.insert(path);
     }
-    m_threads.emplace_back([this, path] {
+    m_background.run([this, path] {
         qd_media_info info{};
         const bool ok = qd_media_probe(path.c_str(), &info) == 1;
         m_host.post([this, path, ok, info] {
@@ -105,28 +105,67 @@ void Editor::askProbe(const std::string& path) {
 }
 
 // ---------------------------------------------------------------- Import (board Import)
+void Editor::readImportPlaces() {
+    if (m_placesAsked) return;
+    m_placesAsked = true;
+    const fs::path home = u8p(m_host.settingsDir()).parent_path().parent_path().parent_path();
+    std::vector<std::pair<std::string, std::string>> all{{"Home", u8s(home)}, {"Desktop", u8s(home / "Desktop")},
+                                                         {"Documents", m_host.documentsDir()}, {"Videos", u8s(home / "Videos")},
+                                                         {"Downloads", u8s(home / "Downloads")}};
+#ifdef _WIN32
+    for (char d = 'C'; d <= 'Z'; ++d) all.push_back({std::string(1, d) + ":\\", std::string(1, d) + ":\\"});
+#endif
+    m_background.run([this, all = std::move(all)]() mutable {
+        std::erase_if(all, [](const auto& place) {
+            std::error_code ec;
+            return !fs::is_directory(u8p(place.second), ec);
+        });
+        m_host.post([this, all = std::move(all)]() mutable {
+            m_places = std::move(all);
+            m_host.invalidate();
+        });
+    });
+}
+
+void Editor::readImportFolder() {
+    const auto now = std::chrono::steady_clock::now();
+    const bool same = m_folder.path == m_importDir;
+    // Read again now and then while the page is up, so a file copied into the folder shows.
+    if (same && (!m_folder.ready || now - m_folder.asked < std::chrono::seconds(3))) return;
+    if (!same) m_folder = Folder{m_importDir, false, {}, {}, now};
+    m_folder.asked = now;
+    m_background.run([this, dir = m_importDir] {
+        Folder made{dir, true, {}, {}, {}};
+        std::error_code ec;
+        for (fs::directory_iterator it(u8p(dir), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = u8s(it->path().filename());
+            if (name.empty() || name[0] == '.' || name[0] == '$') continue;
+            std::error_code e2;
+            if (it->is_directory(e2)) made.folders.push_back({u8s(it->path()), name, 0});
+            else if (isMedia(it->path())) made.files.push_back({u8s(it->path()), name, double(it->file_size(e2))});
+            if (made.folders.size() + made.files.size() > 3000) break;
+        }
+        std::ranges::sort(made.folders, {}, &Folder::File::name);
+        std::ranges::sort(made.files, {}, &Folder::File::name);
+        m_host.post([this, made = std::move(made)]() mutable {
+            if (made.path != m_importDir) return;  // the person has gone on to another
+            made.asked = std::chrono::steady_clock::now();
+            m_folder = std::move(made);
+            m_host.invalidate();
+        });
+    });
+}
+
 void Editor::paintImportPage(const Rect& a) {
     const float top = a.y;
     // Locations (220): this computer's usual folders and drives.
     m_c->fillRect({0, top, 220, a.bottom() - top}, T(C::bar));
     m_c->fillRect({219, top, 1, a.bottom() - top}, T(C::barBorder));
     text("LOCATIONS", {18, top + 15, 190, 13}, 11, C::textFaint, 600);
-    const fs::path home = u8p(m_host.settingsDir()).parent_path().parent_path().parent_path();
-    std::vector<std::pair<std::string, std::string>> places{{"Home", u8s(home)}, {"Desktop", u8s(home / "Desktop")},
-                                                            {"Documents", m_host.documentsDir()}, {"Videos", u8s(home / "Videos")},
-                                                            {"Downloads", u8s(home / "Downloads")}};
-#ifdef _WIN32
-    for (char d = 'C'; d <= 'Z'; ++d) {
-        const std::string root = std::string(1, d) + ":\\";
-        std::error_code ec;
-        if (fs::exists(root, ec)) places.push_back({root, root});
-    }
-#endif
-    if (m_importDir.empty()) m_importDir = places[3].second;
+    readImportPlaces();
+    if (m_importDir.empty()) m_importDir = u8s(u8p(m_host.settingsDir()).parent_path().parent_path().parent_path() / "Videos");
     float y = top + 40;
-    for (const auto& [label, path] : places) {
-        std::error_code ec;
-        if (!fs::is_directory(u8p(path), ec)) continue;
+    for (const auto& [label, path] : m_places) {
         const bool on = m_importDir == path;
         const std::string id = "imp:loc:" + path;
         if (on) m_c->fillRoundRect({8, y, 203, 28}, 4, T(C::control));
@@ -160,40 +199,35 @@ void Editor::paintImportPage(const Rect& a) {
         hit({bx - 2, top + 8, w + 6, 28}, id).down = [this, target](const Mouse&) { m_importDir = target; m_importScroll = 0; };
         bx += w + 22;
     }
-    searchField("imp:search", {mid.right() - 300, top + 10, 220, 24}, "Search this folder");
+    searchField("imp:search", {mid.right() - 300, top + 10, 220, 24}, m_importSearch, "Search this folder");
     iconButton("imp:view", "grid", {mid.right() - 70, top + 9, 26, 26}, 14, C::text, nullptr, true, C::control);
-    std::vector<fs::directory_entry> dirs, files;
-    std::error_code ec;
-    for (fs::directory_iterator it(u8p(m_importDir), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        const auto name = u8s(it->path().filename());
-        if (name.empty() || name[0] == '.' || name[0] == '$') continue;
-        std::error_code e2;
-        if (it->is_directory(e2)) dirs.push_back(*it);
-        else if (isMedia(it->path())) files.push_back(*it);
-        if (dirs.size() + files.size() > 3000) break;
-    }
-    auto byName = [](const fs::directory_entry& x, const fs::directory_entry& y2) { return x.path().filename() < y2.path().filename(); };
-    std::sort(dirs.begin(), dirs.end(), byName);
-    std::sort(files.begin(), files.end(), byName);
+    readImportFolder();
+    // The search field narrows the folder to the names that hold its words.
+    const auto shows = [this](const Folder::File& f) {
+        const auto same = [](char x, char y) { return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); };
+        return m_importSearch.empty() || !std::ranges::search(f.name, m_importSearch, same).empty();
+    };
     const Rect grid{mid.x, top + 45, mid.w, mid.h - 45 - 97};
     m_c->pushClip(grid);
     const float tw = 206, th = 116, sx = 221, sy = 154;
     const int cols = std::max(1, int((grid.w - 16) / sx));
     int i = 0;
     auto cell = [&](int k) { return Rect{grid.x + 16 + float(k % cols) * sx, grid.y + 22 + float(k / cols) * sy - m_importScroll, tw, th}; };
-    for (const auto& d : dirs) {
+    for (const Folder::File& d : m_folder.folders) {
+        if (!shows(d)) continue;
         const Rect r = cell(i++);
         if (r.bottom() < grid.y || r.y > grid.bottom()) continue;
-        const std::string target = u8s(d.path()), id = "imp:dir:" + target;
+        const std::string target = d.path, id = "imp:dir:" + target;
         m_c->fillRoundRect(r, 6, T(hot(id) ? C::control : C::bar));
         icon("folder", {r.x + r.w / 2 - 18, r.y + r.h / 2 - 18, 36, 36}, C::textMuted);
-        text(u8s(d.path().filename()), {r.x, r.bottom() + 9, r.w, 14}, 12, C::text);
+        text(d.name, {r.x, r.bottom() + 9, r.w, 14}, 12, C::text);
         hit({r.x, r.y, r.w, r.h + 26}, id).dbl = [this, target](const Mouse&) { m_importDir = target; m_importScroll = 0; };
     }
-    for (const auto& f : files) {
+    for (const Folder::File& f : m_folder.files) {
+        if (!shows(f)) continue;
         const Rect r = cell(i++);
         if (r.bottom() < grid.y || r.y > grid.bottom()) continue;
-        const std::string path = u8s(f.path()), id = "imp:file:" + path;
+        const std::string path = f.path, id = "imp:file:" + path;
         const bool chosen = m_importChosen.count(path) > 0;
         m_c->fillRoundRect(r, 6, T(C::black));
         MediaView mv;
@@ -227,14 +261,13 @@ void Editor::paintImportPage(const Rect& a) {
             m_c->fillRoundRect({r.right() - dw - 6, r.bottom() - 20, dw, 14}, 2, T(C::badge));
             text(d, {r.right() - dw - 6, r.bottom() - 20, dw, 14}, 10, C::white, 400, 1, true);
         }
-        text(u8s(f.path().filename()), {r.x, r.bottom() + 9, r.w, 14}, 12, C::text);
+        text(f.name, {r.x, r.bottom() + 9, r.w, 14}, 12, C::text);
         auto& h = hit({r.x, r.y, r.w, r.h + 26}, id);
-        h.down = [this, path](const Mouse&) {
-            if (m_importChosen.count(path)) m_importChosen.erase(path);
-            else m_importChosen.insert(path);
+        h.down = [this, path, size = f.size](const Mouse&) {
+            if (m_importChosen.erase(path) == 0) m_importChosen.insert(path), m_importSizes[path] = size;
         };
     }
-    if (dirs.empty() && files.empty()) text("No media in this folder", {grid.x, grid.y + 60, grid.w, 16}, 12, C::textOff, 400, 1);
+    if (i == 0) text(m_folder.ready ? "No media in this folder" : "Loading…", {grid.x, grid.y + 60, grid.w, 16}, 12, C::textOff, 400, 1);
     m_c->popClip();
     const float content = float((i + cols - 1) / cols) * sy + 30;
     hit(grid, "imp:grid").wheel = [this, content, grid](float n, unsigned) {
@@ -247,15 +280,14 @@ void Editor::paintImportPage(const Rect& a) {
     double total = 0, size = 0;
     for (const auto& p : m_importChosen) {
         if (auto it = m_probe.find(p); it != m_probe.end() && it->second.ok) total += it->second.info.duration;
-        std::error_code e3;
-        size += double(fs::file_size(u8p(p), e3));
+        if (const auto it = m_importSizes.find(p); it != m_importSizes.end()) size += it->second;
     }
     text(std::to_string(m_importChosen.size()) + " selected", {mid.x + 16, fy + 32, 120, 16}, 13, C::textStrong, 600);
     text(minsec(total) + " total · " + bytes(size), {mid.x + 16, fy + 51, 130, 14}, 11.5f, C::textFaint);
     float sx2 = mid.x + 146;
     int shown = 0;
     for (const auto& p : m_importChosen) {
-        if (shown++ >= 6 || sx2 + 76 > mid.right() - 110) break;
+        if (shown++ >= 6 || sx2 + 76 > mid.right() - 190) break;
         const Rect r{sx2, fy + 28, 76, 43};
         std::lock_guard lock(m_thumbMutex);
         const Thumb& t = m_thumbs[p];
@@ -267,6 +299,13 @@ void Editor::paintImportPage(const Rect& a) {
     const bool can = !m_importChosen.empty();
     m_c->fillRoundRect(create, 16, T(can ? (hot("imp:create") ? rgb(0xF5B366) : C::accent) : C::control));
     text("Create", create, 13, can ? C::onAccent : C::textOff, 600, 1);
+    const Rect skip{create.x - 74, create.y, 66, 32};  // on to the edit without files
+    m_c->strokeRoundRect(skip, 16, 1.5f, T(hot("imp:skip") ? C::textStrong : C::textMuted));
+    text("Skip", skip, 13, C::textStrong, 600, 1);
+    hit(skip, "imp:skip").down = [this](const Mouse&) {
+        m_mode = "edit";
+        m_host.invalidate();
+    };
     if (can) hit(create, "imp:create").down = [this](const Mouse&) { importChosen(); };
     // Right: the project, then the import settings.
     float ry = top + 17;
@@ -908,7 +947,7 @@ void Editor::paintExportPage(const Rect& a) {
         float w = picture.w, h = float(w / aspect);
         if (h > picture.h) { h = picture.h; w = float(h * aspect); }
         m_c->fillRect({picture.x + (picture.w - w) / 2, picture.y + (picture.h - h) / 2, w, h}, T(C::black));
-        if (!m_frame.empty() && m_frameIndex >= 0) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, picture);
+        drawPicture(true, picture);
     }
     const float ty = picture.bottom() + 4;
     text(tc(m_position, m_fps), {pv.x + 30, ty, 110, 15}, 13, C::accent, 400, 0, true);
@@ -1275,7 +1314,14 @@ void Editor::sequenceFromFiles(const std::vector<std::string>& paths, const std:
             break;
         }
     }
-    createSequence(name, w, h, num, den);
+    // A new project's one sequence, still empty, becomes this one; a second beside an empty first helps nobody.
+    if (m_seq && m_sequences.size() == 1 && m_clips.empty()) {
+        int sound = 48000;
+        (void)qd_sequence_format(m_project, m_seq, nullptr, nullptr, nullptr, nullptr, &sound);
+        if (qd_sequence_set_format(m_project, m_seq, w, h, num, den, sound, 0) == 1 && qd_sequence_rename(m_project, m_seq, name.c_str()) == 1) refresh();
+    } else {
+        createSequence(name, w, h, num, den);
+    }
     qd_id v = 0, a = 0;
     for (const auto& t : m_tracks) {
         if (t.video && !v) v = t.id;

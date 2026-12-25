@@ -271,10 +271,9 @@ Image Device::downloadHalf(Texture& tex) {
     return out;
 }
 
-Image Device::downloadSrgb8(Texture& tex) {
+TexturePtr Device::packSrgb8(Texture& tex) {
     const int w = tex.width(), h = tex.height();
-    const size_t bytes = size_t(w) * size_t(h) * 4;
-    auto packed = createBytes(bytes);
+    auto packed = createBytes(size_t(w) * size_t(h) * 4);
     PackParams p{w, h, 0, 0};
     Dispatch d;
     d.kernel = "pack_srgb8";
@@ -288,9 +287,26 @@ Image Device::downloadSrgb8(Texture& tex) {
         perf::ScopedStage stage(perf::Stage::GpuWait);
         finish();
     }
+    return packed;
+}
+
+Image Device::fetchSrgb8(Texture& packed, int w, int h) {
     perf::ScopedStage stage(perf::Stage::Download);
+    const size_t bytes = size_t(w) * size_t(h) * 4;
     std::vector<uint8_t> px;
-    downloadBytes(*packed, bytes, [&](const uint8_t* data) { px.assign(data, data + bytes); });
+    downloadBytes(packed, bytes, [&](const uint8_t* data) { px.assign(data, data + bytes); });
     return Image::fromRGBA8(std::move(px), w, h, w * 4);
+}
+
+Image Device::downloadSrgb8(Texture& tex) { return fetchSrgb8(*packSrgb8(tex), tex.width(), tex.height()); }
+
+Image Device::forWindow(Texture& tex) {
+    const int w = tex.width(), h = tex.height();
+    const auto packed = packSrgb8(tex);
+    if (sharesWithWindows()) {
+        perf::ScopedStage stage(perf::Stage::Download);
+        if (auto kept = share(*packed, w, h)) return Image::fromCard(std::move(kept), w, h);
+    }
+    return fetchSrgb8(*packed, w, h);
 }
 } // namespace qd::gpu

@@ -388,6 +388,14 @@ public:
         if (m_painting) m_paintAgain = true;
         else repaintAll();
     }
+    void invalidateMoving() override {
+        if (m_painting) { m_paintAgain = true; return; }
+        m_moving = true;
+        if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
+        for (const auto& [panel, p] : m_panels) InvalidateRect(p->hwnd, nullptr, FALSE);
+    }
+    // What the next paint is for. A paint that nobody asked for (the window was uncovered, a menu went) is a whole one.
+    bool m_moving = false, m_whole = false;
     bool paintNow() override {
         if (!m_hwnd || !m_canvas || !m_editor) return false;
         paintFrame();
@@ -585,6 +593,7 @@ private:
     HWND activeWindow() { return m_active && (m_active == m_hwnd || panelWindow(m_active)) ? m_active : m_hwnd; }
     PanelWindow* panelWindow(HWND h);
     void repaintAll() {
+        m_whole = true;
         if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
         for (const auto& [panel, p] : m_panels) InvalidateRect(p->hwnd, nullptr, FALSE);
     }
@@ -859,7 +868,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
     m_scale = scaleFor(GetDpiForWindow(m_hwnd));
-    auto c = Canvas::createForWindow(m_hwnd, m_scale);
+    auto c = Canvas::createForWindow(m_hwnd, m_scale, true);
     if (!c) return stopped(c.error().message);
     m_canvas = std::move(c.value());
     (void)m_canvas->loadFonts(m_paths.fonts);
@@ -1612,9 +1621,11 @@ void AppShell::paintFrame() {
     qd::perf::Probe frame("ui.paint_frame");
     m_canvas->begin();
     m_painting = true;
+    const bool moving = std::exchange(m_moving, false) && !m_whole;
+    m_whole = false;
     try {
         qd::perf::Probe draw("ui.paint_commands");
-        m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+        m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f(), moving);
     } catch (const std::exception& e) {
         paintFailure(e.what());
     } catch (...) {
@@ -1625,10 +1636,11 @@ void AppShell::paintFrame() {
     const bool shown = bool(m_canvas->end());
     present.stop();
     if (!shown) {  // the graphics device was reset: start the window target again
-        if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
+        if (auto c = Canvas::createForWindow(m_hwnd, m_scale, true)) {
             m_canvas = std::move(c.value());
             (void)m_canvas->loadFonts(m_paths.fonts);
         }
+        repaintAll();  // a new target holds nothing yet
     }
 }
 
@@ -2036,7 +2048,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         bringToFront(m_hwnd);
         if (!path.empty() && !m_fileModal && IsWindowEnabled(m_hwnd)) {
             m_editor->openProject(utf8(path));
-            InvalidateRect(m_hwnd, nullptr, FALSE);
+            invalidate();
         }
         return TRUE;
     }

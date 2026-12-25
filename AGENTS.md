@@ -69,6 +69,7 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 - x264 وx265 وFFmpeg GPL: في `draft-gpl-encoder` بس، عملية منفصلة. `check_encoder_boundary.py` و`check_linked_ffmpeg.py` بيمسكوا أي ربط.
 - إضافة feature لـ FFmpeg في `vcpkg.json` لازم تعدّي قائمة السماح في `.github/scripts/check_ffmpeg_licence.py`.
 - ممنوع نسخ كود من مشروع رخصته ما تسمحش. أي مكتبة جديدة: رخصتها تتكتب في الـ PR.
+- بيانات تصميم Spectrum (Apache-2.0، قرار المالك 25 ديسمبر 2026) في `design/spectrum-design-data`، وبيقراها `tools/draftui/gen_design_tokens.py` ويكتب `DesignTokens.h`. رخصتها وإشعارها بيطلعوا مع البرنامج. المقاسات والحركة بس: الخطوط والأسماء والشعارات بره.
 - البنود المفتوحة قانونياً (OpenH264، براءات HEVC وAAC، خط ZT Nature، رخصة After Effects SDK، توقيع الكود) قرار المالك، مش قرار agent.
 
 ## 7. طريقة الشغل (إلزامية)

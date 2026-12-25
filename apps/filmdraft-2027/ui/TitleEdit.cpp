@@ -400,15 +400,8 @@ void Editor::paintTitleEdit(const Rect& card) {
         fit.x = pic.x + (pic.w - fit.w) / 2;
     }
     if (m_pb) {
-        int w = 0, h = 0;
-        if (m_frame.empty() && qd_playback_frame(m_pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
-            m_frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            m_frameW = w;
-            m_frameH = h;
-            m_frameIndex = qd_playback_frame(m_pb, m_frame.data(), w * 4, &w, &h);
-        }
-        if (!m_frame.empty() && m_frameW > 0 && m_frameH > 0)
-            m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, fit);
+        takePicture(true);
+        drawPicture(true, fit);
     }
     // The board's two guides: the title-safe area (5 % in) and the text box (10 % in).
     const auto guide = [&](float f, Color c) {

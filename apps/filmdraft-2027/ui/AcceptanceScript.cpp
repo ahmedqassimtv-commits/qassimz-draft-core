@@ -142,6 +142,9 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const std::string path = strp(prm, "path");
         m_host.settle(int(nump(prm, "after", 400)));
         if (!m_host.shot(path)) return "ui.shot: no picture at " + path;
+    } else if (name == "ui.card") {  // measuring: pictures from the graphics card, or through memory as before
+        m_cardRefused = nump(prm, "on", 1) == 0;
+        std::fprintf(stderr, "ui.card %d (window %d, now %d)\n", m_cardRefused ? 0 : 1, 1, m_onCard.handle ? 1 : 0);
     } else if (name == "ui.wait") {
         m_host.settle(int(nump(prm, "ms", 500)));
     } else if (name == "ui.perf") {

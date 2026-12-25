@@ -24,7 +24,7 @@ bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::Stret
 void Editor::viewTo(double pxPerSec, double scroll) {
     m_view.go({1 / std::clamp(pxPerSec, 0.5, 4000.0), std::max(0.0, scroll)}, timeline::Travel::Clock::now());
     if (m_tlArea.w <= 0 || reducedMotion()) stepView();
-    m_host.invalidate();
+    m_host.invalidateMoving();
 }
 
 void Editor::zoomAbout(double pxPerSec, double at) {

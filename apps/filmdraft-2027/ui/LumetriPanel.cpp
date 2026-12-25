@@ -118,7 +118,7 @@ void Editor::pickColour(const std::string& what) {
 
 void Editor::colourPicked(float x, float y) {
     const Rect& r = m_picture;
-    if (m_pick.empty() || m_frame.empty() || m_frameW < 1 || m_frameH < 1 || r.w < 1) return;
+    if (m_pick.empty() || pictureBytes(true).empty() || m_frameW < 1 || m_frameH < 1 || r.w < 1) return;
     const int cx = std::clamp(int((x - r.x) / r.w * float(m_frameW)), 0, m_frameW - 1), cy = std::clamp(int((y - r.y) / r.h * float(m_frameH)), 0, m_frameH - 1);
     std::array<double, 3> sum{};
     double n = 0;

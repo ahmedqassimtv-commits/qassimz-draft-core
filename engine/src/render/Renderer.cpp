@@ -69,6 +69,13 @@ void FrameCache::put(uint64_t key, ConstImagePtr img) {
         m_lru.push_front({key, std::move(img), bytes, ++g_cacheClock});
         m_map[key] = m_lru.begin();
         g_cachedBytes += bytes;
+        // Pictures left on the graphics card take the room the next ones need there: the last few are kept, not all that
+        // memory would hold.
+        std::size_t onCard = 0;
+        for (auto it = m_lru.begin(); it != m_lru.end();) {
+            const auto here = it++;
+            if (here->image->onCard() && ++onCard > kKeptOnCard) drop(here);
+        }
     }
     makeRoom();
 }
@@ -837,6 +844,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         dev.composite(*floor, *canvas, Mat3::identity(), 1.0f, BlendMode::Normal);
         canvas = floor;
     }
+    if (rs.forDisplay && rs.onCard && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.forWindow(*canvas)));
     if ((rs.forDisplay || rs.eightBit) && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).

@@ -78,7 +78,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
             std::vector<std::uint8_t> px;
             int w = 0, h = 0;
             if (source) {
-                px = m_src.frame;
+                px = pictureBytes(false);
                 w = m_src.w;
                 h = m_src.h;
             } else if (qd_render_frame(m_project, m_seq, time, m_ref.quality, nullptr, 0, &w, &h) == 1 && w > 0 && h > 0) {

@@ -229,8 +229,13 @@ void Editor::openDialog(const std::string& kind) {
     if (kind == "new-project") {
         d.w = 560;
         d.h = 550;
-        d.text["name"] = "Untitled";
         d.text["location"] = u8s(u8p(m_host.documentsDir()) / "FilmDraft Pro");
+        // The first name nobody has used there: a name already taken only leads to a question about replacing a project.
+        std::error_code ec;
+        for (int n = 1; n < 1000; ++n) {
+            d.text["name"] = n == 1 ? std::string("Untitled") : "Untitled " + std::to_string(n);
+            if (!fs::exists(u8p(d.text["location"]) / u8p(d.text["name"] + ".fdproj"), ec)) break;
+        }
         d.choice["template"] = 0;
         for (std::size_t i = 0; i < std::size(kPresets); ++i)
             if (prefString("General", "Default sequence preset", "") == kPresets[i].name) d.choice["template"] = int(i);
@@ -598,6 +603,11 @@ void Editor::acceptNewProject() {
         rememberRecent(path);
         m_dirty = false;
     }
+    // A new project opens on the Import page: files are chosen first, and the first of them gives the sequence its frame.
+    m_mode = "import";
+    m_importChosen.clear();
+    m_importSearch.clear();
+    m_importFlags["sequence"] = true;
     refresh();
 }
 
@@ -692,6 +702,19 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
     m_dirty = true;
     refresh();
     startPlayback();
+}
+
+void Editor::fitToFirst(int width, int height, double fps) {
+    if (!m_project || !m_seq || width < 16 || height < 16 || !m_clips.empty()) return;
+    int w = 0, h = 0, num = 0, den = 1, rate = 0;
+    if (qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate) != 1 || den <= 0) return;
+    const auto [n, d] = rateOf(fps > 0 ? fps : double(num) / den);
+    if (w == width && h == height && std::fabs(double(n) / d - double(num) / den) < 0.01) return;
+    if (m_host.ask("Clip Mismatch Warning", "The clip's frame size or rate is not the one this sequence has. Should the sequence take the clip's?", 2,
+                   {"Change Sequence Settings", "Keep Existing Settings"}) != 0)
+        return;
+    qd_sequence_set_format(m_project, m_seq, width, height, n, d, rate, 0);
+    refresh();
 }
 
 // ---------------------------------------------------------------- New Sequence (board NewSequence)

@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "Background.h"
 #include "AudioFxRows.h"
 #include "../../shared/Curve.h"
 #include "../../shared/Docking.h"
@@ -109,6 +110,9 @@ public:
     virtual std::string clipboardText() { return {}; }              // the words on it
     virtual void interfaceScaleChanged() {}  // read again from the editor
     virtual void invalidate() = 0;
+    // Only what follows the playhead and the view of the timeline has changed: the pictures, the timeline, the meters and
+    // the values at the playhead. Menus, header and the panels of files and effects stay as they are on the screen.
+    virtual void invalidateMoving() { invalidate(); }
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
     // for a fresh frame. False where there is no window to paint (the tests).
@@ -207,7 +211,11 @@ public:
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
 
     // drawing and input (design px)
-    void paint(Canvas& c, float width, float height);
+    // movingOnly: see Host::invalidateMoving. The canvas must still hold the last paint. Where that is not enough (a dialog,
+    // a tooltip, a panel under way) the whole window is painted all the same.
+    void paint(Canvas& c, float width, float height, bool movingOnly = false);
+    bool paintedWholeForTests() const { return m_paintedWhole; }
+    void newProjectForTests() { openDialog("new-project"); }
     void mouseDown(float x, float y, int button /* 0 left, 1 right */, bool dbl, unsigned mods);
     void mouseMove(float x, float y, unsigned mods, bool leftDown);
     void mouseUp(float x, float y, int button);
@@ -756,6 +764,8 @@ private:
         bool asked = false;
         std::uint64_t stamp = 0;
     };
+    // A monitor's picture as it lies on the graphics card (0: it is in memory, in m_frame or m_src.frame).
+    struct CardPicture { void* handle = nullptr; unsigned long long serial = 0; };
     struct SourceMonitor {
         std::string path, name;
         double duration = 0, position = 0, in = -1, out = -1, fps = 25;
@@ -767,6 +777,7 @@ private:
         int w = 0, h = 0;
         int wide = 1920, high = 1080;  // the file's own; w and h are the picture's as it is made now
         long long index = -2;
+        CardPicture onCard;
         unsigned long long picture = 0, seen = 0;  // as m_framePicture and m_seenPicture
         bool hasVideo = false, hasAudio = false;
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
@@ -1300,6 +1311,10 @@ private:
     std::chrono::steady_clock::time_point m_motionUntil{};
     void animatingFor(float ms);
     bool m_tipShown = false;
+    // What is pressed is known: its description goes at the press and stays away until the pointer has left the control. The
+    // place is kept too, because a press can put another control under a pointer that has not moved (Play, then Pause).
+    std::optional<std::pair<float, float>> m_tipQuiet;
+    void quietTip() { m_tipShown = false; m_tipQuiet = std::pair{m_mouse.x, m_mouse.y}; }
     // Palette.cpp
     struct PaletteItem {
         std::string section, label, where, shortcut, command;
@@ -1881,6 +1896,12 @@ private:
     bool m_fullScreen = false;
     void paintFullScreen(float w, float h);
     void takePicture(bool program);
+    CardPicture m_onCard;                               // the Program monitor's; the Source monitor's is in m_src
+    CardPicture& cardOf(bool program) { return program ? m_onCard : m_src.onCard; }
+    bool m_cardRefused = false;                         // the window could not open one: memory from then on
+    bool hasPicture(bool program) const;
+    bool drawPicture(bool program, const Rect& r);      // the one takePicture took
+    const std::vector<std::uint8_t>& pictureBytes(bool program);  // its pixels, fetched when they are not here yet
     bool m_patch[2] = {true, true};  // the Source clip's picture and sound go to the timeline
     bool m_freeView = false;         // Freeform View of the Project panel
     Rect m_projectArea{};
@@ -2013,6 +2034,10 @@ private:
         int index = 0;
         Rect r;
     };
+    struct Span { std::size_t from = 0, to = 0; };
+    std::vector<Span> m_groupHits;  // which of m_hits each of m_groups made; empty when the last paint had no workspace
+    bool m_paintedWhole = true, m_mirroredBefore = false;
+    bool paintMoving(float width, float height);
     std::vector<TabPlace> m_tabs;  // where the last paint put each tab
     docking::Light m_light;
     docking::Glide m_glide;
@@ -2159,7 +2184,23 @@ private:
     std::map<std::string, Thumb> m_thumbs;
     std::atomic<std::uint64_t> m_thumbStamp{1};
     std::mutex m_thumbMutex;
-    std::vector<std::thread> m_threads;
+    Background m_background;
+    // The Import page's folder, read away from the window: a slow or sleeping disk must not hold a frame.
+    struct Folder {
+        struct File { std::string path, name; double size = 0; };
+        std::string path;
+        bool ready = false;
+        std::vector<File> folders, files;
+        std::chrono::steady_clock::time_point asked{};
+    };
+    Folder m_folder;
+    std::vector<std::pair<std::string, std::string>> m_places;  // the page's locations that are there: label, path
+    bool m_placesAsked = false;
+    std::map<std::string, double> m_importSizes;  // of what was chosen, whichever folder it lies in
+    void readImportFolder();
+    void readImportPlaces();
+    // The first clip put on an empty sequence of another size or rate: the person says which of the two gives way.
+    void fitToFirst(int width, int height, double fps);
 
     std::optional<Dialog> m_dialog;
     std::string m_editId;  // the text field being typed in
@@ -2229,7 +2270,7 @@ private:
     std::set<std::string> m_probeAsked;
     // Import / Export pages
     std::string m_mode = "edit";  // the header's mode tab: import, edit, export
-    std::string m_importDir;
+    std::string m_importDir, m_importSearch;
     float m_importScroll = 0;
     std::set<std::string> m_importChosen;
     std::map<std::string, bool> m_importFlags, m_exportFlags;

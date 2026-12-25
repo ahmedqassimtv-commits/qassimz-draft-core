@@ -29,7 +29,7 @@ target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${
 target_include_directories(draftui PUBLIC ${PROJECT_SOURCE_DIR}/qcore/engine/qcore-base/include)
 target_compile_features(draftui PUBLIC cxx_std_20)
 if(WIN32)
-  target_link_libraries(draftui PUBLIC d2d1 dwrite windowscodecs ole32 shlwapi user32 dwmapi)
+  target_link_libraries(draftui PUBLIC d2d1 d3d11 dxgi dwrite windowscodecs ole32 shlwapi user32 dwmapi)
   target_compile_definitions(draftui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 endif()
 if(MSVC)
