@@ -2,6 +2,7 @@
 // over the cut and taken off; where one lands when it is dropped; and its settings in Effect Controls.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 
 #include "Editor.h"

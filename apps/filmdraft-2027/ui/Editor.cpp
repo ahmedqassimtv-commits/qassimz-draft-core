@@ -244,8 +244,13 @@ void Editor::switchWorkspace(const std::string& name) {
     Json ws;
     if (auto j = Json::parse(saved); j && j.value().contains("layout")) ws = j.value();
     // A Color workspace kept from before Color Mode is the one that is now called Color with Timeline.
-    if (name == "Color" && !ws.isNull() && !prefBool("Workspace", "Color Mode", false)) ws = Json();
-    if (name == "Color" && !prefBool("Workspace", "Color Mode", false)) m_prefs[prefKey("Workspace", "Color Mode")] = true, savePrefs();
+    // Asked of the arrangement itself, once: the older one was also kept under this name after Color Mode was there, and
+    // hid it (the owner's own computer).
+    if (name == "Color" && !prefBool("Workspace", "Color Mode is seen", false)) {
+        if (!ws.isNull() && ws.at("layout").dump(0).find("\"color_controls\"") == std::string::npos) ws = Json();
+        m_prefs[prefKey("Workspace", "Color Mode is seen")] = true;
+        savePrefs();
+    }
     if (ws.isNull()) {
         const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
                                                        name + "\"}}").c_str(), ""));

@@ -87,6 +87,7 @@ endif()
 
 add_executable(FilmDraftPro2027 WIN32
   main.cpp
+  ../shared/StartWindow_win.cpp
   ${FILMDRAFT2027_RC}
   ${PROJECT_SOURCE_DIR}/engine/src/core/Json.cpp
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)

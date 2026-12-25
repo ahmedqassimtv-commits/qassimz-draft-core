@@ -20,6 +20,7 @@
 #include <set>
 #include <array>
 #include <string_view>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -505,6 +506,26 @@ void Canvas::pushClip(const Rect& r) { m->target->PushAxisAlignedClip(m->pixelRe
 void Canvas::popClip() { m->target->PopAxisAlignedClip(); }
 
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {
+    // Read once for the program: every menu and window has a canvas of its own, and reading, unsealing and parsing the
+    // fonts again at each opening was time the person waited. The start screen loads them on its own thread.
+    struct Loaded {
+        ComPtr<IDWriteFontCollection1> fonts;
+        ComPtr<IDWriteFontFallback> fallback;
+    };
+    static std::mutex guard;
+    static std::map<std::string, Loaded> loaded;
+    const std::lock_guard lock(guard);
+    const auto fresh = [this] {
+        m->formats.clear();
+        m->digits.clear();
+        m->lines.clear();
+    };
+    if (const auto it = loaded.find(folder); it != loaded.end()) {
+        m->fonts = it->second.fonts;
+        m->fallback = it->second.fallback;
+        fresh();
+        return {};
+    }
     ComPtr<IDWriteFontSetBuilder1> builder;
     HRESULT h = m->dwrite->CreateFontSetBuilder(&builder);
     if (FAILED(h)) return qd::makeError(hr("draftui: font set builder", h));
@@ -544,9 +565,8 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     ComPtr<IDWriteFontFallback> system;
     if (SUCCEEDED(m->dwrite->GetSystemFontFallback(&system))) fb->AddMappings(system.Get());
     if (FAILED(h = fb->CreateFontFallback(&m->fallback))) return qd::makeError(hr("draftui: font fallback", h));
-    m->formats.clear();
-    m->digits.clear();
-    m->lines.clear();
+    loaded[folder] = {m->fonts, m->fallback};
+    fresh();
     return {};
 }
 
