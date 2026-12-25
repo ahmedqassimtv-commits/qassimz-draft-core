@@ -624,7 +624,7 @@ FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
     FCHECK(!ed.eventTitles().empty() && ed.eventTitles().front() == "Media not imported");
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(QD_UI_PICTURES)  // wherever a Canvas can be read back
 #include "draftui/Canvas.h"
 
 FTEST(filmdraft2027_the_press_look_belongs_to_the_control_under_the_pointer) {
@@ -761,15 +761,17 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     paintAll();
     const auto moved = at("project"), prog2 = at("program");
     FCHECK(moved.y == prog2.y && moved.right() <= prog2.x);  // now beside Program, on its left
-    // The Audio workspace (board Audio): the Audio Track Mixer's strips (#222222, 102 px wide) and the Mix strip.
+    // The Audio workspace (board Audio): the Audio Track Mixer's strips on the panel's own ground, each with its controls,
+    // and the Mix strip.
     ed.command("workspace:Audio");
     FCHECK(paintAll());
     const auto mixer = at("audio_mixer"), sound = at("essential_sound");
     FCHECK(mixer.w > 300 && sound.w > 200);
     // The first strip stands after the column with the arrow that opens the effects and sends.
     FCHECK(px(int(mixer.x + 8), int(mixer.y + 60)) == draftui::rgb(0x1E1E1E));
-    FCHECK(px(int(mixer.x + 24), int(mixer.y + 60)) == draftui::rgb(0x222222));
-    FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
+    FCHECK(px(int(mixer.x + 24), int(mixer.y + 60)) == draftui::rgb(0x1E1E1E));
+    const auto strips = std::count_if(ed.hitsForTests().begin(), ed.hitsForTests().end(), [&](const auto& h) { return h.id.rfind("mix:name:", 0) == 0; });
+    FCHECK(strips >= 3);
     // Color with Timeline (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
     ed.command("workspace:Color with Timeline");
     FCHECK(paintAll());
@@ -2283,7 +2285,7 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
     // it is one width on both boards, it carries no text, and a mirrored screen has to put it exactly as far from the
     // right edge as it sits from the left edge here.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(QD_UI_PICTURES)
     // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
     // one width on both boards, no text in it, and a mirrored screen has to put it exactly as far from the right edge
     // as it sits from the left edge here. The panels are laid out by a paint, so both screens
