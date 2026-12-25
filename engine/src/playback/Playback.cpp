@@ -1,4 +1,5 @@
 // Draft Core engine (EffectDraft Suite) - real-time playback implementation.
+#include "qd/perf/Probe.h"
 #include "qd/playback/Playback.h"
 
 #include <algorithm>
@@ -260,7 +261,9 @@ float PlaybackEngine::qualityLocked() const {
 }
 
 std::shared_ptr<const PlaybackEngine::Pictures> PlaybackEngine::picturesAt(Time t) {
+    qd::perf::Probe wait("video.wait_for_lock");
     std::shared_lock pl(m_project->lock);
+    wait.stop();
     const uint64_t revision = m_seq->revision;
     std::lock_guard lk(m_picturesMutex);
     if (m_pictures && m_pictures->revision == revision && t >= m_pictures->from && t < m_pictures->to) return m_pictures;
@@ -500,6 +503,10 @@ void PlaybackEngine::videoLoop(size_t worker) {
             m_fps = fps;
             m_frameW = wide, m_frameH = high;
             if (rev != m_framesRevision || qualityLocked() > m_framesQuality) {
+                {
+                    const bool unseen = !m_frames.empty() && m_frames.rbegin()->second != m_lastShown;
+                    qd::perf::Probe cleared(unseen ? "video.cleared_unseen" : "video.cleared", int64_t(m_frames.size()));
+                }
                 m_frames.clear();  // an edit, or more of the picture is wanted: everything buffered is stale
                 m_passedOver = -1;
                 m_framesRevision = rev;
@@ -579,6 +586,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
 
         const auto t0 = Clock::now();
+        qd::perf::Probe whole("video.make_frame", target);
         Result<ConstImagePtr> r = makeError("not rendered");
         uint64_t renderedRev;
         {
@@ -598,6 +606,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 r = renderer.renderFrame(*m_seq, at, rs);
             }
         }
+        whole.stop();
         const double ms = secondsSince(t0) * 1000.0;
         std::unique_lock lk(m_mutex);
         m_rendering.erase(target);
@@ -609,7 +618,11 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) {
+            qd::perf::Probe thrown("video.thrown_away", renderedRev != m_framesRevision ? 1 : 2);  // 1: edited meanwhile
+            continue;  // stale by now
+        }
+        qd::perf::Probe kept("video.kept", int64_t(quality * 100));
         m_framesQuality = std::min(m_framesQuality, quality);  // the least there is: more wanted, and all are made again
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
@@ -706,7 +719,10 @@ void PlaybackEngine::audioLoop() {
         Result<AudioBuffer> buf = makeError("not rendered");
         uint64_t rev;
         {
+            qd::perf::Probe wait("audio.wait_for_lock");
             std::shared_lock pl(m_project->lock);
+            wait.stop();
+            qd::perf::Probe mix("audio.mix_locked");
             rev = m_seq->revision;
             try {
                 buf = m_audioRenderer.renderAudio(*m_seq, Rational(start, sr), block);

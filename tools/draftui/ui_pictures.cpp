@@ -4,6 +4,8 @@
 //
 // The steps are the ones the picture checks use (ui/AcceptanceScript.cpp); every {"ui.shot"} writes <folder>/<path>.png and
 // prints the texts of that screen that are cut by an edge or run into one another. Width and height are device pixels.
+#include "qd/perf/Probe.h"
+#include <utility>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -68,7 +70,8 @@ struct PictureHost final : fd::Host {
         editor->paint(*canvas, float(w) / scale.factor(), float(h) / scale.factor());
         (void)canvas->end();
     }
-    void invalidate() override {}
+    bool asked = false;
+    void invalidate() override { asked = true; }
     bool paintNow() override { paint(); return true; }
     bool shot(const std::string& path) override {
         paint();
@@ -96,6 +99,10 @@ struct PictureHost final : fd::Host {
             { std::lock_guard lock(mutex); now.swap(posted); }
             for (auto& fn : now) fn();
             editor->tick();
+            if (std::getenv("QD_PROFILE") && std::exchange(asked, false)) {  // a profiling run paints as a window does
+                qd::perf::Probe frame("ui.paint_frame");
+                paint();
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
         } while (std::chrono::steady_clock::now() < until);
     }

@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "qd/perf/Probe.h"
 #include "ui/Events.h"
 #include <windows.h>
 #include <commdlg.h>
@@ -1570,7 +1571,7 @@ LRESULT CALLBACK aboutProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
 // ---------------------------------------------------------------- the window
 LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (g_shell && g_shell->m_hwnd == h)
-        return guardedProc("main window", m, [&] { return g_shell->handle(m, w, l); });
+        return guardedProc("main window", m, [&] { qd::perf::Probe probe("ui.message", m); return g_shell->handle(m, w, l); });
     return DefWindowProcW(h, m, w, l);
 }
 
@@ -1586,9 +1587,11 @@ void AppShell::paintFrame() {
     if (!m_canvas || !m_editor) return;
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
+    qd::perf::Probe frame("ui.paint_frame");
     m_canvas->begin();
     m_painting = true;
     try {
+        qd::perf::Probe draw("ui.paint_commands");
         m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
     } catch (const std::exception& e) {
         paintFailure(e.what());
@@ -1596,7 +1599,10 @@ void AppShell::paintFrame() {
         paintFailure("an unknown exception");
     }
     m_painting = false;
-    if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
+    qd::perf::Probe present("ui.end_draw");
+    const bool shown = bool(m_canvas->end());
+    present.stop();
+    if (!shown) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
             m_canvas = std::move(c.value());
             (void)m_canvas->loadFonts(m_paths.fonts);

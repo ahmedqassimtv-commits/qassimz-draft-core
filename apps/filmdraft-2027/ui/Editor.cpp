@@ -1,4 +1,5 @@
 // FilmDraft Pro 2027 - the engine side of the interface (C API only), the commands of the menus and the input.
+#include "qd/perf/Probe.h"
 #include "Editor.h"
 
 #include <algorithm>
@@ -452,6 +453,7 @@ void Editor::rememberRecent(const std::string& path) {
 
 // ---------------------------------------------------------------- the sequence
 void Editor::refresh() {
+    qd::perf::Probe probe("ui.refresh_timeline");
     if (!m_project) return;
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     const Json info = parse(qd_project_info_json(m_project));
@@ -659,6 +661,7 @@ void Editor::autoSave() {
 }
 
 void Editor::edited() {
+    qd::perf::Probe probe("ui.edited");
     ++m_editStamp;
     m_dirty = true;
     ++m_changesSinceSave;
@@ -2121,6 +2124,7 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
 }
 
 void Editor::mouseMove(float x, float y, unsigned mods, bool) {
+    qd::perf::Probe probe("ui.mouse_move", m_drag ? 1 : 0);
     m_mouse = {x, y, mods};
     m_mouseIn = true;
     if (m_drag) {
@@ -2256,6 +2260,7 @@ void Editor::animatingFor(float ms) {
 }
 
 void Editor::tick() {
+    qd::perf::Probe probe("ui.tick");
     colourTick();
     {
         std::lock_guard lk(m_devices->m);

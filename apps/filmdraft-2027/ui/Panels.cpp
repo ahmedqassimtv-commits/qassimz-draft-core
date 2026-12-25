@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - the panels of the editing workspace, laid out as on the board "Main" (and C-Transport,
 // C-MonitorFooter, C-TrackHeader, C-Ruler, C-Clip, C-Slider, C-ToolButton, C-MeterScroll) at their real size:
 // every panel takes the size its group has, nothing is scaled, nothing is sample data.
+#include "qd/perf/Probe.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -116,6 +117,8 @@ std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, co
 }
 
 void Editor::paintPanel(const std::string& id, const Rect& body) {
+    static std::map<std::string, std::string> names;
+    qd::perf::Probe probe(names.try_emplace(id, "ui.panel." + id).first->second.c_str());
     if (!m_measure) return paintPanelBody(id, body);
     const auto began = std::chrono::steady_clock::now();
     paintPanelBody(id, body);
@@ -200,6 +203,7 @@ void Editor::takePicture(bool program) {
     const unsigned long long now = qd_playback_picture(pb);
     if ((now == picture && !frame.empty()) || now == 0 || qd_playback_frame(pb, nullptr, 0, &w, &h) < 0 || w <= 0 || h <= 0) return;
     picture = now;
+    qd::perf::Probe probe("ui.copy_picture", qd_playback_frame(pb, nullptr, 0, &w, &h));
     if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
     fw = w;
     fh = h;

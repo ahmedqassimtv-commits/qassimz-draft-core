@@ -2,6 +2,7 @@
 // (the sequence's text layers as a transcript, searched, clicked to go there), Captions (add / edit captions) and
 // Essential Graphics (the selected text layer's text, font, size, alignment, fill, stroke and shadow, which are the
 // engine's Text generator parameters).
+#include "qd/perf/Probe.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -520,6 +521,8 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
         // Which step is running, on stderr, so a run that never returns says where it stopped instead of leaving only a
         // picture. The picture says what the window showed; this says which step was on the stack.
         scriptTrace("script step: %s", name.c_str());
+        const std::string mark = "step:" + name + (step.size() > 1 && step.asArray()[1].isObject() && step.asArray()[1].at("label").isString() ? ":" + step.asArray()[1].at("label").asString() : "");
+        qd::perf::Probe marked(mark.c_str());
         const Json& prm = step.size() > 1 ? step.asArray()[1] : Json();
         auto str = [&](const char* k) { return prm.isObject() && prm.at(k).isString() ? prm.at(k).asString() : std::string(); };
         if (name == "project.create") {

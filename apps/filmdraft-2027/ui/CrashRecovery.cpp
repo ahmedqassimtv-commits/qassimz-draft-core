@@ -5,6 +5,7 @@
 // The version opened becomes the project; a recovered snapshot not chosen is kept in the Auto-Save folder
 // ("the others stay in the Auto-Save folder"). Sending crash reports needs the account server, and safe mode a
 // switch for third-party effects that the engine does not have yet, so those two choices are shown off.
+#include "qd/perf/Probe.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -90,6 +91,7 @@ void Editor::savedForRecovery() {
 void Editor::keepRecoveryCopy() {
     if (!m_recoveryOn || !m_project || !m_dirty || m_recoveryKey.empty() || m_changesSinceSave == m_changesInSnapshot) return;
     if (m_snapshotDue.time_since_epoch().count() == 0 || std::chrono::steady_clock::now() - m_snapshotDue < std::chrono::seconds(3)) return;
+    qd::perf::Probe probe("ui.recovery_snapshot");
     if (qd_recovery_snapshot(m_project, m_recoveryKey.c_str(), m_projectPath.c_str()) == 1) m_changesInSnapshot = m_changesSinceSave;
 }
 

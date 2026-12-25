@@ -1,5 +1,6 @@
 // DraftUI - Canvas on Direct2D (WIC bitmap target) and DirectWrite (fonts loaded from files, Arabic falling back to
 // Vazirmatn). The software target is used so a test draws the same pixels on any machine, GPU or not.
+#include "qd/perf/Probe.h"
 #include "draftui/Assets.h"
 #include "draftui/Canvas.h"
 
@@ -267,6 +268,7 @@ void swapRedAndBlue(const std::uint8_t* from, std::uint8_t* to, int width) {
 }  // namespace
 
 ComPtr<ID2D1Bitmap> Canvas::Impl::upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into) {
+    qd::perf::Probe probe("ui.upload_picture", width);
     frame.resize(std::size_t(width) * std::size_t(height) * 4);
     for (int y = 0; y < height; ++y)
         swapRedAndBlue(rgba + std::size_t(y) * std::size_t(stride), &frame[std::size_t(y) * std::size_t(width) * 4], width);

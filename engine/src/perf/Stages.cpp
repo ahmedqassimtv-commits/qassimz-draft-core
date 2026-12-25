@@ -1,10 +1,11 @@
 // Draft Core engine (EffectDraft Suite) - stage timing (see Stages.h).
+#include "qd/perf/Probe.h"
 #include "qd/perf/Stages.h"
 
 namespace qd::perf {
 
 namespace {
-std::atomic<bool> g_on{false};
+std::atomic<bool> g_on{std::getenv("QD_PROFILE") != nullptr};
 std::array<std::atomic<int64_t>, size_t(Stage::Count)> g_micros{};
 } // namespace
 
@@ -22,7 +23,10 @@ const char* stageName(Stage s) {
 void enableStageTiming(bool on) { g_on.store(on, std::memory_order_relaxed); }
 bool stageTimingEnabled() { return g_on.load(std::memory_order_relaxed); }
 void addStageTime(Stage s, int64_t micros) {
-    if (s < Stage::Count) g_micros[size_t(s)].fetch_add(micros, std::memory_order_relaxed);
+    if (s >= Stage::Count) return;
+    g_micros[size_t(s)].fetch_add(micros, std::memory_order_relaxed);
+    static constexpr const char* kNames[] = {"stage.decode", "stage.convert", "stage.upload", "stage.gpu_wait", "stage.download"};
+    Probes::get().add(kNames[size_t(s)], Probes::now() - micros, micros, 0);
 }
 
 std::array<double, size_t(Stage::Count)> stageMillis() {

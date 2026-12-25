@@ -2,6 +2,7 @@
 // selected clip's Draft Color Basic Correction, Creative look, colour wheels, vignette), Draft Scopes (the engine's
 // scopes of the frame at the playhead), the Audio Track Mixer (each track's volume, pan, mute, solo) and Essential
 // Sound (the clip's repair and clarity as real audio effects, loudness matched to a target).
+#include "qd/perf/Probe.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,6 +60,7 @@ qd_id Editor::clipEffect(const std::string& type, bool create) {
 
 void Editor::reloadClip() {
     if (m_selected.empty() || !m_project) return;
+    qd::perf::Probe probe("ui.reload_clip");
     const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
                           std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
     m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");

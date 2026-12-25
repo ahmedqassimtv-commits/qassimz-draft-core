@@ -1,3 +1,4 @@
+#include "qd/perf/Probe.h"
 #include "qd/project/Project.h"
 #include "qd/core/SafeFile.h"
 
@@ -294,7 +295,11 @@ Result<std::shared_ptr<Project>> Project::load(const std::string& path) {
 Result<void> UndoStack::push(std::unique_ptr<Command> cmd) {
     {
         std::unique_lock<std::shared_mutex> guard;
-        if (m_lock) guard = std::unique_lock(*m_lock);
+        {
+            qd::perf::Probe wait("edit.wait_for_lock");
+            if (m_lock) guard = std::unique_lock(*m_lock);
+        }
+        qd::perf::Probe held("edit.apply_locked");
         if (auto r = cmd->redo(); !r) return r;
     }
     m_commands.erase(m_commands.begin() + static_cast<ptrdiff_t>(m_index), m_commands.end());
@@ -408,6 +413,7 @@ private:
     };
 
     Snapshot capture() const {
+        qd::perf::Probe probe("edit.copy_track");
         Snapshot s;
         s.markers = m_seq.markers;
         for (const auto& t : m_tracks) {
