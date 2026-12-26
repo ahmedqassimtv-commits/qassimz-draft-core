@@ -176,6 +176,8 @@ private:
         int width = 0, height = 0;
         std::vector<std::uint8_t> pixels;  // beside another one: what its tile shows, and of which view
         std::array<double, 5> seen{};
+        std::uint64_t parent = 0;    // of what a smart object holds: the picture it is in, and its layer there
+        std::uint32_t parentLayer = 0;
         std::string kept;            // what the last recovery copy held: the history step and how many there were
     };
     struct Recent { std::string path, picture; std::int64_t when = 0; int width = 0, height = 0; };
@@ -563,6 +565,20 @@ private:
     void warpForm();
     bool typeAct(const std::string& ui, const qd::Json& args);
     bool typeChecked(const Row& k) const;
+    // ---- smart objects (Smart.cpp)
+    static bool staysFilter(std::string_view command);
+    qd::Json asSmart(const std::string& command, qd::Json args) const;
+    void leaveSmart();
+    struct SmartDone { Editor& e; ~SmartDone() { e.leaveSmart(); } };  // however a window of a filter closes
+    void openSmartFilter(int at);
+    void takeSmart(Form& f) const;
+    void smartBlending(int at);
+    bool smartAct(const std::string& ui);
+    bool saveInside();
+    float smartLines(const qd::Json& layer) const;
+    void drawSmartLines(const qd::Json& layer, std::uint32_t id, float left, float top, float right);
+    int m_smartAt = -1, m_smartDrag = -1;  // the filter that is open again; the one that is dragged
+    qd::Json m_smartArgs;
     // ---- the Filter Gallery (Gallery.cpp)
     struct GalleryWork {
         std::array<int, 4> area{};
@@ -805,6 +821,7 @@ private:
     struct BrushRow { std::string name, group; qd::Json brush; };
     struct Thumb { std::uint64_t serial = 0; Pixels px; };
     std::map<std::pair<std::uint32_t, bool>, Thumb> m_thumbs;
+    std::map<std::uint32_t, Thumb> m_smartThumbs;  // of the masks of smart filters
     std::vector<Recent> m_recent;
     std::vector<Lost> m_lost;
     std::map<std::string, bool> m_missing;  // recent files that are not there any more

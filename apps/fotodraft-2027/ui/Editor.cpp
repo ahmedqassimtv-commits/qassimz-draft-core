@@ -179,7 +179,9 @@ bool Editor::place(const std::string& path, std::uint32_t onto, std::optional<st
         if (cover) for (std::size_t i = 0; i < 4; ++i) room[i] = b.asArray()[i].asNumber();
     }
     const double cx = middle ? (*middle)[0] : room[0] + room[2] / 2, cy = middle ? (*middle)[1] : room[1] + room[3] / 2;
-    if (!qd_photo_place(photo(), onto, stemOf(nameOf(path)).c_str(), px.data(), static_cast<int>(std::lround(cx - w / 2.0)), static_cast<int>(std::lround(cy - h / 2.0)), w, h)) return fails();
+    // By itself it comes in as a smart object, so that making it small now loses nothing for later.
+    if (!onto) { if (!qd_photo_smart_place(photo(), path.c_str(), cx, cy)) return fails(); }
+    else if (!qd_photo_place(photo(), onto, stemOf(nameOf(path)).c_str(), px.data(), static_cast<int>(std::lround(cx - w / 2.0)), static_cast<int>(std::lround(cy - h / 2.0)), w, h)) return fails();
     refresh();
     setTool("move");
     beginTransform();
@@ -222,6 +224,8 @@ bool Editor::save(bool as, bool copy) {
     Doc* d = doc();
     if (!d) return false;
     finishTool(true);
+    if (d->parent && !as && !copy && saveInside()) return true;
+    d = doc();
     std::string path = d->path;
     const auto ends = [&](const char* e) { const std::string x = e; return path.size() > x.size() && path.compare(path.size() - x.size(), x.size(), x) == 0; };
     // A picture opened from a .jpg or .png has layers now, so Save asks where instead of flattening the original.
@@ -401,7 +405,7 @@ bool Editor::run(const std::string& command, const Json& args) {
     if (!p) { say("Open a picture first"); return false; }
     const double w = m_info.at("width").asNumber(), h = m_info.at("height").asNumber();
     const auto from = std::chrono::steady_clock::now();
-    const bool ok = qd_photo_do(p, command.c_str(), args.dump(0).c_str()) != 0;
+    const bool ok = qd_photo_do(p, command.c_str(), asSmart(command, args).dump(0).c_str()) != 0;
     m_took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     if (!ok) fails();
     if (!command.starts_with("snapshot.")) m_shot = -1;
@@ -440,11 +444,15 @@ std::string Editor::whyNot(const Row& r) const {
     if (n == "pointText" || n == "boxText") return kind == "text" && (a->at("text").at("boxWidth").asNumber() > 0) == (n == "boxText") ? "" : why(n.c_str());
     if (n == "effects") return a->contains("effects") ? "" : why("effects");
     if (n == "style") return m_styleCopied.isObject() ? "" : why("style");
+    if (n == "smart") return kind == "smart" ? "" : why("smart");
+    if (n == "smartFilters") return a->contains("smart") && a->at("smart").at("filters").size() ? "" : why("smartFilters");
+    if (n == "smartMask") return a->contains("smart") && a->at("smart").contains("masked") ? "" : why("smartMask");
+    if (n == "pixels" && kind == "smart" && (r.ui.starts_with("filter.") || r.ui == "dialog.filter" || r.ui == "dialog.sharpen" || r.ui == "dialog.adjust" || staysFilter(r.command))) return {};  // they stay filters there
     if (n == "pixels") return kind == "pixel" || (m_info.at("onMask").asBool() && a->contains("mask")) ? "" : why("pixels");
     if (n == "mask") return a->contains("mask") ? "" : why("mask");
     if (n == "group") return kind == "group" ? "" : why("group");
     if (n == "text") return kind == "text" ? "" : why("text");
-    if (n == "vector") return kind == "text" || kind == "shape" ? "" : why("vector");
+    if (n == "vector") return kind == "text" || kind == "shape" || kind == "smart" ? "" : why("vector");
     return {};
 }
 
@@ -467,7 +475,11 @@ void Editor::act(const std::string& ui, const Json& args) {
     if (ui.rfind("type.", 0) == 0) (void)typeAct(ui, args);
     else if (is("file.new")) newSheet();
     else if (is("file.open")) open(m_host.openFile());
-    else if (is("file.recent")) open(arg("path"));
+    else if (is("file.openSmart")) {
+        const std::string path = m_host.openFile();
+        const std::size_t had = m_docs.size();
+        if (!path.empty() && open(path) && m_docs.size() > had && run("layer.all") && run("smart.convert")) { m_docs[m_at].path.clear(); m_docs[m_at].name = stemOf(m_docs[m_at].name) + " as Smart Object"; refresh(); }
+    } else if (is("file.recent")) open(arg("path"));
     else if (is("file.close")) closeDoc(m_at);
     else if (is("file.closeAll")) { while (!m_docs.empty() && closeDoc(m_docs.size() - 1)) {} }
     else if (is("file.closeOthers")) {
@@ -561,6 +573,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("dialog.sharpen")) sharpenForm();
     else if (is("filter.raw")) openRaw();
     else if (is("filter.liquify")) openLiquify();
+    else if (ui.starts_with("smart.")) (void)smartAct(ui);
     else if (is("filter.gallery")) openGallery();
     else if (is("plugin.run")) runPlugin(args.at("plugin"), false);
     else if (is("dialog.imageSize")) imageForm();

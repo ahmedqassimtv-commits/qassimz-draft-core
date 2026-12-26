@@ -358,6 +358,17 @@ Result<void> turnLayer(Document& d, const Args& a) {
     return r;
 }
 
+Raster inverted(const Raster& grey) {
+    Raster out(1, static_cast<uint8_t>(255 - grey.outside()));
+    std::vector<uint8_t> px;
+    grey.eachTile([&](int tx, int ty, std::span<const uint8_t> from) {
+        px.assign(from.begin(), from.end());
+        for (uint8_t& v : px) v = static_cast<uint8_t>(255 - v);
+        out.setTile(tx, ty, px);
+    });
+    return out;
+}
+
 const std::vector<Command>& table() {
     using D = Document&;
     using A = const Args&;
@@ -567,6 +578,46 @@ const std::vector<Command>& table() {
              return raw.plain() ? Result<void>(makeError("nothing was changed")) : d.applyRaw(raw);
          }},
         {{"filter.liquify", "Liquify"}, [](D d, A a) { return d.applyLiquify(liquidFromJson(a.has("strokes") ? a.j.at("strokes") : a.j)); }},
+        {{"smart.convert", "Convert to Smart Object"}, [](D d, A) { return d.toSmart(); }},
+        {{"smart.copy", "New Smart Object via Copy"}, [](D d, A) { return d.smartCopy(); }},
+        {{"smart.layers", "Convert to Layers"}, [](D d, A) { return d.smartToLayers(); }},
+        {{"smart.filters", "Smart Filters"}, [](D d, A a) { return d.changeSmart(idOf(d, a), [&](Smart& s) -> Result<void> {
+             if (a.flag("clear")) { s.filters.clear(); s.mask.reset(); s.filtersOn = true; return {}; }
+             if (s.filters.empty()) return makeError("the layer has no smart filters");
+             s.filtersOn = a.flag("on", !s.filtersOn);
+             return {};
+         }); }},
+        {{"smart.filter", "Smart Filter"}, [](D d, A a) { return d.changeSmart(idOf(d, a), [&](Smart& s) -> Result<void> {
+             const int at = a.i("at", -1);
+             if (at < 0 || at >= static_cast<int>(s.filters.size())) return makeError("there is no such filter on the layer");
+             SmartFilter& f = s.filters[static_cast<size_t>(at)];
+             if (a.has("on")) f.on = a.flag("on");
+             if (a.has("opacity")) f.opacity = std::clamp(a.f("opacity"), 0.0f, 1.0f);
+             if (a.has("blend")) { const Blend b = blendFromPsdKey(a.text("blend")); if (b == Blend::PassThrough || blendPsdKey(b) != a.text("blend")) return makeError("unknown blend mode"); f.blend = b; }
+             if (a.flag("delete")) s.filters.erase(s.filters.begin() + at);
+             else if (a.has("to")) {
+                 const int to = std::clamp(a.i("to"), 0, static_cast<int>(s.filters.size()) - 1);
+                 SmartFilter one = std::move(f);
+                 s.filters.erase(s.filters.begin() + at);
+                 s.filters.insert(s.filters.begin() + to, std::move(one));
+             }
+             if (s.filters.empty()) s.mask.reset();
+             return {};
+         }); }},
+        {{"smart.mask", "Filter Mask"}, [](D d, A a) { return d.changeSmart(idOf(d, a), [&](Smart& s) -> Result<void> {
+             if (s.filters.empty()) return makeError("the layer has no smart filters");
+             const std::string from = a.text("from");
+             if (from == "delete") { s.mask.reset(); return {}; }
+             if (from == "selection") {
+                 if (!d.state().selection) return makeError("nothing is selected");
+                 s.mask = d.state().selection;
+                 s.maskX = s.maskY = 0;
+                 return {};
+             }
+             if (from == "invert") { s.mask = std::make_shared<const Raster>(s.mask ? inverted(*s.mask) : Raster(1, 0)); if (!s.mask) s.maskX = s.maskY = 0; return {}; }
+             if (from == "white" || from == "black") { s.mask = std::make_shared<const Raster>(Raster(1, from == "white" ? uint8_t{255} : uint8_t{0})); s.maskX = s.maskY = 0; return {}; }
+             return makeError("a mask is made from white, black, invert or selection");
+         }); }},
         {{"filter.sharpen", "Unsharp Mask"}, [](D d, A a) { return d.applySharpen(a.f("radius", 1.5), a.f("amount", 1)); }},
         {{"image.crop", "Crop"}, [](D d, A a) { return d.crop({a.i("x"), a.i("y"), a.i("w"), a.i("h")}, a.flag("delete"), a.has("fill") ? std::optional(a.colour("fill")) : std::nullopt); }},
         {{"image.cropToSelection", "Crop"}, [](D d, A) -> Result<void> {
@@ -637,6 +688,10 @@ std::vector<CommandInfo> commands() {
     return out;
 }
 
+namespace {
+// What stays a filter on a smart object instead of changing pixels.
+bool staysFilter(std::string_view name) { return name == "filter.run" || name == "filter.blur" || name == "filter.sharpen" || name == "filter.gallery" || name == "filter.raw" || name == "filter.liquify" || name == "image.adjust"; }
+}  // namespace
 Result<void> run(Document& doc, std::string_view name, const Json& args) {
     const auto it = std::ranges::find(table(), name, [](const Command& c) { return c.info.name; });
     if (it == table().end()) return makeError("unknown command \"" + std::string(name) + "\"");
@@ -644,7 +699,13 @@ Result<void> run(Document& doc, std::string_view name, const Json& args) {
     const Args a{args};
     if (it->step) {
         const Document::Checkpoint before = doc.checkpoint();
-        auto r = it->go(doc, a);
+        const bool stays = staysFilter(name) && doc.onSmart();
+        Json kept;
+        if (stays) {
+            kept = Json::object();
+            if (args.isObject()) for (const auto& [k, v] : args.asObject()) if (k != "live" && k != "smartAt") kept[k] = v;
+        }
+        auto r = stays ? doc.addSmartFilter({std::string(name), labelFor(*it, a), std::move(kept), true, Blend::Normal, 1}, a.has("smartAt") ? a.i("smartAt") : -1) : it->go(doc, a);
         if (!r) { doc.restore(before); return r; }
         // Opening a group in the panel is not an edit.
         if (!a.flag("live") && !(name == "layer.set" && a.has("open") && args.size() <= 2)) doc.commit(labelFor(*it, a));
@@ -717,7 +778,23 @@ Json shapeJson(const ShapeSpec& s, bool withPath) {
     }
     return j;
 }
-constexpr std::array<const char*, 5> kKinds{"pixel", "group", "adjustment", "text", "shape"};
+constexpr std::array<const char*, 6> kKinds{"pixel", "group", "adjustment", "text", "shape", "smart"};
+Json affineJson(const Affine& m) { return Json(Json::Array{Json(m.a), Json(m.b), Json(m.c), Json(m.d), Json(m.e), Json(m.f)}); }
+Json smartJson(const Smart& s) {  // what it holds is saved beside this (treeToJson)
+    Json j = Json::object(), list = Json::array();
+    j["source"] = Json(static_cast<double>(s.source));
+    if (!s.file.empty()) j["file"] = Json(s.file);
+    j["on"] = Json(s.filtersOn);
+    if (s.inside) { j["width"] = Json(s.inside->width); j["height"] = Json(s.inside->height); }
+    if (s.mask) j["masked"] = Json(true);
+    for (const SmartFilter& f : s.filters) {
+        Json k = Json::object();
+        k["command"] = Json(f.command); k["label"] = Json(f.label); k["args"] = f.args; k["on"] = Json(f.on); k["opacity"] = Json(f.opacity); k["blend"] = Json(std::string(blendPsdKey(f.blend)));
+        list.push(std::move(k));
+    }
+    j["filters"] = std::move(list);
+    return j;
+}
 
 Json settings(const Layer& l, bool whole) {
     Json j = Json::object();
@@ -734,6 +811,7 @@ Json settings(const Layer& l, bool whole) {
     if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust, whole);
     if (l.kind == Kind::Text) j["text"] = textJson(l.text);
     if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape, whole);
+    if (l.smart) j["smart"] = smartJson(*l.smart);
     if (l.effects) j["effects"] = effectsJson(*l.effects);
     for (const auto& [key, from] : {std::pair{"mask", &l.mask}, std::pair{"outline", &l.outline}}) {
         if (!*from || (!whole && from == &l.outline)) continue;
@@ -766,6 +844,28 @@ void readSettings(const Json& j, Layer& l) {
     if (l.kind == Kind::Shape) l.shape = shapeFrom(Args{j.at("shape")}, {});
     if (a.has("effects") && l.kind != Kind::Adjustment)
         if (Effects e = effectsFrom(j.at("effects")); !e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
+}
+template <typename Fn>  // of(name, channels): one of the document's rasters, or none
+std::shared_ptr<const Smart> smartFrom(const Json& j, State inside, Fn&& of) {
+    Smart s;
+    const Args a{j};
+    s.source = static_cast<uint32_t>(std::clamp(a.num("source"), 0.0, 4294967295.0));
+    s.file = a.text("file");
+    s.filtersOn = a.flag("on", true);
+    s.look = of("look", 4);
+    s.mask = of("mask", 1);
+    s.maskX = a.i("maskX");
+    s.maskY = a.i("maskY");
+    if (j.at("filters").isArray())
+        for (const Json& e : j.at("filters").asArray()) {
+            if (!e.isObject() || s.filters.size() == 100) break;
+            const Args k{e};
+            const Blend b = blendFromPsdKey(k.text("blend"));
+            s.filters.push_back({k.text("command"), k.text("label"), e.at("args").isObject() ? e.at("args") : Json::object(), k.flag("on", true), b == Blend::PassThrough ? Blend::Normal : b, std::clamp(k.f("opacity", 1), 0.0f, 1.0f)});
+        }
+    if (!s.look) s.look = Document::lookOf(inside);
+    s.inside = std::make_shared<const State>(std::move(inside));
+    return std::make_shared<const Smart>(std::move(s));
 }
 Json guidesToJson(const std::vector<Guide>& guides) {
     Json a = Json::array();
@@ -915,7 +1015,12 @@ Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& 
                 j[key]["x"] = Json((*from)->x);
                 j[key]["y"] = Json((*from)->y);
             }
-            if (l.kind == Kind::Text || l.kind == Kind::Shape) j["at"] = Json(Json::Array{Json(l.at.a), Json(l.at.b), Json(l.at.c), Json(l.at.d), Json(l.at.e), Json(l.at.f)});
+            if (l.kind == Kind::Text || l.kind == Kind::Shape || l.smart) j["at"] = affineJson(l.at);
+            if (l.smart) {
+                j["smart"]["inside"] = treeToJson(*l.smart->inside, rasters);
+                j["smart"]["look"] = number(l.smart->look);
+                if (l.smart->mask) { j["smart"]["mask"] = number(l.smart->mask); j["smart"]["maskX"] = Json(l.smart->maskX); j["smart"]["maskY"] = Json(l.smart->maskY); }
+            }
             if (l.kind == Kind::Group) j["children"] = self(self, l.children);
             arr.push(std::move(j));
         }
@@ -932,7 +1037,13 @@ Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& 
     return out;
 }
 
-Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<const Raster>>& rasters) {
+namespace {
+constexpr int kNested = 12;  // smart objects inside smart objects
+Result<State> treeAt(const Json& j, const std::vector<std::shared_ptr<const Raster>>& rasters, int nested);
+}  // namespace
+Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<const Raster>>& rasters) { return treeAt(j, rasters, 0); }
+namespace {
+Result<State> treeAt(const Json& j, const std::vector<std::shared_ptr<const Raster>>& rasters, int nested) {
     if (!j.isObject() || j.at("format").asString() != "effectdraft-photo") return makeError("not a FotoDraft document");
     if (j.at("version").asNumber() > 1) return makeError("the document was made by a newer version of FotoDraft");
     State s;
@@ -985,6 +1096,11 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
                 l.at = {n(0), n(1), n(2), n(3), n(4), n(5)};
             }
             if (l.kind == Kind::Group) l.children = self(self, e.at("children"), depth + 1);
+            if (l.kind == Kind::Smart) {  // one that cannot be read is still the picture it was
+                auto inside = nested < kNested ? treeAt(e.at("smart").at("inside"), rasters, nested + 1) : Result<State>(makeError("nested too deeply"));
+                if (!inside) l.kind = Kind::Pixel;
+                else l.smart = smartFrom(e.at("smart"), std::move(*inside), [&](const char* key, int channels) { return e.at("smart").contains(key) ? raster(e.at("smart").at(key), channels) : nullptr; });
+            }
             out.push_back(std::move(l));
         }
         return out;
@@ -994,7 +1110,6 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
     return s;
 }
 
-namespace {
 void put32(std::vector<uint8_t>& o, uint32_t v) {
     for (int s = 0; s < 32; s += 8) o.push_back(static_cast<uint8_t>(v >> s));
 }

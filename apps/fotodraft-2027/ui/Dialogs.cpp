@@ -199,13 +199,15 @@ void Editor::previewCommand(const std::string& command, const std::function<Json
     f.changed = [this, command, args](Form& k, const std::string& key) {
         if (!key.empty()) return;  // the values settle first: tick() asks again with no key
         qd_photo_do(photo(), "history.revert", nullptr);
-        Json j = args(k);
+        Json j = asSmart(command, args(k));
         j["live"] = Json(true);
         if (!qd_photo_do(photo(), command.c_str(), j.dump(0).c_str())) fails();
         refresh();
     };
-    f.cancelled = [this] { run("history.revert"); };
+    takeSmart(f);
+    f.cancelled = [this] { const SmartDone done{*this}; run("history.revert"); };
     f.done = [this, command, args](Form& k) {
+        const SmartDone done{*this};
         qd_photo_do(photo(), "history.revert", nullptr);
         const Json j = args(k);
         if (!run(command, j)) return true;
@@ -276,7 +278,8 @@ void Editor::filterForm(const std::string& type) {
     const auto t = std::ranges::find_if(list, [&](const Json& k) { return k.at("id").asString() == type; });
     if (t == list.end()) return;
     // The same chances while its values are tried, and others the next time it is chosen.
-    const Json fixed = object({{"type", Json(type)}, {"front", Json(m_front)}, {"back", Json(m_back)}, {"seed", Json(1.0 + m_ticks % 100000)}});
+    Json fixed = object({{"type", Json(type)}, {"front", Json(m_front)}, {"back", Json(m_back)}, {"seed", Json(1.0 + m_ticks % 100000)}});
+    if (m_smartAt >= 0) for (const char* k : {"front", "back", "seed"}) if (m_smartArgs.contains(k)) fixed[k] = m_smartArgs.at(k);
     Form f;
     f.title = t->at("label").asString();
     for (const Json& v : t->at("values").asArray()) {

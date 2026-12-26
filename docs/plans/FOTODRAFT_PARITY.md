@@ -14,20 +14,20 @@
 | القسم | شغال | جزئي | ناقص | مش عندنا |
 |---|---|---|---|---|
 | الأدوات | 11 | 29 | 22 | 0 |
-| File | 5 | 10 | 9 | 1 |
+| File | 5 | 11 | 8 | 1 |
 | Edit | 19 | 8 | 11 | 0 |
 | Image | 23 | 9 | 10 | 0 |
-| Layer | 45 | 11 | 12 | 0 |
+| Layer | 45 | 12 | 12 | 0 |
 | Type | 6 | 2 | 5 | 0 |
 | Select | 10 | 2 | 10 | 0 |
-| Filter | 15 | 20 | 9 | 1 |
+| Filter | 16 | 20 | 8 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 9 | 9 | 12 | 1 |
 | الجديد في الإصدار 28 | 2 | 3 | 10 | 1 |
-| من فهرس دروس Tooltorial | 5 | 6 | 34 | 0 |
+| من فهرس دروس Tooltorial | 5 | 7 | 33 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **162** | **117** | **155** | **6** |
+| **المجموع** | **163** | **120** | **152** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -136,7 +136,7 @@
 | Open… | `Open…` | جزئي | بيوقف الواجهة، والصيغ الناقصة تحت | 1 |
 | Open Recent | `Open Recent` | شغال | - | - |
 | Browse in Bridge | - | مش عندنا | برنامج تاني عند Adobe، المقابل AssetDraft | - |
-| Open As / Open as Smart Object | `Open as Smart Object…` | ناقص | - | 7 |
+| Open As / Open as Smart Object | `Open as Smart Object…` | جزئي | الناقص: Open As | 7 |
 | Close | `Close` | شغال | - | - |
 | Close All / Close Others | `Close All`<br>`Close Others` | شغال | - | - |
 | Save | `Save` | جزئي | بيوقف الواجهة | 1 |
@@ -148,7 +148,7 @@
 | Export Layers / Layer Comps / Paths | `Export > Save for Web…`<br>`Export > Layers to Files…`<br>`Export > Artboards to Files…`<br>`Export > Layer Comps to Files…`<br>`Export > Color Lookup Tables…`<br>`Export > Paths to SVG…`<br>`Export > Render Video…` | ناقص | - | 8 |
 | Generate Image Assets | - | ناقص | - | 8 |
 | Place على طبقة أو Frame | `Place on Layer…` | جزئي | بتتقص على شكل الطبقة وتتحرك جواها. ناقص أداة Frame نفسها، وإبراز الصف وقت السحب | 7 |
-| Place Embedded / Place Linked | `Place…` | جزئي | بتدخل بكسلات مش Smart Object | 7 |
+| Place Embedded / Place Linked | `Place…` | جزئي | بتدخل Smart Object. الناقص: المربوط بملف | 7 |
 | Package | `Package…`<br>`Place Linked…` | ناقص | - | 7 |
 | Automate: Batch, Photomerge, HDR, Contact Sheet | `Automate > Batch…`<br>`Automate > PDF Presentation…`<br>`Automate > Contact Sheet…`<br>`Automate > Conditional Mode Change…`<br>`Automate > Lens Correction…`<br>`Automate > Merge to HDR…`<br>`Automate > Photomerge…`<br>`Automate > Crop and Straighten Photos` | ناقص | - | 9 |
 | Automate > Fit Image | `Automate > Fit Image…` | شغال | - | - |
@@ -298,7 +298,8 @@
 | Layer Mask > Disable | `Layer Mask > Turn On or Off` | شغال | - | - |
 | Vector Mask | `Vector Mask > Reveal All`<br>`Vector Mask > Hide All`<br>`Vector Mask > Current Path` | ناقص | - | 4 |
 | Create Clipping Mask | `Create Clipping Mask` | شغال | - | - |
-| Smart Objects | `Smart Objects > Convert to Smart Object`<br>`Smart Objects > New Smart Object via Copy`<br>`Smart Objects > Edit Contents`<br>`Smart Objects > Replace Contents…`<br>`Smart Objects > Export Contents…`<br>`Smart Objects > Convert to Linked…`<br>`Smart Objects > Convert to Layers`<br>`Smart Objects > Stack Mode`<br>`Smart Filter` | ناقص | - | 7 |
+| Smart Objects | `Smart Objects > Convert to Smart Object`<br>`Smart Objects > New Smart Object via Copy`<br>`Smart Objects > Edit Contents`<br>`Smart Objects > Replace Contents…`<br>`Smart Objects > Export Contents…`<br>`Smart Objects > Convert to Layers`<br>`Smart Filter > Disable or Enable Smart Filters`<br>`Smart Filter > Filter Mask from Selection`<br>`Smart Filter > Invert Filter Mask`<br>`Smart Filter > Delete Filter Mask`<br>`Smart Filter > Clear Smart Filters` | جزئي | التحويل والنسخة المستقلة وتعديل المحتوى واستبداله وتصديره وفكه لطبقات، والفلاتر الذكية بترتيبها ودمجها وماسكها. الناقص: الرسم على ماسك الفلاتر، وحفظه في PSD كعنصر ذكي | 7 |
+| Smart Objects: المربوط بملف، وStack Mode | `Smart Objects > Convert to Linked…`<br>`Smart Objects > Stack Mode` | ناقص | - | 7 |
 | Video Layers | `Video Layers` | ناقص | - | 9 |
 | New Layer Based Slice | `New Layer Based Slice` | ناقص | - | 8 |
 | Rasterize | `Rasterize` | شغال | - | - |
@@ -383,7 +384,7 @@
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
 | Last Filter | `Last Filter` | شغال | - | - |
-| Convert for Smart Filters | `Convert for Smart Filters` | ناقص | - | 7 |
+| Convert for Smart Filters | `Convert for Smart Filters` | شغال | - | - |
 | Neural Filters | - | مش عندنا | خدمة وموديلات Adobe. المقابل اللي ينفع على الجهاز في المرحلة 10 | 10 |
 | Filter Gallery | `Filter Gallery…` | جزئي | الـ 47 فلتر، والطبقات فوق بعض وترتيبها وإخفاؤها. الناقص: تحميل Texture من ملف، واختيار لون Neon Glow من لوحة ألوان (دلوقتي من اللون الأمامي) | 6 |
 | Camera Raw Filter | `RawDraft…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. وRemove وHeal وClone وRed Eye، والماسك من كذا جزء (Add وSubtract وIntersect)، والـ Profiles بقوتها (24 شكل بتوعنا)، وثلاث LUTs، وSnapshots، وقوة الـ Preset واستيراده وتصديره، والـ Upright Guided وConstrain Crop. الناقص: Lens Blur، وماسك Subject وSky وPeople، وHDR، والـ Denoise بالذكاء، ومزامنة كذا صورة. ملفات الكاميرات بتتفتح فيها على طول: DNG وCR2 وNEF وARW وRW2 وORF وPEF، والحرارة بالكلفن، واللي فوق الأبيض بيرجع. لسه: CR3 وRAF وsRAW | 6 |
@@ -571,7 +572,7 @@
 | Content-Aware Fill بنافذته وContent-Aware Scale (درس 224, 228) | - | ناقص | - | 5 |
 | Liquify على الوش: عين وأنف وبق (درس 238) | - | ناقص | - | 6 |
 | Split Warp (درس 245) | - | ناقص | - | 4 |
-| Smart Objects: تعديل المحتوى واستبداله وربطه وتجميعه وفكه لطبقات (درس 249–252) | - | ناقص | - | 7 |
+| Smart Objects: تعديل المحتوى واستبداله وربطه وتجميعه وفكه لطبقات (درس 249–252) | - | جزئي | الناقص: الربط بملف والتجميع | 7 |
 | Flame وTree وPicture Frame (درس 299) | - | ناقص | - | 6 |
 | لف التصميم على أسطوانة، وMockup (درس 329–330) | - | ناقص | - | 7 |
 | بانوراما 360 (درس 333) | - | ناقص | - | 9 |

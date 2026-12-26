@@ -52,6 +52,9 @@ $F/foto-bench 4000 3000 3 /tmp
 - شوف الـ PRs المفتوحة الأول. لو الملف في واحد منهم، ما تلمسهوش: استنى، أو حط الجديد في ملف جديد.
 - زوّد، ما تغيّرش. قيمة افتراضية جديدة لازم تسيب FilmDraft زي ما هو بالبكسل.
 - كل تعديل مشترك في PR صغير لوحده، قبل الشغل اللي محتاجه.
+- قبل أي ملف مشترك: اقرا تعليقات الـ PRs المفتوحة، واكتب الأول على الـ PR بتاعك إنك هتلمسه.
+- كل وكيل بيدمج PRs بتاعته. الدمج بيمسح الفرع، والـ CI بتاع اللي مبني فوقه بيقع لو لسه شغال: استنى اللي فوق يخلص.
+- الاتفاق على DraftUI (#340، 26 ديسمبر 2026): `Widgets` و`Painter` و`Opening` و`StartWindow` و`StartProgress` عندك. تمرير القوايم والنوافذ (مكانها وسحبها وقفلها) عند وكيل FilmDraft، وتوصيلهم في FotoDraft عليك لما يوصلوا `main`.
 
 **أرقام وأسامي محجوزة:**
 - قيود REG: ليك من **REG-400 لـ REG-499**. وكيل FilmDraft بيكمّل من 329. لو تعارض ظهر في `ENGINE_CHANGE_REGISTER.md` وقت الدمج، خلّي صفوف الجهتين.
@@ -199,13 +202,14 @@ $F/foto-bench 4000 3000 3 /tmp
 - [x] Liquify، من غير الوشوش.
 - [x] Lens Correction، من غير ملفات العدسات.
 - [ ] Perspective Warp، Puppet Warp.
-- [ ] نافذة فلتر بمعاينة قبل وبعد، وSmart Filters بعد المرحلة 7.
+- [ ] نافذة فلتر بمعاينة قبل وبعد، وSmart Filters (اتعملت).
 - المحرك فيه مؤثرات صورة لـ FilmDraft بمسار معالج وكارت (`engine/src/effects/PictureEffects.cpp`). استخدم الحساب، بس FotoDraft بيدمج بلون المستند مش بالضوء الخطي: قارن قبل ما تعتمد.
 
 ### المرحلة 7: النص والأشكال وSmart Objects
 - [ ] لوحتين Character وParagraph، نص على مسار وجوه شكل، OpenType، Warp Text، Convert to Shape. والعربي كامل: كشيدة، أشكال بديلة، تشكيل.
 - [ ] الأشكال: عمليات بوليانية، مضلع ونجمة وشكل مخصص، تعديل النقط، وتدرّج وباترن في الملء والإطار.
-- [ ] Smart Objects مدمجة ومربوطة، وتعديل المحتوى، والتحويل من غير فقد. وArtboards وLayer Comps وFrame.
+- [x] Smart Objects مدمجة، وتعديل المحتوى، والتحويل من غير فقد، والفلاتر الذكية.
+- [ ] Smart Objects مربوطة بملف. وArtboards وLayer Comps وFrame.
 - [ ] Pattern Overlay، وكنتور التأثيرات وخامتها، وعدة نسخ من نفس التأثير.
 
 ### المرحلة 8: الملفات
@@ -293,3 +297,4 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | Filter Gallery | `foto/gallery` على `foto/liquify` | الـ 47 فلتر في `FiltersGallery.cpp`، كل واحد بيشتغل على مربعات من الصفحة وجزء الصورة بيطلع زي ما هو في الصورة كلها بالظبط. النافذة في `ui/Gallery.cpp`، وصورها المصغرة من صورة المستخدم نفسها. اللي بعده: Smart Filters والدبابيس على الصورة |
 | 26 ديسمبر 2026 | Lens Correction وShape Blur وCustom | `foto/lens` على `foto/gallery` | في `FiltersMore.cpp`. اللي بعده: Smart Filters والدبابيس على الصورة، وDisplace |
 | 26 ديسمبر 2026 | العناصر وشاشة الفتح جوه DraftUI (طلب المالك) | `foto/opening` على `foto/lens` | `Painter.h` و`Widgets.h` و`Opening.h` و`StartWindow.h`. رسم FotoDraft قبل وبعد متطابق بكسل ببكسل في كل مشاهد `pictures.json`. اللي بعده: Smart Filters |
+| 26 ديسمبر 2026 | Smart Objects وSmart Filters | `foto/smart` على `foto/opening` | `Smart.cpp` في المحرك وفي `ui/`: الطبقة بتشيل مستند كامل جواها وبتترسم منه، وكل فلتر أمر محفوظ بقيمه بيتعاد لما اللي تحته يتغيّر. اللي بعده: الدبابيس على الصورة، والمربوط بملف، وPuppet Warp وPerspective Warp |

@@ -25,7 +25,10 @@
   "three": {"en": "Select three layers or more", "ar": "اختار تلات طبقات أو أكتر"},
   "turned": {"en": "Nothing was transformed yet", "ar": "لسه ما حوّلتش حاجة"},
   "pointText": {"en": "Select a line of text", "ar": "اختار نص سطر حر"},
-  "boxText": {"en": "Select a paragraph of text", "ar": "اختار نص فقرة"}
+  "boxText": {"en": "Select a paragraph of text", "ar": "اختار نص فقرة"},
+  "smart": {"en": "Select a smart object", "ar": "اختار عنصر ذكي"},
+  "smartFilters": {"en": "The layer has no smart filters", "ar": "الطبقة مالهاش فلاتر ذكية"},
+  "smartMask": {"en": "The smart filters have no mask", "ar": "الفلاتر الذكية مالهاش ماسك"}
  },
  "tools": [
   [
@@ -135,7 +138,7 @@
    "items": [
     {"en": "New…", "ar": "جديد…", "ui": "file.new", "key": "Ctrl+N"},
     {"en": "Open…", "ar": "فتح…", "ui": "file.open", "key": "Ctrl+O"},
-    {"en": "Open as Smart Object…", "ar": "فتح كعنصر ذكي…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Open as Smart Object…", "ar": "فتح كعنصر ذكي…", "ui": "file.openSmart"},
     {"en": "Open Recent", "ar": "فتح الأخيرة", "dynamic": "recent"},
     "-",
     {"en": "Close", "ar": "إغلاق", "ui": "file.close", "key": "Ctrl+W", "needs": "doc"},
@@ -440,7 +443,17 @@
       {"en": "Scale Effects…", "ar": "مقاس التأثيرات…", "later": "Not yet", "laterAr": "لسه"}
      ]
     },
-    {"en": "Smart Filter", "ar": "فلتر ذكي", "later": "Not yet", "laterAr": "لسه"},
+    {
+     "en": "Smart Filter",
+     "ar": "فلتر ذكي",
+     "items": [
+      {"en": "Disable or Enable Smart Filters", "ar": "إيقاف أو تشغيل الفلاتر الذكية", "do": "smart.filters", "needs": "smartFilters"},
+      {"en": "Filter Mask from Selection", "ar": "ماسك الفلاتر من التحديد", "do": "smart.mask", "args": {"from": "selection"}, "needs": "smartFilters"},
+      {"en": "Invert Filter Mask", "ar": "عكس ماسك الفلاتر", "do": "smart.mask", "args": {"from": "invert"}, "needs": "smartFilters"},
+      {"en": "Delete Filter Mask", "ar": "مسح ماسك الفلاتر", "do": "smart.mask", "args": {"from": "delete"}, "needs": "smartMask"},
+      {"en": "Clear Smart Filters", "ar": "مسح الفلاتر الذكية", "do": "smart.filters", "args": {"clear": true}, "needs": "smartFilters"}
+     ]
+    },
     "-",
     {
      "en": "New Fill Layer",
@@ -508,13 +521,13 @@
      "en": "Smart Objects",
      "ar": "عناصر ذكية",
      "items": [
-      {"en": "Convert to Smart Object", "ar": "تحويل لعنصر ذكي", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "New Smart Object via Copy", "ar": "نسخة مستقلة", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Edit Contents", "ar": "تعديل المحتوى", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Replace Contents…", "ar": "استبدال المحتوى…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Export Contents…", "ar": "تصدير المحتوى…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Convert to Smart Object", "ar": "تحويل لعنصر ذكي", "do": "smart.convert", "needs": "layer"},
+      {"en": "New Smart Object via Copy", "ar": "نسخة مستقلة", "do": "smart.copy", "needs": "smart"},
+      {"en": "Edit Contents", "ar": "تعديل المحتوى", "ui": "smart.edit", "needs": "smart"},
+      {"en": "Replace Contents…", "ar": "استبدال المحتوى…", "ui": "smart.replace", "needs": "smart"},
+      {"en": "Export Contents…", "ar": "تصدير المحتوى…", "ui": "smart.export", "needs": "smart"},
       {"en": "Convert to Linked…", "ar": "تحويل لمربوط…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Convert to Layers", "ar": "تحويل لطبقات", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Convert to Layers", "ar": "تحويل لطبقات", "do": "smart.layers", "needs": "smart"},
       {"en": "Stack Mode", "ar": "وضع الرصّة", "later": "Not yet", "laterAr": "لسه"}
      ]
     },
@@ -741,7 +754,7 @@
    "items": [
     {"en": "Last Filter", "ar": "آخر فلتر", "ui": "filter.last", "key": "Ctrl+Alt+F", "needs": "lastFilter"},
     "-",
-    {"en": "Convert for Smart Filters", "ar": "تجهيز للفلاتر الذكية", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Convert for Smart Filters", "ar": "تجهيز للفلاتر الذكية", "ui": "smart.ready", "needs": "layer"},
     "-",
     {"en": "Filter Gallery…", "ar": "معرض الفلاتر…", "ui": "filter.gallery", "needs": "pixels"},
     {"en": "Adaptive Wide Angle…", "ar": "زاوية واسعة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+A"},
