@@ -19,5 +19,12 @@
   "newDocument": [["act", "file.new"], ["press", "shelf:Print"], ["press", "preset:0"]],
   "preferences": [["open", "{photo}"], ["act", "app.preferences", {"page": "Tools"}]],
   "shortcuts": [["open", "{photo}"], ["act", "help.keys"], ["press", "keys.page:Menus"], ["press", "keys:File > New…"]],
-  "toolbar": [["open", "{photo}"], ["act", "app.toolbar"]]
+  "toolbar": [["open", "{photo}"], ["act", "app.toolbar"]],
+  "guides": [["open", "{photo}"], ["act", "panel.navigator"], ["do", "guide.layout", {"columns": 3, "gutterX": 30, "margins": true, "left": 60, "top": 60, "right": 60, "bottom": 60}]],
+  "compare": [["open", "{photo}"], ["act", "panel.histogram"], ["do", "adjust.new", {"type": "bw"}], ["act", "view.compare"]],
+  "tiles": [["open", "{photo}"], ["new", 900, 900, "#E06400"], ["new", 600, 900, "#224466"], ["act", "view.arrange", {"how": "3s"}], ["act", "panel.info"]],
+  "imageSize": [["open", "{photo}"], ["act", "dialog.imageSize"]],
+  "canvasSize": [["open", "{photo}"], ["act", "dialog.canvasSize"]],
+  "straighten": [["open", "{photo}"], ["press", "tool:crop"], ["press", "opt:level"], ["drag", 300, 500, 800, 540]],
+  "menus": [["open", "{photo}"], ["act", "app.menus"], ["press", "menus.page:Layer"]]
 }

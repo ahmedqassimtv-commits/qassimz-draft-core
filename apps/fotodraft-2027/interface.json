@@ -284,7 +284,7 @@
     {"en": "Convert to Profile…", "ar": "تحويل لبروفايل…", "later": "Not yet", "laterAr": "لسه"},
     "-",
     {"en": "Keyboard Shortcuts…", "ar": "اختصارات الكيبورد…", "ui": "help.keys", "key": "Ctrl+Alt+Shift+K"},
-    {"en": "Menus…", "ar": "القوايم…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Menus…", "ar": "القوايم…", "ui": "app.menus", "key": "Ctrl+Alt+Shift+M"},
     {"en": "Toolbar…", "ar": "شريط الأدوات…", "ui": "app.toolbar"},
     {"en": "Preferences…", "ar": "التفضيلات…", "key": "Ctrl+K", "ui": "app.preferences"}
    ]

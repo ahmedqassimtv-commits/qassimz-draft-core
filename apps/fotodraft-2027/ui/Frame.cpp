@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <functional>
 #include <initializer_list>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -564,11 +565,34 @@ void Editor::drawOptions(const Rect& r) {
         num("tolerance", "Tolerance", 46, m_opt.tolerance, 0, 255, "");
         chk("contiguous", "Contiguous", m_opt.contiguous);
     } else if (id == "crop") {
-        pickOne("ratio", "", 128, {{"free", "Any ratio"}, {"original", "Original ratio"}, {"1:1", "1 : 1 (Square)"}, {"4:5", "4 : 5"}, {"5:7", "5 : 7"}, {"2:3", "2 : 3"}, {"3:4", "3 : 4"}, {"9:16", "9 : 16"}, {"5:4", "5 : 4"}, {"7:5", "7 : 5"}, {"3:2", "3 : 2"}, {"4:3", "4 : 3"}, {"16:9", "16 : 9"}}, m_opt.ratio, [this](const std::string& k) { m_opt.ratio = k; fitCrop(); });
+        pickOne("ratio", "", 128, {{"free", "Any ratio"}, {"size", "W \u00D7 H \u00D7 Resolution"}, {"original", "Original ratio"}, {"1:1", "1 : 1 (Square)"}, {"4:5", "4 : 5"}, {"5:7", "5 : 7"}, {"2:3", "2 : 3"}, {"3:4", "3 : 4"}, {"9:16", "9 : 16"}, {"5:4", "5 : 4"}, {"7:5", "7 : 5"}, {"3:2", "3 : 2"}, {"4:3", "4 : 3"}, {"16:9", "16 : 9"}}, m_opt.ratio, [this](const std::string& k) { m_opt.ratio = k; fitCrop(); });
         if (m_opt.ratio.find(':') != std::string::npos) ic("turn", "swap", "Turn the ratio round", [this] { const auto i = m_opt.ratio.find(':'); m_opt.ratio = m_opt.ratio.substr(i + 1) + ":" + m_opt.ratio.substr(0, i); fitCrop(); });
+        if (m_opt.ratio == "size") {
+            const auto size = [&](const char* key, const char* name, float& v, const char* unit) { number(std::string("opt:") + key, name, {x, y, 104, h}, v, 1, 30000, 1, unit, [this, &v](double n, bool) { v = static_cast<float>(n); fitCrop(); }); x += 110; };
+            if (fits(224)) { size("cropW", "W", m_opt.cropW, "px"); size("cropH", "H", m_opt.cropH, "px"); }
+            if (fits(110)) size("cropPpi", "", m_opt.cropPpi, "ppi");
+            ic("turn", "swap", "Swap width and height  (X)", [this] { std::swap(m_opt.cropW, m_opt.cropH); fitCrop(); });
+        }
         if (m_opt.ratio != "free") btn("clear", "Clear", [this] { m_opt.ratio = "free"; });
         rule();
+        ic("level", "ruler", "Straighten: draw a line along what should be level  (Ctrl)", [this] { m_levelling = !m_levelling && m_crop; }, m_levelling);
+        if (fits(60)) {
+            const float gx = x;
+            ic("overlay", "swatches", "Lines over the crop  (O)", [this, gx, y, h] {
+                std::vector<Row> rows;
+                for (const auto& [k, n] : {std::pair{"thirds", "Rule of Thirds"}, {"grid", "Grid"}, {"diagonal", "Diagonal"}, {"triangle", "Triangle"}, {"golden", "Golden Ratio"}, {"spiral", "Golden Spiral"}}) { Row q; q.label = n; q.ui = k; q.check = setting("crop.overlay") == k ? "on" : ""; rows.push_back(q); }
+                Row line;
+                line.separator = true;
+                rows.push_back(line);
+                for (const auto& [k, n] : {std::pair{"auto", "Auto Show Overlay"}, {"always", "Always Show Overlay"}, {"never", "Never Show Overlay"}}) { Row q; q.label = n; q.ui = std::string("show:") + k; q.check = setting("crop.show") == k ? "on" : ""; rows.push_back(q); }
+                openMenu(rows, gx, y + h + 4, [this](const Row& q) { if (q.ui.starts_with("show:")) set("crop.show", q.ui.substr(5)); else set("crop.overlay", q.ui); });
+            });
+            const float sx = x;
+            ic("gear", "adjust", "Crop settings", [this, sx, y, h] { cropMenu(sx, y + h + 4); });
+        }
+        rule();
         chk("delete", "Delete cropped pixels", m_opt.deleteCropped);
+        pickOne("cropFill", "Fill", 122, {{"clear", "Transparent"}, {"back", "Background colour"}}, m_opt.cropFill, [this](const std::string& k) { m_opt.cropFill = k; });
         rule();
         if (m_crop) {
             btn("cancel", "Cancel", [this] { finishTool(false); });
@@ -832,6 +856,17 @@ void Editor::drawOver() {
         if (t == "marquee" || t == "rectangle" || t == "type" || (t == "zoom" && !m_opt.scrubby)) two({P(a), {b[0], a[1]}, P(b), {a[0], b[1]}, P(a)});
         else if (t == "ellipseMarquee" || t == "ellipse") two(round((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, std::fabs(b[0] - a[0]) / 2, std::fabs(b[1] - a[1]) / 2));
         else if (t == "line" || t == "gradient") two({P(a), P(b)});
+        else if (t == "level") {
+            two({P(a), P(b)});
+            double by = std::atan2(m_drag.y1 - m_drag.y0, m_drag.x1 - m_drag.x0) * 180 / std::numbers::pi;
+            while (by > 45) by -= 90;
+            while (by <= -45) by += 90;
+            const std::string s = trimmed(by, 1) + "\u00B0";
+            const float w = measure(s, 11, 400, true) + 16;
+            const Rect tag{std::min(m_mouse.x + 14, m_view.right() - w - 4), std::min(m_mouse.y + 16, m_view.bottom() - 28), w, 22};
+            m_c->fillRoundRect(tag, 5, rgba(0x111111E6));
+            text(s, tag, 11, C::white, 400, 1, true);
+        }
         else if (t == "lasso") { std::vector<Canvas::Point> p; for (const auto& [x, y] : m_drag.points) p.push_back(P(toScreen(x, y))); if (p.size() > 1) two(p); }
         if (t == "marquee" || t == "ellipseMarquee" || t == "rectangle" || t == "ellipse" || t == "move" || t == "line") {  // the size, or how far, beside the pointer
             const std::string s = trimmed(t == "move" ? m_drag.x1 - m_drag.x0 : std::fabs(m_drag.x1 - m_drag.x0), 0) + (t == "move" ? ", " : " \u00D7 ") + trimmed(t == "move" ? m_drag.y1 - m_drag.y0 : std::fabs(m_drag.y1 - m_drag.y0), 0) + " px";
@@ -863,17 +898,14 @@ void Editor::drawOver() {
     if (m_box || m_crop) {
         const auto q = boxOnScreen();
         if (m_crop) {
-            const Color shade = rgba(0x000000A0);
+            const auto dark = static_cast<unsigned>(std::lround(std::clamp(settingNumber("crop.opacity"), 0.0, 100.0) * 2.55));
+            const Color shade = !turnedOn("crop.outside") ? C::pasteboard : turnedOn("crop.shield") ? Color{(C::black.rgba & ~0xFFu) | dark} : Color{C::black.rgba & ~0xFFu};
             const float l = q[0][0], t = q[0][1], r = q[2][0], b = q[2][1];
             m_c->fillRect({m_view.x, m_view.y, m_view.w, t - m_view.y}, shade);
             m_c->fillRect({m_view.x, b, m_view.w, m_view.bottom() - b}, shade);
             m_c->fillRect({m_view.x, t, l - m_view.x, b - t}, shade);
             m_c->fillRect({r, t, m_view.right() - r, b - t}, shade);
-            for (int i = 1; i < 3; ++i) {
-                const float gx = l + (r - l) * static_cast<float>(i) / 3, gy = t + (b - t) * static_cast<float>(i) / 3;
-                m_c->line({gx, t}, {gx, b}, 1, rgba(0xFFFFFF55));
-                m_c->line({l, gy}, {r, gy}, 1, rgba(0xFFFFFF55));
-            }
+            drawCropGuide({l, t, r - l, b - t});
         }
         m_c->polyline({P(q[0]), P(q[1]), P(q[2]), P(q[3]), P(q[0])}, 1.4f, accentLine);
         for (std::size_t i = 0; i < 8; ++i) {
@@ -1093,6 +1125,20 @@ void Editor::openMenu(std::vector<Row> rows, float x, float y, std::function<voi
         if (!open.empty()) { Row line; line.separator = true; open.insert(open.begin(), std::move(line)); }
         rows.insert(rows.erase(it), open.begin(), open.end());
     }
+    // What the person took out of a menu; the last row brings it back until the menu closes.
+    if (!pick && !m_allRows) {
+        const auto thin = [](const auto& self, std::vector<Row>& in) -> bool {
+            bool any = false;
+            for (Row& k : in) any = self(self, k.items) || any;
+            any = std::erase_if(in, [](const Row& k) { return k.hidden; }) > 0 || any;
+            while (!in.empty() && in.front().separator) in.erase(in.begin());
+            while (!in.empty() && in.back().separator) in.pop_back();
+            in.erase(std::unique(in.begin(), in.end(), [](const Row& a, const Row& b) { return a.separator && b.separator; }), in.end());
+            return any;
+        };
+        if (thin(thin, rows) && bar >= 0) { Row line, all; line.separator = true; all.label = "Show All Menu Items"; all.ui = "menu.all"; all.args = object({{"bar", Json(bar)}}); rows.push_back(line); rows.push_back(all); }
+    }
+    m_allRows = false;
     if (const auto it = std::ranges::find(rows, "workspace.reset", &Row::ui); it != rows.end()) {
         std::vector<Row> own;
         for (const Space& k : m_spaces) { Row q; q.label = k.name; q.ui = "workspace"; q.args = object({{"name", Json(k.name)}}); q.check = "space." + k.name; own.push_back(std::move(q)); }
@@ -1199,9 +1245,20 @@ void Editor::drawPopup(std::size_t at) {
         const Row& k = p.rows[i];
         if (k.separator) continue;
         const Rect b = row(i);
+        if (!k.tint.empty() && turnedOn("interface.menuColours")) if (const auto tint = tintOf(k.tint)) {
+            const Painter::Plain plain(m_painter);
+            m_c->fillRoundRect({b.x + 2, b.y + 1, b.w - 4, b.h - 2}, 4, Color{(tint->rgba & ~0xFFu) | 0x48u});
+        }
         hit({b.x, b.y, b.w, b.h + p.layout.gap}, "menu:" + std::to_string(at) + ":" + std::to_string(i)).down = [this, k, pick = p.pick, reason = p.why[i], sub = !k.items.empty()](const Mouse&) {
             if (sub) return;
             if (!reason.empty()) { say(k.label + ": " + reason); return; }
+            if (k.ui == "menu.all") {  // the same menu, with all there is in it
+                const auto i = static_cast<std::size_t>(k.args.at("bar").asNumber());
+                const float x = m_popups.front().x, y = m_popups.front().y;
+                m_allRows = true;
+                openMenu(m_spec.menus[i].items, x, y, {}, static_cast<int>(i));
+                return;
+            }
             closeMenus();
             pick ? pick(k) : choose(k);
         };

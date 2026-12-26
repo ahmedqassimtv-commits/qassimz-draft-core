@@ -493,7 +493,7 @@ void Editor::panelAct(const std::string& what) {
         Form f;
         f.title = "New Snapshot";
         FormItem i;
-        i.kind = FormKind::Text; i.key = "name"; i.label = "Name"; i.text = "Snapshot " + std::to_string(m_info.at("snapshots").size()); f.items.push_back(i);
+        i.kind = FormKind::Words; i.key = "name"; i.label = "Name"; i.text = "Snapshot " + std::to_string(m_info.at("snapshots").size()); f.items.push_back(i);
         i = {}; i.kind = FormKind::Choice; i.key = "from"; i.label = "From"; i.text = "document"; i.choices = {{"document", "Full Document"}, {"merged", "Merged Layers"}, {"layer", "Current Layer"}}; f.items.push_back(i);
         f.done = [this](Form& k) { return run("snapshot.new", object({{"name", Json(k.find("name")->text)}, {"from", Json(k.find("from")->text)}})); };
         openForm(std::move(f));

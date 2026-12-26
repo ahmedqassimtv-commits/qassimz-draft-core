@@ -13,21 +13,21 @@
 
 | القسم | شغال | جزئي | ناقص | مش عندنا |
 |---|---|---|---|---|
-| الأدوات | 5 | 21 | 36 | 0 |
+| الأدوات | 6 | 20 | 36 | 0 |
 | File | 5 | 10 | 9 | 1 |
-| Edit | 17 | 7 | 13 | 0 |
-| Image | 19 | 10 | 13 | 0 |
+| Edit | 18 | 7 | 12 | 0 |
+| Image | 20 | 9 | 13 | 0 |
 | Layer | 41 | 13 | 14 | 0 |
 | Type | 2 | 2 | 9 | 0 |
 | Select | 10 | 2 | 10 | 0 |
 | Filter | 8 | 9 | 19 | 1 |
-| View | 8 | 3 | 8 | 0 |
-| Plugins وWindow وHelp | 6 | 7 | 15 | 1 |
-| الجديد في الإصدار 28 | 1 | 2 | 12 | 1 |
-| من فهرس دروس Tooltorial | 4 | 2 | 39 | 0 |
+| View | 12 | 4 | 5 | 0 |
+| Plugins وWindow وHelp | 7 | 8 | 14 | 1 |
+| الجديد في الإصدار 28 | 2 | 2 | 11 | 1 |
+| من فهرس دروس Tooltorial | 4 | 4 | 37 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **126** | **92** | **203** | **6** |
+| **المجموع** | **135** | **94** | **195** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -53,7 +53,7 @@
 | Quick Selection | `tool:quickSelect` | ناقص | - | 4 |
 | Selection Brush | - | ناقص | - | 4 |
 | Magic Wand | `tool:wand` | جزئي | مقاس العينة | 4 |
-| Crop | `tool:crop` | جزئي | نسب جاهزة، Straighten، تدوير الإطار | 4 |
+| Crop | `tool:crop` | جزئي | تدوير الإطار بالإيد، وقوالب محفوظة، وContent-Aware Fill | 4 |
 | Perspective Crop | `tool:perspectiveCrop` | ناقص | - | 4 |
 | Slice / Slice Select | - | ناقص | - | 8 |
 | Frame | `tool:frame` | ناقص | - | 7 |
@@ -99,7 +99,7 @@
 | Triangle / Polygon / Star / Custom Shape | `tool:polygon` | ناقص | - | 7 |
 | Hand | `tool:hand` | شغال | - | - |
 | Rotate View | - | ناقص | - | 3 |
-| Zoom | `tool:zoom` | جزئي | السحب لتكبير متدرّج أو مستطيل | 3 |
+| Zoom | `tool:zoom` | شغال | - | - |
 | Foreground / Background (X, D) | - | شغال | - | - |
 | Quick Mask (Q) | - | ناقص | الزرار ظاهر ومعطّل | 4 |
 | Screen Modes (F) | - | جزئي | زي صف View | 3 |
@@ -176,7 +176,7 @@
 | Presets | `Preset Manager…` | ناقص | - | 8 |
 | Color Settings / Assign Profile / Convert to Profile | `Color Settings…`<br>`Assign Profile…`<br>`Convert to Profile…` | ناقص | - | 2 |
 | Keyboard Shortcuts… | `Keyboard Shortcuts…` | شغال | - | - |
-| Menus: إخفاء الأوامر وتلوينها | `Menus…` | ناقص | - | 3 |
+| Menus: إخفاء الأوامر وتلوينها | `Menus…` | شغال | - | - |
 | Toolbar… | `Toolbar…` | شغال | - | - |
 | Preferences | `Preferences…` | جزئي | تسع صفحات بكل اللي عندنا ليه إعداد. اللي جاي مع مراحله: Color، وTransparency، وPlugins، وScratch، وType | 10 |
 
@@ -212,8 +212,8 @@
 | Equalize | `Adjustments > Equalize` | شغال | - | - |
 | Clarity and Dehaze, Grain, Light (طبقات ضبط جديدة) | - | ناقص | مذكورة في فهرس الدليل الرسمي | 6 |
 | Auto Tone / Auto Contrast / Auto Color | `Auto Tone`<br>`Auto Contrast`<br>`Auto Color` | جزئي | من غير نافذة الخيارات، والأرقام مش متقارنة بـ Photoshop نفسه | 6 |
-| Image Size… | `Image Size…` | جزئي | طرق الحساب والوحدات والدقة | 6 |
-| Canvas Size… | `Canvas Size…` | جزئي | نسبي ولون الامتداد | 4 |
+| Image Size… | `Image Size…` | جزئي | Preserve Details 2.0، والمعاينة جوه النافذة | 6 |
+| Canvas Size… | `Canvas Size…` | شغال | - | - |
 | Image Rotation > 180° | `Image Rotation > 180°` | شغال | - | - |
 | Image Rotation > 90° CW | `Image Rotation > 90° Clockwise` | شغال | - | - |
 | Image Rotation > 90° CCW | `Image Rotation > 90° Counter Clockwise` | شغال | - | - |
@@ -409,18 +409,20 @@
 | 100% | `100%` | شغال | - | - |
 | 200% | `200%` | شغال | - | - |
 | Fit Layer on Screen | `Fit Layer on Screen` | شغال | - | - |
-| Print Size / Pixel Aspect Ratio | `Print Size`<br>`Pixel Aspect Ratio` | ناقص | - | 3 |
+| Print Size | `Print Size` | شغال | - | - |
+| Pixel Aspect Ratio | `Pixel Aspect Ratio` | ناقص | - | 3 |
 | Proof Setup / Proof Colors / Gamut Warning | `Proof Setup > Custom…`<br>`Proof Setup > Working CMYK`<br>`Proof Setup > Internet Standard RGB (sRGB)`<br>`Proof Setup > Color Blindness: Red`<br>`Proof Setup > Color Blindness: Green`<br>`Proof Colors`<br>`Gamut Warning` | ناقص | - | 2 |
 | Pattern Preview | `Pattern Preview` | ناقص | - | 7 |
-| Quick Compare | `Quick Compare` | ناقص | تفاصيله في «الجديد في الإصدار 28» | 3 |
+| Quick Compare | `Quick Compare` | شغال | - | - |
 | Screen Mode (F) | `Screen Mode > Standard`<br>`Screen Mode > Full Screen with Menu Bar`<br>`Screen Mode > Full Screen` | جزئي | ملء الشاشة نفسه على Windows ما اتجربش بالعين لسه | 3 |
 | Extras | `Extras` | شغال | - | - |
 | Show > Grid / Pixel Grid | `Show > Grid`<br>`Show > Pixel Grid` | جزئي | المسافة ثابتة 100 بكسل، ومن غير التصاق | 4 |
 | Show > Layer Edges / Selection Edges | `Show > Layer Edges`<br>`Show > Selection Edges` | شغال | - | - |
-| Show > Guides / Smart Guides / Target Path، وأوامر Guides | `Show > Guides`<br>`Show > Smart Guides`<br>`Show > Target Path`<br>`Snap To > Guides`<br>`Snap To > Grid`<br>`Snap To > Layers`<br>`Snap To > Document Bounds`<br>`Guides > New Guide…`<br>`Guides > New Guide Layout…`<br>`Guides > Lock Guides`<br>`Guides > Clear Guides` | ناقص | - | 4 |
+| Show > Guides / Smart Guides، وSnap To، وأوامر Guides | `Show > Guides`<br>`Show > Smart Guides`<br>`Snap To > Guides`<br>`Snap To > Grid`<br>`Snap To > Layers`<br>`Snap To > Document Bounds`<br>`Guides > New Guide…`<br>`Guides > New Guide Layout…`<br>`Guides > Lock Guides`<br>`Guides > Clear Guides` | شغال | - | - |
+| Show > Target Path | `Show > Target Path` | ناقص | مع أداة القلم | 8 |
 | Rulers | `Rulers` | جزئي | وحدات غير البكسل، ونقل الصفر | 4 |
-| Snap | `Snap` | ناقص | - | 4 |
-| New Guide / Guide Layout / Lock / Clear | - | ناقص | مع صف Show | 4 |
+| Snap | `Snap` | شغال | - | - |
+| New Guide / Guide Layout / Lock / Clear | - | جزئي | لون لكل دليل لوحده | 4 |
 | Flip View / Rotate View | `Flip Horizontal`<br>`tool:rotateView` | ناقص | - | 3 |
 
 ## Plugins وWindow وHelp
@@ -432,7 +434,7 @@
 | Browse Plugins | `Browse Plugins…` | ناقص | - | 9 |
 | Adjustments | `Adjustments` | جزئي | قوالب جاهزة | 6 |
 | Color | `Color` | جزئي | سلايدرات RGB وHSL وCMYK، وآخر الألوان | 3 |
-| History | `History` | جزئي | لقطات، ومستند من خطوة | 5 |
+| History | `History` | جزئي | Non-Linear History | 5 |
 | Layers | `Layers` | جزئي | بحث وفلترة، ربط، ألوان الصفوف | 4 |
 | Properties | `Properties` | جزئي | Kerning، وFeather وInvert للماسك، وأزرار طبقة الضبط (قص، قبل، رجوع، إخفاء) | 7 |
 | Swatches | `Swatches` | جزئي | مجموعات، إضافة وحذف، .aco و.ase | 8 |
@@ -444,7 +446,7 @@
 | Brushes / Brush Settings | `Brushes`<br>`Brush Settings` | ناقص | - | 5 |
 | Character / Paragraph / Glyphs / Styles | `Character`<br>`Paragraph`<br>`Glyphs`<br>`Panels > Character Panel`<br>`Panels > Paragraph Panel`<br>`Panels > Glyphs Panel`<br>`Panels > Character Styles Panel`<br>`Panels > Paragraph Styles Panel` | ناقص | - | 7 |
 | Clone Source | `Clone Source` | ناقص | - | 5 |
-| Histogram / Info / Navigator | `Histogram`<br>`Info`<br>`Navigator` | ناقص | - | 3 |
+| Histogram / Info / Navigator | `Histogram`<br>`Info`<br>`Navigator` | جزئي | Histogram للتحديد أو لطبقة، وعينات Color Sampler في Info، ولون إطار Navigator | 6 |
 | Layer Comps | `Layer Comps` | ناقص | - | 7 |
 | Libraries | `Libraries` | ناقص | مرتبطة بالحساب | 9 |
 | Patterns / Shapes / Styles | `Patterns`<br>`Shapes`<br>`Styles` | ناقص | - | 7 |
@@ -454,7 +456,8 @@
 | Contextual Task Bar | `Contextual Task Bar` | جزئي | الشريط موجود، وأزرار الذكاء معطّلة | 10 |
 | Workspace: Essentials, Painting, Photography, Reset | `Workspace > Essentials`<br>`Workspace > Painting`<br>`Workspace > Photography`<br>`Workspace > Reset Workspace` | شغال | - | - |
 | Workspace: New, Delete, Lock | `Workspace > New Workspace…`<br>`Workspace > Delete This Workspace`<br>`Workspace > Lock Workspace` | شغال | - | - |
-| Arrange documents | `Arrange > Tile All Vertically`<br>`Arrange > Tile All Horizontally`<br>`Arrange > 2-up`<br>`Arrange > 4-up`<br>`Arrange > Consolidate All to Tabs`<br>`Arrange > Float in Window`<br>`Arrange > Match Zoom`<br>`Arrange > Match Location` | ناقص | مستند واحد في الشاشة | 3 |
+| Arrange: Tile و2-up لحد 6-up وMatch | `Arrange > Tile All Vertically`<br>`Arrange > Tile All Horizontally`<br>`Arrange > 2-up Horizontal`<br>`Arrange > 2-up Vertical`<br>`Arrange > 3-up Horizontal`<br>`Arrange > 3-up Vertical`<br>`Arrange > 3-up Stacked`<br>`Arrange > 4-up`<br>`Arrange > 6-up`<br>`Arrange > Consolidate All to Tabs`<br>`Arrange > Match Zoom`<br>`Arrange > Match Location`<br>`Arrange > Match All` | شغال | - | - |
+| Arrange: نوافذ عايمة | `Arrange > Float in Window`<br>`Arrange > Float All in Windows` | ناقص | نافذة Windows لكل مستند | 3 |
 | Options / Tools / الملفات المفتوحة | `Options`<br>`Tools`<br>`Open Documents` | شغال | - | - |
 | Shortcuts help | `Keyboard Shortcuts…` | شغال | - | - |
 | About | `About FotoDraft` | شغال | - | - |
@@ -467,7 +470,7 @@
 |---|---|---|---|---|
 | الواجهة الجديدة: أركان مدوّرة، تباين أعلى، واختيار الثيم ولون التمييز | `Appearance > Dark`<br>`Appearance > Darkest`<br>`Appearance > Light`<br>`Appearance > Blue Accent`<br>`Appearance > Amber Accent` | جزئي | كله من DraftUI. ناقص صفحته في Preferences، وشريط عنوان النافذة في Windows | 3 |
 | مجموعة الأداة تفتح بالوقوف عليها، ومفتاح لإيقافها | - | شغال | من Preferences > Tools، ومقفولة لوحدها | - |
-| Quick Compare: يمين وشمال بخط يتسحب، فوق وتحت، أو تبديل بضغطة، والتكبير شغال جواه | - | ناقص | - | 3 |
+| Quick Compare: يمين وشمال بخط يتسحب، فوق وتحت، أو تبديل بضغطة، والتكبير شغال جواه | - | شغال | - | - |
 | منتقي الألوان: آخر الألوان تحت الحقل، مشتركة مع Swatches، وHSL، ولصق كود Hex | - | ناقص | كود Hex بيتكتب في لوحة Color، والباقي لسه | 3 |
 | قنوات Curves وألوان Hue/Saturation دواير ملوّنة بدل قايمة | - | ناقص | - | 6 |
 | Edit Rotation | - | ناقص | سلوكه ما اتوصفش في الصفحة الرسمية، يتراجع وقت بنائه | 4 |
@@ -498,7 +501,7 @@
 
 المصدر: [فهرس الكورس](https://tooltorial.net/photoshop/)، 475 درس في 24 شابتر، طلب المالك 26 ديسمبر 2026. الفهرس كله اتقارن بالجرد ده، واللي هنا هو اللي ما كانش مكتوب فوق أو كان مجمّع في صف واحد. رقم الدرس جنب كل صف عشان يتقري وقت بناء الجزء بتاعه.
 
-اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 11 لحد 15 و22 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
+اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 9 لحد 23 و27 و28 و32 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
 
 **التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. خانات الأدوات كلها في مكانها بترتيب الدرس 11، واللي لسه مش معمول ظاهر ومعطّل.
 
@@ -506,9 +509,9 @@
 |---|---|---|---|---|
 | Home Screen: الأخيرة وجديد وفتح (درس 3) | - | شغال | - | - |
 | قوالب مقاسات المستند الجديد (ورق، شاشة، سوشيال، فيديو) (درس 5) | - | شغال | - | - |
-| نافذة مستند عايمة، وترتيب النوافذ، وMatch Zoom / Location (درس 9–10) | - | ناقص | - | 3 |
+| نافذة مستند عايمة، وترتيب النوافذ، وMatch Zoom / Location (درس 9–10) | - | جزئي | النافذة العايمة، ونافذة تانية لنفس المستند | 3 |
 | Edit Toolbar: ترتيب الشريط وتجميع الأدوات (درس 12) | - | شغال | - | - |
-| تعديل القوايم: إخفاء وتلوين (درس 23) | - | ناقص | - | 3 |
+| تعديل القوايم: إخفاء وتلوين (درس 23) | - | جزئي | مجموعات محفوظة، وقوايم اللوحات | 3 |
 | Spring-loaded: ضغطة مطوّلة على حرف الأداة ترجّع اللي قبلها لما تسيب (درس 24) | - | شغال | - | - |
 | تكبير بحفظ التفاصيل (Preserve Details) (درس 30) | - | ناقص | - | 6 |
 | ستايلات جاهزة للنص والصورة: لوحة Styles بالحفظ والتطبيق (درس 56) | - | ناقص | - | 7 |

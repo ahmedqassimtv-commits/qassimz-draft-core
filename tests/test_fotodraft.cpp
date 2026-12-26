@@ -766,7 +766,7 @@ FTEST(fotodraft_options_of_a_tool_are_the_ones_people_know) {
     FCHECK(!s.e.offers("opt:across"));
     // The crop keeps the proportion that was chosen.
     FCHECK(s.run(R"([["act","select.none"],["press","tool:crop"]])").empty());
-    pickRow("opt:ratio", 2);
+    pickRow("opt:ratio", 3);
     FCHECK(s.run(R"([["key","Enter"]])").empty() && number(s.e, "width") == 700 && number(s.e, "height") == 700);
     // With the controls shown a handle is taken hold of without asking for a transform first.
     FCHECK(s.run(R"([["do","shape.new",{"shape":"rectangle","x":200,"y":200,"w":200,"h":100}],["press","tool:move"],["press","opt:controls"]])").empty());
@@ -982,4 +982,95 @@ FTEST(fotodraft_looks_at_several_and_at_what_was) {
     FCHECK(s.run(R"([["press","tool:zoom"]])").empty());
     const double before = s.e.zoom();
     FCHECK(s.run(R"([["drag",500,400,620,400]])").empty() && std::fabs(s.e.zoom() / before - std::exp(1.0)) < 0.02);
+}
+
+FTEST(fotodraft_sizes_are_made_the_way_that_was_asked) {
+    // Half black, half white, made larger: the hard way keeps two colours, the others do not.
+    qd_photo* d = qd_photo_new(8, 8, "#FFFFFF");
+    FCHECK(d && qd_photo_do(d, "select.rectangle", R"({"x":0,"y":0,"w":4,"h":8})") && qd_photo_do(d, "edit.fill", R"({"colour":"#000000"})") && qd_photo_do(d, "select.none", "{}"));
+    const auto pixel = [&](int x, int y) { std::array<std::uint8_t, 4> p{}; (void)qd_photo_pixels(d, x, y, 1, 1, p.data()); return p; };
+    std::map<std::string, std::set<int>> seen;
+    for (const char* how : {"auto", "nearest", "bilinear", "bicubic", "smoother", "sharper"}) {
+        FCHECK(qd_photo_do(d, "image.size", (std::string(R"({"w":64,"h":64,"how":")") + how + "\"}").c_str()));
+        bool whole = true;
+        for (int x = 0; x < 64; ++x) { const auto p = pixel(x, 32); seen[how].insert(p[0]); whole = whole && p[3] == 255; }
+        FCHECK(whole && pixel(0, 0)[0] == 0 && pixel(63, 63)[0] == 255 && pixel(0, 0)[3] == 255 && pixel(63, 63)[3] == 255);  // its edges stay solid
+        FCHECK(qd_photo_do(d, "history.undo", "{}"));
+    }
+    FCHECK(seen["nearest"].size() == 2 && seen["bilinear"].size() > 4 && seen["bicubic"].size() > 4 && seen["smoother"].size() > seen["bilinear"].size() && seen["sharper"] != seen["bicubic"]);
+    // Smaller, every pixel counts: one line in eight is an eighth of the grey.
+    qd_photo* lines = qd_photo_new(64, 64, "#000000");
+    for (int x = 0; x < 64; x += 8) FCHECK(qd_photo_do(lines, "select.rectangle", (R"({"x":)" + std::to_string(x) + R"(,"y":0,"w":1,"h":64})").c_str()) && qd_photo_do(lines, "edit.fill", R"({"colour":"#FFFFFF"})"));
+    FCHECK(qd_photo_do(lines, "select.none", "{}") && qd_photo_do(lines, "image.size", R"({"w":8,"h":8,"how":"bilinear"})"));
+    std::array<std::uint8_t, 4> p{};
+    FCHECK(qd_photo_pixels(lines, 4, 4, 1, 1, p.data()) && std::abs(p[0] - 32) <= 2);
+    // Only the paper: no pixel is made.
+    FCHECK(qd_photo_do(lines, "image.size", R"({"w":8,"h":8,"ppi":300})"));
+    auto j = Json::parse(qd_photo_json(lines));
+    FCHECK(j.ok() && j->at("ppi").asNumber() == 300 && j->at("width").asNumber() == 8);
+    // The page grows in the colour that was asked for, on its lowest layer.
+    FCHECK(qd_photo_do(d, "image.canvas", R"({"w":12,"h":10,"anchorX":1,"anchorY":0,"fill":"#FF0000"})"));
+    FCHECK(pixel(0, 0) == (std::array<std::uint8_t, 4>{255, 0, 0, 255}) && pixel(11, 9) == (std::array<std::uint8_t, 4>{255, 0, 0, 255}) && pixel(4, 0)[0] == 0 && pixel(11, 0) == (std::array<std::uint8_t, 4>{255, 255, 255, 255}));
+    qd_photo_free(lines);
+    qd_photo_free(d);
+}
+
+FTEST(fotodraft_a_crop_levels_the_picture_in_one_step) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.e.open(kPhotos + "river.jpg"));
+    s.frame();
+    FCHECK(s.run(R"([["press","tool:crop"],["press","opt:level"]])").empty());
+    const auto steps = s.e.info().at("history").size();
+    const auto a = s.e.onScreen(200, 400), b = s.e.onScreen(1000, 440);
+    const std::string line = R"([["drag",)" + std::to_string(a[0]) + "," + std::to_string(a[1]) + "," + std::to_string(b[0]) + "," + std::to_string(b[1]) + "]]";
+    FCHECK(s.run(line.c_str()).empty() && number(s.e, "width") > 1280 && s.e.info().at("history").size() == steps);  // turned to look at, and no step yet
+    FCHECK(s.e.key(27, 0) && number(s.e, "width") == 1280 && s.e.info().at("history").size() == steps);
+    s.frame();
+    FCHECK(s.run(R"([["press","tool:crop"],["press","opt:level"]])").empty() && s.run(line.c_str()).empty() && s.e.key(13, 0));
+    FCHECK(s.e.info().at("history").size() == steps + 1 && number(s.e, "width") < 1280);
+    // No corner of what is left is empty, and it kept the picture's shape.
+    FCHECK(std::fabs(number(s.e, "width") / number(s.e, "height") - 1280.0 / 853) < 0.01);
+    const std::string file = (std::filesystem::temp_directory_path() / "fotodraft-level.ftd").generic_string();
+    FCHECK(s.run((R"([["save",")" + file + R"("]])").c_str()).empty());
+    qd_photo* d = qd_photo_open(file.c_str());
+    FCHECK(d);
+    bool solid = true;
+    const int w = static_cast<int>(number(s.e, "width")), h = static_cast<int>(number(s.e, "height"));
+    for (const auto& [x, y] : {std::pair{1, 1}, {w - 2, 1}, {1, h - 2}, {w - 2, h - 2}}) { std::array<std::uint8_t, 4> p{}; solid = d && qd_photo_pixels(d, x, y, 1, 1, p.data()) && p[3] > 250 && solid; }
+    FCHECK(solid);
+    qd_photo_free(d);
+    std::filesystem::remove(file);
+    // To a size: as large as was asked for, whatever was in the frame, and still one step.
+    s.frame();
+    FCHECK(s.run(R"([["press","tool:crop"],["press","opt:ratio"]])").empty());
+    s.frame();
+    FCHECK(s.run(R"([["press","menu:0:1"]])").empty() && s.e.key(13, 0));
+    FCHECK(number(s.e, "width") == 1080 && number(s.e, "height") == 1080 && s.e.info().at("history").size() == steps + 2);
+}
+
+FTEST(fotodraft_menus_lose_and_colour_their_rows) {
+    const Folder f("fotodraft-menus");
+    const auto rows = [](Stage& s) { int n = 0; while (s.e.offers("menu:0:" + std::to_string(n)) || s.e.offers("menu:0:" + std::to_string(n + 1))) ++n; return n; };
+    const auto open = [&](Stage& s) { s.rest(); FCHECK(s.run(R"([["press","bar:5"]])").empty()); s.frame(); return rows(s); };
+    int all = 0;
+    {
+        Stage s(f.file("settings.json"));
+        if (!s.ok) return;
+        FCHECK(s.run(R"([["new",300,200,"#FFFFFF"]])").empty());
+        all = open(s);
+        FCHECK(all > 10 && s.e.key(27, 0));
+        s.e.act("app.menus");
+        s.rest();
+        FCHECK(s.run(R"([["press","menus.page:Select"],["press","menus.eye:Select > Reselect"],["press","sheet.ok"]])").empty());
+        s.rest();
+        FCHECK(open(s) == all - 1 + 2);  // one gone; a line and the row that brings it back
+        FCHECK(s.run((R"([["press","menu:0:)" + std::to_string(all) + R"("]])").c_str()).empty());
+        s.frame();
+        FCHECK(rows(s) == all && s.e.key(27, 0));  // until it closes
+        FCHECK(open(s) == all + 1 && s.e.key(27, 0));
+        s.quiet();
+    }
+    Stage s(f.file("settings.json"));
+    FCHECK(s.run(R"([["new",300,200,"#FFFFFF"]])").empty() && open(s) == all + 1);
 }

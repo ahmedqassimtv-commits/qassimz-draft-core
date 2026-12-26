@@ -44,4 +44,12 @@ Raster cover(std::span<const Contour> contours, const Rect& within, Rule rule = 
 // larger is bicubic. Colours are weighed by their coverage, so edges do not pick up the colour of clear pixels.
 Raster transformed(const Raster& from, const Affine& m);
 
+// How new pixels are made when a picture changes size. Automatic is `transformed`; the others are what their names say
+// and are weighed over all the pixels that go into one when it gets smaller. Smoother gives soft enlargements, Sharper
+// keeps the bite of a reduction.
+enum class Resample : uint8_t { Automatic, Nearest, Bilinear, Bicubic, Smoother, Sharper };
+// `from` with its corner at (x, y), made sx by sy times as large about (0, 0). `solid`: what lies outside it goes on like
+// its edge, for a layer as large as the page; otherwise it is clear there, and its edge softens as anything else does.
+Raster resized(const Raster& from, int x, int y, double sx, double sy, Resample how, bool solid);
+
 } // namespace qd::photo

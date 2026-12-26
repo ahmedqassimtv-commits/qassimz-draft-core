@@ -338,6 +338,7 @@ void Editor::recall() {
     if (j->contains("settings")) for (const auto& [k, v] : words(j->at("settings"))) set(k, v);
     if (j->contains("keys")) m_keys = words(j->at("keys"));
     if (j->contains("toolbar")) m_bar = strip(j->at("toolbar"));
+    if (j->contains("menus")) m_menus = words(j->at("menus"));
     const auto sizes = [&](const char* key, std::vector<Preset>& into) { objects(*j, key, [&](const Json& p) { if (p.at("width").asNumber() > 0 && p.at("height").asNumber() > 0 && into.size() < 200) into.push_back({p.at("name").asString(), p.at("width").asNumber(), p.at("height").asNumber(), p.at("unit").asString(), std::clamp(p.at("ppi").asNumber(72), 1.0, 2400.0)}); }); };
     sizes("sizes", m_presets);
     sizes("lastSizes", m_lastSizes);
@@ -389,7 +390,7 @@ void Editor::keep() {
         if (k.bar) o["toolbar"] = strip(*k.bar);
         spaces.push(std::move(o));
     }
-    const Json all = object({{"version", Json(2)}, {"recent", recent}, {"rulers", Json(m_rulers)}, {"workspace", Json(m_workspace)}, {"dock", groupsJson(m_groups, m_dockW)}, {"settings", words(m_settings)}, {"keys", words(m_keys)}, {"toolbar", strip(m_bar)},
+    const Json all = object({{"version", Json(2)}, {"recent", recent}, {"rulers", Json(m_rulers)}, {"workspace", Json(m_workspace)}, {"dock", groupsJson(m_groups, m_dockW)}, {"settings", words(m_settings)}, {"keys", words(m_keys)}, {"menus", words(m_menus)}, {"toolbar", strip(m_bar)},
                              {"workspaces", spaces}, {"sizes", sizes(m_presets)}, {"lastSizes", sizes(m_lastSizes)}, {"home", object({{"list", Json(m_homeList)}, {"tips", Json(m_homeTips)}, {"sort", Json(m_homeSort)}})}});
     const std::filesystem::path to = fileAt(m_paths.settings);
     std::filesystem::path half = to;

@@ -458,7 +458,7 @@ void Editor::choose(const Row& r) {
 void Editor::act(const std::string& ui, const Json& args) {
     const auto is = [&](const char* s) { return ui == s; };
     const auto arg = [&](const char* k) { return args.isObject() && args.contains(k) ? args.at(k).asString() : std::string(); };
-    if (ui.rfind("view.", 0) != 0 && ui.rfind("panel.", 0) != 0) finishTool(true);
+    if (ui.rfind("view.", 0) != 0 && ui.rfind("panel.", 0) != 0 && ui != "app.toggle" && ui != "crop.opacity") finishTool(true);
     if (is("file.new")) newSheet();
     else if (is("file.open")) open(m_host.openFile());
     else if (is("file.recent")) open(arg("path"));
@@ -553,8 +553,8 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("dialog.adjust")) adjustForm(arg("type"));
     else if (is("dialog.filter")) filterForm(arg("type"));
     else if (is("dialog.sharpen")) sharpenForm();
-    else if (is("dialog.imageSize")) sizeForm(false);
-    else if (is("dialog.canvasSize")) sizeForm(true);
+    else if (is("dialog.imageSize")) imageForm();
+    else if (is("dialog.canvasSize")) canvasForm();
     else if (is("dialog.selection")) selectionForm(arg("how"));
     else if (is("filter.last")) run(m_lastFilter, m_lastFilterArgs);
     else if (is("mask.toggle")) { if (const Json* a = activeLayer(); a && a->contains("mask")) setLayer("maskEnabled", Json(!a->at("mask").at("enabled").asBool())); }
@@ -570,6 +570,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("view.guides")) m_guidesOn = !m_guidesOn;
     else if (is("view.arrange")) arrange(arg("how"));
     else if (is("view.match")) match(arg("what") != "place", arg("what") != "zoom");
+    else if (is("crop.opacity")) set("crop.opacity", arg("value"));
     else if (is("app.toggle")) set(arg("key"), turnedOn(arg("key")) ? "0" : "1");
     else if (is("history.delete") || is("snapshot.form")) panelAct(ui);
     else if (is("dialog.guide")) guideForm();
@@ -608,6 +609,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("app.theme")) setTheme(args.contains("theme") ? arg("theme") : m_theme, args.contains("accent") ? arg("accent") : m_accent);
     else if (is("search")) { for (const Hit& h : m_hits) if (h.id == "search") { const auto down = h.down; down(m_mouse); break; } }
     else if (is("help.keys")) { Sheet k; k.kind = Sheet::Kind::Keys; k.keys = m_keys; openSheet(std::move(k)); }
+    else if (is("app.menus")) { Sheet k; k.kind = Sheet::Kind::Menus; k.keys = m_menus; openSheet(std::move(k)); }
     else if (is("app.preferences")) { Sheet k; k.kind = Sheet::Kind::Preferences; k.page = args.contains("page") ? arg("page") : "General"; openSheet(std::move(k)); }
     else if (is("app.toolbar")) {
         Sheet k;
@@ -844,6 +846,17 @@ bool Editor::key(int vk, unsigned mods) {
         if (!(mods & ModCtrl)) return true;
     }
     if (vk == kSpace) { m_space = true; redraw(); return true; }
+    if (m_crop && !(mods & (ModCtrl | ModAlt)) && !m_form && !m_sheet) {  // the crop's own letters, while there is one
+        if (vk == 'O') {
+            const std::array<const char*, 6> all{"thirds", "grid", "diagonal", "triangle", "golden", "spiral"};
+            if (mods & ModShift) m_cropFlip = !m_cropFlip;
+            else { std::size_t at = 0; for (std::size_t i = 0; i < all.size(); ++i) if (setting("crop.overlay") == all[i]) at = i; set("crop.overlay", all[(at + 1) % all.size()]); }
+            redraw();
+            return true;
+        }
+        if (vk == 'H' && !(mods & ModShift)) { act("app.toggle", object({{"key", Json("crop.outside")}})); return true; }
+        if (vk == 'X') { std::swap((*m_crop)[2], (*m_crop)[3]); if (m_opt.ratio.find(':') != std::string::npos) { const auto i = m_opt.ratio.find(':'); m_opt.ratio = m_opt.ratio.substr(i + 1) + ":" + m_opt.ratio.substr(0, i); } std::swap(m_opt.cropW, m_opt.cropH); redraw(); return true; }
+    }
     if (vk == kEnter && (m_box || m_crop || !m_polygon.empty())) { finishTool(true); return true; }
     if (vk == kEsc) {
         if (m_box || m_crop || !m_polygon.empty()) finishTool(false);

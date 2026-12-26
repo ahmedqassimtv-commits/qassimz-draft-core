@@ -81,8 +81,15 @@ void Editor::finishTool(bool keep) {
     if (m_crop) {
         const auto [x, y, w, h] = *std::exchange(m_crop, std::nullopt);
         const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber();
-        if (keep && photo() && (std::fabs(x) > 0.5 || std::fabs(y) > 0.5 || std::fabs(w - W) > 0.5 || std::fabs(h - H) > 0.5))
-            run("image.crop", object({{"x", Json(std::round(x))}, {"y", Json(std::round(y))}, {"w", Json(std::max(1.0, std::round(w)))}, {"h", Json(std::max(1.0, std::round(h)))}, {"delete", Json(m_opt.deleteCropped)}}));
+        const bool turned = std::exchange(m_cropTurned, false), size = m_opt.ratio == "size";
+        m_levelling = false;
+        if (!keep) { if (turned) run("history.revert"); }
+        else if (photo() && (turned || size || std::fabs(x) > 0.5 || std::fabs(y) > 0.5 || std::fabs(w - W) > 0.5 || std::fabs(h - H) > 0.5)) {
+            Json j = object({{"x", Json(std::round(x))}, {"y", Json(std::round(y))}, {"w", Json(std::max(1.0, std::round(w)))}, {"h", Json(std::max(1.0, std::round(h)))}, {"delete", Json(m_opt.deleteCropped)}});
+            if (m_opt.cropFill == "back") j["fill"] = Json(m_back);
+            if (size) j["live"] = Json(true);  // cut, then made as large as was asked for: one step
+            if (run("image.crop", j) && size) run("image.size", object({{"w", Json(m_opt.cropW)}, {"h", Json(m_opt.cropH)}, {"ppi", Json(m_opt.cropPpi)}, {"label", Json("Crop")}}));
+        }
         if (m_tool == "crop") m_tool = "move";
     }
     m_drag = {};
@@ -139,10 +146,24 @@ void Editor::resetTool(bool all) {
 
 double Editor::cropRatio() const {
     if (m_opt.ratio == "original") return m_info.at("width").asNumber(1) / m_info.at("height").asNumber(1);
+    if (m_opt.ratio == "size") return m_opt.cropW / std::max(1.0f, m_opt.cropH);
     const std::size_t colon = m_opt.ratio.find(':');
     if (colon == std::string::npos) return 0;
     const double w = std::atof(m_opt.ratio.c_str()), h = std::atof(m_opt.ratio.c_str() + colon + 1);
     return w > 0 && h > 0 ? w / h : 0;
+}
+// The picture is turned at once, as a change that is no step yet; the frame is the largest that has no empty corner.
+void Editor::straighten(double degrees) {
+    if (!m_crop || std::fabs(degrees) < 0.01) { redraw(); return; }
+    const double W = m_info.at("width").asNumber(1), H = m_info.at("height").asNumber(1), t = std::fabs(degrees) * std::numbers::pi / 180, c = std::cos(t), s = std::sin(t);
+    if (!run("image.turn", object({{"degrees", Json(degrees)}, {"live", Json(true)}}))) return;
+    m_cropTurned = true;
+    const double nw = m_info.at("width").asNumber(), nh = m_info.at("height").asNumber();
+    const double r = cropRatio() > 0 ? cropRatio() : W / H;  // r wide for every one high
+    const double high = std::min(W / (r * c + s), H / (r * s + c));
+    m_crop = {{(nw - high * r) / 2, (nh - high) / 2, high * r, high}};
+    fit();
+    redraw();
 }
 void Editor::fitCrop() {
     const double k = cropRatio();
@@ -261,6 +282,7 @@ void Editor::viewDown(const Mouse& m) {
         if (!m_box && !m_crop) { m_drag.x0 = m_drag.x1 = snapped(x, true, m.mods); m_drag.y0 = m_drag.y1 = snapped(y, false, m.mods); }
     }
     if (tool == "zoom") { m_drag.box.sx = doc()->zoom; return; }
+    if (m_crop && (m_levelling || (m.mods & ModCtrl))) { m_drag.tool = "level"; return; }  // along what should lie level or stand upright
     if (m_box || m_crop) {
         m_drag.tool = m_box ? "box" : "cropBox";
         m_drag.handle = handleAt(m.x, m.y);
@@ -451,14 +473,23 @@ void Editor::viewDrag(const Mouse& m) {
             if (h <= 2) { const double b = ry + rh; ry = std::min(ry + dy, b - 1); rh = b - ry; }
             if (h >= 4 && h <= 6) rh = std::max(1.0, rh + dy);
         }
+        const auto& was = m_drag.rect;
+        if ((m.mods & ModAlt) && h < 8) {  // both sides, about the middle
+            rw = std::max(1.0, was[2] + 2 * (rw - was[2]));
+            rh = std::max(1.0, was[3] + 2 * (rh - was[3]));
+            rx = was[0] + (was[2] - rw) / 2;
+            ry = was[1] + (was[3] - rh) / 2;
+        }
         rw = std::max(1.0, rw);
         rh = std::max(1.0, rh);
-        if (const double k = cropRatio(); k > 0 && h != 8) {
+        // The proportion that was chosen; with Shift and none, the one it has.
+        if (const double k = cropRatio() > 0 ? cropRatio() : even && h < 8 ? was[2] / std::max(1.0, was[3]) : even && h == 9 ? 1.0 : 0.0; k > 0 && h != 8) {
             // The side that was pulled leads, and the one across from it stays where it was.
             const bool tall = h == 1 || h == 5, side = h == 3 || h == 7, free = h == 9;
             const double w0 = rw, h0 = rh;
             if (tall || (!side && rw / rh < k)) rw = rh * k; else rh = rw / k;
-            if (free) { if (x < m_drag.x0) rx = m_drag.x0 - rw; if (y < m_drag.y0) ry = m_drag.y0 - rh; }
+            if ((m.mods & ModAlt) && h < 8) { rx = was[0] + (was[2] - rw) / 2; ry = was[1] + (was[3] - rh) / 2; }
+            else if (free) { if (x < m_drag.x0) rx = m_drag.x0 - rw; if (y < m_drag.y0) ry = m_drag.y0 - rh; }
             else if (tall) rx -= (rw - w0) / 2;
             else if (side) ry -= (rh - h0) / 2;
             else { if (h == 0 || h == 6) rx -= rw - w0; if (h <= 2) ry -= rh - h0; }
@@ -506,6 +537,15 @@ void Editor::viewUp(const Mouse& m) {
     m_drag.mode = d.mode;  // a polygon keeps the way it began
     const std::string& tool = d.tool;
     const double x = std::min(d.x0, d.x1), y = std::min(d.y0, d.y1), w = std::fabs(d.x1 - d.x0), h = std::fabs(d.y1 - d.y0);
+    if (tool == "level") {
+        m_levelling = false;
+        if (std::hypot(d.x1 - d.x0, d.y1 - d.y0) < 2) { redraw(); return; }
+        double by = std::atan2(d.y1 - d.y0, d.x1 - d.x0) * 180 / std::numbers::pi;
+        while (by > 45) by -= 90;  // to the nearer of level and upright
+        while (by <= -45) by += 90;
+        straighten(-by);
+        return;
+    }
     if (tool == "eyedropper" || tool == "box" || tool == "cropBox" || tool == "polygonLasso") return;
     if (tool == "hand") { if (d.moved && (m.mods & ModShift)) match(false, true); return; }
     if (tool == "zoom") {
@@ -560,6 +600,7 @@ Cursor Editor::viewCursor(const Mouse& m) const {
     if (m_docs.empty()) return Cursor::Arrow;
     const std::string t = toolNow(m.mods);
     if (t == "hand") return Cursor::Hand;
+    if (m_crop && (m_levelling || (m.mods & ModCtrl))) return Cursor::Cross;
     if (m_box || m_crop) {
         const int h = handleAt(m.x, m.y);
         constexpr std::array<Cursor, 10> c{Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::Move, Cursor::Cross};

@@ -192,6 +192,60 @@ double Editor::snapped(double v, bool across, unsigned mods, std::initializer_li
     return to;
 }
 
+// ---------------------------------------------------------------- over a crop
+void Editor::drawCropGuide(const Rect& r) {
+    const std::string when = setting("crop.show"), how = setting("crop.overlay");
+    if (when == "never" || (when == "auto" && !(m_drag.on && m_drag.tool == "cropBox") && how == "grid")) return;
+    const Color c = rgba(0xFFFFFF55);
+    const auto line = [&](float x0, float y0, float x1, float y1) { m_c->line({r.x + x0 * r.w, r.y + y0 * r.h}, {r.x + x1 * r.w, r.y + y1 * r.h}, 1, c); };
+    const auto both = [&](float at) { line(at, 0, at, 1); line(0, at, 1, at); };
+    if (how == "grid") { for (int i = 1; i < 10; ++i) both(static_cast<float>(i) / 10); return; }
+    if (how == "golden") { both(0.381966f); both(0.618034f); return; }
+    if (how == "diagonal") {  // a square's own diagonal, from each corner
+        const float s = std::min(r.w, r.h), w = s / r.w, h = s / r.h;
+        line(0, 0, w, h); line(1, 0, 1 - w, h); line(0, 1, w, 1 - h); line(1, 1, 1 - w, 1 - h);
+        return;
+    }
+    if (how == "triangle") {  // one diagonal, and from the other corners straight on to it
+        const float d = r.w * r.w + r.h * r.h, t = r.w * r.w / d;
+        const auto f = [&](float x) { return m_cropFlip ? 1 - x : x; };
+        line(f(0), 1, f(1), 0);
+        line(f(0), 0, f(1 - t), t);
+        line(f(1), 1, f(t), 1 - t);
+        return;
+    }
+    if (how == "spiral") {  // quarter turns, each in a square that is 0.618 of the last
+        constexpr float k = 0.618034f;
+        float x = 0, y = 0, w = 1, h = 1;
+        std::vector<Canvas::Point> p;
+        for (int n = 0; n < 8; ++n) {
+            const int side = n % 4;
+            const float cw = side % 2 == 0 ? w * k : w, ch = side % 2 == 0 ? h : h * k;
+            const float qx = side == 2 ? x + w - cw : x, qy = side == 3 ? y + h - ch : y;
+            for (int i = 0; i <= 16; ++i) {
+                const float a = static_cast<float>(i) / 16 * 1.5707963f, co = std::cos(a), si = std::sin(a);
+                const float u = side == 0 ? 1 - co : side == 1 ? si : side == 2 ? co : 1 - si, v = side == 0 ? 1 - si : side == 1 ? 1 - co : side == 2 ? si : co;
+                const float px = qx + u * cw, py = qy + v * ch;
+                p.push_back({r.x + (m_cropFlip ? 1 - px : px) * r.w, r.y + py * r.h});
+            }
+            if (side == 0) { x += cw; w -= cw; } else if (side == 1) { y += ch; h -= ch; } else if (side == 2) w -= cw; else h -= ch;
+        }
+        m_c->polyline(p, 1, c);
+        return;
+    }
+    both(1.0f / 3);
+    both(2.0f / 3);
+}
+void Editor::cropMenu(float x, float y) {
+    std::vector<Row> rows;
+    for (const auto& [k, n] : {std::pair{"crop.outside", "Show Cropped Area  (H)"}, {"crop.shield", "Enable Crop Shield"}}) { Row q; q.label = n; q.ui = "app.toggle"; q.args = object({{"key", Json(k)}}); q.check = std::string("set:") + k; rows.push_back(q); }
+    Row line, more;
+    line.separator = true;
+    rows.push_back(line);
+    for (const char* v : {"25", "50", "75", "90"}) { Row q; q.label = std::string("Shield ") + v + "%"; q.ui = "crop.opacity"; q.args = object({{"value", Json(v)}}); q.check = setting("crop.opacity") == v ? "on" : ""; rows.push_back(q); }
+    openMenu(std::move(rows), x, y);
+}
+
 // ---------------------------------------------------------------- the picture beside what it was
 void Editor::compare(const std::string& how) {
     if (how.empty() && m_compare) { m_compare.reset(); redraw(); return; }
@@ -543,6 +597,7 @@ std::string Editor::readout(const std::string& what) {
     if (what == "timing") return trimmed(m_took / 1000, m_took < 100 ? 3 : 1) + " s";
     if (what == "layers") return std::to_string(m_layerCount) + (m_layerCount == 1 ? " layer" : " layers");
     if (what == "tool") { const Tool* t = m_spec.tool(m_tool); return t ? t->label : m_tool; }
+    if (m_crop) return trimmed((*m_crop)[2], 0) + " px \u00D7 " + trimmed((*m_crop)[3], 0) + " px after the crop";
     return trimmed(w, 0) + " px \u00D7 " + trimmed(h, 0) + " px (" + trimmed(ppi, 1) + " ppi)";
 }
 

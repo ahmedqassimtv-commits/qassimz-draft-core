@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <map>
 #include <span>
 #include <utility>
 #include <vector>
@@ -233,6 +234,106 @@ Raster transformed(const Raster& from, const Affine& m) {
             }
         });
         out.write(part, band.data());
+    }
+    out.prune();
+    return out;
+}
+
+namespace {
+// How much of a pixel `t` away goes into a new one, and how far it reaches.
+double weigh(Resample how, double t) {
+    t = std::fabs(t);
+    switch (how) {
+        case Resample::Bilinear: return t < 1 ? 1 - t : 0;
+        case Resample::Smoother:  // the cubic B-spline: never rings
+            return t < 1 ? (4 - 6 * t * t + 3 * t * t * t) / 6 : t < 2 ? (2 - t) * (2 - t) * (2 - t) / 6 : 0;
+        default: {
+            const double a = how == Resample::Sharper ? -0.75 : -0.5;
+            return t < 1 ? (a + 2) * t * t * t - (a + 3) * t * t + 1 : t < 2 ? a * (t * t * t - 5 * t * t + 8 * t - 4) : 0;
+        }
+    }
+}
+struct Taps { int first = 0; std::vector<float> w; };
+// For every new pixel from `from` on, which old ones and how much of each.
+std::vector<Taps> tapsFor(int from, int count, double scale, Resample how) {
+    std::vector<Taps> out(static_cast<size_t>(count));
+    const double wide = std::max(1.0, 1 / scale), reach = (how == Resample::Bilinear ? 1 : 2) * wide;
+    for (int i = 0; i < count; ++i) {
+        Taps& t = out[static_cast<size_t>(i)];
+        const double at = (from + i + 0.5) / scale - 0.5;
+        if (how == Resample::Nearest) { t.first = static_cast<int>(std::floor(at + 0.5)); t.w = {1}; continue; }
+        t.first = static_cast<int>(std::ceil(at - reach));
+        const int last = static_cast<int>(std::floor(at + reach));
+        double sum = 0;
+        std::vector<double> w;
+        for (int k = t.first; k <= last; ++k) { w.push_back(weigh(how, (k - at) / wide)); sum += w.back(); }
+        for (const double v : w) t.w.push_back(static_cast<float>(v / sum));
+    }
+    return out;
+}
+} // namespace
+
+Raster resized(const Raster& from, int x, int y, double sx, double sy, Resample how, bool solid) {
+    const Rect in = from.inked();
+    const int ch = from.channels();
+    Raster out(ch, from.outside());
+    if (in.empty() || !(sx > 0) || !(sy > 0)) return out;
+    const int left = in.x + x, top = in.y + y;
+    const double soft = how == Resample::Nearest || solid ? 0 : how == Resample::Bilinear ? 1 : 2;
+    const int l = static_cast<int>(std::floor((left - soft) * sx)), t = static_cast<int>(std::floor((top - soft) * sy));
+    const int r = static_cast<int>(std::ceil((left + in.w + soft) * sx - 1e-6)), b = static_cast<int>(std::ceil((top + in.h + soft) * sy - 1e-6));
+    const int w = std::max(1, r - l), h = std::max(1, b - t);
+    const std::vector<Taps> across = tapsFor(l, w, sx, how), down = tapsFor(t, h, sy, how);
+    const auto outside = static_cast<float>(from.outside());
+    std::vector<uint8_t> row(static_cast<size_t>(in.w) * ch);
+    // A row of the old picture at its new width, colours weighed by how much there is of them. Kept while rows need it.
+    std::map<int, std::vector<float>> rows;
+    const auto rowAt = [&](int k) -> const std::vector<float>& {
+        const int want = solid ? std::clamp(k, 0, in.h - 1) : k;
+        if (const auto it = rows.find(want); it != rows.end()) return it->second;
+        std::vector<float> line(static_cast<size_t>(w) * ch, ch == 1 ? outside : 0.0f);
+        if (want >= 0 && want < in.h) {
+            from.readRow(in.x, in.y + want, in.w, row.data());
+            for (int i = 0; i < w; ++i) {
+                const Taps& q = across[static_cast<size_t>(i)];
+                float sum[4] = {};
+                for (size_t n = 0; n < q.w.size(); ++n) {
+                    int c = q.first + static_cast<int>(n) - left;
+                    if (solid) c = std::clamp(c, 0, in.w - 1);
+                    if (c < 0 || c >= in.w) { if (ch == 1) sum[0] += q.w[n] * outside; continue; }
+                    const uint8_t* p = row.data() + static_cast<size_t>(c) * ch;
+                    if (ch == 1) { sum[0] += q.w[n] * p[0]; continue; }
+                    const float a = q.w[n] * p[3];
+                    for (int k2 = 0; k2 < 3; ++k2) sum[k2] += a * p[k2];
+                    sum[3] += a;
+                }
+                std::copy_n(sum, ch, line.data() + static_cast<size_t>(i) * ch);
+            }
+        }
+        return rows.emplace(want, std::move(line)).first->second;
+    };
+    std::vector<float> sum(static_cast<size_t>(w) * ch);
+    std::vector<uint8_t> done(static_cast<size_t>(w) * Raster::kTile * ch);
+    int held = 0;
+    const auto byte = [](float v) { return static_cast<uint8_t>(std::clamp(v + 0.5f, 0.0f, 255.0f)); };
+    for (int j = 0; j < h; ++j) {
+        const Taps& q = down[static_cast<size_t>(j)];
+        std::ranges::fill(sum, 0.0f);
+        for (size_t n = 0; n < q.w.size(); ++n) {
+            const std::vector<float>& line = rowAt(q.first + static_cast<int>(n) - top);
+            for (size_t i = 0; i < sum.size(); ++i) sum[i] += q.w[n] * line[i];
+        }
+        uint8_t* o = done.data() + static_cast<size_t>(held) * w * ch;
+        for (int i = 0; i < w; ++i) {
+            const float* v = sum.data() + static_cast<size_t>(i) * ch;
+            uint8_t* p = o + static_cast<size_t>(i) * ch;
+            if (ch == 1) { p[0] = byte(v[0]); continue; }
+            p[3] = byte(v[3]);
+            for (int c = 0; c < 3; ++c) p[c] = p[3] ? byte(v[c] / std::max(v[3], 1e-3f)) : uint8_t{0};
+        }
+        if (++held == Raster::kTile || j + 1 == h) { out.write({l, t + j + 1 - held, w, held}, done.data()); held = 0; }
+        const int need = q.first - top;  // rows above it are not asked for again
+        std::erase_if(rows, [&](const auto& k) { return k.first < (solid ? std::clamp(need, 0, in.h - 1) : need); });
     }
     out.prune();
     return out;

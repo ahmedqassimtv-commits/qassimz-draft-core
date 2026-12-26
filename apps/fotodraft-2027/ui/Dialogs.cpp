@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,7 +58,7 @@ void Editor::drawForm() {
     const bool preview = m_form->changed != nullptr && m_form->cancelled != nullptr;
     if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000099));  // a preview keeps the picture as it is
     const float w = 360, pad = 20;
-    const auto heightOf = [](const FormItem& i) { return i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
+    const auto heightOf = [](const FormItem& i) { return i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Anchor ? 88.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
     float h = 52 + 58;
     for (const FormItem& i : m_form->items) h += heightOf(i);
     const bool list = m_form->items.size() > 12;  // the shortcuts: two columns of text
@@ -99,8 +101,37 @@ void Editor::drawForm() {
         const Rect q{r.x + pad, y, r.w - 2 * pad, 28};
         const std::string id = "form:" + i.key;
         switch (i.kind) {
+        case Item::Words:
+            text(i.label, {q.x, q.y, 110, q.h}, 12.5f, C::text);
+            textField(id, {q.x + 112, q.y, q.w - 112, 28}, i.text, [this, n](const std::string& t, bool) { if (m_form && n < m_form->items.size()) m_form->items[n].text = t; });
+            break;
+        case Item::Anchor: {  // where the picture stays; the space goes to the other sides
+            text(i.label, {q.x, q.y, 110, q.h}, 12.5f, C::text);
+            const int at = static_cast<int>(i.value);
+            for (int k = 0; k < 9; ++k) {
+                const Rect b{q.x + 112 + static_cast<float>(k % 3) * 27, q.y + static_cast<float>(k / 3) * 27, 25, 25};
+                const std::string key = id + ":" + std::to_string(k);
+                m_c->fillRoundRect(b, 3, k == at ? C::accent : C::control);
+                if (k != at) lit(b, 3, key);
+                const float dx = static_cast<float>(k % 3 - at % 3), dy = static_cast<float>(k / 3 - at / 3), cx = b.x + 12.5f, cy = b.y + 12.5f;
+                if (k == at) m_c->fillRoundRect({cx - 3.5f, cy - 3.5f, 7, 7}, 3.5f, C::onAccent);
+                else if (std::fabs(dx) <= 1 && std::fabs(dy) <= 1) {  // an arrow away from it
+                    const float far = std::hypot(dx, dy), ux = dx / far, uy = dy / far;
+                    m_c->polyline({{cx - ux * 5, cy - uy * 5}, {cx + ux * 5, cy + uy * 5}}, 1.3f, C::textMuted);
+                    m_c->polyline({{cx + ux * 5 - (ux - uy) * 4, cy + uy * 5 - (uy + ux) * 4}, {cx + ux * 5, cy + uy * 5}, {cx + ux * 5 - (ux + uy) * 4, cy + uy * 5 - (uy - ux) * 4}}, 1.3f, C::textMuted);
+                }
+                hit(b, key).down = [this, n, k, touched](const Mouse&) { m_form->items[n].value = k; touched(m_form->items[n].key); };
+            }
+            break;
+        }
         case Item::Number: {
-            const bool slides = heightOf(i) > 50, fine = i.max - i.min <= 45 || i.unit == "fine";
+            if (!i.off.empty()) {
+                text(i.label, {q.x, q.y, q.w - 108, 28}, 12.5f, C::textOff);
+                text(trimmed(i.value, i.fine ? 2 : 0) + " " + i.unit, {q.right() - 100, q.y, 92, 28}, 12.5f, C::textOff, 400, 2, true);
+                hit(q, id).tip = i.label + ": " + i.off;
+                break;
+            }
+            const bool slides = heightOf(i) > 50, fine = i.fine || i.max - i.min <= 45 || i.unit == "fine";
             text(i.label, {q.x, q.y, q.w - 108, slides ? 24.0f : 28.0f}, 12.5f, C::text);
             const auto set = [this, n, touched, fine](double v, bool) { m_form->items[n].value = fine ? std::round(v * 100) / 100 : std::round(v); touched(m_form->items[n].key); };
             number(id, "", {q.right() - 100, q.y, 100, slides ? 24.0f : 28.0f}, i.value, i.min, i.max, fine ? 0.1 : 1, i.unit == "fine" ? "" : i.unit, set, fine ? 2 : 0);
@@ -259,28 +290,120 @@ void Editor::filterForm(const std::string& type) {
     }, std::move(f));
 }
 
-void Editor::sizeForm(bool canvas) {
+// Image Size: what it is made of, and how large that is on paper. With "Resample" off no pixel changes, only the paper.
+void Editor::imageForm() {
+    struct Now { double w, h, ppi; std::string unit; };
+    const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber(), P = m_info.at("ppi").asNumber(72);
+    const auto now = std::make_shared<Now>(Now{W, H, P, "px"});
     Form f;
-    f.title = canvas ? "Canvas Size" : "Image Size";
-    const double w = m_info.at("width").asNumber(), h = m_info.at("height").asNumber();
+    f.title = "Image Size";
     FormItem i;
-    i.kind = Item::Text; i.key = "now"; i.label = "Now " + trimmed(w, 0) + " \u00D7 " + trimmed(h, 0) + " px";
+    i.kind = Item::Text; i.key = "now"; f.items.push_back(i);
+    i = {}; i.kind = Item::Choice; i.key = "fit"; i.label = "Fit to"; i.text = "custom";
+    i.choices = {{"original", "Original size"}, {"1366x768@72", "1366 \u00D7 768 px, 72 ppi"}, {"1920x1080@72", "1920 \u00D7 1080 px, 72 ppi"}, {"1080x1350@72", "1080 \u00D7 1350 px, 72 ppi"}, {"2480x3508@300", "A4, 300 ppi"}, {"1240x1748@300", "A6, 300 ppi"}, {"2550x3300@300", "Letter, 300 ppi"}, {"1800x1200@300", "6 \u00D7 4 in, 300 ppi"}, {"2100x1500@300", "7 \u00D7 5 in, 300 ppi"}, {"3000x2400@300", "10 \u00D7 8 in, 300 ppi"}, {"custom", "Custom"}};
     f.items.push_back(i);
-    i = {}; i.key = "w"; i.label = "Width"; i.unit = "px"; i.min = 1; i.max = 30000; i.value = w; f.items.push_back(i);
-    i.key = "h"; i.label = "Height"; i.value = h; f.items.push_back(i);
-    i = {};
-    if (canvas) { i.kind = Item::Choice; i.key = "anchor"; i.label = "Keep"; i.text = "0.5,0.5"; i.choices = {{"0.5,0.5", "The middle"}, {"0,0", "Top left"}, {"0.5,0", "Top"}, {"1,0", "Top right"}, {"0,0.5", "Left"}, {"1,0.5", "Right"}, {"0,1", "Bottom left"}, {"0.5,1", "Bottom"}, {"1,1", "Bottom right"}}; }
-    else { i.kind = Item::Check; i.key = "same"; i.label = "Keep the proportions"; i.value = 1; }
-    f.items.push_back(i);
-    f.changed = [w, h, canvas](Form& k, const std::string& key) {
-        if (canvas || k.number("same") < 0.5) return;
-        if (key == "w") k.items[2].value = std::max(1.0, std::round(k.items[1].value * h / w));
-        if (key == "h") k.items[1].value = std::max(1.0, std::round(k.items[2].value * w / h));
+    i = {}; i.kind = Item::Choice; i.key = "unit"; i.label = "Measured in"; i.text = "px"; i.choices = {{"%", "Percent"}, {"px", "Pixels"}, {"in", "Inches"}, {"cm", "Centimeters"}, {"mm", "Millimeters"}, {"pt", "Points"}, {"pc", "Picas"}}; f.items.push_back(i);
+    i = {}; i.key = "w"; i.label = "Width"; i.unit = "px"; i.min = 0.01; i.max = 300000; i.value = W; f.items.push_back(i);
+    i.key = "h"; i.label = "Height"; i.value = H; f.items.push_back(i);
+    i = {}; i.kind = Item::Check; i.key = "same"; i.label = "Keep the proportions"; i.value = 1; f.items.push_back(i);
+    i = {}; i.key = "ppi"; i.label = "Resolution"; i.unit = "ppi"; i.min = 1; i.max = 9999; i.value = P; i.fine = P != std::floor(P); f.items.push_back(i);
+    i = {}; i.kind = Item::Check; i.key = "resample"; i.label = "Resample: make new pixels"; i.value = 1; f.items.push_back(i);
+    i = {}; i.kind = Item::Choice; i.key = "how"; i.label = "How"; i.text = "auto"; i.choices = {{"auto", "Automatic"}, {"smoother", "Bicubic Smoother (enlargement)"}, {"sharper", "Bicubic Sharper (reduction)"}, {"bicubic", "Bicubic (smooth gradients)"}, {"nearest", "Nearest Neighbor (hard edges)"}, {"bilinear", "Bilinear"}}; f.items.push_back(i);
+    i = {}; i.kind = Item::Check; i.key = "styles"; i.label = "Scale the layer styles with it"; i.value = 1; f.items.push_back(i);
+    const auto per = [now, W, H](bool across) { const std::string& u = now->unit; const double p = now->ppi; return u == "in" ? p : u == "cm" ? p / 2.54 : u == "mm" ? p / 25.4 : u == "pt" ? p / 72 : u == "pc" ? p / 6 : u == "%" ? (across ? W : H) / 100 : 1.0; };
+    const auto show = [now, per, W, H](Form& k) {
+        const auto item = [&](const char* key) -> FormItem& { return *std::ranges::find(k.items, std::string(key), &FormItem::key); };
+        const bool px = now->unit == "px", make = k.number("resample") >= 0.5;
+        for (const bool across : {true, false}) {
+            FormItem& q = item(across ? "w" : "h");
+            q.unit = now->unit;
+            q.fine = !px;
+            q.value = px ? std::round(across ? now->w : now->h) : std::round((across ? now->w : now->h) / per(across) * 100) / 100;
+            q.off = !make && (px || now->unit == "%") ? "without new pixels it stays as it is" : "";
+        }
+        item("ppi").value = std::round(now->ppi * 100) / 100;
+        item("ppi").fine = item("ppi").value != std::floor(item("ppi").value);
+        const auto bytes = [](double b) { return trimmed(b / 1048576, 1) + " MB"; };
+        item("now").label = "Now " + trimmed(W, 0) + " \u00D7 " + trimmed(H, 0) + " px (" + bytes(W * H * 3) + ")" + (std::round(now->w) == W && std::round(now->h) == H ? "" : ", then " + trimmed(now->w, 0) + " \u00D7 " + trimmed(now->h, 0) + " px (" + bytes(std::round(now->w) * std::round(now->h) * 3) + ")");
     };
-    f.done = [this, canvas](Form& k) {
-        Json j = object({{"w", Json(k.number("w"))}, {"h", Json(k.number("h"))}});
-        if (canvas) { const std::string a = k.find("anchor")->text; j["anchorX"] = Json(std::stod(a)); j["anchorY"] = Json(std::stod(a.substr(a.find(',') + 1))); }
-        return run(canvas ? "image.canvas" : "image.size", j);
+    show(f);
+    f.changed = [now, per, show, W, H, P](Form& k, const std::string& key) {
+        if (key.empty()) return;
+        const auto item = [&](const char* n) -> FormItem& { return *std::ranges::find(k.items, std::string(n), &FormItem::key); };
+        const bool make = k.number("resample") >= 0.5, same = k.number("same") >= 0.5;
+        if (key == "unit") now->unit = item("unit").text;
+        else if (key == "w" || key == "h") {
+            const bool across = key == "w";
+            if (make) {
+                (across ? now->w : now->h) = std::max(1.0, k.number(key) * per(across));
+                if (same) (across ? now->h : now->w) = std::max(1.0, across ? now->w * H / W : now->h * W / H);
+            } else if (k.number(key) > 0) now->ppi = std::clamp((across ? now->w : now->h) / (k.number(key) * per(across) / now->ppi), 1.0, 9999.0);  // the same pixels on other paper
+        } else if (key == "ppi") {
+            const double to = k.number("ppi");
+            if (make && now->unit != "px" && now->unit != "%") { now->w *= to / now->ppi; now->h *= to / now->ppi; }  // the paper stays, so there are more
+            now->ppi = to;
+        } else if (key == "resample" && !make) { now->w = W; now->h = H; }
+        else if (key == "same" && same) now->h = std::max(1.0, now->w * H / W);
+        else if (key == "fit") {
+            const std::string& t = item("fit").text;
+            if (t == "original") { now->w = W; now->h = H; now->ppi = P; }
+            else if (const auto x = t.find('x'), a = t.find('@'); x != std::string::npos && a != std::string::npos) {
+                const double w = std::atof(t.c_str()), h = std::atof(t.c_str() + x + 1), by = std::min(w / W, h / H);
+                item("resample").value = 1;
+                now->w = same ? W * by : w;
+                now->h = same ? H * by : h;
+                now->ppi = std::atof(t.c_str() + a + 1);
+            }
+        }
+        if (key != "fit" && key != "how" && key != "styles") item("fit").text = "custom";
+        show(k);
+    };
+    f.done = [this, now, W, H, P](Form& k) {
+        const double w = std::round(now->w), h = std::round(now->h);
+        if (w == W && h == H && now->ppi == P) return true;
+        if (w > 300000 || h > 300000) { say("Each side can be 1 to 300000 pixels"); return false; }
+        return run("image.size", object({{"w", Json(w)}, {"h", Json(h)}, {"ppi", Json(now->ppi)}, {"how", Json(k.find("how")->text)}, {"styles", Json(k.number("styles") >= 0.5)}}));
+    };
+    openForm(std::move(f));
+}
+
+void Editor::canvasForm() {
+    const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber();
+    const auto unit = std::make_shared<std::string>("px");
+    Form f;
+    f.title = "Canvas Size";
+    FormItem i;
+    i.kind = Item::Text; i.key = "now"; i.label = "Now " + trimmed(W, 0) + " \u00D7 " + trimmed(H, 0) + " px"; f.items.push_back(i);
+    i = {}; i.kind = Item::Choice; i.key = "unit"; i.label = "Measured in"; i.text = "px"; i.choices = {{"%", "Percent"}, {"px", "Pixels"}, {"in", "Inches"}, {"cm", "Centimeters"}, {"mm", "Millimeters"}, {"pt", "Points"}, {"pc", "Picas"}}; f.items.push_back(i);
+    i = {}; i.key = "w"; i.label = "Width"; i.unit = "px"; i.min = -300000; i.max = 300000; i.value = W; f.items.push_back(i);
+    i.key = "h"; i.label = "Height"; i.value = H; f.items.push_back(i);
+    i = {}; i.kind = Item::Check; i.key = "relative"; i.label = "Relative: added to the size there is"; f.items.push_back(i);
+    i = {}; i.kind = Item::Anchor; i.key = "anchor"; i.label = "Anchor"; i.value = 4; f.items.push_back(i);
+    i = {}; i.kind = Item::Choice; i.key = "fill"; i.label = "New space is"; i.text = "clear"; i.choices = {{"clear", "Transparent"}, {"front", "Foreground colour"}, {"back", "Background colour"}, {"#FFFFFF", "White"}, {"#000000", "Black"}, {"#808080", "Gray"}}; f.items.push_back(i);
+    f.changed = [this, unit, W, H](Form& k, const std::string& key) {
+        const auto item = [&](const char* n) -> FormItem& { return *std::ranges::find(k.items, std::string(n), &FormItem::key); };
+        if (key == "unit") {
+            for (const bool across : {true, false}) {
+                FormItem& q = item(across ? "w" : "h");
+                q.value = std::round(q.value * unitPixels(*unit, across) / unitPixels(item("unit").text, across) * 100) / 100;
+                q.unit = item("unit").text;
+                q.fine = q.unit != "px";
+            }
+            *unit = item("unit").text;
+        } else if (key == "relative") {
+            const bool on = k.number("relative") >= 0.5;
+            item("w").value = on ? 0 : std::round(W / unitPixels(*unit, true) * 100) / 100;
+            item("h").value = on ? 0 : std::round(H / unitPixels(*unit, false) * 100) / 100;
+        }
+    };
+    f.done = [this, unit, W, H](Form& k) {
+        const bool more = k.number("relative") >= 0.5;
+        const double w = std::round(k.number("w") * unitPixels(*unit, true) + (more ? W : 0)), h = std::round(k.number("h") * unitPixels(*unit, false) + (more ? H : 0));
+        if (w < 1 || h < 1 || w > 300000 || h > 300000) { say("Each side can be 1 to 300000 pixels"); return false; }
+        const int at = static_cast<int>(k.number("anchor"));
+        Json j = object({{"w", Json(w)}, {"h", Json(h)}, {"anchorX", Json(at % 3 * 0.5)}, {"anchorY", Json(at / 3 * 0.5)}});
+        if (const std::string& c = k.find("fill")->text; c != "clear") j["fill"] = Json(c == "front" ? m_front : c == "back" ? m_back : c);
+        return run("image.canvas", j);
     };
     openForm(std::move(f));
 }

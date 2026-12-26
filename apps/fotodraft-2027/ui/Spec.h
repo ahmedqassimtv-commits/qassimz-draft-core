@@ -16,6 +16,8 @@ struct Row {
     std::string needs, later;    // why it may be off now, or that it is not made yet
     std::string check, dynamic;
     bool separator = false;
+    bool hidden = false;         // the person took it out of the menu; its keys still work
+    std::string tint;            // the colour the person gave it
     std::vector<Row> items;
 };
 struct Menu {

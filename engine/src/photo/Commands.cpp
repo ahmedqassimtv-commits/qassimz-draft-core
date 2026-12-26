@@ -394,7 +394,7 @@ const std::vector<Command>& table() {
              return d.applyFilter(f);
          }},
         {{"filter.sharpen", "Unsharp Mask"}, [](D d, A a) { return d.applySharpen(a.f("radius", 1.5), a.f("amount", 1)); }},
-        {{"image.crop", "Crop"}, [](D d, A a) { return d.crop({a.i("x"), a.i("y"), a.i("w"), a.i("h")}, a.flag("delete")); }},
+        {{"image.crop", "Crop"}, [](D d, A a) { return d.crop({a.i("x"), a.i("y"), a.i("w"), a.i("h")}, a.flag("delete"), a.has("fill") ? std::optional(a.colour("fill")) : std::nullopt); }},
         {{"image.cropToSelection", "Crop"}, [](D d, A) -> Result<void> {
              if (d.selectionBox().empty()) return makeError("nothing is selected");
              return d.crop(d.selectionBox(), false);
@@ -402,9 +402,16 @@ const std::vector<Command>& table() {
         {{"image.trim", "Trim"}, [](D d, A a) { return d.trim(a.text("by") == "topLeft" ? TrimBy::TopLeft : a.text("by") == "bottomRight" ? TrimBy::BottomRight : TrimBy::Transparent, a.flag("top", true), a.flag("bottom", true), a.flag("left", true), a.flag("right", true)); }},
         {{"image.reveal", "Reveal All"}, [](D d, A) { return d.revealAll(); }},
         {{"image.turn", "Rotate Canvas"}, [](D d, A a) { return d.turnBy(a.num("degrees")); }},
-        {{"image.size", "Image Size"}, [](D d, A a) { return d.resizeImage(a.i("w"), a.i("h")); }},
+        {{"image.size", "Image Size"}, [](D d, A a) -> Result<void> {
+             constexpr std::pair<const char*, Resample> ways[] = {{"nearest", Resample::Nearest}, {"bilinear", Resample::Bilinear}, {"bicubic", Resample::Bicubic}, {"smoother", Resample::Smoother}, {"sharper", Resample::Sharper}};
+             Resample how = Resample::Automatic;
+             for (const auto& [name, w] : ways) if (a.text("how") == name) how = w;
+             const int w = a.i("w", d.width()), h = a.i("h", d.height());
+             if (a.has("ppi")) d.setResolution(a.f("ppi", 72));
+             return w == d.width() && h == d.height() && a.has("ppi") ? Result<void>{} : d.resizeImage(w, h, how, a.flag("styles", true));
+         }},
         {{"image.resolution", "Resolution"}, [](D d, A a) -> Result<void> { d.setResolution(a.f("ppi", 72)); return {}; }},
-        {{"image.canvas", "Canvas Size"}, [](D d, A a) { return d.resizeCanvas(a.i("w"), a.i("h"), std::clamp(a.f("anchorX", 0.5), 0.0f, 1.0f), std::clamp(a.f("anchorY", 0.5), 0.0f, 1.0f)); }},
+        {{"image.canvas", "Canvas Size"}, [](D d, A a) { return d.resizeCanvas(a.i("w"), a.i("h"), std::clamp(a.f("anchorX", 0.5), 0.0f, 1.0f), std::clamp(a.f("anchorY", 0.5), 0.0f, 1.0f), a.has("fill") ? std::optional(a.colour("fill")) : std::nullopt); }},
         {{"image.rotate", "Rotate Canvas"}, [](D d, A a) { return d.turn(a.i("quarters", 1)); }},
         {{"image.flip", "Flip Canvas"}, [](D d, A a) { return d.flip(a.text("way") != "vertical"); }},
         {{"guide.add", "New Guide"}, [](D d, A a) { return d.addGuide({a.text("way") != "horizontal", a.f("at")}); }},

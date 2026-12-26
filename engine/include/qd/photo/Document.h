@@ -214,12 +214,13 @@ public:
     bool transforming() const noexcept { return m_before.has_value(); }
 
     // ---- the whole picture
-    Result<void> crop(Rect r, bool deleteOutside);
+    // fill: where the page grows past the lowest layer, that layer goes on in this colour.
+    Result<void> crop(Rect r, bool deleteOutside, std::optional<Colour> fill = {});
     Result<void> trim(TrimBy by, bool top, bool bottom, bool left, bool right);
     Result<void> revealAll();       // the page grows to all there is on the layers
     Result<void> turnBy(double degrees);  // clockwise; the page grows to hold it
-    Result<void> resizeCanvas(int w, int h, float anchorX, float anchorY);  // anchors 0..1
-    Result<void> resizeImage(int w, int h);
+    Result<void> resizeCanvas(int w, int h, float anchorX, float anchorY, std::optional<Colour> fill = {});  // anchors 0..1
+    Result<void> resizeImage(int w, int h, Resample how = Resample::Automatic, bool scaleEffects = true);
     Result<void> turn(int quarters);
     Result<void> flip(bool horizontal);
 
@@ -298,6 +299,7 @@ private:
     size_t m_at = 0, m_saved = 0, m_limit = kHistory;
     LayerId m_nextId = 1;
     std::shared_ptr<const Raster> m_lastSelection;
+    Resample m_resample = Resample::Automatic;  // while the picture changes size
     TextPainter m_text;
 
     std::unique_ptr<Stroke> m_stroke;

@@ -72,7 +72,7 @@ public:
     virtual void setFullScreen(bool) {}  // the window over the whole monitor, without its frame
 };
 
-enum class FormKind { Number, Check, Colour, Choice, Curve, Text };
+enum class FormKind { Number, Check, Colour, Choice, Curve, Text, Words, Anchor };  // Text: only said; Words: typed
 
 struct Paths {
     std::string fonts, icons, spec, logo;
@@ -166,7 +166,7 @@ private:
     struct Preset { std::string name; double width = 0, height = 0; std::string unit; double ppi = 72; };
     // A large dialog with pages: a new document, the preferences, the shortcuts, the tool strip, a workspace's name.
     struct Sheet {
-        enum class Kind : std::uint8_t { New, Preferences, Keys, Tools, Workspace } kind{};
+        enum class Kind : std::uint8_t { New, Preferences, Keys, Tools, Workspace, Menus } kind{};
         std::string page, message;
         double born = 0;
         float scroll = 0;
@@ -198,6 +198,8 @@ private:
         std::string text;
         std::vector<std::pair<std::string, std::string>> choices;  // value, label
         std::vector<std::array<float, 2>> points;
+        bool fine = false;    // two places after the point
+        std::string off = {};  // why it cannot be changed now
     };
     struct Form {
         std::string title, ok = "OK";
@@ -447,7 +449,13 @@ private:
     void turnForm();
     void fitForm();
     void defringeForm();
-    void sizeForm(bool canvas);
+    void imageForm();
+    void canvasForm();
+    void drawMenusSheet(const Rect& r);
+    std::optional<Color> tintOf(const std::string& name) const;  // a menu row's colour
+    void drawCropGuide(const Rect& r);
+    void cropMenu(float x, float y);
+    void straighten(double degrees);
     void selectionForm(const std::string& how);
     void openStyle(std::string effect);
     void closeStyle(bool ok);
@@ -520,6 +528,8 @@ private:
     float m_homeScroll = 0, m_homeEnd = 0;  // where its last row ended
     std::optional<Sheet> m_sheet, m_sheetLeaving;
     double m_sheetLeft = 0;
+    std::map<std::string, std::string> m_menus;  // rows of the menus that are hidden ("-") or have a colour (its name)
+    bool m_allRows = false;                      // every row is shown until the menu closes
     std::map<std::string, std::string> m_settings, m_keys;  // what differs from how it comes
     std::vector<std::vector<std::string>> m_bar;            // the strip's groups; empty: as it comes, an empty group: a divider
     std::vector<Space> m_spaces;
@@ -584,6 +594,8 @@ private:
         bool groups = false, controls = false;   // Move: whole groups; the box round the layer before it is asked for
         std::string style = "normal", ratio = "free";  // Marquee: normal | ratio | size; Crop: free | original | "4:5"
         float across = 1, down = 1;
+        float cropW = 1080, cropH = 1080, cropPpi = 72;  // Crop to a size
+        std::string cropFill = "clear";                  // what the page gets where it grows: clear | back
         std::string mode = "new", family = "Vazirmatn", align = "start";
         int weight = 400;
     } m_opt;
@@ -607,6 +619,8 @@ private:
     std::optional<Box> m_box;
     bool m_placing = false;  // the box holds a picture that has no step in the history yet
     std::optional<std::array<double, 4>> m_crop;  // x, y, w, h
+    bool m_cropTurned = false, m_levelling = false;  // the picture was turned for it, which is no step yet; a line is to be drawn
+    bool m_cropFlip = false;                         // the triangle and the spiral the other way
     struct Typing {
         std::uint32_t id = 0;
         double x = 0, y = 0, width = 0;

@@ -608,6 +608,11 @@ Result<void> Document::rasterize() {
 }
 
 void Document::moveLayer(Layer& l, const Affine& m) {
+    const auto moved = [&](const Raster& from, int x, int y) {
+        if (m_resample == Resample::Automatic || m.b != 0 || m.c != 0) return transformed(from, m * Affine::move(x, y));
+        const Rect in = from.inked();
+        return resized(from, x, y, m.a, m.d, m_resample, in.x + x <= 0 && in.y + y <= 0 && in.right() + x >= m_now.width && in.bottom() + y >= m_now.height);
+    };
     const auto moveMask = [&] {
         if (!l.mask || !l.mask->linked) return;
         if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
@@ -615,7 +620,7 @@ void Document::moveLayer(Layer& l, const Affine& m) {
             l.mask->y += static_cast<int>(m.f);
             return;
         }
-        l.mask->grey = std::make_shared<Raster>(transformed(*l.mask->grey, m * Affine::move(l.mask->x, l.mask->y)));
+        l.mask->grey = std::make_shared<Raster>(moved(*l.mask->grey, l.mask->x, l.mask->y));
         l.mask->x = l.mask->y = 0;
     };
     moveMask();
@@ -633,7 +638,7 @@ void Document::moveLayer(Layer& l, const Affine& m) {
             l.x += static_cast<int>(std::lround(m.e));
             l.y += static_cast<int>(std::lround(m.f));
         } else {
-            l.pixels = std::make_shared<Raster>(transformed(*l.pixels, m * Affine::move(l.x, l.y)));
+            l.pixels = std::make_shared<Raster>(moved(*l.pixels, l.x, l.y));
             l.x = l.y = 0;
         }
     }
@@ -1305,8 +1310,9 @@ void Document::transformEnd(bool keep) {
 
 // ---------------------------------------------------------------- the whole picture
 
-Result<void> Document::crop(Rect r, bool deleteOutside) {
+Result<void> Document::crop(Rect r, bool deleteOutside, std::optional<Colour> fill) {
     if (r.w < 1 || r.h < 1) return error("the crop is empty");
+    const Rect was{-r.x, -r.y, m_now.width, m_now.height};  // the page there was, on the new one
     transformAll(m_now.layers, Affine::move(-r.x, -r.y));
     // A mask that is not linked still belongs to the picture's place.
     walk(m_now.layers, [&](Layer& l, auto&, size_t) {
@@ -1326,14 +1332,23 @@ Result<void> Document::crop(Rect r, bool deleteOutside) {
             l.pixels = std::move(px);
             return false;
         });
+    if (fill && !m_now.layers.empty() && m_now.layers.front().kind == Kind::Pixel) {
+        Layer& l = m_now.layers.front();
+        auto px = l.pixels ? std::make_shared<Raster>(*l.pixels) : std::make_shared<Raster>(4);
+        const Rect page{0, 0, r.w, r.h};
+        const int top = std::clamp(was.y, 0, r.h), bottom = std::clamp(was.bottom(), top, r.h), left = std::clamp(was.x, 0, r.w), right = std::clamp(was.right(), left, r.w);
+        for (const Rect& part : {Rect{0, 0, r.w, top}, Rect{0, bottom, r.w, r.h - bottom}, Rect{0, top, left, bottom - top}, Rect{right, top, r.w - right, bottom - top}})
+            if (const Rect q = intersect(page, part); !q.empty()) px->fill({q.x - l.x, q.y - l.y, q.w, q.h}, *fill);
+        l.pixels = std::move(px);
+    }
     m_now.selection.reset();
     touchAll();
     return {};
 }
-Result<void> Document::resizeCanvas(int w, int h, float ax, float ay) {
+Result<void> Document::resizeCanvas(int w, int h, float ax, float ay, std::optional<Colour> fill) {
     if (w < 1 || h < 1 || w > 300000 || h > 300000) return error("the size must be 1 to 300000 pixels");
     const int dx = static_cast<int>(std::lround(static_cast<float>(m_now.width - w) * ax)), dy = static_cast<int>(std::lround(static_cast<float>(m_now.height - h) * ay));
-    return crop({dx, dy, w, h}, false);
+    return crop({dx, dy, w, h}, false, fill);
 }
 namespace {
 void unlinkedMasksToo(std::vector<Layer>& layers, std::vector<LayerId>& ids) {
@@ -1343,15 +1358,17 @@ void unlinkedMasksToo(std::vector<Layer>& layers, std::vector<LayerId>& ids) {
     });
 }
 } // namespace
-Result<void> Document::resizeImage(int w, int h) {
+Result<void> Document::resizeImage(int w, int h, Resample how, bool scaleEffects) {
     if (w < 1 || h < 1 || w > 300000 || h > 300000) return error("the size must be 1 to 300000 pixels");
     std::vector<LayerId> unlinked;
     unlinkedMasksToo(m_now.layers, unlinked);
+    m_resample = how;
     transformAll(m_now.layers, Affine::scale(double(w) / m_now.width, double(h) / m_now.height));
+    m_resample = Resample::Automatic;
     for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
     // A shadow stays as large beside its layer as it was.
     const float by = static_cast<float>(std::sqrt(double(w) / m_now.width * h / m_now.height));
-    walk(m_now.layers, [&](Layer& l, auto&, size_t) {
+    if (scaleEffects) walk(m_now.layers, [&](Layer& l, auto&, size_t) {
         if (!l.effects) return false;
         Effects fx = *l.effects;
         for (Effect& e : fx.list) { e.size = std::min(250.0f, e.size * by); e.distance = std::min(30000.0f, e.distance * by); e.soften = std::min(16.0f, e.soften * by); }

@@ -31,12 +31,18 @@ const std::vector<Pref>& prefs() {
         {"General", "general.brushLayer", "Make a new layer when painting on one that is not pixels", "0"},
         {"Interface", "interface.theme", "Colour theme", "dark", 0, 0, "", {{"darkest", "Darkest"}, {"dark", "Dark"}, {"light", "Light"}}},
         {"Interface", "interface.accent", "Highlight colour", "blue", 0, 0, "", {{"blue", "Blue"}, {"amber", "Amber"}}},
+        {"Interface", "interface.menuColours", "Show menu colours", "1"},
         {"Workspace", "workspace.lock", "Lock the workspace, so panels stay where they are", "0"},
         {"Tools", "tools.shift", "Use Shift for the next tool of a group", "1"},
         {"Tools", "tools.spring", "Holding a tool's letter lends the tool until it is let go", "1"},
         {"Tools", "tools.hover", "Show a tool's group when the pointer rests on it", "0"},
         {"Tools", "tools.wheelZoom", "Zoom with the scroll wheel", "0"},
         {"Tools", "tools.animatedZoom", "Animated zoom", "1"},
+        {"Tools", "crop.overlay", "Lines over a crop", "thirds", 0, 0, "", {{"thirds", "Rule of thirds"}, {"grid", "Grid"}, {"diagonal", "Diagonal"}, {"triangle", "Triangle"}, {"golden", "Golden ratio"}, {"spiral", "Golden spiral"}}},
+        {"Tools", "crop.show", "They show", "auto", 0, 0, "", {{"auto", "While the crop changes"}, {"always", "Always"}, {"never", "Never"}}},
+        {"Tools", "crop.outside", "Show what a crop takes away", "1"},
+        {"Tools", "crop.shield", "Darken what a crop takes away", "1"},
+        {"Tools", "crop.opacity", "By how much", "75", 0, 100, "%"},
         {"File Handling", "file.background", "Save in the background", "1"},
         {"File Handling", "file.recovery", "Keep recovery copies every", "10", 0, 0, "", {{"0", "Never"}, {"5", "5 minutes"}, {"10", "10 minutes"}, {"15", "15 minutes"}, {"30", "30 minutes"}, {"60", "1 hour"}}},
         {"File Handling", "file.recent", "Recent files to show", "20", 0, 100},
@@ -122,6 +128,7 @@ void Editor::customise() {
         for (Row& r : rows) {
             const std::string id = under + " > " + r.label;
             if (const auto it = m_keys.find(id); it != m_keys.end()) r.key = it->second;
+            if (const auto it = m_menus.find(id); it != m_menus.end()) { r.hidden = it->second == "-"; if (!r.hidden) r.tint = it->second; }
             self(self, r.items, id);
         }
     };
@@ -200,6 +207,10 @@ void Editor::closeSheet(bool ok) {
         remind();
     } else if (ok && s.kind == Sheet::Kind::Keys) {
         m_keys = s.keys;
+        customise();
+        remind();
+    } else if (ok && s.kind == Sheet::Kind::Menus) {
+        m_menus = s.keys;
         customise();
         remind();
     } else if (ok && s.kind == Sheet::Kind::Tools) {
@@ -281,6 +292,7 @@ void Editor::drawSheet() {
     if (kind == Kind::New) drawNewSheet(r);
     else if (kind == Kind::Preferences) drawPreferences(r);
     else if (kind == Kind::Keys) drawKeysSheet(r);
+    else if (kind == Kind::Menus) drawMenusSheet(r);
     else if (kind == Kind::Tools) drawToolsSheet(r);
     else drawSpaceSheet(r);
     if (!m_ghost) m_painter.place(1, 0);
@@ -543,6 +555,75 @@ void Editor::drawKeysSheet(const Rect& r) {
     button("sheet.ok", "Done", {r.right() - 20 - 84, r.bottom() - 46, 84, 30}, [this] { closeSheet(true); }, true);
     button("sheet.cancel", "Cancel", {r.right() - 20 - 84 - 92, r.bottom() - 46, 84, 30}, [this] { closeSheet(false); });
     button("keys.reset", "Reset all", {r.right() - 20 - 84 - 92 - 100, r.bottom() - 46, 92, 30}, [this] { m_sheet->keys.clear(); m_sheet->message = "Every shortcut is as it comes"; });
+}
+
+// ---------------------------------------------------------------- the menus
+namespace {
+constexpr std::array<std::pair<const char*, const char*>, 11> kTints{{{"red", "Red"}, {"orange", "Orange"}, {"yellow", "Yellow"}, {"green", "Green"}, {"seafoam", "Seafoam"}, {"blue", "Blue"}, {"indigo", "Indigo"}, {"magenta", "Magenta"}, {"fuchsia", "Fuchsia"}, {"purple", "Violet"}, {"gray", "Gray"}}};
+}  // namespace
+std::optional<Color> Editor::tintOf(const std::string& name) const {
+    if (!m_tokens || name.empty() || name == "-") return std::nullopt;
+    const Color c = m_tokens->color(m_theme, name + "-visual-color");
+    return c.rgba ? std::optional(c) : std::nullopt;
+}
+void Editor::drawMenusSheet(const Rect& r) {
+    Sheet& s = *m_sheet;
+    sheetTitle(r, "Menus");
+    if (s.page.empty()) s.page = m_asItComes.menus.empty() ? "" : m_asItComes.menus[0].title;
+    const Rect side{r.x, r.y + 47, 150, r.h - 47};
+    float y = side.y + 12;
+    for (const Menu& m : m_asItComes.menus) {
+        nav("menus.page:" + m.title, m.title, {}, {side.x + 12, y, side.w - 24, 28}, s.page == m.title && s.values["find"].empty(), [this, k = m.title] { m_sheet->page = k; m_sheet->scroll = 0; m_sheet->values["find"].clear(); });
+        y += 31;
+    }
+    m_c->fillRect({side.right(), side.y, 1, side.h}, C::divider);
+    const float x = side.right() + 20, w = r.right() - 20 - x;
+    textField("menus.find", {x, r.y + 60, w, 28}, s.values["find"], [this](const std::string& t, bool) { if (m_sheet) { m_sheet->values["find"] = t; m_sheet->scroll = 0; } }, "Find a command");
+    const auto low = [](std::string t) { for (char& c : t) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32); return t; };
+    const std::string find = low(s.values["find"]);
+    std::vector<Line> list;
+    for (const Menu& m : m_asItComes.menus) if (!find.empty() || m.title == s.page) linesOf(m.items, m.title, "", m.title, list);
+    if (!find.empty()) std::erase_if(list, [&](const Line& l) { return low(l.label).find(find) == std::string::npos; });
+    const Rect area{x, r.y + 122, w, r.h - 122 - 64};
+    text("Shown", {area.x + 10, area.y - 24, 60, 20}, 12, C::textMuted);
+    text("Command", {area.x + 62, area.y - 24, 200, 20}, 12, C::textMuted);
+    text("Colour", {area.right() - 150, area.y - 24, 100, 20}, 12, C::textMuted);
+    m_c->fillRoundRect(area, kMedium.radius, C::bar);
+    m_c->pushClip(area);
+    const float row = 30;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const Rect b{area.x + 6, area.y + 6 + static_cast<float>(i) * row - s.scroll, area.w - 22, row};
+        if (b.bottom() < area.y || b.y > area.bottom()) continue;
+        const Line& l = list[i];
+        const auto it = s.keys.find(l.id);
+        const std::string now = it == s.keys.end() ? "" : it->second;
+        const bool gone = now == "-", whole = b.y >= area.y && b.bottom() <= area.bottom();  // only what is all there takes a press
+        if (const auto tint = tintOf(now)) { const Painter::Plain plain(m_painter); m_c->fillRoundRect({b.x + 50, b.y + 2, b.w - 200, b.h - 4}, 4, Color{(tint->rgba & ~0xFFu) | 0x48u}); }
+        text(l.label, {b.x + 56, b.y, b.w - 212, b.h}, 12.5f, gone ? C::textOff : C::text);
+        const std::size_t from = m_nextHits.size();
+        iconButton("menus.eye:" + l.id, gone ? "eye-off" : "eye", {b.x + 10, b.y + 2, 26, 26}, gone ? "Show it in the menu" : "Hide it; its keys still work", [this, id = l.id, gone] { if (gone) m_sheet->keys.erase(id); else m_sheet->keys[id] = "-"; }, false, {}, 15);
+        std::string shown = "None";
+        for (const auto& [k, n] : kTints) if (now == k) shown = n;
+        const Rect d{b.right() - 134, b.y + 2, 128, 26};
+        dropdown("menus.colour:" + l.id, shown, d, [this, d, id = l.id, now] {
+            std::vector<Row> rows;
+            Row none;
+            none.label = "None"; none.check = now.empty() ? "on" : "";
+            rows.push_back(none);
+            for (const auto& [k, n] : kTints) { Row q; q.label = n; q.ui = k; q.tint = k; q.check = now == k ? "on" : ""; rows.push_back(q); }
+            openMenu(rows, d.x, d.bottom() + 4, [this, id](const Row& q) { if (!m_sheet) return; if (q.ui.empty()) m_sheet->keys.erase(id); else m_sheet->keys[id] = q.ui; });
+        }, gone ? "It is hidden" : "");
+        if (!whole) m_nextHits.resize(from);
+    }
+    m_c->popClip();
+    hit(area, "menus.wheel").wheel = [this](float turns) { m_sheet->scroll -= turns * 90; };
+    std::rotate(std::ranges::find(m_nextHits, "sheet", &Hit::id) + 1, m_nextHits.end() - 1, m_nextHits.end());
+    for (Hit& h : m_nextHits) if (h.id.starts_with("menus.eye:") || h.id.starts_with("menus.colour:")) h.wheel = [this](float turns) { m_sheet->scroll -= turns * 90; };
+    scrollbar("sheet.scroll", area, static_cast<float>(list.size()) * row + 12, s.scroll);
+    text(s.message, {x, r.bottom() - 47, w - 290, 30}, 12, C::textMuted);
+    button("sheet.ok", "Done", {r.right() - 20 - 84, r.bottom() - 46, 84, 30}, [this] { closeSheet(true); }, true);
+    button("sheet.cancel", "Cancel", {r.right() - 20 - 84 - 92, r.bottom() - 46, 84, 30}, [this] { closeSheet(false); });
+    button("menus.reset", "Reset all", {r.right() - 20 - 84 - 92 - 100, r.bottom() - 46, 92, 30}, [this] { m_sheet->keys.clear(); m_sheet->message = "Every menu is as it comes"; });
 }
 
 // ---------------------------------------------------------------- the tool strip
