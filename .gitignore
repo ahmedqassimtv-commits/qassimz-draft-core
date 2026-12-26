@@ -32,3 +32,6 @@ __pycache__/
 
 # web module
 /web/dist/
+
+# what is read and never committed (tools/reference/adobe.py)
+/.reference/
