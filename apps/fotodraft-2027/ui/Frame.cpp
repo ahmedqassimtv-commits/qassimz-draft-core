@@ -262,7 +262,7 @@ void Editor::paint(Canvas& c, float w, float h) {
         drawTop({g, g, w - 2 * g, S::top});
         y += S::top + g;
         // Under the menus: at home the program's sign and the search, at work what the tool can do.
-        if (home || m_docs.empty() || m_optionsOn || (m_field && m_field->id == "search")) { drawOptions({g, y, w - 2 * g, S::options}); y += S::options + g; }
+        if (const bool start = home || m_docs.empty(); start || m_optionsOn || (m_field && m_field->id == "search")) { const float high = start ? S::homeBar : S::options; drawOptions({g, y, w - 2 * g, high}); y += high + g; }
     }
     const float bottom = h - g - y;
     if (m_panels && m_toolsOn && !alone && !home) {
@@ -385,10 +385,11 @@ void Editor::drawOptions(const Rect& r) {
     m_c->fillRoundRect(r, S::panelRadius, C::bar);
     const bool home = atHome(), working = !home && !m_docs.empty();
     // From the right: who is at work, the arrangement of the panels, search, share. At home only what belongs to no picture.
-    float right = r.right() - 6;
+    float right = r.right() - (working ? 6.0f : 40.0f);
     const float by = r.y + (r.h - 28) / 2;
     constexpr const char* account = "The EffectDraft account is not connected to this program yet";
-    const auto place = [&](const char* id, const char* name, const char* tip, std::function<void()> go, const char* off = "") { right -= 30; iconButton(id, name, {right, by, 28, 28}, tip, std::move(go), false, off, 18); };
+    const float gap = working ? 30.0f : 56.0f, big = working ? 18.0f : 24.0f;  // at home there is room, and they are larger
+    const auto place = [&](const char* id, const char* name, const char* tip, std::function<void()> go, const char* off = "") { right -= gap; iconButton(id, name, {right, by, 28, 28}, tip, std::move(go), false, off, big); };
     place("account", "account", "Account", {}, account);
     if (working) {
         const Rect b{right - 44, by, 42, 28};
@@ -411,9 +412,9 @@ void Editor::drawOptions(const Rect& r) {
         right -= sw + 4;
         drawSearch({right, by, sw, 28});
     } else {
-        right -= 30;
+        right -= gap;
         const Rect b{right, by, 28, 28};
-        iconButton("search", "search", b, "Search tools and commands  (Ctrl+F)", {}, false, {}, 18);
+        iconButton("search", "search", b, "Search tools and commands  (Ctrl+F)", {}, false, {}, big);
         // The field it turns into answers to the same name, so what opens it is what it does.
         const float sw = std::min(300.0f, r.w / 3);
         m_nextHits.back().down = searchIn({right + 28 - sw, by, sw, 28});
@@ -423,8 +424,7 @@ void Editor::drawOptions(const Rect& r) {
     const float h = 26, y = r.y + (r.h - h) / 2, end = right;
     float x = r.x + 8;
     if (!working) {
-        m_c->drawImageFile(m_paths.logo, {r.x + 14, r.y + 6, 28, 28});
-        text("FotoDraft", {r.x + 52, r.y, 120, r.h}, 16, C::textStrong, 650);
+        m_c->drawImageFile(m_paths.logo, {r.x + 19, r.y + (r.h - 36) / 2, 36, 36});
         return;
     }
     iconButton("home", "home", {x, by, 30, 28}, "Home", [this] { act("app.home"); }, false, {}, 18);
@@ -1033,19 +1033,23 @@ void Editor::drawTaskBar() {
                 {"crop", "Crop", "crop", [this] { setTool("crop"); }, ""}};
     }
     acts.push_back({"more", "", "more", {}, ""});
-    float w = 10 + 16;
+    constexpr float high = 36, tall = 26;
+    float w = 22 + 4;
     std::vector<float> wide;
-    for (const Act& k : acts) { wide.push_back(*k.name ? measure(k.name, 13.5f, 600) + 46 : 34); w += wide.back() + 4; }
-    w += 2;
-    while (w > m_view.w - 24 && acts.size() > 2) { w -= wide[wide.size() - 2] + 4; wide.erase(wide.end() - 2); acts.erase(acts.end() - 2); }
-    // Under the middle of the picture until it is taken by its grip and put elsewhere.
-    Rect r{std::round(m_view.x + (m_view.w - w) / 2), m_view.bottom() - 58, w, 42};
-    if (m_barAt) { r.x = std::clamp(r.x + (*m_barAt)[0], m_view.x + 4, std::max(m_view.x + 4, m_view.right() - w - 4)); r.y = std::clamp(r.y + (*m_barAt)[1], m_view.y + 4, m_view.bottom() - 46); }
-    m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 3}, kPopoverRadius + 1, rgba(0x00000066));
-    m_c->fillRoundRect(r, kPopoverRadius, ControlInk::popover);
-    m_c->strokeRoundRect(r, kPopoverRadius, 1, ControlInk::popoverBorder);
+    for (const Act& k : acts) { wide.push_back(*k.name ? measure(k.name, 13, 500) + 40 : 30); w += wide.back() + 6; }
+    while (w > m_view.w - 24 && acts.size() > 2) { w -= wide[wide.size() - 2] + 6; wide.erase(wide.end() - 2); acts.erase(acts.end() - 2); }
+    // Under the picture, in the middle of it, until it is taken by its grip and put elsewhere.
+    const Doc& d = m_docs[m_at];
+    const float left = m_view.x + 4, below = m_view.bottom() - high - 8;
+    Rect r{std::round(m_view.x + static_cast<float>(d.x + d.width * d.zoom / 2) - w / 2), std::round(m_view.y + static_cast<float>(d.y + d.height * d.zoom) + 10), w, high};
+    if (m_barAt) { r.x += (*m_barAt)[0]; r.y += (*m_barAt)[1]; }
+    r.x = std::clamp(r.x, left, std::max(left, m_view.right() - w - 4));
+    r.y = std::clamp(r.y, m_view.y + 4, std::max(m_view.y + 4, below));
+    m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 3}, kSmall.radius + 1, rgba(0x00000066));
+    m_c->fillRoundRect(r, kSmall.radius, C::control);
+    m_c->strokeRoundRect(r, kSmall.radius, 1, C::controlRaised);
     hit(r, "task");
-    icon("grip", {r.x + 3, r.y + 11, 20, 20}, ink("task:grip", C::textStrong, C::textFaint));
+    icon("grip", {r.x + 2, r.y + (high - 20) / 2, 20, 20}, ink("task:grip", C::textStrong, C::textMuted));
     Hit& grip = hit({r.x, r.y, 22, r.h}, "task:grip", Cursor::Move);
     grip.tip = "Drag to move this bar";
     grip.down = [this](const Mouse& m) { const auto at = m_barAt.value_or(std::array<float, 2>{}); m_drag.sx = m.x - at[0]; m_drag.sy = m.y - at[1]; };
@@ -1054,14 +1058,17 @@ void Editor::drawTaskBar() {
     for (std::size_t i = 0; i < acts.size(); ++i) {
         Act& k = acts[i];
         const std::string id = std::string("task:") + k.id;
-        const Rect b{x, r.y + 6, wide[i], 30};
+        const Rect b{x, r.y + (high - tall) / 2, wide[i], tall};
         const bool off = !k.off.empty();
         {
             const Pressed press(*this, off ? std::string() : id, b);
-            lit(b, kMedium.radius, id, !off);
-            const Color c = off ? C::textOff : C::text;
-            icon(k.icon, {b.x + 10, b.y + 6, 18, 18}, c);
-            text(k.name, {b.x + 35, b.y, b.w - 40, b.h}, 13.5f, c, 600);
+            lit(b, kSmall.radius, id, !off);
+            const Color c = off ? C::textOff : C::textStrong;
+            if (*k.name) {
+                m_c->strokeRoundRect(b, kSmall.radius, 1, off ? C::controlRaised : C::textOff);
+                icon(k.icon, {b.x + 7, b.y + 4, 18, 18}, c);
+                text(k.name, {b.x + 30, b.y, b.w - 34, b.h}, 13, c, 500);
+            } else icon(k.icon, {b.x + 6, b.y + 4, 18, 18}, c);
         }
         Hit& h = hit(b, id);
         if (off) h.tip = std::string(k.name) + ": " + k.off;
@@ -1071,7 +1078,7 @@ void Editor::drawTaskBar() {
                 Row hide, back;
                 hide.label = "Hide This Bar"; hide.ui = "hide";
                 back.label = "Put It Back in Its Place"; back.ui = "back"; back.later = m_barAt ? "" : "It is in its place";
-                openMenu({hide, back}, b.x, b.y - 80, [this](const Row& q) { if (q.ui == "hide") { m_barOn = false; say("Window > Contextual Task Bar brings it back"); } else m_barAt.reset(); });
+                openMenu({hide, back}, b.x, b.y - 82, [this](const Row& q) { if (q.ui == "hide") { m_barOn = false; say("Window > Contextual Task Bar brings it back"); } else m_barAt.reset(); });
             };
         } else if (std::string_view(k.id) == "modify")
             h.down = [this, b](const Mouse&) {
@@ -1080,7 +1087,7 @@ void Editor::drawTaskBar() {
                         if (!q.items.empty() && q.items[0].ui == "dialog.selection") openMenu(q.items, b.x, b.y - 8 - 2 * MenuStyle::pad - static_cast<float>(q.items.size()) * (MenuStyle::row + MenuStyle::gap));
             };
         else h.down = [this, go = k.go, why = k.off](const Mouse&) { if (why.empty()) go(); else say(why); };
-        x += wide[i] + 4;
+        x += wide[i] + 6;
     }
 }
 
@@ -1123,11 +1130,11 @@ void Editor::drawBars(const Rect& all, const Rect& status) {
 
 void Editor::drawStatus(const Rect& r) {
     const float f = m_c->scale().factor();
-    number("zoom", "", {r.x + 8, r.y + 3, 64, 20}, goal().zoom * f * 100, 0.2, 6400, 10, "%", [this, f](double v, bool live) { if (!live) zoomTo(v / 100 / f, m_view.w / 2, m_view.h / 2); }, goal().zoom * f >= 1 ? 1 : 2);
+    number("zoom", "", {r.x + 2, r.y + 1, 62, 18}, goal().zoom * f * 100, 0.2, 6400, 10, "%", [this, f](double v, bool live) { if (!live) zoomTo(v / 100 / f, m_view.w / 2, m_view.h / 2); }, goal().zoom * f >= 1 ? 1 : 2);
     const std::string said = readout(setting("status.shows"));
     const float sw = std::min(measure(said, 11.5f) + 2, 300.0f);
-    text(said, {r.x + 84, r.y, sw, r.h}, 11.5f, C::textMuted);
-    iconButton("status.menu", "chevron-right", {r.x + 88 + sw, r.y + 3, 20, 20}, "What is shown here", [this, x = r.x + 88 + sw, y = r.y] {
+    text(said, {r.x + 76, r.y, sw, r.h}, 11.5f, C::textMuted);
+    iconButton("status.menu", "chevron-right", {r.x + 86 + sw, r.y, 20, 20}, "What is shown here", [this, x = r.x + 86 + sw, y = r.y] {
         std::vector<Row> rows;
         const std::string now = setting("status.shows");
         for (const auto& [id, n] : {std::pair{"size", "Document Dimensions"}, {"sizes", "Document Sizes"}, {"profile", "Document Profile"}, {"timing", "Timing"}, {"layers", "Layer Count"}, {"tool", "Current Tool"}}) { Row q; q.label = n; q.ui = id; q.check = now == id ? "on" : ""; rows.push_back(q); }

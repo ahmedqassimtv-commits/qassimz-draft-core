@@ -87,8 +87,9 @@ struct Paths {
 // control measures is in Component.h, how it moves in Motion.h. Here is only what no other program has.
 using C = draftui::BoardColors;
 struct S : draftui::Layout {
-    static constexpr float top = 30, options = 40, strip = 36, dock = 320, status = 26, ruler = 18, head = 14, bars = 11;  // head: the arrows over the tools and the panels; bars: the picture's own scrollbars
-    static float tools(bool two = false) { return control * (two ? 2 : 1) + (two ? controlGap : 0) + 2 * stripInset; }
+    static constexpr float top = 28, options = 36, homeBar = 64, strip = 38, dock = 320, status = 20, ruler = 18, head = 12, bars = 14;  // head: the arrows over the tools and the panels; bars: the picture's own scrollbars
+    static constexpr float panelGutter = 2;  // the panels stand closer here than in a program that edits films
+    static float tools(bool two = false) { return two ? control * 2 + 18 : control + 14; }
 };
 
 inline std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32); return s; }  // to look for words
@@ -345,6 +346,9 @@ private:
     bool atHome() const;
     void drawHome(const Rect& r);
     void drawRecent(const Rect& r);
+    std::string homeFile(const std::string& name) const;  // a picture of the opening page, beside the program's sign
+    void tryIt(std::string_view id);                      // one of the examples: a photograph with the work begun
+    std::optional<Preset> sizeIn(const std::string& said) const;
     void lookForRecent();     // which of them are still there
     void keepPicture(Recent& r);
     std::string folder(const char* name) const;  // beside the settings; "" when nothing is kept
@@ -554,7 +558,7 @@ private:
     std::map<std::string, bool> m_missing;  // recent files that are not there any more
     bool m_home = false, m_homeList = false, m_homeTips = true;  // over open documents; a list and not pictures; the row of sizes
     bool m_layerByName = false, m_docKeep = false;  // the layers are looked for by name; the canvas keeps its shape
-    std::string m_layerFind;
+    std::string m_layerFind, m_homeSize;  // the size said on the opening page
     std::vector<std::string> m_folded;  // headings of Properties that are closed
     std::string m_homeFind, m_homeSort = "last", m_homePage = "home";  // home, files
     bool m_homeTurned = false;  // the last first

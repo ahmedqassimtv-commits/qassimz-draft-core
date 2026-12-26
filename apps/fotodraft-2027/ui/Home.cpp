@@ -7,11 +7,13 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "Editor.h"
+#include "draftui/Assets.h"
 #include "qassimz/draft_photo.h"
 
 namespace foto {
@@ -119,141 +121,258 @@ void Editor::dashed(const Rect& r, Color c) {
     side(r.h, [&](float at, float l) { m_c->fillRect({r.x, r.y + at, 1, l}, c); m_c->fillRect({r.right() - 1, r.y + at, 1, l}, c); });
 }
 
+namespace {
+// The ways to begin that are one press: what it is for, its size, and how it is printed.
+struct Start { const char *name, *size; double w, h, ppi; };
+constexpr std::array<Start, 3> kStarts{{{"A full screen", "1920 \u00D7 1080 px", 1920, 1080, 72}, {"A post or a story", "1080 \u00D7 1920 px", 1080, 1920, 72}, {"A4 paper, for print", "210 \u00D7 297 mm", 2480, 3508, 300}}};
+// What there is to see first: each opens a photograph of its own with the work already begun.
+struct Shown { const char *id, *kind, *name, *card, *picture; };
+constexpr std::array<Shown, 3> kShown{{{"guide", "QUICK GUIDE", "Explore the best of FotoDraft", "card-guide.jpg", "felucca.jpg"}, {"blendif", "WHAT'S NEW", "Blend If", "card-blendif.jpg", "night.jpg"}, {"compare", "WHAT'S NEW", "Quick Compare", "card-compare.jpg", "market.jpg"}}};
+}  // namespace
+
+std::string Editor::homeFile(const std::string& name) const { return m_paths.logo.empty() ? std::string() : m_paths.logo.substr(0, m_paths.logo.find_last_of("/\\") + 1) + "home/" + name; }
+
+void Editor::tryIt(std::string_view id) {
+    const auto it = std::ranges::find(kShown, id, &Shown::id);
+    if (it == kShown.end()) return;
+    // It may lie sealed in the program's one file: a copy is what gets opened, under no path, so it is saved elsewhere.
+    const auto bytes = assets::read(homeFile(it->picture));
+    std::error_code e;
+    const std::filesystem::path at = std::filesystem::temp_directory_path(e) / (std::string("fotodraft-") + it->picture);
+    if (!bytes || e) { say("The example is not with this copy of the program"); return; }
+    { std::ofstream out(at, std::ios::binary); out.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size())); }
+    const std::u8string u8 = at.u8string();
+    qd_photo* p = qd_photo_open(std::string(u8.begin(), u8.end()).c_str());
+    std::filesystem::remove(at, e);
+    if (!p) { fails(); return; }
+    addDoc(p, it->name, {});
+    if (id == "guide") {
+        run("adjust.new", *Json::parse(R"({"type":"curves","points":[[0,0],[90,70],[190,210],[255,255]]})"));
+        run("text.new", *Json::parse(R"({"text":"Your words here","family":"Vazirmatn","weight":700,"size":64,"x":420,"y":60,"colour":"#FFFFFF"})"));
+        run("effect.set", *Json::parse(R"({"effect":"dropShadow","opacity":0.6,"distance":6,"size":12})"));
+        say("Every layer can be changed: press one in the Layers panel, and its settings are in Properties");
+    } else if (id == "blendif") {
+        run("layer.new");
+        run("edit.fill", *Json::parse(R"({"colour":"#FF8C28"})"));
+        run("layer.set", *Json::parse(R"({"blending":{"under":[[0,0,40,90],[0,0,255,255],[0,0,255,255],[0,0,255,255]]}})"));
+        openStyle("blending");
+    } else {
+        run("adjust.new", *Json::parse(R"({"type":"bw"})"));
+        act("view.compare");
+    }
+}
+
 void Editor::drawHome(const Rect& r) {
-    // The places people look for on the left, in the order they know them; what this program has no place for yet says so.
-    const float side = 232;
-    const Rect left{r.x, r.y, side, r.h}, main{r.x + side + S::panelGutter, r.y, r.w - side - S::panelGutter, r.h};
-    m_c->fillRoundRect(left, S::panelRadius, C::bar);
-    m_c->fillRoundRect(main, S::panelRadius, C::panel);
-    const float x = left.x + 14, w = side - 28;
-    float y = left.y + 18;
-    button("start:new", "New file", {x, y, 92, 32}, [this] { act("file.new"); }, true);
+    // One ground, no frames. The places people look for on the left, in the order they know them; what this program has
+    // no place for yet is there and says so.
+    m_c->fillRoundRect(r, S::panelRadius, C::panel);
+    const float x = r.x + 19, w = 200;
+    float y = r.y + 34;
+    button("start:new", "New file", {x, y, 82, 32}, [this] { act("file.new"); }, true);
     y += 40;
     {
-        const Rect b{x, y, 92, 32};
+        const Rect b{x, y, 72, 32};
         const Pressed press(*this, "start:open", b);
         lit(b, b.h / 2, "start:open");
-        text("Open", b, 14, C::textStrong, 650, 1);
+        text("Open", b, 14, C::textStrong, 600, 1);
         hit(b, "start:open").down = [this](const Mouse&) { act("file.open"); };
     }
-    y += 46;
+    y += 47;
     m_c->fillRect({x, y, w, 1}, C::divider);
-    y += 13;
+    y += 19;
     constexpr const char* account = "Needs the EffectDraft account, which is not connected to this program yet";
     const auto place = [&](const char* id, const char* name, const char* sign, std::function<void()> go, const char* off = "") {
-        nav(std::string("home:") + id, name, sign, {x, y, w, 34}, m_homePage == id, std::move(go), off);
-        if (m_homePage == id) {  // a mark at the edge that goes to where one is
-            const Rect mark = flow("home:mark", Rect{left.x + 4, y - left.y + 7, 3, 20});
-            m_c->fillRoundRect({mark.x, left.y + mark.y, mark.w, mark.h}, 1.5f, C::textStrong);
+        const std::string key = std::string("home:") + id;
+        const bool on = m_homePage == id, can = !*off;
+        const Rect b{x + 6, y, w - 6, 34};
+        lit(b, kMedium.radius, key, can);
+        const Color c = !can ? C::textOff : on || hot(key) ? C::textStrong : C::text;
+        icon(sign, {x + 11, y + 7, 20, 20}, c);
+        text(name, {x + 41, y, w - 46, 34}, 14, c, on ? 650 : 400);
+        if (on) {  // a mark at the edge that goes to where one is
+            const Rect mark = flow("home:mark", Rect{x - r.x, y - r.y + 6, 2.5f, 22});
+            m_c->fillRoundRect({r.x + mark.x, r.y + mark.y, mark.w, mark.h}, 1.2f, C::textStrong);
         }
+        Hit& h = hit(b, key);
+        if (!can) h.tip = std::string(name) + ": " + off;
+        h.down = [this, go = std::move(go), off = std::string(off)](const Mouse&) { if (off.empty()) go(); else say(off); };
         y += 36;
     };
+    const auto head = [&](const char* name) { y += 11; text(name, {x + 11, y, w, 24}, 11.5f, C::textMuted, 600); y += 37; };
     const auto turnTo = [this](const char* id) { return [this, id] { m_homePage = id; m_homeScroll = 0; m_drift.clear(); }; };
     place("home", "Home", "home", turnTo("home"));
     place("learn", "Learn", "learn", {}, "There are no lessons in the program yet");
-    y += 12;
-    text("FILES", {x + 10, y, w, 20}, 11, C::textFaint, 600);
-    y += 24;
-    place("files", "Your files", "folder", turnTo("files"));
+    head("FOTODRAFT");
+    if (!m_docs.empty()) place("back", ("Back to " + m_docs[m_at].name).c_str(), "image", [this] { m_home = false; });
+    else place("keys", "Keyboard shortcuts", "keyboard", [this] { act("help.keys"); });
+    place("prefs", "Preferences", "properties", [this] { act("app.preferences"); });
+    head("FILES");
+    place("files", "Your files", "file", turnTo("files"));
     place("shared", "Shared with you", "people", {}, account);
     place("projects", "Projects", "projects", {}, account);
     place("templates", "Templates", "templates", [this] { act("file.new"); });
     place("deleted", "Deleted", "trash", {}, account);
-    if (!m_docs.empty()) {
-        y += 6;
-        m_c->fillRect({x, y, w, 1}, C::divider);
-        y += 9;
-        nav("home:back", "Back to " + m_docs[m_at].name, "image", {x, y, w, 34}, false, [this] { m_home = false; });
-    }
-    if (left.bottom() - y > 60) {
-        icon("cloud-sync", {x + 10, left.bottom() - 32, 16, 16}, C::textFaint);
-        text("Files stay on this computer", {x + 34, left.bottom() - 34, w - 34, 20}, 12, C::textFaint);
+    if (r.bottom() - y > 66) {
+        icon("cloud-sync", {x + 11, r.bottom() - 69, 20, 20}, C::textMuted);
+        text("On this computer", {x + 40, r.bottom() - 70, w - 40, 22}, 14, C::textMuted);
+        hit({x + 6, r.bottom() - 74, w - 6, 30}, "home:where").tip = "Files stay on this computer. Nothing is sent anywhere.";
     }
 
+    const Rect main{r.x + (r.w > 1300 ? 286.0f : 236.0f), r.y, r.w - (r.w > 1300 ? 286.0f : 236.0f), r.h};
     m_c->pushClip(main);
-    const float pad = 32, in = main.w - 2 * pad;
-    float at = main.y + 28 - m_homeScroll;
+    const float left = main.x + 20, right = main.right() - 44, in = right - left;
+    float at = main.y - m_homeScroll;
     const float top = at;
     const bool files = m_homePage == "files";
-    text(files ? "Your files" : "Welcome to FotoDraft", {main.x + pad, at, in - 160, 34}, 24, C::textStrong, 650);
-    const std::string tips = m_homeTips ? "Hide suggestions" : "Show suggestions";
-    if (const float tw = measure(tips, 13) + 42; !files) {
-        const Rect b{main.right() - pad - tw, at + 3, tw, 28};
-        lit(b, kSmall.radius, "home:tips");
-        icon(m_homeTips ? "chevron-up" : "chevron-down", {b.x + 10, b.y + 9, 10, 10}, C::textMuted);
-        text(tips, {b.x + 28, b.y, b.w - 30, b.h}, 13, C::text, 500);
-        hit(b, "home:tips").down = [this](const Mouse&) { m_homeTips = !m_homeTips; remind(); };
-    }
-    at += 52;
-    for (std::size_t i = 0; i < m_lost.size(); ++i) {  // work that a program which ended left behind
-        const Lost& l = m_lost[i];
-        const Rect b{main.x + pad, at, in, 48};
-        m_c->fillRoundRect(b, kMedium.radius, C::control);
-        icon("history", {b.x + 14, b.y + 16, 16, 16}, C::renderYellow);
-        text("\"" + l.name + "\" was not saved when the program ended  \u00B7  " + ago(l.when), {b.x + 40, b.y, b.w - 260, b.h}, 13, C::textStrong);
-        const std::string id = "lost:" + std::to_string(i);
-        button(id + ".open", "Recover", {b.right() - 190, b.y + 10, 90, 28}, [this, l] {
-            qd_photo* p = qd_photo_open(l.file.c_str());
-            if (!p) { fails(); return; }
-            addDoc(p, l.name, l.path);
-            run("layer.set", object({{"label", Json("Recovered")}}));  // not saved yet, and it says so
-            // The one copy there is goes only when this window's own is written.
-            keepSafe();
-            finishJobs(true);
-            if (const std::string own = folder("recovery") + "/" + std::to_string(m_host.number()) + "-" + std::to_string(m_docs[m_at].key) + ".ftd"; std::filesystem::path(own).filename() != fileAt(l.file).filename()) {
+    {
+        const float wide = std::min(989.0f, in * 0.834f), bx = std::round(left + (in - wide) / 2);
+        text(files ? "Your files" : "Welcome to FotoDraft", {bx, at + 28, wide, 34}, 22, C::textStrong, 650, 1);
+        if (!files) {
+            const std::string tips = m_homeTips ? "Hide suggestions" : "Show suggestions";
+            const float tw = measure(tips, 13.5f, 500) + 34;
+            const Rect b{right - tw + 8, at + 34, tw, 28};
+            lit(b, kSmall.radius, "home:tips");
+            icon(m_homeTips ? "chevron-up" : "chevron-down", {b.x + 7, b.y + 7, 14, 14}, C::textStrong);
+            text(tips, {b.x + 28, b.y, b.w - 28, b.h}, 13.5f, C::textStrong, 500);
+            hit(b, "home:tips").down = [this](const Mouse&) { m_homeTips = !m_homeTips; remind(); };
+        }
+        at += 82;
+        for (std::size_t i = 0; i < m_lost.size(); ++i) {  // work that a program which ended left behind
+            const Lost& l = m_lost[i];
+            const Rect b{left, at, in, 48};
+            m_c->fillRoundRect(b, kMedium.radius, C::control);
+            icon("history", {b.x + 14, b.y + 16, 16, 16}, C::renderYellow);
+            text("\"" + l.name + "\" was not saved when the program ended  \u00B7  " + ago(l.when), {b.x + 40, b.y, b.w - 260, b.h}, 13, C::textStrong);
+            const std::string id = "lost:" + std::to_string(i);
+            button(id + ".open", "Recover", {b.right() - 190, b.y + 10, 90, 28}, [this, l] {
+                qd_photo* p = qd_photo_open(l.file.c_str());
+                if (!p) { fails(); return; }
+                addDoc(p, l.name, l.path);
+                run("layer.set", object({{"label", Json("Recovered")}}));  // not saved yet, and it says so
+                // The one copy there is goes only when this window's own is written.
+                keepSafe();
+                finishJobs(true);
+                if (const std::string own = folder("recovery") + "/" + std::to_string(m_host.number()) + "-" + std::to_string(m_docs[m_at].key) + ".ftd"; std::filesystem::path(own).filename() != fileAt(l.file).filename()) {
+                    std::error_code e;
+                    std::filesystem::remove(fileAt(l.file), e);
+                    std::filesystem::remove(fileAt(l.file + ".json"), e);
+                }
+                std::erase_if(m_lost, [&](const Lost& k) { return k.file == l.file; });
+            }, true);
+            button(id + ".drop", "Discard", {b.right() - 92, b.y + 10, 80, 28}, [this, l] {
                 std::error_code e;
                 std::filesystem::remove(fileAt(l.file), e);
                 std::filesystem::remove(fileAt(l.file + ".json"), e);
-            }
-            std::erase_if(m_lost, [&](const Lost& k) { return k.file == l.file; });
-        }, true);
-        button(id + ".drop", "Discard", {b.right() - 92, b.y + 10, 80, 28}, [this, l] {
-            std::error_code e;
-            std::filesystem::remove(fileAt(l.file), e);
-            std::filesystem::remove(fileAt(l.file + ".json"), e);
-            std::erase_if(m_lost, [&](const Lost& k) { return k.file == l.file; });
-        });
-        at += 58;
-    }
-    if (m_homeTips && !files) {
-        text("Start something new", {main.x + pad, at, in, 22}, 16, C::textStrong, 600);
-        at += 34;
-        struct Start { const char *name, *size; double w, h, ppi; };
-        constexpr std::array<Start, 7> starts{{{"Screen", "1920 \u00D7 1080 px", 1920, 1080, 72}, {"Square post", "1080 \u00D7 1080 px", 1080, 1080, 72}, {"Portrait post", "1080 \u00D7 1350 px", 1080, 1350, 72}, {"Story", "1080 \u00D7 1920 px", 1080, 1920, 72},
-                                               {"A4 paper", "210 \u00D7 297 mm", 2480, 3508, 300}, {"Photo", "6 \u00D7 4 in", 1800, 1200, 300}, {"4K video", "3840 \u00D7 2160 px", 3840, 2160, 72}}};
-        const int n = std::clamp(static_cast<int>((in + 12) / 152), 2, static_cast<int>(starts.size()) + 1) - 1;
-        const float cw = (in - 12 * static_cast<float>(n)) / static_cast<float>(n + 1), ch = 132;
-        {   // a picture to begin with: pressed, or dropped anywhere
-            const Rect b{main.x + pad, at, cw, ch};
-            lit(b, kMedium.radius, "start:image");
-            dashed(b, hot("start:image") ? C::textMuted : C::textFaint);
-            icon("add-image", {b.x + (b.w - 28) / 2, b.y + 32, 28, 28}, hot("start:image") ? C::textStrong : C::text);
-            text("Add an image", {b.x + 6, b.y + 72, b.w - 12, 20}, 13.5f, C::textStrong, 600, 1);
-            text("Or drop it on the window", {b.x + 6, b.y + 93, b.w - 12, 16}, 11, C::textMuted, 400, 1);
-            hit(b, "start:image").down = [this](const Mouse&) { act("file.open"); };
+                std::erase_if(m_lost, [&](const Lost& k) { return k.file == l.file; });
+            });
+            at += 58;
         }
-        for (int i = 0; i < n; ++i) {
-            const Start& s = starts[static_cast<std::size_t>(i)];
-            const Rect b{main.x + pad + static_cast<float>(i + 1) * (cw + 12), at, cw, ch};
-            const std::string id = "size:" + std::to_string(i);
-            m_c->fillRoundRect(b, kMedium.radius, C::bar);
-            lit(b, kMedium.radius, id);
-            const float big = 56, k = big / static_cast<float>(std::max(s.w, s.h)), pw = static_cast<float>(s.w) * k, ph = static_cast<float>(s.h) * k;
-            m_c->strokeRoundRect({std::round(b.x + (b.w - pw) / 2), std::round(b.y + 14 + (big - ph) / 2), std::round(pw), std::round(ph)}, 2, 1.5f, hot(id) ? C::textStrong : C::textFaint);
-            text(s.name, {b.x + 6, b.y + 82, b.w - 12, 18}, 12.5f, C::textStrong, 500, 1);
-            text(s.size, {b.x + 6, b.y + 101, b.w - 12, 16}, 11, C::textMuted, 400, 1);
-            hit(b, id).down = [this, s](const Mouse&) {
-                if (!newDocument(static_cast<int>(s.w), static_cast<int>(s.h), "#FFFFFF", "")) return;
-                qd_photo_start_resolution(photo(), static_cast<float>(s.ppi));
-                refresh();
+        if (m_homeTips && !files) {
+            // To begin something: a picture put in the frame, or a size said in words, or one of three that are common.
+            const Rect box{bx, at, wide, 300};
+            m_c->fillRoundRect(box, kSmall.radius, C::control);
+            float tx = box.x + 27;
+            const auto tab = [&](const char* id, const char* name, const char* sign, bool on, std::function<void()> go, const std::string& off = {}) {
+                const Color c = !off.empty() ? C::textOff : on || hot(id) ? C::textStrong : C::textMuted;
+                const float tw = measure(name, 13.5f, on ? 650 : 400);
+                icon(sign, {tx, box.y + 14, 18, 18}, c);
+                text(name, {tx + 21, box.y + 11, tw + 2, 24}, 13.5f, c, on ? 650 : 400);
+                Hit& h = hit({tx - 4, box.y + 8, tw + 30, 30}, id);
+                if (!off.empty()) h.tip = off;
+                h.down = [this, go = std::move(go), off](const Mouse&) { if (off.empty()) go(); else say(off); };
+                tx += tw + 54;
             };
+            tab("start:tab", "Start something new", "add-image", true, [] {});
+            tab("start:paste", "From the clipboard", "copy", false, [this] {
+                const auto p = m_host.clipboard();
+                if (!p || p->width < 1) { say("There is no picture on the clipboard"); return; }
+                if (newDocument(p->width, p->height, "", "")) act("edit.paste");
+            });
+            tab("start:sizes", "All sizes", "templates", false, [this] { act("file.new"); });
+            const Rect f{box.x + 13, box.y + 52, box.w - 26, 168};
+            m_c->fillRect(f, C::panel);
+            // Its frame goes from one of the theme's colours to another.
+            constexpr int parts = 48;
+            const Color a = m_painter.tone(C::renderRed), z = m_painter.tone(C::accent);
+            for (int i = 0; i < parts; ++i) {
+                const Painter::Plain plain(m_painter);
+                const float k = static_cast<float>(i) / parts, px = f.x + f.w * k, pw = f.w / parts + 0.5f;
+                const Color c = blend(a, z, k);
+                m_c->fillRect({px, f.y, std::min(pw, f.right() - px), 2}, c);
+                m_c->fillRect({px, f.bottom() - 2, std::min(pw, f.right() - px), 2}, c);
+                if (i == 0) m_c->fillRect({f.x, f.y, 2, f.h}, c);
+                if (i == parts - 1) m_c->fillRect({f.right() - 2, f.y, 2, f.h}, c);
+            }
+            {
+                const Rect b{f.x + 13, f.y + 14, 140, 140};
+                lit(b, kSmall.radius, "start:image");
+                dashed(b, hot("start:image") ? C::textStrong : C::textMuted);
+                icon("add-image", {b.x + 46, b.y + 28, 48, 48}, C::textStrong);
+                text("Upload image", {b.x, b.y + 87, b.w, 22}, 14, C::textStrong, 600, 1);
+                hit(b, "start:image").down = [this](const Mouse&) { act("file.open"); };
+                hit(b, "start:image").tip = "Choose a picture, or drop one anywhere on the window";
+            }
+            const float fx = f.x + 178;
+            const auto make = [this] {
+                const std::optional<Preset> p = sizeIn(m_homeSize);
+                if (!p) { say("Say a size, such as 1080 \u00D7 1350 or 21 \u00D7 29.7 cm, or what it is for: A4, story, banner"); return; }
+                m_field.reset();
+                if (newDocument(static_cast<int>(p->width), static_cast<int>(p->height), "#FFFFFF", "")) { qd_photo_start_resolution(photo(), static_cast<float>(p->ppi)); refresh(); m_homeSize.clear(); }
+            };
+            const Rect words{fx, f.y + 14, f.right() - 16 - fx, 28};
+            if (m_field && m_field->id == "home:size") editing(words, 14, false, 0);
+            else text(m_homeSize.empty() ? "Say what you want to create. For example, \"1080 \u00D7 1350\", \"A4\", or \"story\"." : m_homeSize, words, 14, m_homeSize.empty() ? C::textMuted : C::textStrong);
+            hit({fx - 6, f.y + 6, f.right() - 10 - fx, f.h - 58}, "home:size", Cursor::Text).down = [this, make](const Mouse&) {
+                if (m_field && m_field->id == "home:size") { m_field->all = false; return; }
+                m_field = Field{"home:size", m_homeSize, m_homeSize.size(), false, false, 1, [this, make](const std::string& t, bool done) { m_homeSize = t; if (done && !t.empty()) make(); }};
+            };
+            if (const std::optional<Preset> p = sizeIn(m_homeSize)) text(p->name + "  \u00B7  " + trimmed(p->width, 0) + " \u00D7 " + trimmed(p->height, 0) + " px, " + trimmed(p->ppi, 0) + " ppi", {fx, f.y + 44, words.w, 22}, 12.5f, C::textMuted);
+            button("home:make", "Create", {f.right() - 129, f.bottom() - 46, 115, 32}, make, true, "plus");
+            const float ty = box.y + 233, lw = measure("Try a sample:", 14.5f, 600);
+            text("Try a sample:", {box.x + 12, ty, lw + 2, 57}, 14.5f, C::text, 600);
+            const float sx = box.x + 12 + lw + 10, sw = (f.right() - sx - 16) / 3;
+            for (std::size_t i = 0; i < kStarts.size(); ++i) {
+                const Start& s = kStarts[i];
+                const Rect b{sx + static_cast<float>(i) * (sw + 8), ty, sw, 57};
+                const std::string id = "size:" + std::to_string(i);
+                m_c->fillRoundRect(b, kSmall.radius, C::panel);
+                lit(b, kSmall.radius, id);
+                const Rect t{b.x + 8, b.y + 8, 41, 41};
+                m_c->fillRoundRect(t, kSmall.radius, C::controlRaised);
+                const float k = 29 / static_cast<float>(std::max(s.w, s.h)), pw = std::round(static_cast<float>(s.w) * k), ph = std::round(static_cast<float>(s.h) * k);
+                m_c->fillRoundRect({t.x + std::round((41 - pw) / 2), t.y + std::round((41 - ph) / 2), pw, ph}, 1.5f, C::textStrong);
+                text(s.name, {t.right() + 8, b.y + 10, b.right() - t.right() - 14, 20}, 14.5f, C::textStrong, 500);
+                text(s.size, {t.right() + 8, b.y + 30, b.right() - t.right() - 14, 17}, 11.5f, C::textMuted);
+                hit(b, id).down = [this, s](const Mouse&) {
+                    if (!newDocument(static_cast<int>(s.w), static_cast<int>(s.h), "#FFFFFF", "")) return;
+                    qd_photo_start_resolution(photo(), static_cast<float>(s.ppi));
+                    refresh();
+                };
+            }
+            at += 333;
+            text("Featured", {left, at, in, 28}, 17, C::textStrong, 650);
+            at += 42;
+            const int n = in > 860 ? 3 : 2;
+            const float cw = (in - 16 * static_cast<float>(n - 1)) / static_cast<float>(n);
+            for (int i = 0; i < n; ++i) {
+                const Shown& s = kShown[static_cast<std::size_t>(i)];
+                const Rect b{left + static_cast<float>(i) * (cw + 16), at, cw, 120};
+                const std::string id = std::string("try:") + s.id;
+                m_c->fillRect(b, C::control);
+                m_painter.canvas().drawPhoto(homeFile(s.card), {b.x, b.y, 120, 120}, 0, 1 + 0.06f * over(id));  // it comes a little closer
+                lit({b.x + 120, b.y, b.w - 120, b.h}, 0, id);
+                text(s.kind, {b.x + 138, b.y + 11, b.w - 146, 20}, 11.5f, C::text, 500);
+                text(s.name, {b.x + 138, b.y + 38, b.w - 146, 22}, 15, C::textStrong, 600);
+                text("Try it now", {b.x + 138, b.y + 87, b.w - 146, 22}, 13.5f, C::textStrong, hot(id) ? 650 : 400);
+                hit(b, id).down = [this, k = s.id](const Mouse&) { tryIt(k); };
+            }
+            at += 120 + 32;
         }
-        at += ch + 28;
     }
-    drawRecent({main.x + pad, at, in, main.bottom() - at});
-    const float content = m_homeEnd - top + 28 + 24;  // where the last row ended
+    drawRecent({left, at, in, main.bottom() - at});
+    const float content = m_homeEnd - top + 40;  // where the last row ended
     m_c->popClip();
-    m_nextHits.erase(std::remove_if(m_nextHits.begin(), m_nextHits.end(), [&](const Hit& h) { return (h.id.starts_with("recent:") || h.id.starts_with("size:") || h.id == "start:image") && (h.r.bottom() < main.y || h.r.y > main.bottom()); }), m_nextHits.end());
+    std::erase_if(m_nextHits, [&](const Hit& h) { return (h.id.starts_with("recent:") || h.id.starts_with("size:") || h.id.starts_with("start:image") || h.id.starts_with("try:") || h.id.starts_with("home:size") || h.id == "home:make") && (h.r.bottom() < main.y || h.r.y > main.bottom()); });
     // Turning the wheel anywhere on it moves the page; it lies under everything else.
     Hit page;
     page.r = main;
@@ -266,34 +385,39 @@ void Editor::drawHome(const Rect& r) {
 
 void Editor::drawRecent(const Rect& r) {
     float y = r.y;
-    text(m_homePage == "files" ? "All files" : "Recent", {r.x, y, 120, 28}, 16, C::textStrong, 600);
+    const bool all = m_homePage == "files";
+    text(all ? "All files" : "Recent", {r.x, y, 200, 32}, 17, C::textStrong, 650);
     float right = r.right();
-    iconButton("home:list", "menu", {right - 28, y, 28, 28}, "As a list", [this] { m_homeList = true; remind(); }, m_homeList);
-    iconButton("home:grid", "swatches", {right - 58, y, 28, 28}, "As pictures", [this] { m_homeList = false; remind(); }, !m_homeList);
-    right -= 66;
-    if (m_homePage == "home") {
-        const float bw = measure("View all files", 13, 650) + 30;
-        const Rect b{right - bw, y - 1, bw, 30};
+    iconButton("home:list", m_homeList ? "swatches" : "list", {right - 30, y + 1, 30, 30}, m_homeList ? "Show pictures" : "Show a list", [this] { m_homeList = !m_homeList; remind(); }, false, {}, 22);
+    if (!all) {
+        const float bw = 122;
+        const Rect b{right - 48 - bw, y, bw, 32};
         const Pressed press(*this, "home:all", b);
         lit(b, b.h / 2, "home:all");
-        m_c->strokeRoundRect(b, b.h / 2, 1.5f, C::textMuted);
-        text("View all files", b, 13, C::textStrong, 650, 1);
+        m_c->strokeRoundRect(b, b.h / 2, 2, C::textMuted);
+        text("View all files", b, 13.5f, C::textStrong, 650, 1);
         hit(b, "home:all").down = [this](const Mouse&) { m_homePage = "files"; m_homeScroll = 0; };
-        right -= bw + 8;
     }
-    iconButton("home:turn", m_homeTurned ? "arrow-up" : "arrow-down", {right - 28, y, 28, 28}, m_homeTurned ? "The other way round: turned" : "Turn the order round", [this] { m_homeTurned = !m_homeTurned; remind(); });
+    y += 40;
+    // The tab, and at the other end what the list is looked through and ordered by.
+    {
+        const float tw = measure("Your files", 13.5f, 650);
+        icon("file", {r.x + 1, y + 6, 18, 18}, C::textStrong);
+        text("Your files", {r.x + 23, y, tw + 2, 30}, 13.5f, C::textStrong, 650);
+        m_c->fillRoundRect({r.x, y + 33, tw + 25, 2}, 1, C::textStrong);
+    }
+    iconButton("home:turn", m_homeTurned ? "arrow-up" : "arrow-down", {right - 28, y + 1, 28, 28}, "Turn the order round", [this] { m_homeTurned = !m_homeTurned; remind(); });
     right -= 34;
     const auto sortName = [](const std::string& s) { return s == "name" ? "Name" : s == "kind" ? "Kind" : s == "size" ? "Size" : "Last opened"; };
-    const Rect sort{right - 130, y, 130, 28};
+    const Rect sort{right - 126, y + 1, 126, 28};
     dropdown("home:sort", sortName(m_homeSort), sort, [this, sort, sortName] {
         std::vector<Row> rows;
         for (const char* k : {"last", "name", "size", "kind"}) { Row q; q.label = sortName(k); q.ui = k; q.check = m_homeSort == k ? "on" : ""; rows.push_back(q); }
         openMenu(rows, sort.x, sort.bottom() + 4, [this](const Row& k) { m_homeSort = k.ui; remind(); });
     });
     right -= 136;
-    if (const float sw = measure("Sort", 13); right - r.x > 140) { text("Sort", {right - sw, y, sw + 2, 28}, 13, C::textMuted); right -= sw + 16; }
-    if (right - r.x > 280) textField("home:find", {right - 190, y, 190, 28}, m_homeFind, [this](const std::string& t, bool) { m_homeFind = t; }, "Filter recent files");
-    y += 44;
+    if (right - r.x > 330) textField("home:find", {right - 190, y + 1, 190, 28}, m_homeFind, [this](const std::string& t, bool) { m_homeFind = t; }, "Filter recent files");
+    y += 52;
     std::vector<const Recent*> list;
     for (const Recent& k : m_recent) if (m_homeFind.empty() || lower(nameOf(k.path)).find(lower(m_homeFind)) != std::string::npos) list.push_back(&k);
     if (m_homeSort == "name") std::ranges::stable_sort(list, {}, [](const Recent* k) { return lower(nameOf(k->path)); });
@@ -346,11 +470,11 @@ void Editor::drawRecent(const Rect& r) {
         m_homeEnd = y;
         return;
     }
-    const int n = std::max(1, static_cast<int>((r.w + 16) / 236));
-    const float w = (r.w - 16 * static_cast<float>(n - 1)) / static_cast<float>(n), ph = std::round(w * 0.62f), h = ph + 56;
+    const int n = std::max(1, static_cast<int>((r.w + 12) / 190));
+    const float w = (r.w - 12 * static_cast<float>(n - 1)) / static_cast<float>(n), ph = std::round(w * 0.62f), h = ph + 56;
     for (std::size_t i = 0; i < list.size(); ++i) {
         const Recent& k = *list[i];
-        const Rect b{r.x + static_cast<float>(i % static_cast<std::size_t>(n)) * (w + 16), y + static_cast<float>(i / static_cast<std::size_t>(n)) * (h + 14), w, h};
+        const Rect b{r.x + static_cast<float>(i % static_cast<std::size_t>(n)) * (w + 12), y + static_cast<float>(i / static_cast<std::size_t>(n)) * (h + 14), w, h};
         const std::string id = "recent:" + std::to_string(i);
         m_c->fillRoundRect(b, kMedium.radius, C::bar);
         lit(b, kMedium.radius, id);

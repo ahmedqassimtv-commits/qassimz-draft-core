@@ -124,16 +124,16 @@ std::vector<float> Editor::groupHeights(float room) const {
     room -= static_cast<float>(open - 1) * S::panelGutter;
     const bool dragged = std::ranges::any_of(m_groups, [](const Group& g) { return g.open && !g.icons && g.share > 0; });
     const auto has = [](const Group& g, std::string_view p) { return std::ranges::find(g.tabs, p) != g.tabs.end(); };
-    // As it comes: the colour keeps its height, and the layers get the larger part of what is left.
-    const float colour = std::min(232.0f, room * 0.3f), watch = std::min(210.0f, room * 0.28f);
+    // As it comes: three groups share the height evenly, and the colour needs no more than its square does.
+    const float colour = std::min(290.0f, room / 3), watch = std::min(210.0f, room * 0.28f);
     float left = room, parts = 0;
     if (!dragged)
         for (const Group& g : m_groups)
-            if (g.open && !g.icons) { if (has(g, "color") && open > 1) left -= colour; else if (has(g, "navigator") && open > 1) left -= watch; else parts += has(g, "layers") ? 0.58f : 0.42f; }
+            if (g.open && !g.icons) { if (has(g, "color") && open > 1) left -= colour; else if (has(g, "navigator") && open > 1) left -= watch; else parts += 1; }
     for (std::size_t i = 0; i < h.size(); ++i) {
         const Group& g = m_groups[i];
         if (!g.open || g.icons) continue;
-        h[i] = dragged ? (g.share > 0 ? g.share : 160) : has(g, "color") && open > 1 ? colour : has(g, "navigator") && open > 1 ? watch : left * (has(g, "layers") ? 0.58f : 0.42f) / parts;
+        h[i] = dragged ? (g.share > 0 ? g.share : 160) : has(g, "color") && open > 1 ? colour : has(g, "navigator") && open > 1 ? watch : left / parts;
         sum += h[i];
     }
     if (dragged) {
@@ -161,9 +161,10 @@ void Editor::keepHeights() {
 Rect Editor::tabHeader(const Rect& r, std::size_t at) {
     Group& g = m_groups[at];
     panel(r);
+    m_c->fillRoundRect({r.x, r.y, r.w, S::tabRow}, S::panelRadius, C::bar);
     std::vector<float> w;
     float all = 0;
-    for (const std::string& id : g.tabs) { w.push_back(measure(known(id)->name, 12) + S::tabGap); all += w.back(); }
+    for (const std::string& id : g.tabs) { w.push_back(measure(known(id)->name, 12, 600) + S::tabGap); all += w.back(); }
     const float room = r.w - S::tabX - 34.0f, squeeze = std::min(1.0f, room / all);  // many tabs in one group get shorter names
     float x = r.x + S::tabX;
     for (std::size_t i = 0; i < g.tabs.size(); ++i) {
@@ -173,14 +174,16 @@ Rect Editor::tabHeader(const Rect& r, std::size_t at) {
         const float tw = w[i] * squeeze;
         const Rect b{x - S::tabGap / 2, r.y, tw, S::tabRow};
         const float words = tw - S::tabGap * squeeze;
+        if (on) {  // the ground goes from the tab that was to the tab that is, and its line with it
+            const Rect at = flow("tabline:" + g.tabs.front(), Rect{b.x - r.x + 4, 0, tw - 8, S::tabRow});
+            m_c->fillRoundRect({r.x + at.x, r.y + 2, at.w, at.h - 2}, S::panelRadius, C::panel);
+            m_c->fillRect({r.x + at.x, r.y + 8, at.w, at.h - 8}, C::panel);
+            m_c->fillRoundRect({r.x + at.x + 6, r.y + S::tabUnderlineY + 2, at.w - 12, 2}, 1, C::accent);
+        }
         {
             const Color c = off ? m_painter.tone(C::textOff) : on ? m_painter.tone(C::textStrong) : ink(key, C::textStrong, C::textMuted);
             const Painter::Plain plain(m_painter);
-            text(k.name, {x, r.y + S::tabTextY, words + 1, 14}, 12, c);
-        }
-        if (on) {  // the line goes from the tab that was to the tab that is
-            const Rect line = flow("tabline:" + g.tabs.front(), Rect{x - r.x, S::tabUnderlineY, words, 1});
-            m_c->fillRect({r.x + line.x, r.y + line.y, line.w, line.h}, C::accent);
+            text(k.name, {x, r.y + 2, words + 1, S::tabRow - 4}, 12, c, on ? 600 : 400);
         }
         if (m_tabDrag && m_tabDrag->y >= r.y && m_tabDrag->y < r.y + S::tabRow && m_tabDrag->x >= r.x && m_tabDrag->x < r.right()) {
             if (m_tabDrag->x < x + tw / 2 && m_drop.group != static_cast<int>(at)) { m_drop = {static_cast<int>(at), static_cast<int>(i), false}; m_dropMark = {x - 2, r.y + 5, 3, S::tabRow - 10}; }

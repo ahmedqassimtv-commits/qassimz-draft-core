@@ -645,7 +645,7 @@ FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
         FCHECK(!s.e.offers("opt:tool") && !s.e.offers("tool:brush") && !s.e.offers("tab.layers") && !s.e.offers("space") && !s.e.offers("share"));
         FCHECK(!s.e.offers("recent:0"));
         // A size starts a picture in what it is printed at, and the work is around it.
-        FCHECK(s.run(R"([["press","size:4"]])").empty() && number(s.e, "width") == 2480 && number(s.e, "ppi") == 300);
+        FCHECK(s.run(R"([["press","size:2"]])").empty() && number(s.e, "width") == 2480 && number(s.e, "ppi") == 300);
         s.frame();
         FCHECK(s.e.offers("opt:tool") && s.e.offers("tool:brush") && s.e.offers("tab.layers") && s.e.offers("space") && !s.e.offers("start:new"));
         FCHECK(s.e.open(kPhotos + "river.jpg") && s.e.open(kPhotos + "night.jpg"));
@@ -672,6 +672,28 @@ FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
     s.e.act("app.home");
     s.frame();
     FCHECK(!s.e.offers("recent:0"));
+}
+
+FTEST(fotodraft_home_makes_what_it_is_told) {
+    // A size in words, as people say it, and the examples, each a picture with the work begun.
+    const auto made = [](const char* said) {
+        Stage s;
+        if (!s.ok) return std::array<double, 3>{};
+        s.frame();
+        const std::string steps = std::string(R"([["press","home:size"],["type",")") + said + R"("],["press","home:make"]])";
+        if (!s.run(steps.c_str()).empty() || !s.e.info().contains("width")) return std::array<double, 3>{};
+        return std::array{number(s.e, "width"), number(s.e, "height"), number(s.e, "ppi")};
+    };
+    if (Stage s; !s.ok) return;
+    FCHECK((made("1080 x 1350") == std::array<double, 3>{1080, 1350, 72}) && (made("21 x 29.7 cm") == std::array<double, 3>{2480, 3508, 300}));
+    FCHECK((made("a4") == std::array<double, 3>{2480, 3508, 300}) && (made("story") == std::array<double, 3>{1080, 1920, 72}));
+    FCHECK(made("something") == (std::array<double, 3>{}) && made("0 x 5") == (std::array<double, 3>{}));
+    for (const auto& [id, layers] : {std::pair{"try:guide", 3u}, {"try:blendif", 2u}, {"try:compare", 2u}}) {
+        Stage s;
+        s.frame();
+        FCHECK(s.run((std::string(R"([["press",")") + id + R"("]])").c_str()).empty() && s.e.info().at("layers").size() == layers);
+        s.frame();
+    }
 }
 
 FTEST(fotodraft_new_document_has_shelves_units_and_sizes_of_ones_own) {

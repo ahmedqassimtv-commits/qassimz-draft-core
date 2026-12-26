@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -124,6 +125,39 @@ void Editor::set(const std::string& key, const std::string& value) {
     if (key == "performance.history") for (Doc& d : m_docs) qd_photo_history_limit(d.photo.get(), static_cast<int>(settingNumber(key)));
     remind();
     redraw();
+}
+
+// A size as people say it: two numbers with a unit or none, or a name of one that is known.
+std::optional<Editor::Preset> Editor::sizeIn(const std::string& said) const {
+    const std::string s = lower(said);
+    std::vector<double> n;
+    std::string words;
+    for (std::size_t i = 0; i < s.size();) {
+        if ((s[i] >= '0' && s[i] <= '9') && (i == 0 || !((s[i - 1] >= 'a' && s[i - 1] <= 'z')))) {
+            char* end = nullptr;
+            n.push_back(std::strtod(s.c_str() + i, &end));
+            i = static_cast<std::size_t>(end - s.c_str());
+        } else words += s[i++];
+    }
+    if (n.size() >= 2) {
+        const std::string unit = words.find("mm") != std::string::npos ? "mm" : words.find("cm") != std::string::npos ? "cm" : words.find("in") != std::string::npos || words.find('"') != std::string::npos ? "in" : "px";
+        const double ppi = settingNumber(unit == "px" ? "units.screen" : "units.print"), w = std::round(toPixels(n[0], unit, ppi)), h = std::round(toPixels(n[1], unit, ppi));
+        if (!(w >= 1 && h >= 1 && w <= 30000 && h <= 30000)) return std::nullopt;
+        return Preset{trimmed(n[0], digitsOf(unit)) + " \u00D7 " + trimmed(n[1], digitsOf(unit)) + " " + unit, w, h, "px", ppi};
+    }
+    const auto first = s.find_first_not_of(' '), last = s.find_last_not_of(' ');
+    if (first == std::string::npos) return std::nullopt;
+    const std::string want = s.substr(first, last - first + 1);
+    const Size* like = nullptr;
+    double ppi = 72;
+    for (const Shelf& k : shelves())
+        for (const Size& z : k.sizes) {
+            const std::string name = lower(z.name);
+            if (name == want) return Preset{z.name, std::round(toPixels(z.w, z.unit, k.ppi)), std::round(toPixels(z.h, z.unit, k.ppi)), "px", k.ppi};
+            if (!like && want.size() > 2 && (name.find(want) != std::string::npos || want.find(name) != std::string::npos)) { like = &z; ppi = k.ppi; }
+        }
+    if (!like) return std::nullopt;
+    return Preset{like->name, std::round(toPixels(like->w, like->unit, ppi)), std::round(toPixels(like->h, like->unit, ppi)), "px", ppi};
 }
 
 // The menus' keys and the tool strip, from how they come and what the person changed.

@@ -681,7 +681,7 @@ void Editor::drawLayers(const Rect& r) {
     m_c->fillRect({r.x, y, r.w, 1}, C::divider);
     y += 1;
 
-    const float foot = 36, rowH = 38;
+    const float foot = 30, rowH = 34;
     const Rect list{r.x, y, r.w, r.bottom() - foot - y};
     m_c->pushClip(list);
     std::vector<std::uint32_t> chosen;
@@ -743,27 +743,27 @@ void Editor::drawLayers(const Rect& r) {
             m_dropAt = {0, -1};
         };
 
-        iconButton(id + ".eye", visible ? "eye" : "eye-off", {b.x + 3, b.y + 6, 24, 24}, visible ? "Hide the layer" : "Show the layer", [this, k = q.id, visible] { run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"visible", Json(!visible)}})); }, false, {}, 15);
+        iconButton(id + ".eye", visible ? "eye" : "eye-off", {b.x + 3, b.y + 4, 24, 24}, visible ? "Hide the layer" : "Show the layer", [this, k = q.id, visible] { run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"visible", Json(!visible)}})); }, false, {}, 15);
         float cx = b.x + 32 + static_cast<float>(q.depth) * 14;
-        if (l.at("clipped").asBool()) { icon("clip", {cx, b.y + 11, 14, 14}, C::textMuted); cx += 18; }
+        if (l.at("clipped").asBool()) { icon("clip", {cx, b.y + 9, 14, 14}, C::textMuted); cx += 18; }
         const std::string kind = l.at("kind").asString();
         if (kind == "group") {
             const bool open = l.at("open").asBool();
-            iconButton(id + ".open", open ? "chevron-down" : "chevron-right", {cx - 2, b.y + 9, 18, 18}, open ? "Close the group" : "Open the group", [this, k = q.id, open] { run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"open", Json(!open)}})); }, false, {}, 12);
-            icon("group", {cx + 19, b.y + 10, 16, 16}, visible ? C::text : C::textOff);
+            iconButton(id + ".open", open ? "chevron-down" : "chevron-right", {cx - 2, b.y + 7, 18, 18}, open ? "Close the group" : "Open the group", [this, k = q.id, open] { run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"open", Json(!open)}})); }, false, {}, 12);
+            icon("group", {cx + 19, b.y + 8, 16, 16}, visible ? C::text : C::textOff);
             cx += 42;
         } else if (kind == "adjustment" || kind == "text") {
-            const Rect t{cx, b.y + 5, 34, 26};
+            const Rect t{cx, b.y + 4, 34, 24};
             m_c->fillRoundRect(t, 4, ControlInk::field);
             m_c->strokeRoundRect(t, 4, 1, ControlInk::border);
-            icon(kind == "text" ? "type" : iconOf(l.at("adjust").at("type").asString()), {t.x + 9, t.y + 5, 16, 16}, visible ? C::text : C::textOff);
+            icon(kind == "text" ? "type" : iconOf(l.at("adjust").at("type").asString()), {t.x + 9, t.y + 4, 16, 16}, visible ? C::text : C::textOff);
             cx += 42;
         } else {
             Thumb& t = m_thumbs[{q.id, false}];
             const float f = m_c->scale().factor();
-            const int tw = static_cast<int>(34 * f), th = static_cast<int>(26 * f);
+            const int tw = static_cast<int>(34 * f), th = static_cast<int>(24 * f);
             if (t.serial != m_serial || t.px.width != tw) { t = {m_serial, {tw, th, std::vector<std::uint8_t>(static_cast<std::size_t>(tw) * th * 4)}}; qd_photo_thumbnail(photo(), q.id, 0, tw, th, t.px.rgba.data()); }
-            const Rect box{cx, b.y + 5, 34, 26};
+            const Rect box{cx, b.y + 4, 34, 24};
             m_c->fillRect(box, ControlInk::field);
             m_c->drawImage(t.px.rgba.data(), tw, th, tw * 4, box);
             m_c->strokeRect(box, 1, on && !onMask && q.id == front ? C::onAccent : ControlInk::border);
@@ -772,9 +772,9 @@ void Editor::drawLayers(const Rect& r) {
         if (l.contains("mask")) {
             Thumb& t = m_thumbs[{q.id, true}];
             const float f = m_c->scale().factor();
-            const int tw = static_cast<int>(26 * f);
+            const int tw = static_cast<int>(24 * f);
             if (t.serial != m_serial || t.px.width != tw) { t = {m_serial, {tw, tw, std::vector<std::uint8_t>(static_cast<std::size_t>(tw) * tw * 4)}}; qd_photo_thumbnail(photo(), q.id, 1, tw, tw, t.px.rgba.data()); }
-            const Rect box{cx, b.y + 5, 26, 26};
+            const Rect box{cx, b.y + 4, 24, 24};
             m_c->fillRect(box, ControlInk::field);
             m_c->drawImage(t.px.rgba.data(), tw, tw, tw * 4, box);
             m_c->strokeRect(box, 1, onMask && q.id == front ? C::onAccent : ControlInk::border);
@@ -801,10 +801,10 @@ void Editor::drawLayers(const Rect& r) {
             };
         }
         float rx = b.right() - 8;
-        if (l.at("locked").asBool()) { icon("lock", {rx - 14, b.y + 11, 14, 14}, C::textMuted); rx -= 20; }
+        if (l.at("locked").asBool()) { icon("lock", {rx - 14, b.y + 9, 14, 14}, C::textMuted); rx -= 20; }
         if (!styled) continue;
-        iconButton(id + ".fold", folded ? "chevron-right" : "chevron-down", {rx - 16, b.y + 9, 18, 18}, folded ? "List the effects" : "Fold the effects", [this, k = q.id, folded] { if (folded) std::erase(m_fxFolded, k); else m_fxFolded.push_back(k); }, false, {}, 11);
-        icon("fx", {rx - 34, b.y + 11, 15, 15}, l.at("effects").at("on").asBool() && visible ? C::text : C::textOff);
+        iconButton(id + ".fold", folded ? "chevron-right" : "chevron-down", {rx - 16, b.y + 7, 18, 18}, folded ? "List the effects" : "Fold the effects", [this, k = q.id, folded] { if (folded) std::erase(m_fxFolded, k); else m_fxFolded.push_back(k); }, false, {}, 11);
+        icon("fx", {rx - 34, b.y + 9, 15, 15}, l.at("effects").at("on").asBool() && visible ? C::text : C::textOff);
         if (folded) continue;
         // Its effects under it: an eye for all of them, one for each, and a double click opens the one it is on.
         const Json::Array& fx = l.at("effects").at("list").asArray();
@@ -844,7 +844,7 @@ void Editor::drawLayers(const Rect& r) {
     const float step = 32;
     float fx = r.right() - 10 - 7 * step + (step - 28);
     for (std::size_t i = 0; i < names.size(); ++i, fx += step) {
-        const Rect b{fx, r.bottom() - foot + 5, 28, 27};
+        const Rect b{fx, r.bottom() - foot + 2, 28, 26};
         std::string off = none;
         if (i == 0) off = "Not in this version yet";
         if (i == 2 && a && a->contains("mask")) off = "The layer already has a mask";

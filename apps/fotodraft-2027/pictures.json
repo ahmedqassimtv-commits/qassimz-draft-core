@@ -16,6 +16,8 @@
   "grid": [["open", "{photo}"], ["act", "view.grid"], ["act", "view.edges"], ["act", "dialog.stroke"]],
   "home": [["open", "{photos}/river.jpg"], ["open", "{photos}/market.jpg"], ["open", "{photos}/night.jpg"], ["open", "{photos}/desert.jpg"], ["open", "{photos}/cafe.jpg"], ["open", "{photos}/village.jpg"], ["open", "{photos}/drone.jpg"], ["open", "{photo}"], ["act", "app.home"]],
   "homeList": [["open", "{photos}/river.jpg"], ["open", "{photos}/market.jpg"], ["open", "{photos}/night.jpg"], ["open", "{photos}/desert.jpg"], ["open", "{photos}/cafe.jpg"], ["open", "{photos}/village.jpg"], ["open", "{photos}/drone.jpg"], ["open", "{photo}"], ["act", "app.home"], ["press", "home:tips"], ["press", "home:list"]],
+  "blank": [["new", 1542, 899, "#FFFFFF"]],
+  "homeSize": [["press", "home:size"], ["type", "story"]],
   "newDocument": [["act", "file.new"], ["press", "shelf:Print"], ["press", "preset:0"]],
   "blending": [["open", "{photo}"], ["act", "style.open", {"effect": "blending"}]],
   "patternStyle": [["open", "{photo}"], ["act", "style.open", {"effect": "patternOverlay"}]],
