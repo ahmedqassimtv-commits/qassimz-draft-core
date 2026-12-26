@@ -175,6 +175,10 @@ static bool encodePng(void* bits, int w, int h, const std::wstring& path) {
 
 // The device run's pictures (FILMDRAFT_SHOT, FILMDRAFT_SPLASH_SHOT): a window as it is on screen, saved as PNG.
 bool saveWindowPng(HWND hwnd, const std::wstring& path) {
+    // Its caption as that of the window in front, whether or not another program came forward meanwhile: two pictures of one
+    // screen are then the same.
+    SendMessageW(hwnd, WM_NCACTIVATE, TRUE, 0);
+    DwmFlush();
     RECT rc{};
     GetWindowRect(hwnd, &rc);
     const int w = rc.right - rc.left, h = rc.bottom - rc.top;
