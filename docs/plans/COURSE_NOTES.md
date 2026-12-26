@@ -114,7 +114,7 @@
 | Freeform: Align to Grid | ✔ |
 | Detach Proxies | ✔ |
 | تصدير WAV وAIFF بـ 16 و24 و32 float | ✔ |
-| Remix (إعادة توليف الموسيقى لمدة معينة) | ○ محتاج تحليل إيقاع |
+| Remix (إعادة توليف الموسيقى لمدة معينة) | ✔ أداة Remix، وMethod وTarget Duration وSegments وVariations في Essential Sound |
 
 ## الصوت (طلب المالك 26 ديسمبر 05:13، والكورس مفيهوش دروس صوت)
 

@@ -343,6 +343,7 @@ public:
         return {files, sequences};
     }
     bool putOnFileForTests(const std::string& type) { return putOnFile(type, "video"); }
+    void remixForTests(qd_id clip, double seconds) { remixClip(clip, seconds, 0.5, 0.5); }
     void timelineViewMenuForTests(float x, float y) { timelineView(x, y); }
     void preferForTests(const std::string& page, const std::string& label, const std::string& value) { m_prefs[prefKey(page, label)] = value; }
     std::vector<std::string> mediaPathsForTests() const {
@@ -773,6 +774,8 @@ private:
         double start = 0, duration = 0, sourceIn = 0;
         double keepIn = 0, keepOut = 0;  // Restrict Trims to Subclip: the part of the file its edges stay in; 0: all of it
         std::string media;
+        std::vector<std::pair<double, double>> pieces;  // music that was remixed: from .first of the new sound on, .second of the file
+        double pictureLate = 0;  // while one piece of it is drawn: how far into the clip that is
         qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
         bool fx = false;       // it carries effects: of the picture, or of the sound on a sound track
@@ -1773,6 +1776,17 @@ private:
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
+    // Music made to last another time (Remix.cpp).
+    bool canRemix(const ClipView& c) const;
+    void remixClip(qd_id clip, double seconds, double segments, double variations, double start = -1);
+    float remixRows(const Rect& b, float y, float sliderX, float sliderW);  // Essential Sound > Duration; how far down it went
+    void fitSound(qd_id clip, double seconds, bool stretch, double segments, double variations, double whole);
+    float m_remixSegments = 0.5f, m_remixVariations = 0.5f;  // of the next one
+    bool m_remixStretch = false;
+    std::string m_soundSeek;  // the part of Essential Sound to be brought to the top
+    double m_remixWanted = 0;                      // the length that is being pulled
+    std::pair<std::string, double> m_remixPull;    // the slider that is being pulled, and where it is
+    void paintSeams(const ClipView& c, const Rect& r, Color ink);
     void analyzeShake(qd_id clip, qd_id fx);  // Warp Stabilizer: how the camera shook, found on a thread of its own
     qd_id m_stabilizing = 0;
     void editEffect(qd_id fx, const char* what, int value);

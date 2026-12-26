@@ -19,6 +19,7 @@
 
 #include "qd/anim/Keyframes.h"
 #include "qd/audio/AudioEffects.h"
+#include "qd/audio/Remix.h"
 #include "qd/core/Id.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/image/ImageOps.h"
@@ -135,6 +136,17 @@ public:
     Time duration;   // length on the timeline
     Time sourceIn;   // media time that plays at `start`
     Time keepIn, keepOut;  // Restrict Trims to Subclip: the part of the media its edges stay in; keepOut 0 = all of it
+
+    // Music that was remixed: the clip then plays this new sound, made of pieces of its file, and sourceIn is a time in it.
+    struct Remix {
+        std::vector<audio::RemixPiece> pieces;
+        double seconds = 0;             // how long the new sound is
+        Time in, length, inside, until;  // the clip as it was: sourceIn, duration, keepIn, keepOut
+        double wanted = 0;
+        float segments = 0.5f, variations = 0.5f;
+        double sourceAt(double t) const;  // the time in the file of a time in the new sound
+    };
+    std::optional<Remix> remix;
 
     // Media clips.
     std::string mediaPath;

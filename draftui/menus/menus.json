@@ -256,6 +256,10 @@
      "shortcut": "Ctrl+R"
     },
     {
+     "label": "Remix",
+     "submenu": true
+    },
+    {
      "label": "Scene Edit Detection…"
     },
     {

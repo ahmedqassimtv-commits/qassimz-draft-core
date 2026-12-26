@@ -35,6 +35,7 @@ struct Span {
     float times = 1;            // their size over the size of the rest
     float raise = 0;            // pixels up from where the line runs, over the text's own
     std::optional<Color> fill;
+    int underline = -1, strike = -1;  // -1 = as the rest
 };
 
 struct TextStyle {

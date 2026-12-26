@@ -11,6 +11,7 @@
 #include <new>
 #include <thread>
 
+#include "qd/audio/Remix.h"
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/BitmapFont.h"
 #include "qd/image/FrameInterp.h"
@@ -1090,7 +1091,14 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
         return out;
     };
 
-    if (!clip.hasTimeRemap()) return readPadded(clip.sourceTime(from), frames);
+    // Music that was remixed is one new sound, made of pieces of the file; speed and direction are of that one.
+    const auto heard = [&](Time at, size_t n) -> Result<AudioBuffer> {
+        if (!clip.remix) return readPadded(at, n);
+        return audio::readRemixed(clip.remix->pieces, static_cast<int64_t>(std::llround(at.toDouble() * fmt.sampleRate)), n, fmt.sampleRate, fmt.channels,
+                                  [&](int64_t first, size_t much) { return readPadded(Rational(first, fmt.sampleRate), much); });
+    };
+
+    if (!clip.hasTimeRemap()) return heard(clip.sourceTime(from), frames);
 
     if (!clip.timeRemap.empty()) {
         const double sr = fmt.sampleRate;
@@ -1099,7 +1107,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
         return audio::remapAudioCurve([&](int64_t j) { return curve.offsetSeconds(double(j) / sr) * sr; },
                                       [&](int64_t j) { return curve.speedSeconds(double(j) / sr); }, outFirst, frames,
                                       fmt.channels, [&](int64_t first, size_t n) {
-                                          return readPadded(clip.sourceIn + Rational(first, fmt.sampleRate), n);
+                                          return heard(clip.sourceIn + Rational(first, fmt.sampleRate), n);
                                       });
     }
 
@@ -1110,7 +1118,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
     map.spanSamples = static_cast<int64_t>(std::llround((clip.sourceSpan() * Rational(fmt.sampleRate)).toDouble()));
     const int64_t outFirst = static_cast<int64_t>(std::llround((clip.localTime(from) * Rational(fmt.sampleRate)).toDouble()));
     return audio::remapAudio(map, outFirst, frames, fmt.channels, [&](int64_t first, size_t n) {
-        return readPadded(clip.sourceIn + Rational(first, fmt.sampleRate), n);
+        return heard(clip.sourceIn + Rational(first, fmt.sampleRate), n);
     });
 }
 

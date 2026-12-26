@@ -354,6 +354,7 @@ std::string Editor::hintText() const {
     case E::TrimIn: case E::TrimOut: return "Drag to trim. Ctrl moves everything after it too.";
     case E::RippleIn: case E::RippleOut: return "Drag to trim; everything after it follows.";
     case E::Roll: return "Drag to move the cut; nothing else moves.";
+    case E::RemixIn: case E::RemixOut: return "Drag to the length the music should have.";
     case E::StretchIn: case E::StretchOut: return "Drag to change the clip's speed to fit.";
     case E::Slip: return "Drag to show another part of the file in the same place.";
     case E::Slide: return "Drag to move the clip; its neighbours take up the difference.";

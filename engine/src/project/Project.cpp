@@ -1259,7 +1259,7 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
         return makeError("not enough media before in-point");
     if (clip->kind == Clip::Kind::Media && clip->timeRemap.empty()) {
         auto info = m_project->media.probe(clip->mediaPath);
-        if (info && !info.value().isStill && newSourceIn + newDuration * clip->speed > info.value().duration + Rational(1, 1000))
+        if (info && !info.value().isStill && !clip->remix && newSourceIn + newDuration * clip->speed > info.value().duration + Rational(1, 1000))
             return makeError("not enough media after out-point");
         if (clip->keepOut > Time{} && (newSourceIn < clip->keepIn - Rational(1, 1000) || newSourceIn + newDuration * clip->speed > clip->keepOut + Rational(1, 1000)))
             return makeError(clip->name + " stays inside its subclip");

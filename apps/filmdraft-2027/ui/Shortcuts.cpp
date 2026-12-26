@@ -701,6 +701,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Track Select Backward Tool") return tool("track-back");
     if (cmd == "Rolling Edit Tool") return tool("roll");
     if (cmd == "Rate Stretch Tool") return tool("stretch");
+    if (cmd == "Remix Tool") return tool("remix");
     if (cmd == "Zoom Tool") return tool("zoom");
     if (cmd == "Ripple Edit Tool") return tool("ripple");
     if (cmd == "Slip Tool") return tool("slip");

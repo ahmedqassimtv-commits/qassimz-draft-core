@@ -30,6 +30,7 @@
 | زراير الشاشات (Gang وMute وRevert Trim) | `ui/MonitorButtons.cpp` |
 | البروكسي (Attach وDetach) | `ui/ItemCommands.cpp` |
 | شكل الوقت المكتوب (Drop-Frame) | `ui/TimeCode.h` |
+| Remix للموسيقى | `engine/src/audio/Remix.cpp`، و`Clip::remix`، والواجهة `ui/Remix.cpp` |
 | Ingest | `Editor::ingested` في `ui/ImportWays.cpp` |
 | انتقالات النص | `engine/src/effects/TextTransitions.cpp` |
 | Paste وRemove Attributes | `ui/ClipDialogs.cpp` (`attrRows`) |
@@ -45,7 +46,7 @@
 
 - إدارة الألوان كصفحة في إعدادات السيكونس (المحرك شغال Rec. 709).
 - توزيع قنوات الخرج لكل تراك، وSurround Reverb، ومقياس Loudness كمؤثر.
-- خط التسطير لكلمة لوحدها، ولصق نص بأشكاله.
+- لصق نص بأشكاله.
 - البحث بالمحتوى وتوليد المؤثرات الصوتية: محتاجين موديل يشتغل على الجهاز.
 - الرفع لمواقع بحساب: محتاج حسابات المالك.
 - قياس السرعة على جهاز المالك (i5-6500، RX 580، 1600×900) بمئات الكليبات.

@@ -203,6 +203,7 @@ void Editor::paintEssentialSound(const Rect& all) {
     const auto part = [&](const char* name, const std::vector<const char*>& types) {
         const std::string id = std::string("es:part:") + name;
         const bool open = !m_soundFolded.count(name);
+        if (m_soundSeek == name) m_soundSeek.clear(), m_soundPanelScroll = y - b.y, m_host.invalidate();
         m_c->fillRect({b.x, y, b.w, 1}, T(C::barBorder));
         chevron(id, open, {b.x + 9, y + 12, 10, 10}, C::textMuted);
         text(name, {b.x + 26, y + 10, b.w - 80, 14}, 12, C::textStrong, 600);
@@ -450,6 +451,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         };
         y += 30;
     }
+    if ((kind == Music || kind == Ambience) && part("Duration", {})) y = remixRows(b, y, sliderX, sliderW);
     if ((kind == Music || kind == Ambience) && part("Ducking", {})) {
         note("Goes down while the other audio tracks are heard.");
         dialogButton("es:duck", {b.x + 26, y, 150, 24}, "Generate Keyframes…", true, [this] { openClipDialog("auto-duck"); });

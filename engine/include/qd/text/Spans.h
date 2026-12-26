@@ -14,7 +14,7 @@ namespace qd::text {
 
 struct Look {
     std::size_t from = 0, to = 0;
-    Json is = Json::object();  // "font", "weight", "italic", "size", "fill", "baseline": only what differs
+    Json is = Json::object();  // "font", "weight", "italic", "size", "fill", "baseline", "underline", "strikethrough": only what differs
 };
 
 inline std::vector<Look> looksFrom(const std::string& written) {

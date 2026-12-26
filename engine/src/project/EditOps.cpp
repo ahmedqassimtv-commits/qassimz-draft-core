@@ -197,7 +197,7 @@ Result<void> checkTimeline(const Sequence& seq, MediaPool& media) {
             if (c->kind != Clip::Kind::Media || !c->timeRemap.empty()) continue;
             if (c->sourceIn < Time(Rational(-1, 1000))) return makeError("not enough media before the in point of " + c->name);
             auto info = media.probe(c->mediaPath);
-            if (info && !info.value().isStill && c->sourceIn + c->sourceSpan() > info.value().duration + Rational(1, 1000))
+            if (info && !info.value().isStill && !c->remix && c->sourceIn + c->sourceSpan() > info.value().duration + Rational(1, 1000))
                 return makeError("not enough media after the out point of " + c->name);
             if (c->keepOut > Time{} && (c->sourceIn < c->keepIn - Rational(1, 1000) || c->sourceIn + c->sourceSpan() > c->keepOut + Rational(1, 1000)))
                 return makeError(c->name + " stays inside its subclip");
@@ -1335,6 +1335,7 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
         c.name = name;
         c.sourceIn = sourceIn;
         c.keepIn = c.keepOut = Time{};
+        c.remix.reset();
         return checkTimeline(seq, m_project->media);  // refused if the new source is too short
     });
 }

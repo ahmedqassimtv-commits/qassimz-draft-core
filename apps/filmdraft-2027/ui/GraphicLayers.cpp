@@ -595,7 +595,7 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
     // While words are written on the picture and some of them are chosen, what can be theirs alone is shown and set for them.
     const auto part = chosenLetters(nid);
     const std::string looks = paramOf(nd, "looks") ? paramOf(nd, "looks")->at("value").asString() : "";
-    const auto own = [](std::string_view key) { return key == "size" || key == "weight" || key == "italic" || key == "baseline" || key == "fill" || key == "font"; };
+    const auto own = [](std::string_view key) { return key == "size" || key == "weight" || key == "italic" || key == "baseline" || key == "fill" || key == "font" || key == "underline" || key == "strikethrough"; };
     const auto theirs = [&](const char* key) { return part && own(key) ? qd::text::lookAt(looks, part->first, key) : Json(); };
     // True when that was all: the chosen words have it now. Else the whole text gets it, and no word keeps another.
     const auto toWords = [this, clip, nid, part, looks, own](const char* key, const Json& value) {

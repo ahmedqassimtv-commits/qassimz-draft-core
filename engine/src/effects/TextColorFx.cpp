@@ -274,10 +274,13 @@ private:
         if (const std::string& looks = getString("looks"); !looks.empty()) {
             const float whole = std::max(0.01f, getFloat("size", t));
             for (const text::Look& l : text::looksFrom(looks)) {
-                text::Span o{l.from, l.to, {}, 0, -1, 1, 0, std::nullopt};
+                text::Span o;
+                o.from = l.from, o.to = l.to;
                 if (l.is.contains("font")) o.family = l.is.at("font").asString();
                 if (l.is.contains("weight")) o.weight = kWeights[std::clamp(int(std::lround(l.is.at("weight").asNumber())), 0, 5)];
                 if (l.is.contains("italic")) o.italic = l.is.at("italic").asNumber() > 0.5 ? 1 : 0;
+                if (l.is.contains("underline")) o.underline = l.is.at("underline").asNumber() > 0.5 ? 1 : 0;
+                if (l.is.contains("strikethrough")) o.strike = l.is.at("strikethrough").asNumber() > 0.5 ? 1 : 0;
                 if (l.is.contains("size")) o.times = std::clamp(float(l.is.at("size").asNumber()) / whole, 0.01f, 100.0f);
                 if (l.is.contains("baseline")) o.raise = float(l.is.at("baseline").asNumber()) * ctx.quality;
                 if (l.is.contains("fill") && l.is.at("fill").isArray() && l.is.at("fill").size() > 3) {

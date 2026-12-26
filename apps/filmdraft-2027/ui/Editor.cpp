@@ -563,6 +563,8 @@ void Editor::refresh() {
                 v.sourceIn = c.at("sourceIn").asNumber();
                 v.keepIn = c.at("keepIn").asNumber(0), v.keepOut = c.at("keepOut").asNumber(0);
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
+                if (const Json& r = c.at("remix"); r.isObject())
+                    for (const Json& p : r.at("pieces").asArray()) v.pieces.emplace_back(p.asArray()[0].asNumber(), p.asArray()[1].asNumber());
                 v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
                 const Json& effects = c.at(m_tracks.back().video ? "effects" : "audioEffects");
@@ -1662,7 +1664,9 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Delete Tracks…") return "open a sequence first";
     if (cmd == "Create Multi-Camera Source Sequence…") return "select two or more clips first";
     if (cmd == "Normalize Mix Track…") return "select a clip on an audio track first";
-    if (cmd == "Auto Ducking…") return "select a clip on an audio track first";
+    if (cmd == "Auto Ducking…" || cmd == "Remix Properties…") return "select a clip on an audio track first";
+    if (cmd == "Revert Remix") return "select a remixed clip first";
+    if (cmd == "Remix Tool") return "open a sequence first";
     if (cmd == "Paste Attributes…")
         return !m_attrClip.filled ? "copy a clip first"
              : m_attrClip.sequence != m_seq ? "copy a clip in this sequence first"
@@ -1724,6 +1728,9 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Selection Follows Playhead" || cmd == "Show Through Edits") return true;
     if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
     if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
+    if (cmd == "Remix Tool") return idle && m_seq != 0;
+    if (cmd == "Remix Properties…" || cmd == "Revert Remix")
+        return idle && std::ranges::any_of(m_clips, [&](const ClipView& c) { return m_selected.count(c.id) && canRemix(c) && (cmd != "Revert Remix" || !c.pieces.empty()); });
     if (cmd == "Auto Ducking…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
     if (cmd == "Paste Attributes…")
         return idle && !m_selected.empty() && m_attrClip.filled && m_attrClip.sequence == m_seq;
@@ -2023,6 +2030,22 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Create Multi-Camera Source Sequence…") { openClipDialog("multicam"); return; }
     if (cmd == "Normalize Mix Track…") { openClipDialog("normalize-track"); return; }
+    if (cmd == "Remix Tool") { m_tool = "remix"; m_host.invalidate(); return; }
+    if (cmd == "Remix Properties…" || cmd == "Revert Remix") {
+        {
+            const Step one(*this);
+            for (const ClipView& c : m_clips) {
+                if (!m_selected.count(c.id) || !canRemix(c)) continue;
+                if (cmd == "Revert Remix") !c.pieces.empty() && qd_clip_remix_revert(m_project, m_seq, c.id);
+                else if (c.soundKind != 1 && c.soundKind != 3) qd_clip_set_sound_kind(m_project, m_seq, c.id, 1);  // music, which has a Duration to set
+            }
+        }
+        edited();
+        if (cmd == "Revert Remix") return;
+        m_soundFolded.erase("Duration");
+        m_soundSeek = "Duration";
+        return command("Essential Sound");
+    }
     if (cmd == "Auto Ducking…") { openClipDialog("auto-duck"); return; }
     if (cmd == "Paste Attributes…") { openClipDialog("paste-attrs"); return; }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
@@ -2286,7 +2309,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
         if (!m_host.setEditPointer(e)) {
             using E = pointer::Edit;
             const bool edge = e == E::TrimIn || e == E::TrimOut || e == E::RippleIn || e == E::RippleOut || e == E::Roll || e == E::StretchIn ||
-                              e == E::StretchOut || e == E::Slip || e == E::Slide;
+                              e == E::StretchOut || e == E::RemixIn || e == E::RemixOut || e == E::Slip || e == E::Slide;
             m_host.setCursor(edge ? Cursor::SizeWE : e == E::Cut || e == E::CutAll ? Cursor::Blade : e == E::NoCut ? Cursor::No : e == E::Pan ? Cursor::Move : Cursor::Arrow);
         }
     } else {

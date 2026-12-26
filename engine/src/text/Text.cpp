@@ -798,19 +798,35 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
     }
     if (stroker) FT_Stroker_Done(stroker);
     if (wide) FT_Stroker_Done(wide);
-    if (st.underline || st.strike) {
+    const bool someRuled = std::ranges::any_of(st.spans, [](const Span& s) { return s.underline >= 0 || s.strike >= 0; });
+    if (st.underline || st.strike || someRuled) {
         const float thick = std::max(1.0f, st.size * 0.055f);
-        const auto rule = [&](float x0, float x1, float y) {
+        const auto rule = [&](float x0, float x1, float y, int span = -1) {
+            Mask* own = !plain.empty() && span >= 0 && st.spans[size_t(span)].fill ? &tints[size_t(span)] : nullptr;
+            if (own && own->empty()) own->assign(size_t(W) * H, 0.0f);
+            Mask& tint = own ? *own : plain;
             const float a = left + x0, b = left + x1, t = top + y - st.baseline - thick / 2, u = t + thick;
             for (int yy = std::max(0, int(std::floor(t))); yy < std::min(H, int(std::ceil(u))); ++yy) {
                 const float cover = std::min(u, float(yy + 1)) - std::max(t, float(yy));
                 for (int xx = std::max(0, int(std::floor(a))); xx < std::min(W, int(std::ceil(b))); ++xx) {
                     fill[size_t(yy) * W + xx] = std::max(fill[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
-                    if (!plain.empty()) plain[size_t(yy) * W + xx] = std::max(plain[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
+                    if (!tint.empty()) tint[size_t(yy) * W + xx] = std::max(tint[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
                 }
             }
         };
-        for (const Layout::Rule& l : L.rules) {
+        if (someRuled) {  // letter by letter: some are ruled and some are not
+            const size_t letters = L.spots.empty() ? 0 : L.spots.size() - 1, shown = size_t(std::lround(double(letters) * std::clamp(st.reveal, 0.0f, 1.0f)));
+            for (size_t i = 0; i < shown; ++i) {
+                const Spot& at = L.spots[i];
+                const float x0 = std::min(at.first[0].x, at.second[0].x), x1 = std::max(at.first[0].x, at.second[0].x);
+                const auto line = std::ranges::find_if(L.rules, [&](const Layout::Rule& l) { return l.baseline > at.first[0].y && l.baseline < at.first[1].y; });
+                if (x1 <= x0 || line == L.rules.end()) continue;
+                const auto span = std::ranges::find_if(st.spans, [i](const Span& s) { return i >= s.from && i < s.to; });
+                const int which = span == st.spans.end() ? -1 : int(span - st.spans.begin());
+                if (which >= 0 && span->underline >= 0 ? span->underline : int(st.underline)) rule(x0, x1, line->baseline + st.size * 0.12f, which);
+                if (which >= 0 && span->strike >= 0 ? span->strike : int(st.strike)) rule(x0, x1, line->baseline - st.size * 0.28f, which);
+            }
+        } else for (const Layout::Rule& l : L.rules) {
             const float end = l.x + l.width * std::clamp(st.reveal, 0.0f, 1.0f);
             if (st.underline) rule(l.x, end, l.baseline + st.size * 0.12f);
             if (st.strike) rule(l.x, end, l.baseline - st.size * 0.28f);

@@ -456,6 +456,15 @@ QD_API qd_id qd_media_source_effects(qd_project* p, const char* path);
  * the effect's "analysis" (qd_effect_set_string); it is counted on the file's own frames, so trims and cuts leave it right.
  * "" with qd_last_error() when it failed. */
 QD_API const char* qd_stabilize_analyze(qd_project* p, qd_id seq, qd_id clip, int detailed, int (*progress)(double done, void* user), void* user);
+/* Remix: a clip of music on an audio track made to last about `seconds` on the timeline, by leaving out or repeating whole
+ * beats where the music sounds alike. segments 0..1: few long pieces, or many short ones; variations 0..1: beats are alike by
+ * their notes, or by their instruments. qd_remix_listen finds the beats, which takes its time: call it from a thread of its own
+ * (progress returns 0 to stop; only_ask = 1 only says whether it was done). qd_clip_remix is then quick, listens first when
+ * nobody has, and can be undone; the clip is trimmed, cut and moved like any other afterwards. Revert gives the clip back as
+ * it was. 1, or 0 with qd_last_error(). */
+QD_API int qd_remix_listen(qd_project* p, qd_id seq, qd_id clip, int only_ask, int (*progress)(double done, void* user), void* user);
+QD_API int qd_clip_remix(qd_project* p, qd_id seq, qd_id clip, double seconds, double segments, double variations);
+QD_API int qd_clip_remix_revert(qd_project* p, qd_id seq, qd_id clip);
 /* Where the letters of a text stand in the frame at `time`: how many places there are - one for each code point ('\n' counted,
  * '\r' not) and one for its end -, the first `room` of them written to `out`, eight numbers each: the side of the letter reading
  * comes to first (x and y of its top, then of its bottom) and the other side the same. 0: nothing is written there. */

@@ -17,7 +17,7 @@ using E = pointer::Edit;
 
 namespace {
 bool same(double a, double b) { return std::fabs(a - b) < 1e-6; }
-bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::StretchIn; }
+bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::StretchIn || e == E::RemixIn; }
 }  // namespace
 
 // ---------------------------------------------------------------- the view
@@ -104,7 +104,8 @@ E Editor::editAt(const Mouse& m) const {
     if (m.mods & ModShift) mods |= pointer::Shift;
     if (m.mods & ModCtrl) mods |= pointer::Ctrl;
     if (m.mods & ModAlt) mods |= pointer::Alt;
-    const E edit = pointer::pointerAt(m_tool, mods, p);
+    const ClipView* under = m_tool == "remix" ? clipAt(m.x, m.y, m_tlTracks) : nullptr;
+    const E edit = pointer::pointerAt(under && !canRemix(*under) ? std::string("select") : m_tool, mods, p);
     // Preferences > Trim: the selection tool ripples and rolls by itself, and Ctrl gives the plain trim.
     const bool edge = edit == E::TrimIn || edit == E::TrimOut || edit == E::RippleIn || edit == E::RippleOut || edit == E::Roll;
     if (edge && m_tool == "select" && prefBool("Trim", "Allow selection tool to choose Roll and Ripple trims without modifier key", false))
@@ -335,8 +336,8 @@ double Editor::gestureLimit(double d) const {
     case E::RippleOut:
         if (material > 0 && !c.reverse && !c.remapped) d = std::min(d, (material - c.sourceIn) / speed - c.duration);
         return std::max(d, frame - c.duration);
-    case E::StretchIn: return std::clamp(d, before - c.start, c.duration - frame);
-    case E::StretchOut:
+    case E::StretchIn: case E::RemixIn: return std::clamp(d, before - c.start, c.duration - frame);
+    case E::StretchOut: case E::RemixOut:
         if (after >= 0) d = std::min(d, after - c.start - c.duration);
         return std::max(d, frame - c.duration);
     default: return d;
@@ -430,8 +431,8 @@ Editor::Placed Editor::placed(const ClipView& c) const {
     for (const auto& o : m_clips)
         if (g.partners.count(o.id) && o.track == c.track) ours = true;
     switch (g.edit) {
-    case E::TrimIn: case E::StretchIn: if (held) { p.start += d; p.duration -= d; } break;
-    case E::TrimOut: case E::StretchOut: if (held) p.duration += d; break;
+    case E::TrimIn: case E::StretchIn: case E::RemixIn: if (held) { p.start += d; p.duration -= d; } break;
+    case E::TrimOut: case E::StretchOut: case E::RemixOut: if (held) p.duration += d; break;
     case E::RippleIn:
         if (held) p.duration -= d;
         else if (ours && c.start > g.clip.start) p.start -= d;
@@ -512,6 +513,12 @@ void Editor::endGesture() {
     case E::Roll: what = "Roll"; ok = qd_clip_roll(m_project, m_seq, id, 0, d); break;
     case E::Slide: what = "Slide"; ok = qd_clip_slide(m_project, m_seq, id, d); break;
     case E::Slip: what = "Slip"; ok = qd_clip_slip(m_project, m_seq, id, -d); break;
+    case E::RemixIn: case E::RemixOut: {
+        const qd::Json was = clipJson(id).at("remix");
+        const bool back = g.edit == E::RemixIn;
+        remixClip(id, g.clip.duration + (back ? -d : d), was.at("segments").asNumber(0.5), was.at("variations").asNumber(0.5), back ? g.clip.start + d : -1);
+        return;
+    }
     case E::StretchIn: case E::StretchOut: {
         what = "Speed";
         const double length = g.clip.duration + (g.edit == E::StretchOut ? d : -d);
@@ -854,6 +861,21 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
 // pixels on screen, one lane for each channel.
 void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     if (c.media.empty() || c.remapped || wave.h < 6) return;
+    if (!c.pieces.empty()) {  // each piece of a remix is a part of the file by itself
+        const double speed = std::max(1e-6, std::fabs(c.speed)), until = c.sourceIn + c.duration * speed;
+        for (std::size_t i = 0; i < c.pieces.size(); ++i) {
+            const double a = std::max(c.sourceIn, c.pieces[i].first), z = i + 1 < c.pieces.size() ? std::min(until, c.pieces[i + 1].first) : until;
+            if (z <= a) continue;
+            ClipView one = c;
+            one.pieces.clear();
+            one.id = c.id ^ (qd_id(i + 1) << 44);
+            one.pictureLate = (c.reverse ? until - z : a - c.sourceIn) / speed;
+            one.start += one.pictureLate, one.duration = (z - a) / speed;
+            one.sourceIn = c.pieces[i].second + a - c.pieces[i].first;
+            paintWaveform(one, {wave.x + float(one.pictureLate * m_pxPerSec), wave.y, float(one.duration * m_pxPerSec), wave.h}, colour);
+        }
+        return;
+    }
     auto& held = m_waves[c.media];
     if (!held) held.reset(qd_waveform_open(c.media.c_str(), (cacheDir() + "/Waveforms").c_str()));
     if (!held) return;
@@ -902,7 +924,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
         if (!c.volumeCurve.empty()) mix(std::uint64_t(std::llround((x0 - wave.x) * 10)));
     }
     const auto gainAt = [&](int column) {
-        const double db = c.volumeCurve.empty() ? c.volumeDb : curve::valueAt(c.volumeCurve, (x0 - wave.x + double(column) / k) / m_pxPerSec, c.volumeDb);
+        const double db = c.volumeCurve.empty() ? c.volumeDb : curve::valueAt(c.volumeCurve, c.pictureLate + (x0 - wave.x + double(column) / k) / m_pxPerSec, c.volumeDb);
         return float(std::pow(10.0, db / 20));
     };
     for (int ch = 0; ch < lanes; ++ch) {
@@ -928,7 +950,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
             waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
         m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, at, slot, stamp);
         }
-        if (lane > 22 && wave.w > 40 && shows("Show Audio Channel Labels")) {  // which side it is, at the lane's foot
+        if (lane > 22 && c.pictureLate == 0 && wave.w > 40 && shows("Show Audio Channel Labels")) {  // which side it is, at the lane's foot
             const char* side = lanes < 2 ? "Ch. 1" : heard ? "R" : "L";
             const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, lanes < 2 ? 28.f : 11.f, 13};
             m_c->fillRoundRect(chip, 1, rgba(0x00000080));

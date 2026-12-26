@@ -2064,6 +2064,144 @@ const char* qd_stabilize_analyze(qd_project* p, qd_id seq, qd_id clip, int detai
     } catch (const std::exception& e) { return none(std::string(e.what())); } catch (...) { return none(std::string("unhandled exception")); }
 }
 
+namespace {
+// The beats of the last music that was looked at: another length of the same music is then made at once.
+struct KnownBeats {
+    std::mutex lock;
+    std::string path;
+    double from = 0, length = 0;
+    std::shared_ptr<const audio::Beats> beats;
+};
+KnownBeats& knownBeats() {
+    static KnownBeats one;
+    return one;
+}
+
+// The part of a file that a clip's music is made from.
+struct RemixSource {
+    std::string path;
+    Time in, length;
+    double speed = 1;
+    std::shared_ptr<const audio::Beats> beats() const {
+        auto& known = knownBeats();
+        std::scoped_lock l(known.lock);
+        return known.path == path && known.from == in.toDouble() && known.length == length.toDouble() ? known.beats : nullptr;
+    }
+};
+Result<RemixSource> remixOf(qd_project* p, const Sequence& s, qd_id clip) {
+    std::shared_lock pl(p->project->lock);
+    const auto [track, c] = s.findClip(clip);
+    if (!c || c->kind != Clip::Kind::Media || track->type != TrackType::Audio) return makeError("only the sound of a file can be remixed");
+    if (c->reverse || !c->timeRemap.empty()) return makeError("a clip with a reversed or changing speed cannot be remixed");
+    return RemixSource{c->mediaPath, c->remix ? c->remix->in : c->sourceIn, c->remix ? c->remix->length : c->sourceSpan(), std::max(0.01, c->speed.toDouble())};
+}
+
+Json remixJson(const Clip::Remix& m) {
+    Json r = Json::object(), pieces = Json::array();
+    for (const auto& piece : m.pieces) {
+        Json one = Json::array();
+        one.push(piece.at), one.push(piece.from);
+        pieces.push(std::move(one));
+    }
+    r["pieces"] = std::move(pieces), r["seconds"] = m.seconds, r["wanted"] = m.wanted;
+    r["segments"] = double(m.segments), r["variations"] = double(m.variations);
+    return r;
+}
+
+// Seconds from the start of a clip to the clip after it on its track.
+double roomAfter(const Sequence& s, qd_id clip) {
+    const auto [track, was] = s.findClip(clip);
+    double room = 1e9;
+    for (const auto& c : track->clips)
+        if (c->id != clip && c->start >= was->end()) room = std::min(room, (c->start - was->start).toDouble());
+    return room;
+}
+}  // namespace
+
+int qd_remix_listen(qd_project* p, qd_id seq, qd_id clip, int only_ask, int (*progress)(double done, void* user), void* user) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto m = remixOf(p, *s, clip);
+    if (!m) return fail(m);
+    const RemixSource& of = m.value();
+    if (of.beats()) return 1;
+    if (only_ask) return fail("the music was not listened to yet");
+    auto reader = p->project->media.openOwn(of.path);
+    if (!reader) return fail(reader);
+    if (!reader.value()->info().hasAudio) return fail("the file has no sound");
+    constexpr int kRate = 22050;
+    const std::int64_t first = std::llround(of.in.toDouble() * kRate), count = std::llround(of.length.toDouble() * kRate);
+    if (count > std::int64_t(kRate) * 60 * 30) return fail("music longer than half an hour cannot be remixed");
+    std::vector<float> mono;
+    mono.reserve(std::size_t(std::max<std::int64_t>(0, count)));
+    while (std::int64_t(mono.size()) < count) {
+        if (progress && !progress(0.4 * double(mono.size()) / double(count), user)) return fail("stopped");
+        const std::size_t n = std::size_t(std::min<std::int64_t>(kRate * 4, count - std::int64_t(mono.size())));
+        auto got = reader.value()->audio(Rational(first + std::int64_t(mono.size()), kRate), n, AudioFormat{kRate, 1});
+        if (!got) return fail(got);
+        const std::size_t was = mono.size();
+        mono.resize(was + n, 0.f);
+        std::copy_n(got.value().data(), std::min(n, got.value().frames()), mono.begin() + std::ptrdiff_t(was));
+    }
+    auto found = audio::beatsOf(std::move(mono), [&](double v) { return !progress || progress(0.4 + 0.6 * v, user) != 0; });
+    if (!found) return fail(found);
+    auto& known = knownBeats();
+    std::scoped_lock l(known.lock);
+    known.path = of.path, known.from = of.in.toDouble(), known.length = of.length.toDouble();
+    known.beats = std::make_shared<const audio::Beats>(std::move(found.value()));
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_remix(qd_project* p, qd_id seq, qd_id clip, double seconds, double segments, double variations) {
+    try {
+    if (qd_remix_listen(p, seq, clip, 0, nullptr, nullptr) != 1) return 0;
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto of = remixOf(p, *s, clip);
+    if (!of) return fail(of);
+    const auto beats = of.value().beats();
+    if (!beats || !(seconds > 0) || seconds > 24 * 3600) return fail("the music cannot have that length");
+    const float cuts = float(std::clamp(segments, 0.0, 1.0)), by = float(std::clamp(variations, 0.0, 1.0));
+    const double speed = of.value().speed;
+    auto made = audio::remix(*beats, {seconds * speed, cuts, by});
+    if (!made) return fail(made);
+    for (auto& piece : made.value().pieces) piece.from += of.value().in.toDouble();
+    const double room = std::min(made.value().seconds / speed, roomAfter(*s, clip));
+    auto r = p->editor->modifyClip(*s, clip, "Remix", [&](Clip& c) {
+        Clip::Remix m;
+        m.in = of.value().in, m.length = of.value().length;
+        m.inside = c.remix ? c.remix->inside : c.keepIn, m.until = c.remix ? c.remix->until : c.keepOut;
+        m.pieces = made.value().pieces, m.seconds = made.value().seconds, m.wanted = seconds;
+        m.segments = cuts, m.variations = by;
+        c.sourceIn = c.keepIn = Time{};
+        c.keepOut = secs(m.seconds);
+        c.duration = secs(room);
+        c.linkGroup = 0;  // the picture it came with keeps its own length
+        c.remix = std::move(m);
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_remix_revert(qd_project* p, qd_id seq, qd_id clip) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const auto [track, was] = s->findClip(clip);
+    if (!was || !was->remix) return fail("the clip was not remixed");
+    const double room = std::min(was->remix->length.toDouble() / std::max(0.01, was->speed.toDouble()), roomAfter(*s, clip));
+    auto r = p->editor->modifyClip(*s, clip, "Revert Remix", [&](Clip& c) {
+        const Clip::Remix m = *c.remix;
+        c.remix.reset();
+        c.sourceIn = m.in, c.keepIn = m.inside, c.keepOut = m.until;
+        c.duration = secs(room);
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_effect_letters(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double* out, int room) {
     try {
     auto s = seqOf(p, seq);
@@ -4412,6 +4550,7 @@ Json timelineJson(const Sequence& s) {
                 if (c->adjustsAs) cj["adjustsAs"] = true;
                 if (c->nestedSequence) cj["nested"] = std::to_string(c->nestedSequence);
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
+                if (c->remix) cj["remix"] = remixJson(*c->remix);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
@@ -4667,6 +4806,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["volumeDb"] = double(c->volumeDb.valueAt(local));
         j["pan"] = double(c->pan);
         j["soundKind"] = c->soundKind;
+        if (c->remix) j["remix"] = remixJson(*c->remix);
         j["channels"] = static_cast<int64_t>(c->channels);
         // The size a mask or a position on this clip is written in.
         int pw = s->width, ph = s->height;

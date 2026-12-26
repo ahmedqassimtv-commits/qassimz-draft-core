@@ -4391,3 +4391,59 @@ FTEST(filmdraft_a_file_has_effects_of_its_own) {
     FCHECK(qd_undo(p) == 1 && qd_undo(p) == 1);
     FCHECK(std::abs(grey(12.5) - was) < 4);
 }
+
+// Music pulled to another length with the Remix tool, its settings in Essential Sound, and the way back.
+FTEST(filmdraft_music_is_made_to_fit) {
+    Desk d("fd_hand_remix");
+    if (!d.ready || !qd::mediaBackendAvailable()) return;
+    qd_project* p = d.ed.projectForTests();
+    const std::string file = (fs::temp_directory_path() / "qd-hands-song.wav").string();
+    {
+        qd::EncodeSettings es;
+        es.audioOnly = true;
+        es.audioCodec = "pcm_s16le";
+        es.audioFormat = qd::AudioFormat{44100, 1};
+        auto w = qd::createMediaWriter(file, es);
+        FCHECK(w.ok());
+        if (!w) return;
+        qd::AudioBuffer a(44100 * 24, 1);  // a click twice a second, over a note that changes every two seconds
+        for (std::size_t i = 0; i < a.frames(); ++i) {
+            const double t = double(i) / 44100, in = std::fmod(t, 0.5);
+            const int bar = int(t / 2) % 4;
+            a.data()[i] = float(0.2 * std::sin(6.2831853 * (bar == 0 ? 220 : bar == 1 ? 262 : bar == 2 ? 330 : 294) * t) + 0.6 * std::exp(-in * 60) * std::sin(6.2831853 * 1800 * in));
+        }
+        FCHECK(w.value()->writeAudio(a).ok() && w.value()->finish().ok());
+    }
+    qd_id track = 0;
+    const auto tracks = qd::Json::parse(qd_sequence_tracks_json(p, d.seq)).value();
+    for (const auto& t : tracks.asArray())
+        if (!track && t.at("kind").asString() == "audio") track = qd_id(std::stoull(t.at("id").asString()));
+    const qd_id clip = qd_clip_add_media(p, d.seq, track, file.c_str(), 0, 0, 24);
+    FCHECK(clip != 0);
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+    d.ed.key(fd::KeyBackslash, 0);
+    d.paint();
+    d.ed.command("Remix Tool");
+    FCHECK(d.ed.toolForTests() == "remix");
+    FCHECK(!d.ed.enabledForTests("Revert Remix") && d.ed.enabledForTests("Remix Properties…"));
+    d.host.queued = true;  // the listening is done beside the window, and what follows it on the window's own thread
+    const auto settle = [&] {
+        for (int i = 0; i < 400 && (d.ed.workingForTests() || i < 3); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20)), d.host.pump();
+        d.paint();
+    };
+    d.ed.remixForTests(clip, 14);
+    settle();
+    FCHECK(std::fabs(d.at(clip).length - 14) < 3 && d.ed.enabledForTests("Revert Remix"));
+    d.ed.command("Remix Properties…");
+    d.paint();
+    float x = 0, y = 0;
+    FCHECK(d.ed.controlPoint("es:remix:target", &x, &y) && d.ed.controlPoint("es:remix:segments", &x, &y) && d.ed.controlPoint("es:remix:revert", &x, &y));
+    const double was = d.at(clip).length;
+    const auto [sx, sy] = d.spot("es:remix:segments");
+    d.drag(sx, sy, sx + 30, sy);
+    settle();
+    FCHECK(std::fabs(d.at(clip).length - was) < 3);
+    d.ed.command("Revert Remix");
+    FCHECK(is(d.at(clip), 0, 24));
+}

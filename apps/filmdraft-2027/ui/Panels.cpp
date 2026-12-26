@@ -1996,10 +1996,12 @@ void Editor::paintTimeline(const Rect& b) {
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
             if (shows("Show Audio Waveforms")) paintWaveform(c, wave, dim(look.wave));
+            if (!c.pieces.empty()) paintSeams(c, wave, dim(look.name));
         }
         std::string name = (t.video ? shows("Show Video Names") : shows("Show Audio Names", false)) ? c.name : std::string();
         if (!name.empty() && file.both) name += t.video ? " [V]" : " [A]";  // one half of a file that has both
         if (shows("Show Clip Durations", false) && r.w > 110) name += (name.empty() ? "" : "  ") + timecode(c.duration, m_fps);
+        if (!c.pieces.empty() && !name.empty()) name += " · " + shownText("Remixed") + " " + timecode(c.duration, m_fps);
         if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150%]", reversed "[-100%]"
             char pct[32];
             std::snprintf(pct, sizeof pct, " [%s%g%%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
@@ -2297,7 +2299,7 @@ void Editor::clipMenu(qd_id clip, float x, float y) {
         "Edit Original", "Replace With Clip>", "",
         "Enable", "Unlink", "Group", "Ungroup", "Synchronize…", "Merge Clips…", "Nest…", "Make Subsequence", "Multi-Camera>", "",
         "Label>", "",
-        "Speed/Duration…", "Scene Edit Detection…", "Audio Gain…", "Audio Channels…", "Frame Hold Options…", "Add Frame Hold", "Insert Frame Hold Segment", "Set to Frame Size", "Scale to Frame Size", "Fill Frame", "Join Through Edits", "Adjustment Layer", "",
+        "Speed/Duration…", "Remix>", "Scene Edit Detection…", "Audio Gain…", "Audio Channels…", "Frame Hold Options…", "Add Frame Hold", "Insert Frame Hold Segment", "Set to Frame Size", "Scale to Frame Size", "Fill Frame", "Join Through Edits", "Adjustment Layer", "",
         "Link Media…", "Make Offline…", "Rename…", "Make Subclip…", "Reveal in Finder…", "Reveal in Project", "Properties"};
     m_focus = "timeline";
     std::vector<MenuItem> items;
@@ -2509,7 +2511,7 @@ void Editor::paintTools(const Rect& b) {
         // offers the others.
         static const std::map<std::string, std::vector<std::pair<std::string, std::string>>, std::less<>> kFamily{
             {"track", {{"track", "Track Select Forward Tool"}, {"track-back", "Track Select Backward Tool"}}},
-            {"ripple", {{"ripple", "Ripple Edit Tool"}, {"roll", "Rolling Edit Tool"}, {"stretch", "Rate Stretch Tool"}}},
+            {"ripple", {{"ripple", "Ripple Edit Tool"}, {"roll", "Rolling Edit Tool"}, {"stretch", "Rate Stretch Tool"}, {"remix", "Remix Tool"}}},
             {"slip", {{"slip", "Slip Tool"}, {"slide", "Slide Tool"}}},
             {"hand", {{"hand", "Hand Tool"}, {"zoom", "Zoom Tool"}}},
             {"pen", {{"pen", "Pen Tool"}, {"shape-rect", "Rectangle Tool"}, {"shape-ellipse", "Ellipse Tool"}, {"shape-polygon", "Polygon Tool"}}},
@@ -2521,7 +2523,7 @@ void Editor::paintTools(const Rect& b) {
         const std::string id = std::string("tool:") + t.id;
         if (on) m_c->fillRoundRect(r, 4, T(C::accent));
         else hoverGround(id, r, 4, C::hoverFill);
-        static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"zoom", "search"}, {"shape-rect", "rect"}, {"shape-ellipse", "ellipse"}, {"shape-polygon", "star"}};
+        static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"remix", "remix"}, {"zoom", "search"}, {"shape-rect", "rect"}, {"shape-ellipse", "ellipse"}, {"shape-polygon", "star"}};
         const auto other = on ? kOther.find(m_tool) : kOther.end();
         icon(other != kOther.end() ? other->second : t.icon, {r.x + (r.w - S::toolIcon) / 2, r.y + (r.h - S::toolIcon) / 2, S::toolIcon, S::toolIcon}, on ? C::onAccent : C::text);
         if (t.more) m_c->fillPolygon({{r.right(), r.bottom() - 4}, {r.right(), r.bottom()}, {r.right() - 4, r.bottom()}}, T(on ? C::onAccent : C::text));

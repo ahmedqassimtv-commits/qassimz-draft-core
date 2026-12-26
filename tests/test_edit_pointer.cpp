@@ -82,5 +82,5 @@ PTEST(edit_pointer_pictures_are_whole_and_different) {
             PCHECK(!rim && dark && bright);
             if (scale == 2.f) { all.insert(p.rgba); ++count; }
         }
-    PCHECK(count == 21 && int(all.size()) == count);
+    PCHECK(count == 23 && int(all.size()) == count);
 }

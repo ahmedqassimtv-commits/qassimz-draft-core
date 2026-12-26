@@ -366,6 +366,12 @@ Clip::Kind kindFrom(const std::string& name) {
 }
 }  // namespace
 
+double Clip::Remix::sourceAt(double t) const {
+    auto it = std::ranges::upper_bound(pieces, t, {}, &audio::RemixPiece::at);
+    if (it != pieces.begin()) --it;
+    return it == pieces.end() ? t : it->from + t - it->at;
+}
+
 Json Clip::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);
@@ -380,6 +386,18 @@ Json Clip::toJson() const {
     if (linkGroup) j["link"] = Json(linkGroup);
     if (group) j["group"] = Json(group);
     if (label) j["label"] = label;
+    if (remix) {
+        Json r = Json::object(), pieces = Json::array();
+        for (const auto& p : remix->pieces) {
+            Json one = Json::array();
+            one.push(p.at), one.push(p.from);
+            pieces.push(std::move(one));
+        }
+        r["pieces"] = std::move(pieces), r["seconds"] = remix->seconds, r["wanted"] = remix->wanted;
+        r["in"] = timeToJson(remix->in), r["length"] = timeToJson(remix->length), r["inside"] = timeToJson(remix->inside), r["until"] = timeToJson(remix->until);
+        r["segments"] = double(remix->segments), r["variations"] = double(remix->variations);
+        j["remix"] = std::move(r);
+    }
     if (keepOut > Time{}) j["keepIn"] = timeToJson(keepIn), j["keepOut"] = timeToJson(keepOut);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (source == Kind::Media) {
@@ -492,6 +510,19 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->start = timeFromJson(j.at("start"));
     c->duration = timeFromJson(j.at("duration"));
     c->sourceIn = timeFromJson(j.at("sourceIn"));
+    if (const Json& r = j.at("remix"); r.isObject()) {
+        Remix m;
+        for (const Json& p : r.at("pieces").asArray())
+            if (p.size() == 2 && m.pieces.size() < 20000) {
+                const double at = p.asArray()[0].asNumber(), from = p.asArray()[1].asNumber();
+                if (at >= 0 && at < 1e6 && from >= 0 && from < 1e6) m.pieces.push_back({at, from});
+            }
+        std::ranges::sort(m.pieces, {}, &audio::RemixPiece::at);
+        m.seconds = r.at("seconds").asNumber(), m.wanted = r.at("wanted").asNumber();
+        m.in = timeFromJson(r.at("in")), m.length = timeFromJson(r.at("length")), m.inside = timeFromJson(r.at("inside")), m.until = timeFromJson(r.at("until"));
+        m.segments = float(r.at("segments").asNumber(0.5)), m.variations = float(r.at("variations").asNumber(0.5));
+        if (!m.pieces.empty() && m.seconds > 0 && m.seconds < 1e6) c->remix = std::move(m);
+    }
     if (j.contains("keepOut")) c->keepIn = timeFromJson(j.at("keepIn")), c->keepOut = timeFromJson(j.at("keepOut"));
     c->enabled = j.at("enabled").asBool(true);
     c->mediaPath = j.at("media").asString();

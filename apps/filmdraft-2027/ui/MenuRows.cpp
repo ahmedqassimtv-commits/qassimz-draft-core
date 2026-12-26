@@ -85,6 +85,8 @@ std::vector<MenuItem> Editor::submenuRows(const std::string& label) {
     } else if (label == "Video Options") {
         out = {rowOf("Frame Hold Options…"), rowOf("Add Frame Hold"), rowOf("Insert Frame Hold Segment"), lineOf(), rowOf("Scale to Frame Size"), rowOf("Set to Frame Size"),
                rowOf("Fit to Frame"), rowOf("Fill Frame")};
+    } else if (label == "Remix") {
+        out = {rowOf("Remix Tool"), rowOf("Remix Properties…"), lineOf(), rowOf("Revert Remix")};
     } else if (label == "Modify") {
         out = {rowOf("Interpret Footage…"), rowOf("Audio Channels…")};
     } else if (label == "Project Settings") {

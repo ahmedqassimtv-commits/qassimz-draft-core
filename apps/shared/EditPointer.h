@@ -23,6 +23,7 @@ enum class Edit {
     RippleIn, RippleOut,  // one edge, everything after follows
     Roll,          // the cut between two clips
     StretchIn, StretchOut,
+    RemixIn, RemixOut,    // the edge of a piece of music that is made to fit
     Slip, Slide,
     Cut, CutAll, NoCut,  // one track, every track, nothing under the blade
     SelectForward, SelectForwardTrack, SelectBack, SelectBackTrack,
@@ -72,6 +73,7 @@ inline Edit pointerAt(std::string_view tool, unsigned mods, const Place& p) {
     const bool onCut = shared && (in ? left : right) < rollReach(width);
     if (tool == "roll") return shared ? Edit::Roll : in ? Edit::TrimIn : Edit::TrimOut;
     if (tool == "stretch") return in ? Edit::StretchIn : Edit::StretchOut;
+    if (tool == "remix") return in ? Edit::RemixIn : Edit::RemixOut;
     // Ripple Edit and Selection are each other's opposite: Ctrl turns one into the other for as long as it is held.
     const bool ripple = (tool == "ripple") != ((mods & Ctrl) != 0);
     if (tool == "select" && (mods & Ctrl) && onCut) return Edit::Roll;
@@ -179,6 +181,10 @@ inline std::vector<Shape> shapes(Edit e) {
         return {bracket(15, -1, kCoral), bracket(17, 1, kCoral), arrow(8, 1.5f, 16, kCoral), arrow(24, 30.5f, 16, kCoral)};
     case Edit::StretchIn: return {box(15, 7, 2, 18, kCoral), arrow(20, 29, 12, kCoral), arrow(29, 20, 20, kCoral)};
     case Edit::StretchOut: return {box(15, 7, 2, 18, kCoral), arrow(12, 3, 12, kCoral), arrow(3, 12, 20, kCoral)};
+    case Edit::RemixIn: case Edit::RemixOut: {  // a torn edge
+        const Shape edge{{{15, 5}, {18, 10}, {14, 15}, {18, 20}, {15, 27}, {13, 27}, {15.5f, 20.5f}, {11.5f, 15}, {15.5f, 10.5f}, {13, 5}}, kCoral};
+        return e == Edit::RemixIn ? std::vector<Shape>{edge, arrow(20, 29, 16, kCoral)} : std::vector<Shape>{edge, arrow(10, 3, 16, kCoral)};
+    }
     case Edit::Slip: return {box(5, 8, 2, 16, kWhite), box(25, 8, 2, 16, kWhite), arrow(15, 9, 16, kWhite), arrow(17, 23, 16, kWhite)};
     case Edit::Slide: return {box(12, 8, 2, 16, kWhite), box(18, 8, 2, 16, kWhite), arrow(9.5f, 2.5f, 16, kWhite), arrow(22.5f, 29.5f, 16, kWhite)};
     case Edit::Cut: {  // the line is where it cuts

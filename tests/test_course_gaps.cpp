@@ -420,6 +420,32 @@ CGTEST(text_has_words_of_another_look) {
     CGCHECK(text::looksMoved(one, "ab1234cd", "abcd").empty());
 }
 
+// One word of a line underlined by itself, and one left bare where the rest is underlined.
+CGTEST(a_word_is_underlined_by_itself) {
+    text::TextStyle st;
+    st.text = "nnnn nnnn", st.size = 80;  // nothing of these letters goes under the line
+    const auto under = [&](bool right) {
+        const auto l = text::layout(st);
+        Vec2 origin;
+        const auto im = text::render(st, &origin);
+        CGCHECK(l.ok() && im.ok());
+        if (!l || !im) return 0;
+        const int y = int(std::lround(origin.y + l.value().rules[0].baseline + st.size * 0.12f)), middle = int(origin.x + l.value().width / 2);
+        int n = 0;
+        for (int x = right ? middle + 20 : 0; x < (right ? im.value().width() : middle - 20); ++x) n += im.value().pixel(x, y).a > 0.9f;
+        return n;
+    };
+    CGCHECK(under(false) == 0 && under(true) == 0);
+    text::Span word;
+    word.from = 5, word.to = 9, word.underline = 1;
+    st.spans = {word};
+    CGCHECK(under(false) == 0 && under(true) > 80);
+    st.underline = true, st.spans[0].underline = 0;
+    CGCHECK(under(false) > 80 && under(true) == 0);
+    st.spans[0].underline = -1;
+    CGCHECK(under(false) > 80 && under(true) > 80);
+}
+
 // A place goes along a curve at an even pace, straight where nothing bends it, and the handles are kept in the file, moved with
 // their keyframe and reported.
 CGTEST(a_place_goes_along_a_curve) {
