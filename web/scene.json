@@ -19,6 +19,7 @@
   ["image.rotate", {}],
   ["layer.duplicate", {}],
   ["filter.sharpen", {"radius": 1.5, "amount": 1.2}],
+  ["filter.raw", {"raw": {"values": {"exposure": 0.4, "contrast": 18, "highlights": -40, "shadows": 30, "temp": 10, "vibrance": 20, "clarity": 25, "dehaze": 12, "vignette": -20, "grain": 15, "rotate": 1.5, "sharpen": 40, "noise": 15, "glow": 10, "shadow.hue": 210, "shadow.saturation": 20}, "curves": {"all": [[0, 6], [128, 134], [255, 250]]}, "masks": [{"kind": "radial", "from": [60, 50], "to": [90, 80], "values": {"exposure": 0.5}}]}}],
   ["select.similar", {"x": 20, "y": 20, "tolerance": 40, "allLayers": true}],
   ["select.modify", {"how": "expand", "amount": 4}],
   ["edit.fill", {"colour": "#88CCFF"}],

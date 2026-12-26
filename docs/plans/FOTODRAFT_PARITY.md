@@ -20,14 +20,14 @@
 | Layer | 45 | 11 | 12 | 0 |
 | Type | 6 | 2 | 5 | 0 |
 | Select | 10 | 2 | 10 | 0 |
-| Filter | 14 | 7 | 19 | 1 |
+| Filter | 14 | 8 | 18 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 9 | 8 | 12 | 1 |
-| الجديد في الإصدار 28 | 2 | 2 | 11 | 1 |
-| من فهرس دروس Tooltorial | 5 | 5 | 35 | 0 |
+| الجديد في الإصدار 28 | 2 | 3 | 10 | 1 |
+| من فهرس دروس Tooltorial | 5 | 6 | 34 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **161** | **101** | **167** | **6** |
+| **المجموع** | **161** | **104** | **164** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -386,7 +386,7 @@
 | Convert for Smart Filters | `Convert for Smart Filters` | ناقص | - | 7 |
 | Neural Filters | - | مش عندنا | خدمة وموديلات Adobe. المقابل اللي ينفع على الجهاز في المرحلة 10 | 10 |
 | Filter Gallery | `Filter Gallery…` | ناقص | - | 6 |
-| Camera Raw Filter | `Camera Raw Filter…` | ناقص | - | 6 |
+| Camera Raw Filter | `Camera Raw Filter…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. الناقص: Lens Blur، وماسك Subject وSky، وRemove وRed Eye جواها، وHDR، وLUT | 6 |
 | Liquify | `Liquify…` | ناقص | - | 6 |
 | Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
@@ -507,7 +507,7 @@
 | Layer Cleanup: مسح الطبقات الفاضية وتسمية الطبقات بمعاينة | - | ناقص | - | 4 |
 | فتح JPEG كطبقة عادية، ومستند جديد من غير Background | - | جزئي | الـ JPEG بيفتح طبقة عادية. ناقص الاختيار في Preferences | 3 |
 | Select Subject وRemove tool على الجهاز | - | ناقص | - | 10 |
-| ثلاث LUTs فوق بعض في Camera Raw، وGlow باتجاه، وترميم البشرة | - | ناقص | مع فلتر Camera Raw | 6 |
+| ثلاث LUTs فوق بعض في Camera Raw، وGlow باتجاه، وترميم البشرة | `Camera Raw Filter…` | جزئي | Glow بخمس أشكال شغال، ومنهم اتنين باتجاه. الناقص: LUTs جواه وترميم البشرة | 6 |
 | Timelapse: تسجيل الرسم كفيديو | - | ناقص | المحرك بيكتب فيديو، فالشغل في الواجهة | 9 |
 | Convert to Text Layers، Mockup | - | ناقص | في النسخة التجريبية عندهم | 10 |
 | Relight، Restyle، Recompose، Camera Angles، Prompt to edit | - | مش عندنا | بتشتغل على سيرفر وبرصيد مدفوع. الإضاءة على الجهاز تتبحث في المرحلة 10 | 10 |
@@ -562,7 +562,7 @@
 | Light وRelight وColor and Vibrance وClarity and Dehaze وGrain كطبقات ضبط (درس 188–190) | - | ناقص | - | 6 |
 | Adjustment Brush (درس 191) | `tool:adjustBrush` | ناقص | - | 6 |
 | عرض HDR وتصديره (درس 201) | - | ناقص | - | 2 |
-| Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | - | ناقص | - | 6 |
+| Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | `Camera Raw Filter…` | جزئي | الناقص: مزامنة كذا صورة، وفتح ملفات RAW نفسها، وتصحيح العدسة من ملفها | 6 |
 | Content-Aware Fill بنافذته وContent-Aware Scale (درس 224, 228) | - | ناقص | - | 5 |
 | Liquify على الوش: عين وأنف وبق (درس 238) | - | ناقص | - | 6 |
 | Split Warp (درس 245) | - | ناقص | - | 4 |

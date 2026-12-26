@@ -328,6 +328,16 @@ Raw rawFromJson(const Json& j) {
 }
 
 // ---------------------------------------------------------------- the pixels
+namespace {
+Plane lowest(Plane p, int w, int h, int rad) {  // the least within `rad` each way
+    for (const bool down : {false, true}) {
+        Plane q(p.size());
+        rows(h, [&](int y) { for (int x = 0; x < w; ++x) { float v = 1; for (int k = -rad; k <= rad; ++k) { const int i = down ? x : std::clamp(x + k, 0, w - 1), j = down ? std::clamp(y + k, 0, h - 1) : y; v = std::min(v, p[static_cast<size_t>(j) * w + i]); } q[static_cast<size_t>(y) * w + x] = v; } });
+        p = std::move(q);
+    }
+    return p;
+}
+}  // namespace
 RawSource::RawSource(std::vector<uint8_t> rgba, const Rect& at_) : m_at(at_) {
     if (at_.empty() || rgba.size() < static_cast<size_t>(at_.w) * at_.h * 4) { m_at = {}; return; }
     m_levels.push_back({at_.w, at_.h, std::move(rgba)});
@@ -346,6 +356,23 @@ RawSource::RawSource(std::vector<uint8_t> rgba, const Rect& at_) : m_at(at_) {
         });
         m_levels.push_back(std::move(b));
     }
+    // Far away is where even the least of the three colours is high.
+    const Level& l = *std::ranges::find_if(m_levels, [&](const Level& q) { return std::max(q.w, q.h) <= 512 || &q == &m_levels.back(); });
+    const int rad = std::max(1, static_cast<int>(std::hypot(l.w, l.h) * 0.007));
+    Plane least(static_cast<size_t>(l.w) * l.h);
+    for (size_t i = 0; i < least.size(); ++i) { const uint8_t* q = l.px.data() + i * 4; least[i] = q[3] ? static_cast<float>(std::min({q[0], q[1], q[2]})) / 255 : 0.0f; }
+    least = lowest(std::move(least), l.w, l.h, rad);
+    std::vector<float> order = least;
+    const size_t top = order.size() - 1 - order.size() / 200;
+    std::ranges::nth_element(order, order.begin() + static_cast<std::ptrdiff_t>(top));
+    const float thick = std::max(0.02f, order[top]);
+    std::array<double, 3> sum{};
+    double hits = 0;
+    for (size_t i = 0; i < least.size(); ++i) if (least[i] >= thick) { for (size_t c = 0; c < 3; ++c) sum[c] += l.px[i * 4 + c] / 255.0; ++hits; }
+    if (hits <= 0) return;
+    for (size_t c = 0; c < 3; ++c) m_air[c] = std::clamp(static_cast<float>(sum[c] / hits), 0.35f, 1.0f);
+    const float grey = (m_air[0] + m_air[1] + m_air[2]) / 3;
+    for (float& v : m_air) v = mixed(v, grey, 0.4f);
 }
 std::array<float, 4> RawSource::at(double x, double y, double step) const {
     std::array<float, 4> s{};
@@ -372,9 +399,25 @@ std::array<float, 4> RawSource::at(double x, double y, double step) const {
     return s;
 }
 
-std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFrame& f, RawSeen* seen, int show) {
+std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFrame& asked, RawSeen* seen, int show) {
+    if (asked.w < 1 || asked.h < 1 || from.empty()) return {};
+    // What looks round a pixel is given what lies outside the frame too, so that a part of a picture is as it is in all of it.
+    std::array<int, 4> more{};  // left, top, right, bottom
+    if (!raw.numbers.empty() || !raw.masks.empty()) {
+        constexpr std::array<std::string_view, 9> wide_{"highlights", "shadows", "clarity", "texture", "dehaze", "noise", "colourNoise", "sharpen", "purple"};
+        const auto on = [&](const RawNumbers& v, std::string_view id) { return v.contains(id); };
+        float reach = 0;
+        const auto diagonal = static_cast<float>(std::hypot(from.area().w, from.area().h) * asked.scale);
+        for (const std::string_view id : wide_) if (on(raw.numbers, id) || std::ranges::any_of(raw.masks, [&](const RawMask& m) { return on(m.values, id); })) reach = std::max(reach, diagonal * 0.045f + 24);
+        if (raw.number("glow") > 0) reach = std::max(reach, diagonal * (0.02f + static_cast<float>(raw.number("glowSpread")) * 0.0009f));
+        const int most = std::min(384, static_cast<int>(reach));
+        const Rect a = from.area();
+        const double left = (asked.x - a.x) * asked.scale, top = (asked.y - a.y) * asked.scale;
+        const auto part = [&](double outside) { return static_cast<int>(std::clamp(std::ceil(outside), 0.0, static_cast<double>(most))); };
+        more = {part(left), part(top), part(a.w * asked.scale - left - asked.w), part(a.h * asked.scale - top - asked.h)};
+    }
+    const RawFrame f{asked.x - more[0] / asked.scale, asked.y - more[1] / asked.scale, asked.scale, asked.w + more[0] + more[2], asked.h + more[1] + more[3]};
     const int w = f.w, h = f.h;
-    if (w < 1 || h < 1 || from.empty()) return {};
     const size_t count = static_cast<size_t>(w) * h;
     const auto n = [&](std::string_view id) { return static_cast<float>(raw.number(id)); };
     const auto c = [&](std::string_view id) { return static_cast<float>(raw.number(id) / 100); };
@@ -534,28 +577,14 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
     if (uses(&Local::highlights) || uses(&Local::shadows)) base = guided(lum, lum, w, h, std::max(2.0f, across * 0.018f), 0.012f);
     if (uses(&Local::clarity)) mid = guided(lum, lum, w, h, std::max(2.0f, across * 0.011f), 0.03f);
     if (uses(&Local::texture)) { fine = guided(lum, lum, w, h, std::max(1.0f, 1.2f * px), 0.0004f); coarse = guided(lum, lum, w, h, std::max(1.5f, 7 * px), 0.006f); }
-    std::array<float, 3> air{1, 1, 1};
+    const std::array<float, 3> air = from.air();
     if (uses(&Local::dehaze)) {  // the least of the three colours round a pixel is how much air is in front of it
         const int by = std::max(1, static_cast<int>(across / 500));
         Plane least(count);
         for (size_t i = 0; i < count; ++i) least[i] = alpha[i] > 0 ? std::min({r[i], g[i], b[i]}) : 0.0f;
         Small s = smaller(least, w, h, by);
         const int rad = std::max(1, static_cast<int>(across / static_cast<float>(by) * 0.007f));
-        for (const bool down : {false, true}) {
-            Plane q(s.p.size());
-            rows(s.h, [&](int y) { for (int x = 0; x < s.w; ++x) { float v = 1; for (int k = -rad; k <= rad; ++k) { const int i = down ? x : std::clamp(x + k, 0, s.w - 1), j = down ? std::clamp(y + k, 0, s.h - 1) : y; v = std::min(v, s.p[static_cast<size_t>(j) * s.w + i]); } q[static_cast<size_t>(y) * s.w + x] = v; } });
-            s.p = std::move(q);
-        }
-        std::vector<float> order = s.p;
-        const size_t top = order.size() - 1 - order.size() / 200;
-        std::ranges::nth_element(order, order.begin() + static_cast<std::ptrdiff_t>(top));
-        const float thick = std::max(0.02f, order[top]);
-        std::array<double, 3> sum{};
-        double hits = 0;
-        for (int y = 0; y < s.h; ++y) for (int x = 0; x < s.w; ++x) if (s.p[static_cast<size_t>(y) * s.w + x] >= thick) { const size_t i = static_cast<size_t>(std::min(h - 1, y * by + by / 2)) * w + std::min(w - 1, x * by + by / 2); sum[0] += r[i]; sum[1] += g[i]; sum[2] += b[i]; ++hits; }
-        for (size_t k = 0; k < 3; ++k) air[k] = hits > 0 ? std::clamp(static_cast<float>(sum[k] / hits), 0.35f, 1.0f) : 1.0f;
-        const float grey = (air[0] + air[1] + air[2]) / 3;
-        for (float& v : air) v = mixed(v, grey, 0.4f);
+        s.p = lowest(std::move(s.p), s.w, s.h, rad);
         Plane whole_(count);
         rows(h, [&](int y) { for (int x = 0; x < w; ++x) whole_[static_cast<size_t>(y) * w + x] = between(s, (static_cast<float>(x) + 0.5f) / static_cast<float>(by) - 0.5f, (static_cast<float>(y) + 0.5f) / static_cast<float>(by) - 0.5f); });
         haze = guided(lum, whole_, w, h, std::max(2.0f, across * 0.02f), 0.0015f);
@@ -852,8 +881,14 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
             o[0] = to8(r[i]); o[1] = to8(g[i]); o[2] = to8(b[i]); o[3] = to8(alpha[i]);
         }
     });
-    if (seen) { *seen = {}; for (size_t i = 0; i < count; ++i) if (out[i * 4 + 3]) for (size_t k = 0; k < 3; ++k) ++seen->count[k][out[i * 4 + k]]; }
-    if (shown) for (size_t i = 0; i < count; ++i) { const float k = (*shown)[i] * 0.55f; uint8_t* o = out.data() + i * 4; o[0] = static_cast<uint8_t>(mixed(o[0], 255, k)); o[1] = static_cast<uint8_t>(mixed(o[1], 40, k)); o[2] = static_cast<uint8_t>(mixed(o[2], 40, k)); }
+    const auto kept = static_cast<size_t>(asked.w) * asked.h;
+    if (kept != count) {
+        std::vector<uint8_t> in(kept * 4);
+        for (int y = 0; y < asked.h; ++y) std::copy_n(out.data() + (static_cast<size_t>(y + more[1]) * w + more[0]) * 4, static_cast<size_t>(asked.w) * 4, in.data() + static_cast<size_t>(y) * asked.w * 4);
+        out = std::move(in);
+    }
+    if (seen) { *seen = {}; for (size_t i = 0; i < kept; ++i) if (out[i * 4 + 3]) for (size_t k = 0; k < 3; ++k) ++seen->count[k][out[i * 4 + k]]; }
+    if (shown) for (int y = 0; y < asked.h; ++y) for (int x = 0; x < asked.w; ++x) { const float k = (*shown)[static_cast<size_t>(y + more[1]) * w + x + more[0]] * 0.55f; uint8_t* o = out.data() + (static_cast<size_t>(y) * asked.w + x) * 4; o[0] = static_cast<uint8_t>(mixed(o[0], 255, k)); o[1] = static_cast<uint8_t>(mixed(o[1], 40, k)); o[2] = static_cast<uint8_t>(mixed(o[2], 40, k)); }
     return out;
 }
 

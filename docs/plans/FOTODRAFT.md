@@ -195,7 +195,8 @@ $F/foto-bench 4000 3000 3 /tmp
 ### المرحلة 6: الفلاتر والضبط
 - [ ] الضبط الناقص: Channel Mixer، Color Lookup (`.cube`)، Selective Color، Shadows/Highlights، HDR Toning، Match Color، Replace Color، Hue/Saturation لكل لون، Color Balance بمستوياته التلاتة.
 - [ ] الفلاتر المعطّلة كلها: Blur وBlur Gallery، Distort، Noise، Pixelate، Render، Sharpen، Stylize، Filter Gallery.
-- [ ] Camera Raw كفلتر (طلب المالك 26 ديسمبر، له أولوية). وLiquify، Lens Correction، Perspective Warp، Puppet Warp.
+- [x] Camera Raw كفلتر (طلب المالك 26 ديسمبر، له أولوية). الناقص جواه مكتوب في الجرد.
+- [ ] Liquify، Lens Correction، Perspective Warp، Puppet Warp.
 - [ ] نافذة فلتر بمعاينة قبل وبعد، وSmart Filters بعد المرحلة 7.
 - المحرك فيه مؤثرات صورة لـ FilmDraft بمسار معالج وكارت (`engine/src/effects/PictureEffects.cpp`). استخدم الحساب، بس FotoDraft بيدمج بلون المستند مش بالضوء الخطي: قارن قبل ما تعتمد.
 
@@ -278,3 +279,7 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | أول المرحلة 6: الفلاتر | `foto/filters` على `foto/menus` | 41 فلتر، موصوفين مرة واحدة في `Filters.cpp`، والنافذة والقايمة بيتبنوا من الوصف. الناقص: Lens وShape Blur وBlur Gallery وDisplace وShear وReduce Noise وExtrude وOil Paint وLens Flare وLighting وFlame وTree وPicture Frame وSmart Sharpen وCustom، والمعرض وCamera Raw وLiquify |
 | 26 ديسمبر 2026 | بقية المرحلة 3: الهوم والتخصيص وشريط الإعدادات | `foto/home` على `foto/filters` | الهوم بالأخيرة وصورها، New Document بالقوالب، Preferences، تعديل الاختصارات والشريط، مساحات عمل خاصة، حفظ في الخلفية واسترجاع، إعدادات كل أداة، وخط ثمانية من ملف مقفول `fotodraft.edpak`. الناقص من المرحلة: إخفاء أوامر القوايم، وNavigator وInfo وHistogram، وترتيب النوافذ، وQuick Compare، وTool Presets |
 | 26 ديسمبر 2026 | المرحلة 3 و4: من دروس 9 و10 ومن 16 لحد 23 و27 و28 و32 | `foto/view` على `foto/home` | الأدلة والالتصاق وSmart Guides، وSnapshots، وQuick Compare، وترتيب المستندات، وNavigator وHistogram وInfo، وImage Size بالوحدات وطرق الحساب، وCanvas Size، وCrop بالميل والمقاس والخطوط، وإخفاء القوايم وتلوينها. الناقص: Rotate View، والنوافذ العايمة، وPreserve Details، وTool Presets |
+| 26 ديسمبر 2026 | الألوان والفلاتر بأرقام Photoshop | `foto/look` ← `foto/exact` | الواجهة على صور المالك، والفلاتر اتقاست على ملفات حفظها Photoshop. فيه خمس فلاتر لسه مختلفة، ومكتوبة في الجرد |
+| 26 ديسمبر 2026 | الفرش (طلب المالك) | `foto/brushes` على `foto/exact` | محرك الفرشة الكامل، ولوحتي Brushes وBrush Settings، وقراية `.abr` وكتابته |
+| 26 ديسمبر 2026 | النص (طلب المالك) | `foto/type` على `foto/brushes` | الكتابة على الصورة، وCharacter وParagraph وGlyphs، والكشيدة وOpenType، وWarp، ونص PSD رايح جاي |
+| 26 ديسمبر 2026 | فلتر Camera Raw (طلب المالك) | `foto/raw` على `foto/type` | `Raw.cpp` في المحرك ونافذته في `ui/Raw.cpp`. اللي بعده: بلاجنز `.8bf` |

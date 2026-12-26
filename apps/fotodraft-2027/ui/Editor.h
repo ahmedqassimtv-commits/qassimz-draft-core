@@ -580,6 +580,7 @@ private:
         Rect view{};
         RawShot shot, was;
         std::array<std::uint32_t, 768> counts{};
+        std::string counted;                     // the settings that the counts of the whole were made for
         std::string pull;                        // what the pointer moves on the picture
         std::array<double, 2> panFrom{};
         float pressX = 0, pressY = 0;

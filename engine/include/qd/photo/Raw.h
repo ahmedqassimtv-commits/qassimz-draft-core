@@ -77,11 +77,13 @@ public:
     bool empty() const noexcept { return m_levels.empty(); }
     // Premultiplied 0..1, at a point in document pixels; `step`: how many of them one pixel of the result covers.
     std::array<float, 4> at(double x, double y, double step) const;
+    const std::array<float, 3>& air() const noexcept { return m_air; }  // the colour of what is far away, for haze: of all of it, whatever is seen
 
 private:
     struct Level { int w = 0, h = 0; std::vector<uint8_t> px; };
     std::vector<Level> m_levels;
     Rect m_at;
+    std::array<float, 3> m_air{1, 1, 1};
 };
 struct RawFrame {        // what is asked for: `w` x `h` pixels from x, y of the document, `scale` of them to one of its own
     double x = 0, y = 0, scale = 1;

@@ -729,6 +729,30 @@ FTEST(fotodraft_text_is_written_chosen_and_dressed) {
     FCHECK(s.run(R"([["press","opt:done"],["act","panel.glyphs"]])").empty());
 }
 
+FTEST(fotodraft_camera_raw_develops_and_makes_one_step) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "fotodraft-raw-test";
+    std::filesystem::remove_all(folder);
+    {
+        Stage s((folder / "settings.json").string());
+        if (!s.ok) return;
+        foto::Editor& e = s.e;
+        const auto steps_ = [&] { return e.info().at("history").size(); };
+        FCHECK(s.run(R"([["new",300,200,"#646464"],["act","filter.raw"]])").empty());
+        const std::size_t before = steps_();
+        // Escape leaves the picture as it was, whatever was tried.
+        FCHECK(s.run(R"([["pull","raw:exposure.s",40,0]])").empty() && e.key(27, 0) && steps_() == before);
+        // What was tried and taken back is not in the end; one step holds all of it, and the filter can be done again.
+        FCHECK(s.run(R"([["act","filter.raw"],["pull","raw:exposure.s",40,0],["pull","raw:contrast.s",30,0],["key","Ctrl+Z"],["key","Ctrl+Shift+Z"],["key","Ctrl+Z"],["press","raw:panel:light"],["press","raw:panel:color"],["press","raw:panel:grading"],["pull","raww:shadow",-20,8],["press","raw:grey"],["press","raw:page:crop"],["press","raw:up:auto"],["press","raw:page:masks"],["press","raw:mask.new"],["press","menu:0:5"],["drag",400,300,600,320],["pull","rawm:exposure.s",40,0]])").empty());
+        FCHECK(s.run(R"([["press","raw:page:presets"],["press","raw:preset.new"]])").empty() && e.key(13, 0));
+        FCHECK(s.run(R"([["press","raw:presets:Grain"],["key","Q"],["key","Q"],["key","Q"],["key","Q"],["key","P"],["key","P"],["press","raw:ok"]])").empty());
+        FCHECK(steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Camera Raw Filter");
+        FCHECK(s.run(R"([["act","filter.last"]])").empty() && steps_() == before + 2);
+        // Nothing was changed: there is no step.
+        FCHECK(s.run(R"([["act","filter.raw"],["press","raw:ok"]])").empty() && steps_() == before + 2);
+    }
+    Stage again((folder / "settings.json").string());  // a preset of one's own is there the next time
+    FCHECK(again.run(R"([["new",60,40,"#646464"],["act","filter.raw"],["press","raw:page:presets"],["press","raw:presets:User Presets"],["press","raw:own:0"],["press","raw:own:0.x"],["key","Escape"]])").empty());
+}
 FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
     const Folder f("fotodraft-home");
     {

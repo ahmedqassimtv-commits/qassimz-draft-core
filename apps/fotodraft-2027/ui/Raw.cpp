@@ -331,6 +331,17 @@ void Editor::rawView(const Rect& r) {
         }
         if (w.grid) for (int i = 1; i < 12; ++i) { const float t = static_cast<float>(i) / 12; m_c->fillRect({in.x + in.w * t, in.y, 1, in.h}, C::rulerMinor); m_c->fillRect({in.x, in.y + in.h * t, in.w, 1}, C::rulerMinor); }
     }
+    // The histogram is of the whole picture, also where only a part of it is seen or it is seen as it was.
+    if (const Rect in = part(r); w.compare == 3 || in.w + 2 < w.area[2] * k || in.h + 2 < w.area[3] * k) {
+        const std::string key = made.dump(0);
+        if (w.counted != key) {
+            w.counted = key;
+            const double q = std::min(1.0, 320.0 / std::max(w.area[2], w.area[3]));
+            const int cw = std::max(1, static_cast<int>(w.area[2] * q)), ch = std::max(1, static_cast<int>(w.area[3] * q));
+            std::vector<std::uint8_t> px(static_cast<std::size_t>(cw) * ch * 4);
+            (void)qd_photo_raw_draw(w.from.get(), key.c_str(), w.area[0], w.area[1], q, cw, ch, 0, px.data(), w.counts.data());
+        }
+    } else w.counted.clear();
     Hit& h = hit(r, "raw:view", rawCursor());
     h.down = [this](const Mouse& m) { rawDown(m); };
     h.drag = [this](const Mouse& m) { rawDrag(m); };
@@ -1153,7 +1164,7 @@ void Editor::drawRaw() {
         });
     }, false, {}, 18);
     float by = strip.bottom() - 8 - 3 * 36;
-    for (const auto& [id, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"zoom", "zoom", "Zoom: press to come nearer, Alt to go back"}, {"hand", "hand", "Hand (Space)"}, {"grid", "grip", "Grid (V)"}}) {
+    for (const auto& [id, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"zoom", "zoom", "Zoom: press to come nearer, Alt to go back"}, {"hand", "hand", "Hand (Space)"}, {"grid", "grid", "Grid (V)"}}) {
         const bool on = std::string_view(id) == "grid" ? w.grid : w.tool == id;
         iconButton(std::string("raw:tool:") + id, name, {strip.x + 4, by, 32, 32}, tip, [this, id = std::string(id)] { if (id == "grid") m_raw->grid = !m_raw->grid; else m_raw->tool = m_raw->tool == id ? "" : id; redraw(); }, on, {}, 18);
         by += 36;
