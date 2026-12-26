@@ -530,6 +530,113 @@ void shear(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> 
         store(between(in, r, static_cast<float>(x) - by, static_cast<float>(y), e), o);
     });
 }
+// ---- Custom: the twenty-five pixels round each, by as many numbers
+constexpr std::array<std::string_view, 25> kCells{"a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4", "b5", "c1", "c2", "c3", "c4", "c5", "d1", "d2", "d3", "d4", "d5", "e1", "e2", "e3", "e4", "e5"};
+constexpr std::array<std::string_view, 25> kPlaces{"Row 1, column 1", "Row 1, column 2", "Row 1, column 3", "Row 1, column 4", "Row 1, column 5", "Row 2, column 1", "Row 2, column 2", "Row 2, column 3", "Row 2, column 4", "Row 2, column 5", "Row 3, column 1", "Row 3, column 2", "Row 3, column 3", "Row 3, column 4", "Row 3, column 5", "Row 4, column 1", "Row 4, column 2", "Row 4, column 3", "Row 4, column 4", "Row 4, column 5", "Row 5, column 1", "Row 5, column 2", "Row 5, column 3", "Row 5, column 4", "Row 5, column 5"};
+void custom(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out) {
+    struct Cell { int x, y; float k; };
+    std::vector<Cell> cells;
+    for (int i = 0; i < 25; ++i) if (const auto k = static_cast<float>(f.number(kCells[static_cast<size_t>(i)])); k != 0) cells.push_back({i % 5 - 2, i / 5 - 2, k});
+    const float scale = 1 / static_cast<float>(f.number("scale")), offset = static_cast<float>(f.number("offset"));
+    each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
+        std::array<float, 3> s{};
+        for (const Cell& c : cells) {
+            const uint8_t* q = in.at(x + c.x, y + c.y);
+            if (!q[3]) q = p;  // where nothing is there is no colour to count
+            for (size_t k = 0; k < 3; ++k) s[k] += static_cast<float>(q[k]) * c.k;
+        }
+        for (size_t k = 0; k < 3; ++k) o[k] = to8(s[k] * scale + offset);
+    });
+}
+// ---- Shape Blur: each point of light becomes the shape, whatever it is
+bool insideShape(std::string_view s, float x, float y) {  // -1 .. 1, y down
+    const float d = std::hypot(x, y), ax = std::fabs(x), ay = std::fabs(y);
+    if (s == "square") return ax <= 0.86f && ay <= 0.86f;
+    if (s == "diamond") return ax + ay <= 1;
+    if (s == "triangle") return y <= 0.75f && ax <= (y + 1) * 0.5f;
+    if (s == "ring") return d <= 1 && d >= 0.72f;
+    if (s == "cross") return (ax <= 0.3f && ay <= 1) || (ay <= 0.3f && ax <= 1);
+    if (s == "heart") { const float u = x * 1.2f, v = -y * 1.2f + 0.15f, q = u * u + v * v - 1; return q * q * q - u * u * v * v * v <= 0; }
+    if (s == "drop") return y > 0.3f - 0.65f * 0.35f ? std::hypot(x, y - 0.35f) <= 0.65f : ax <= (y + 1) * 0.53f && y >= -1;
+    if (s == "star") {
+        const float step = 2 * kPi / 5;
+        float a = std::fmod(std::atan2(x, -y) + 4 * kPi, step);
+        a = std::fabs(a - (a > step / 2 ? step : 0));  // from the nearest point of the star
+        const float px = std::cos(a) * d, py = std::sin(a) * d, qx = 0.42f * std::cos(step / 2), qy = 0.42f * std::sin(step / 2);
+        return (px - 1) * qy - py * (qx - 1) <= 0;  // on the inner side of the line from that point to the notch beside it
+    }
+    return d <= 1;
+}
+void shapeBlur(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out) {
+    const int radius = whole(f.number("radius"));
+    const std::string_view shape = f.word("shape");
+    struct Run { int y, from, to; };  // up to but not `to`
+    std::vector<Run> runs;
+    int count = 0;
+    for (int y = -radius; y <= radius; ++y) {
+        int from = radius + 1;
+        for (int x = -radius; x <= radius + 1; ++x) {
+            // Turned about: what lies up there is spread down here.
+            const bool on = x <= radius && insideShape(shape, -static_cast<float>(x) / (static_cast<float>(radius) + 0.5f), -static_cast<float>(y) / (static_cast<float>(radius) + 0.5f));
+            if (on && from > radius) from = x;
+            if (!on && from <= radius) { runs.push_back({y, from, x}); count += x - from; from = radius + 1; }
+        }
+    }
+    if (!count) { each(in, r, out, [](int, int, const uint8_t*, uint8_t*) {}); return; }
+    const Rect wide{r.x - radius, r.y - radius, r.w + 2 * radius, r.h + 2 * radius};
+    const size_t stride = static_cast<size_t>(wide.w) + 1;
+    std::vector<std::array<uint32_t, 4>> sum(stride * wide.h);  // along each row; it may go round, the differences do not
+    rows(wide.h, [&](int y) {
+        std::array<uint32_t, 4>* o = sum.data() + stride * y;
+        for (int x = 0; x < wide.w; ++x) {
+            const uint8_t* p = in.at(wide.x + x, wide.y + y);
+            for (size_t c = 0; c < 3; ++c) o[x + 1][c] = o[x][c] + static_cast<uint32_t>(p[c]) * p[3];
+            o[x + 1][3] = o[x][3] + p[3];
+        }
+    });
+    rows(r.h, [&](int y) {
+        for (int x = 0; x < r.w; ++x) {
+            std::array<uint64_t, 4> s{};
+            for (const Run& k : runs) { const auto* row = sum.data() + stride * (y + radius + k.y) + x + radius; for (size_t c = 0; c < 4; ++c) s[c] += row[k.to][c] - row[k.from][c]; }
+            uint8_t* o = out.data() + (static_cast<size_t>(y) * r.w + x) * 4;
+            for (size_t c = 0; c < 3; ++c) o[c] = s[3] ? static_cast<uint8_t>((s[c] + s[3] / 2) / s[3]) : 0;
+            o[3] = static_cast<uint8_t>((s[3] + static_cast<uint64_t>(count) / 2) / static_cast<uint64_t>(count));
+        }
+    });
+}
+// ---- Lens Correction: from every point of the picture as it should be, to where the lens put it
+void lensCorrection(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out) {
+    const auto n = [&](const char* k) { return static_cast<float>(f.number(k)); };
+    const float cx = static_cast<float>(r.x) + static_cast<float>(r.w - 1) / 2, cy = static_cast<float>(r.y) + static_cast<float>(r.h - 1) / 2, half = std::max(1.0f, std::hypot(static_cast<float>(r.w), static_cast<float>(r.h)) / 2);
+    const float bend = -n("distortion") / 100 * 0.3f, turn = n("angle") * kPi / 180, cs = std::cos(turn), sn = std::sin(turn), scale = 100 / n("scale"), up = n("vertical") / 100 * 0.45f, side = n("horizontal") / 100 * 0.45f;
+    const std::array<float, 3> fringe{1 + n("red") / 100 * 0.006f, 1 + n("green") / 100 * 0.006f, 1 + n("blue") / 100 * 0.006f};
+    const bool apart = fringe[0] != 1 || fringe[1] != 1 || fringe[2] != 1;
+    const float dark = n("vignette") / 100, middle = n("midpoint") / 100;
+    const std::string_view edge = f.word("edge");
+    const Rect all = in.have;
+    const auto take = [&](float u, float v) {
+        const float x = cx + u * half, y = cy + v * half;
+        if (edge != "extend" && (x < static_cast<float>(all.x) - 0.5f || y < static_cast<float>(all.y) - 0.5f || x > static_cast<float>(all.right()) - 0.5f || y > static_cast<float>(all.bottom()) - 0.5f)) { const float c = edge == "white" ? 255.0f : 0.0f; return Px{c, c, c, edge == "clear" ? 0.0f : 255.0f}; }
+        return between(in, all, std::clamp(x, static_cast<float>(all.x), static_cast<float>(all.right() - 1)), std::clamp(y, static_cast<float>(all.y), static_cast<float>(all.bottom() - 1)), Edge::Repeat);
+    };
+    each(in, r, out, [&](int x, int y, const uint8_t*, uint8_t* o) {
+        const float px = (static_cast<float>(x) - cx) / half * scale, py = (static_cast<float>(y) - cy) / half * scale;
+        float u = px * cs + py * sn, v = -px * sn + py * cs;
+        const float w = std::max(0.05f, 1 + v * up + u * side);
+        u /= w;
+        v /= w;
+        const float k = 1 + bend * (u * u + v * v);
+        u *= k;
+        v *= k;
+        Px c = take(u * (apart ? fringe[1] : 1), v * (apart ? fringe[1] : 1));
+        if (apart) { c[0] = take(u * fringe[0], v * fringe[0])[0]; c[2] = take(u * fringe[2], v * fringe[2])[2]; }
+        if (dark != 0) {  // how much light the lens lost there, given back or taken
+            const float t = eased(middle * 0.9f - 0.35f, middle * 0.9f + 0.75f, std::hypot(u, v)), g = dark > 0 ? 1 + dark * t * 1.5f : 1 + dark * t;
+            for (size_t q = 0; q < 3; ++q) c[q] = std::min(c[3], c[q] * g);
+        }
+        store(c, o);
+    });
+}
 void ntsc(const Source& in, const Rect& r, std::span<uint8_t> out) {
     // A television cannot show a colour whose wave goes past what the signal may hold: such a one is made paler.
     each(in, r, out, [&](int, int, const uint8_t* p, uint8_t* o) {
@@ -560,6 +667,15 @@ const std::vector<FilterType>& moreFilters() {
         {"lighting", "Lighting Effects", {{"kind", "Light", 0, 0, 0, "", {{"spot", "Spot"}, {"point", "Point"}, {"infinite", "Infinite"}}}, {"intensity", "Intensity", -100, 100, 25, "", {}}, {"exposure", "Exposure", -100, 100, 0, "", {}}, {"gloss", "Gloss", 0, 100, 0, "", {}}, {"ambience", "Ambience", -100, 100, 0, "", {}}, {"x", "Centre across", 0, 100, 50, "%", {}}, {"y", "Centre down", 0, 100, 50, "%", {}}, {"size", "Reach", 5, 300, 100, "%", {}}, {"angle", "Angle", -180, 180, 45, "\u00B0", {}}, {"tinted", "Foreground color light", 0, 1, 0, "on", {}}, {"texture", "Texture", 0, 0, 0, "", {{"none", "None"}, {"red", "Red"}, {"green", "Green"}, {"blue", "Blue"}}}, {"height", "Height", 0, 100, 50, "", {}}}, true},
         {"deinterlace", "De-Interlace", {{"drop", "Eliminate", 0, 0, 0, "", {{"odd", "Odd fields"}, {"even", "Even fields"}}}, {"make", "Create new fields by", 0, 0, 0, "", {{"interpolation", "Interpolation"}, {"duplication", "Duplication"}}}}, true},
         {"ntsc", "NTSC Colors", {}},
+        {"shapeBlur", "Shape Blur", {{"radius", "Radius", 1, 300, 10, "px", {}}, {"shape", "Shape", 0, 0, 0, "", {{"circle", "Circle"}, {"square", "Square"}, {"triangle", "Triangle"}, {"diamond", "Diamond"}, {"star", "Star"}, {"heart", "Heart"}, {"ring", "Ring"}, {"cross", "Cross"}, {"drop", "Drop"}}}}},
+        {"custom", "Custom", [] {
+             std::vector<V> v;
+             for (size_t i = 0; i < kCells.size(); ++i) v.push_back({kCells[i], kPlaces[i], -999, 999, i == 12 ? 5.0 : i == 7 || i == 11 || i == 13 || i == 17 ? -1.0 : 0.0, "cell", {}});
+             v.push_back({"scale", "Scale", 1, 9999, 1, "", {}});
+             v.push_back({"offset", "Offset", -9999, 9999, 0, "", {}});
+             return v;
+         }()},
+        {"lensCorrection", "Lens Correction", {{"distortion", "Remove Distortion", -100, 100, 0, "", {}}, {"red", "Fix Red/Cyan Fringe", -100, 100, 0, "", {}}, {"green", "Fix Green/Magenta Fringe", -100, 100, 0, "", {}}, {"blue", "Fix Blue/Yellow Fringe", -100, 100, 0, "", {}}, {"vignette", "Vignette Amount", -100, 100, 0, "", {}}, {"midpoint", "Vignette Midpoint", 0, 100, 50, "", {}}, {"vertical", "Vertical Perspective", -100, 100, 0, "", {}}, {"horizontal", "Horizontal Perspective", -100, 100, 0, "", {}}, {"angle", "Angle", -180, 180, 0, "\u00B0", {}}, {"scale", "Scale", 50, 150, 100, "%", {}}, {"edge", "Edge", 0, 0, 0, "", {{"extend", "Edge Extension"}, {"clear", "Transparency"}, {"black", "Black Color"}, {"white", "White Color"}}}}, true},
     };
     return all;
 }
@@ -569,6 +685,8 @@ int moreReach(const Filter& f) {
     if (t == "smartSharpen") return std::min(400, static_cast<int>(std::ceil(f.number("radius") * 3)) * 2 + 4);
     if (t == "reduceNoise") return 10;
     if (t == "oilPaint") return 42;
+    if (t == "custom") return 2;
+    if (t == "shapeBlur") return static_cast<int>(f.number("radius")) + 1;
     if (t == "path") return static_cast<int>(f.number("speed") * 0.3) + 3;
     return -1;
 }
@@ -586,6 +704,9 @@ bool runMore(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t
     else if (t == "spin") spinBlur(f, in, r, out);
     else if (t == "shear") shear(f, in, r, out);
     else if (t == "ntsc") ntsc(in, r, out);
+    else if (t == "custom") custom(f, in, r, out);
+    else if (t == "shapeBlur") shapeBlur(f, in, r, out);
+    else if (t == "lensCorrection") lensCorrection(f, in, r, out);
     else if (t == "deinterlace") {
         const int drop = f.word("drop") == "odd" ? 0 : 1;  // the first line is the first odd one
         const bool twice = f.word("make") == "duplication";

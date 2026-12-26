@@ -20,14 +20,14 @@
 | Layer | 45 | 11 | 12 | 0 |
 | Type | 6 | 2 | 5 | 0 |
 | Select | 10 | 2 | 10 | 0 |
-| Filter | 15 | 17 | 11 | 1 |
+| Filter | 15 | 20 | 9 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 9 | 9 | 12 | 1 |
 | الجديد في الإصدار 28 | 2 | 3 | 10 | 1 |
 | من فهرس دروس Tooltorial | 5 | 6 | 34 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **162** | **114** | **157** | **6** |
+| **المجموع** | **162** | **117** | **155** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -388,13 +388,14 @@
 | Filter Gallery | `Filter Gallery…` | جزئي | الـ 47 فلتر، والطبقات فوق بعض وترتيبها وإخفاؤها. الناقص: تحميل Texture من ملف، واختيار لون Neon Glow من لوحة ألوان (دلوقتي من اللون الأمامي) | 6 |
 | Camera Raw Filter | `RawDraft…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. وRemove وHeal وClone وRed Eye، والماسك من كذا جزء (Add وSubtract وIntersect)، والـ Profiles بقوتها (24 شكل بتوعنا)، وثلاث LUTs، وSnapshots، وقوة الـ Preset واستيراده وتصديره، والـ Upright Guided وConstrain Crop. الناقص: Lens Blur، وماسك Subject وSky وPeople، وHDR، والـ Denoise بالذكاء، ومزامنة كذا صورة. ملفات الكاميرات بتتفتح فيها على طول: DNG وCR2 وNEF وARW وRW2 وORF وPEF، والحرارة بالكلفن، واللي فوق الأبيض بيرجع. لسه: CR3 وRAF وsRAW | 6 |
 | Liquify | `Liquify…` | جزئي | نافذته كلها: Warp وReconstruct وSmooth وTwirl وPucker وBloat وPush Left وFreeze وThaw، والماسك والشبكة وحفظها. الناقص: Face-Aware (محتاج موديل)، وShow Backdrop، وضغط القلم، والماسك من التحديد | 6 |
-| Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
+| Lens Correction | `Lens Correction…` | جزئي | التشويه والهوامش الملونة والـ Vignette والمنظور والدوران والحواف. الناقص: ملفات العدسات (Auto Correction) والأدوات على الصورة | 6 |
+| Adaptive Wide Angle, Vanishing Point | `Adaptive Wide Angle…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
 | Blur: Motion Blur | `Blur > Motion Blur…` | شغال | - | - |
 | Blur: Average, Blur, Blur More, Box Blur, Surface Blur | `Blur > Average`<br>`Blur > Blur`<br>`Blur > Blur More`<br>`Blur > Box Blur…`<br>`Blur > Surface Blur…` | شغال | - | - |
 | Blur: Radial Blur, Smart Blur | `Blur > Radial Blur…`<br>`Blur > Smart Blur…` | شغال | - | - |
 | Blur: Lens Blur | `Blur > Lens Blur…` | جزئي | الناقص: Depth Map من الشفافية أو الماسك | 6 |
-| Blur: Shape Blur | `Blur > Shape Blur…` | ناقص | - | 6 |
+| Blur: Shape Blur | `Blur > Shape Blur…` | جزئي | 9 أشكال جاهزة. الناقص: أشكال المستخدم | 6 |
 | Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | جزئي | بيشتغلوا من نافذة بأرقام. الناقص: الدبابيس والحلقات على الصورة نفسها، وأكتر من دبوس، والـ Bokeh والـ Noise | 6 |
 | Distort: Pinch, Polar Coordinates, Spherize, Twirl | `Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Spherize…`<br>`Distort > Twirl…` | شغال | - | - |
 | Distort: ZigZag | `Distort > ZigZag…` | شغال | - | - |
@@ -420,7 +421,7 @@
 | Stylize: Diffuse | `Stylize > Diffuse…` | جزئي | Anisotropic بيطلع أنعم من بتاع Photoshop | 6 |
 | Stylize: Extrude, Oil Paint | `Stylize > Extrude…`<br>`Stylize > Oil Paint…` | جزئي | شغالين. الشكل مش متقارن بـ Photoshop | 6 |
 | Other: High Pass, Maximum, Minimum, Offset | `Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | شغال | - | - |
-| Other: Custom | `Other > Custom…` | ناقص | - | 6 |
+| Other: Custom | `Other > Custom…` | جزئي | الـ 25 خانة وScale وOffset. الناقص: Load وSave | 6 |
 | Video: De-Interlace, NTSC Colors | `Video > De-Interlace…`<br>`Video > NTSC Colors` | شغال | - | 6 |
 | Gallery > Artistic (13) | - | ناقص | - | 6 |
 | Gallery > Brush Strokes (8) | - | ناقص | - | 6 |
