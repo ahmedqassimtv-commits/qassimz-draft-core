@@ -74,7 +74,7 @@ std::vector<Contour> outline(const Contour& c, float width, bool closed) {
     return out;
 }
 
-Raster cover(std::span<const Contour> contours, const Rect& within, Rule rule, bool antialias) {
+Raster cover(std::span<const Contour> contours, const Rect& within, Rule rule, bool antialias, int fine) {
     struct Edge { float x0, y0, x1, y1; int way; };
     std::vector<Edge> edges;
     float top = 1e9f, bottom = -1e9f, left = 1e9f, right = -1e9f;
@@ -98,7 +98,7 @@ Raster cover(std::span<const Contour> contours, const Rect& within, Rule rule, b
     if (box.empty()) return out;
     std::ranges::sort(edges, {}, &Edge::y0);
 
-    const int lines = antialias ? 8 : 1;  // down the pixel; across it the coverage is exact
+    const int lines = antialias ? std::clamp(fine, 1, 64) : 1;  // down the pixel; across it the coverage is exact
     std::vector<uint8_t> band(static_cast<size_t>(box.w) * std::min(box.h, Raster::kTile));
     std::vector<size_t> open;
     size_t next = 0;

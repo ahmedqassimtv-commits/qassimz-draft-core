@@ -189,6 +189,16 @@ std::string fallbackFor(char32_t c, int weight, bool italic) {
     return cache[key] = fonts_os::fallback(c, std::clamp(weight, 100, 900), italic);
 }
 
+} // namespace
+
+std::string fallbackFont(char32_t letter, int weight, bool italic) {
+    std::lock_guard lock(g_mutex);
+    lib();
+    return fallbackFor(letter, weight, italic);
+}
+
+namespace {
+
 Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
     auto fr = lib().font(fontPath);
     if (!fr) return fr.error();

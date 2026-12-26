@@ -960,33 +960,7 @@ Result<std::vector<std::string>> saveFile(const Document& doc, const std::string
 }
 
 TextPainter engineText() {
-    return [](const TextSpec& spec, float scale) -> Result<Raster> {
-        Raster out(4);
-        if (spec.text.empty()) return out;
-        text::TextStyle s;
-        s.text = spec.text;
-        s.family = spec.family;
-        s.weight = spec.weight;
-        s.italic = spec.italic;
-        s.size = std::clamp(spec.size * scale, 1.0f, 5000.0f);
-        s.lineSpacing = spec.leading;
-        s.tracking = spec.tracking / 1000 * s.size;
-        s.maxWidth = spec.boxWidth * scale;
-        s.align = spec.align == "center" ? text::Align::Center : spec.align == "end" ? text::Align::End : text::Align::Start;
-        s.fill = Color(srgbToLinear(spec.colour[0] / 255.0f), srgbToLinear(spec.colour[1] / 255.0f), srgbToLinear(spec.colour[2] / 255.0f), spec.colour[3] / 255.0f);
-        s.shadow = Color(0, 0, 0, 0);
-        Vec2 origin;
-        auto img = text::render(s, &origin);
-        if (!img) return img.error();
-        std::vector<uint8_t> px = bytesOf(*img);
-        for (size_t i = 0; i < px.size(); i += 4) {  // the colour as it was asked for, whatever the edge rounded it to
-            if (!px[i + 3]) continue;
-            px[i] = spec.colour[0]; px[i + 1] = spec.colour[1]; px[i + 2] = spec.colour[2];
-        }
-        out.write({static_cast<int>(-std::lround(origin.x)), static_cast<int>(-std::lround(origin.y)), img->width(), img->height()}, px.data());
-        out.prune();
-        return out;
-    };
+    return [](const TextSpec& spec, float scale) { return textRaster(spec, scale); };
 }
 
 } // namespace qd::photo

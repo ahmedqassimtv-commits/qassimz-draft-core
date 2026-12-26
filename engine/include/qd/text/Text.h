@@ -67,6 +67,7 @@ struct Layout {
 
 // Fonts --------------------------------------------------------------------------------------
 std::string resolveFont(const std::string& family, int weight = 400, bool italic = false);
+std::string fallbackFont(char32_t letter, int weight = 400, bool italic = false);  // a font that has it; empty: none does
 std::vector<std::string> fontFamilies();  // installed families (for the Font menu)
 std::vector<std::string> fontFeatures(const std::string& fontPath);  // OpenType tags in the font, sorted (for the type panel)
 

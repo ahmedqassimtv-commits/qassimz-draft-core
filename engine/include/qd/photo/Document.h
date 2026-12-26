@@ -23,6 +23,7 @@
 #include "qd/photo/Geometry.h"
 #include "qd/photo/Paint.h"
 #include "qd/photo/Raster.h"
+#include "qd/photo/Type.h"
 
 namespace qd::photo {
 
@@ -52,18 +53,6 @@ struct ShapeSpec {
     friend bool operator==(const ShapeSpec&, const ShapeSpec&) = default;
 };
 
-struct TextSpec {
-    std::string text, family = "Vazirmatn";
-    int weight = 400;
-    bool italic = false;
-    float size = 72;      // pixels
-    float leading = 1.2f; // of the size
-    float tracking = 0;   // thousandths of the size
-    float boxWidth = 0;   // above 0: lines break inside it
-    std::string align = "start";  // start | center | end
-    Colour colour{0, 0, 0, 255};
-    friend bool operator==(const TextSpec&, const TextSpec&) = default;
-};
 // Draws a text at `scale` with its box's top-left at (0, 0). The platform brings it: the engine's own text on the
 // desktop, the page's in the browser.
 using TextPainter = std::function<Result<Raster>(const TextSpec&, float scale)>;

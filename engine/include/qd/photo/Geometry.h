@@ -38,7 +38,7 @@ std::vector<Contour> outline(const Contour& c, float width, bool closed);
 
 enum class Rule : uint8_t { NonZero, EvenOdd };
 // How much of each pixel the contours cover, 0..255, inside `within`. Without antialias a pixel is in when its centre is.
-Raster cover(std::span<const Contour> contours, const Rect& within, Rule rule = Rule::NonZero, bool antialias = true);
+Raster cover(std::span<const Contour> contours, const Rect& within, Rule rule = Rule::NonZero, bool antialias = true, int lines = 8);  // lines: how many times each row of pixels is looked at
 
 // The raster seen through `m`. Smaller goes through the raster's own half sizes, so fine detail does not shimmer;
 // larger is bicubic. Colours are weighed by their coverage, so edges do not pick up the colour of clear pixels.
