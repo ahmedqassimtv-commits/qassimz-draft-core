@@ -1,7 +1,7 @@
 #pragma once
 // The opening screen every EffectDraft program shows while it loads: one arrangement (design boards "Splash", 720x440),
 // and per program its name, its colour and its mark, drawn large and lit from the right. A new program gives an
-// OpeningLook and has it. Drawn by calculation at the screen's own pixels, so there are no pictures to make per program
+// Look and has it. Drawn by calculation at the screen's own pixels, so there are no pictures to make per program
 // or per scale. Portable: what puts it in a window is each program's own.
 #include <array>
 #include <cstdint>
@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "draftui/Canvas.h"
+#include "draftui/StartProgress.h"
 
 namespace opening {
 
@@ -28,7 +29,9 @@ public:
     static constexpr float kWidth = 720, kHeight = 440, kRadius = 10;
     explicit Opening(Look look) : m_look(std::move(look)) {}
     // seconds since it opened; still = Windows' animations are off. progress under 0: no bar (About).
-    void paint(draftui::Canvas& c, float x, float y, double seconds, const std::string& status, float progress, bool still);
+    // `busy`: how long the present step goes on already; a long one has a light passing over the bar, which says that it is at
+    // work and nothing of how far it is.
+    void paint(draftui::Canvas& c, float x, float y, double seconds, const std::string& status, float progress, bool still, double busy = 0);
 
 private:
     void prepare(int w, int h, float f);
@@ -40,5 +43,8 @@ private:
     std::vector<std::array<float, 4>> m_rows;   // the mark's colour and strength, by row
     std::vector<std::uint8_t> m_pixels;
 };
+
+// This opening as what a start window draws (StartWindow.h).
+start::Paint painted(Look look);
 
 }  // namespace opening

@@ -22,6 +22,10 @@ add_library(draftui STATIC
   src/Motion.cpp
   src/Flow.cpp
   src/Menu.cpp
+  src/Opening.cpp
+  src/StartTimes.cpp
+  src/Widgets.cpp
+  $<$<BOOL:${WIN32}>:src/StartWindow_win.cpp>
   $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)
 target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/engine/include)
 # qcore-base carries the input limits every door reads (qcore/base/input_limits.hpp); the asset reader is one of them.

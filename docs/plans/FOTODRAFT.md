@@ -292,3 +292,4 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | Liquify | `foto/liquify` على `foto/onto-main` | `Liquify.cpp` في المحرك وفي `ui/`: شبكة إزاحة بتتبني من ضربات الفرشة، والصورة بتتقري من الأصل مرة واحدة مهما اتعمل. اللي بعده: Filter Gallery |
 | 26 ديسمبر 2026 | Filter Gallery | `foto/gallery` على `foto/liquify` | الـ 47 فلتر في `FiltersGallery.cpp`، كل واحد بيشتغل على مربعات من الصفحة وجزء الصورة بيطلع زي ما هو في الصورة كلها بالظبط. النافذة في `ui/Gallery.cpp`، وصورها المصغرة من صورة المستخدم نفسها. اللي بعده: Smart Filters والدبابيس على الصورة |
 | 26 ديسمبر 2026 | Lens Correction وShape Blur وCustom | `foto/lens` على `foto/gallery` | في `FiltersMore.cpp`. اللي بعده: Smart Filters والدبابيس على الصورة، وDisplace |
+| 26 ديسمبر 2026 | العناصر وشاشة الفتح جوه DraftUI (طلب المالك) | `foto/opening` على `foto/lens` | `Painter.h` و`Widgets.h` و`Opening.h` و`StartWindow.h`. رسم FotoDraft قبل وبعد متطابق بكسل ببكسل في كل مشاهد `pictures.json`. اللي بعده: Smart Filters |

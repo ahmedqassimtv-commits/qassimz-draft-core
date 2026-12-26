@@ -20,31 +20,10 @@ using namespace draftui;
 using qd::Json;
 
 // ---------------------------------------------------------------- controls
-void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
-    if (s.empty() || r.w <= 0) return;
-    TextStyle t;
-    t.family = mono ? Fonts::numbers() : Fonts::ui();
-    t.size = size;
-    t.color = c;
-    t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
-    t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
-    t.ellipsis = true;
-    t.evenDigits = mono && Fonts::evenDigits(s);
-    Rect box = r;
-    // Arabic starts at the right of its box; in a list that starts at the left the box is made as wide as the words.
-    if (align == 0 && std::ranges::any_of(s, [](char ch) { return static_cast<unsigned char>(ch) >= 0xD8 && static_cast<unsigned char>(ch) <= 0xDB; }))
-        box.w = std::min(r.w, std::ceil(m_c->measureText(s, t)) + 2);
-    m_c->text(s, box, t);
-}
-float Editor::measure(std::string_view s, float size, int weight, bool mono) {
-    TextStyle t;
-    t.family = mono ? Fonts::numbers() : Fonts::ui();
-    t.size = size;
-    t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
-    t.evenDigits = mono && Fonts::evenDigits(s);
-    return std::ceil(m_c->measureText(s, t)) + 1;
-}
-void Editor::icon(std::string_view name, const Rect& r, Color c) { m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, c); }
+// How they look is DraftUI's (Widgets.h); here is which one the pointer is on, and what a press does.
+void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) { m_widgets.words(s, r, size, c, weight, static_cast<Side>(align), mono); }
+float Editor::measure(std::string_view s, float size, int weight, bool mono) { return m_widgets.measure(s, size, weight, mono); }
+void Editor::icon(std::string_view name, const Rect& r, Color c) { m_widgets.icon(name, r, c); }
 Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
     m_nextHits.push_back({r, std::move(id), cursor, {}, {}, {}, {}, {}, {}});
     return m_nextHits.back();
@@ -53,83 +32,27 @@ void Editor::panel(const Rect& r) { m_c->fillRoundRect(r, S::panelRadius, C::pan
 
 void Editor::iconButton(const std::string& id, std::string_view name, const Rect& r, const std::string& tip, std::function<void()> go, bool on, std::string_view off, float size) {
     const bool can = off.empty();
-    {
-        const Pressed press(*this, can ? id : std::string(), r);
-        if (on) m_c->fillRoundRect(r, kTight.radius, ControlInk::groundOver);
-        else lit(r, kTight.radius, id, can);
-        const Color c = !can ? m_painter.tone(C::textOff) : ink(id, C::textStrong, on ? C::textStrong : C::text);
-        const Painter::Plain plain(m_painter);
-        icon(name, {r.x + (r.w - size) / 2, r.y + (r.h - size) / 2, size, size}, c);
-    }
+    m_widgets.iconButton(r, name, feel(id, can), on, size);
     Hit& h = hit(r, id);
     h.tip = can ? tip : tip + ": " + std::string(off);
     h.down = [this, go = std::move(go), off = std::string(off), tip](const Mouse&) { if (off.empty()) { if (go) go(); } else say(tip + ": " + off); };
 }
 
-// The words of a capsule follow its height, as DraftUI's sizes do, and get smaller only where there is no room for them.
-float Editor::capsuleFont(float height) { return height >= 29 ? design::fontSize100 : height >= 25 ? 13.0f : design::fontSize75; }
-
 void Editor::button(const std::string& id, std::string_view label, const Rect& r, std::function<void()> go, bool primary, std::string_view iconName, std::string_view off) {
     const bool can = off.empty();
-    primary = primary && can;
-    {
-        const Pressed press(*this, can ? id : std::string(), r);
-        const Color ground = primary ? ink(id, ControlColors::accentHover, C::accent) : ink(id, ControlInk::groundOver, ControlInk::ground, can);
-        const Color c = !can ? m_painter.tone(C::textOff) : primary ? m_painter.tone(C::onAccent) : ink(id, ControlInk::inkOver, ControlInk::ink);
-        const Painter::Plain plain(m_painter);
-        m_c->fillRoundRect(r, r.h / 2, ground);
-        const float mark = r.h >= 27 ? 16.0f : kSmall.icon, icons = iconName.empty() ? 0.0f : mark + kSmall.gap, room = r.w - icons - 22;
-        float size = capsuleFont(r.h), w = measure(label, size, 650);
-        while (w > room && size > 11) { size -= 0.5f; w = measure(label, size, 650); }
-        float x = r.x + (r.w - w - icons) / 2;
-        if (icons > 0) { icon(iconName, {x, r.y + (r.h - mark) / 2, mark, mark}, c); x += icons; }
-        text(label, {x, r.y, w + 2, r.h}, size, c, 650);
-    }
+    m_widgets.button(r, label, feel(id, can), primary, iconName);
     Hit& k = hit(r, id);
     if (!can) k.tip = std::string(label) + ": " + std::string(off);
     k.down = [this, go = std::move(go), off = std::string(off)](const Mouse&) { if (off.empty()) { if (go) go(); } else say(off); };
 }
 
 void Editor::checkbox(const std::string& id, std::string_view label, float x, float y, float h, bool on, std::function<void()> go) {
-    const Rect b{x, y + (h - kSmall.box) / 2, kSmall.box, kSmall.box};
-    const float t = flow(id + "/on", on ? 1.0f : 0.0f);
-    const Color line = ink(id, ControlInk::inkOver, ControlInk::ink), ground = m_painter.tone(ControlInk::field), mark = m_painter.tone(C::bar);
-    const Painter::Plain plain(m_painter);
-    {
-        const Pressed press(*this, id, b);
-        if (t < 1) {
-            m_c->fillRoundRect(b, kSmall.boxRadius, ground);
-            m_c->strokeRoundRect(b, kSmall.boxRadius, kFieldBorder, line);
-        }
-        if (t > 0) {
-            Canvas& c = m_painter.canvas();
-            c.pushMoved({.about = b, .opacity = t});
-            m_c->fillRoundRect(b, kSmall.boxRadius, line);
-            icon("check", {b.x + 1.5f, b.y + 1.5f, b.w - 3, b.h - 3}, mark);
-            c.popMoved();
-        }
-    }
-    const float size = h > 30 ? 13.0f : kSmall.font, w = measure(label, size), to = kSmall.box + kSmall.boxGap;  // 13 in a bar
-    text(label, {x + to, y, w + 2, h}, size, line);
-    hit({x - 3, y, w + to + 6, h}, id).down = [go = std::move(go)](const Mouse&) { go(); };
+    const float w = m_widgets.checkbox(x, y, h, label, flow(id + "/on", on ? 1.0f : 0.0f), feel(id));
+    hit({x - 3, y, w + 6, h}, id).down = [go = std::move(go)](const Mouse&) { go(); };
 }
 
-void Editor::fieldBox(const std::string& id, const Rect& r, bool typing) {
-    const float round = controlSize(r.h).radius;
-    m_c->fillRoundRect(r, round, ControlInk::field);
-    const Color ring = typing ? m_painter.tone(C::accent) : ink(id, ControlInk::borderOver, ControlInk::border);
-    const Painter::Plain plain(m_painter);
-    m_c->strokeRoundRect(r, round, kFieldBorder, ring);
-}
-
-void Editor::card(const Rect& r, const std::string& title) {
-    m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 6}, kPopoverRadius + 1, rgba(0x00000080));
-    m_c->fillRoundRect(r, kPopoverRadius, ControlInk::popover);
-    m_c->strokeRoundRect(r, kPopoverRadius, 1, ControlInk::popoverBorder);
-    text(title, {r.x + 16, r.y + 11, r.w - 32, 18}, design::fontSize100, C::textStrong, 700);
-    m_c->fillRect({r.x, r.y + 40, r.w, 1}, C::divider);
-    m_c->fillRect({r.x, r.bottom() - 49, r.w, 1}, C::divider);
-}
+void Editor::fieldBox(const std::string& id, const Rect& r, bool typing) { m_widgets.field(r, feel(id), typing); }
+void Editor::card(const Rect& r, const std::string& title) { m_widgets.card(r, title); }
 
 void Editor::editing(const Rect& in, float size, bool mono, int align) {
     const Field& f = *m_field;
@@ -173,19 +96,9 @@ void Editor::number(const std::string& id, std::string_view label, const Rect& r
 }
 
 void Editor::slider(const std::string& id, const Rect& r, double value, double min, double max, std::function<void(double, bool)> set) {
-    const float y = r.y + r.h / 2, x0 = r.x + 6, w = r.w - 12;
-    const auto at = [&](double v) { return x0 + static_cast<float>((v - min) / (max - min)) * w; };
-    const float x = at(std::clamp(value, min, max)), zero = at(std::clamp(0.0, min, max));
-    m_c->fillRoundRect({x0, y - 1, w, 2}, 1, C::sliderTrack);
-    m_c->fillRect({std::min(x, zero), y - 1, std::fabs(x - zero), 2}, C::text);
-    {
-        const Rect knob{x - 6, y - 6, 12, 12};
-        const Pressed press(*this, id, knob);
-        m_c->fillRoundRect(knob, 6, C::knobFill);
-        const Color ring = ink(id, C::textStrong, C::text);
-        const Painter::Plain plain(m_painter);
-        m_c->strokeRoundRect(knob, 6, 2, ring);
-    }
+    const float x0 = r.x + 6, w = r.w - 12;
+    const auto at = [&](double v) { return static_cast<float>((std::clamp(v, min, max) - min) / (max - min)); };
+    m_widgets.slider(r, at(value), at(0), feel(id));
     Hit& h = hit(r, id);
     const auto from = [=](const Mouse& m) { return min + std::clamp((m.x - x0) / w, 0.0f, 1.0f) * (max - min); };
     h.down = [=](const Mouse& m) { set(m.twice ? std::clamp(0.0, min, max) : from(m), true); };
@@ -195,15 +108,7 @@ void Editor::slider(const std::string& id, const Rect& r, double value, double m
 
 void Editor::dropdown(const std::string& id, std::string_view label, const Rect& r, std::function<void()> open, std::string_view off) {
     const bool can = off.empty();
-    const ControlSize& z = controlSize(r.h);
-    {
-        const Pressed press(*this, can ? id : std::string(), r);
-        const Color ground = ink(id, ControlInk::groundOver, ControlInk::ground, can), c = can ? ink(id, ControlInk::inkOver, ControlInk::ink) : m_painter.tone(C::textOff);
-        const Painter::Plain plain(m_painter);
-        m_c->fillRoundRect(r, z.radius, ground);
-        text(label, {r.x + z.edge, r.y, r.w - 2 * z.edge - z.gap - kChevron, r.h}, z.font, c);
-        icon("chevron-down", {r.right() - z.edge - kChevron, r.y + (r.h - kChevron) / 2, kChevron, kChevron}, c);
-    }
+    m_widgets.picker(r, label, feel(id, can));
     Hit& h = hit(r, id);
     if (!off.empty()) h.tip = off;
     h.down = [this, open = std::move(open), off = std::string(off)](const Mouse&) { if (off.empty()) open(); else say(off); };
@@ -223,11 +128,7 @@ void Editor::textField(const std::string& id, const Rect& r, const std::string& 
 
 void Editor::swatch(const Rect& r, const std::string& colour, float radius) {
     const auto [a, b, c] = rgbOf(colour);
-    {
-        const Painter::Plain plain(m_painter);
-        m_c->fillRoundRect(r, radius, rgb(static_cast<std::uint32_t>(a << 16 | b << 8 | c)));
-    }
-    m_c->strokeRoundRect(r, radius, 1, C::trackSplit);  // the theme's: white on a white panel has to be seen too
+    m_widgets.swatch(r, rgb(static_cast<std::uint32_t>(a << 16 | b << 8 | c)), radius);
 }
 
 void Editor::scrollbar(const std::string& id, const Rect& area, float content, float& at) {
@@ -236,7 +137,7 @@ void Editor::scrollbar(const std::string& id, const Rect& area, float content, f
     if (const auto it = m_drift.find(&at); it != m_drift.end()) it->second = std::clamp(it->second, 0.0f, most);
     if (most <= 0) return;
     const float h = std::max(24.0f, area.h * area.h / content), y = area.y + (area.h - h) * at / most;
-    m_c->fillRoundRect({area.right() - 7, y, 4, h}, 2, hot(id) || (m_held && m_held->id == id) ? C::textFaint : C::controlRaised);
+    m_widgets.scrollThumb({area.right() - 7, y, 4, h}, hot(id) || (m_held && m_held->id == id));
     Hit& k = hit({area.right() - 10, area.y, 10, area.h}, id);
     float* where = &at;
     const float track = area.h - h;
@@ -454,7 +355,7 @@ void Editor::drawOptions(const Rect& r) {
         x += w + 10;
     };
     const auto chk = [&](const char* id, const char* name, bool& v) {
-        const float w = measure(name, capsuleFont(r.h - 10)) + 23;
+        const float w = measure(name, Widgets::capsuleFont(r.h - 10)) + 23;
         if (!fits(w)) { x = end; return; }
         bool* p = &v;
         checkbox(std::string("opt:") + id, name, x, r.y, r.h, v, [this, p] { *p = !*p; redraw(); });
@@ -475,7 +376,7 @@ void Editor::drawOptions(const Rect& r) {
         x += w + 10;
     };
     const auto btn = [&](const std::string& id, const char* name, std::function<void()> go, bool primary = false, std::string_view off = {}) {
-        const float w = measure(name, capsuleFont(h), 650) + 28;
+        const float w = measure(name, Widgets::capsuleFont(h), 650) + 28;
         if (!fits(w)) { x = end; return; }
         button("opt:" + id, name, {x, y, w, h}, std::move(go), primary, {}, off);
         x += w + 8;
@@ -598,7 +499,7 @@ void Editor::drawOptions(const Rect& r) {
                 number(std::string("opt:") + key, "", {x, y, 54, h}, brushAt(key).asNumber(start) * 100, 1, 100, 1, "%", [this, k = std::string(key)](double v, bool) { brushSet(k, Json(v / 100)); });
                 x += 64;
             };
-            const auto flag = [&](const char* key, const char* name, bool start) { bool v = brushAt(key).isBool() ? brushAt(key).asBool() : start; const float w = measure(name, capsuleFont(r.h - 10)) + 23; if (!fits(w)) { x = end; return; } checkbox(std::string("opt:") + key, name, x, r.y, r.h, v, [this, k = std::string(key), v] { brushSet(k, Json(!v)); }); x += w + 12; };
+            const auto flag = [&](const char* key, const char* name, bool start) { bool v = brushAt(key).isBool() ? brushAt(key).asBool() : start; const float w = measure(name, Widgets::capsuleFont(r.h - 10)) + 23; if (!fits(w)) { x = end; return; } checkbox(std::string("opt:") + key, name, x, r.y, r.h, v, [this, k = std::string(key), v] { brushSet(k, Json(!v)); }); x += w + 12; };
             if (id == "heal") {
                 const bool pieces = !brushAt("pieces").isBool() || brushAt("pieces").asBool();
                 pickOne("pieces", "Type:", 124, {{"1", "Content-Aware"}, {"0", "Proximity Match"}}, pieces ? "1" : "0", [this](const std::string& k) { brushSet("pieces", Json(k == "1")); });
@@ -629,7 +530,7 @@ void Editor::drawOptions(const Rect& r) {
         } else if (id == "smudge") {
             num("strength", "Strength:", 54, m_opt.strength, 1, 100, "%");
             const bool on = brushAt("finger").asBool();
-            const float w = measure("Finger Painting", capsuleFont(r.h - 10)) + 23;
+            const float w = measure("Finger Painting", Widgets::capsuleFont(r.h - 10)) + 23;
             if (fits(w)) { checkbox("opt:finger", "Finger Painting", x, r.y, r.h, on, [this, on] { brushSet("finger", Json(!on)); }); x += w + 12; }
         }
         if (id == "stamp") chk("aligned", "Aligned", m_opt.aligned);

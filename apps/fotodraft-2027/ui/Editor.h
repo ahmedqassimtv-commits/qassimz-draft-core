@@ -20,9 +20,9 @@
 #include <utility>
 #include <vector>
 
-#include "Opening.h"
+#include "draftui/Opening.h"
 #include "qassimz/draft_photo.h"
-#include "Painter.h"
+#include "draftui/Widgets.h"
 #include "Spec.h"
 #include "draftui/BoardColors.h"
 #include "draftui/Canvas.h"
@@ -284,7 +284,6 @@ private:
     bool hot(const std::string& id) const { return m_hot == id; }
     void panel(const Rect& r);
     void iconButton(const std::string& id, std::string_view name, const Rect& r, const std::string& tip, std::function<void()> go, bool on = false, std::string_view off = {}, float size = 16);
-    static float capsuleFont(float height);
     void button(const std::string& id, std::string_view label, const Rect& r, std::function<void()> go, bool primary = false, std::string_view iconName = {}, std::string_view off = {});
     void checkbox(const std::string& id, std::string_view label, float x, float y, float h, bool on, std::function<void()> go);
     void number(const std::string& id, std::string_view label, const Rect& r, double value, double min, double max, double step, std::string_view unit, std::function<void(double, bool)> set, int digits = 0);
@@ -295,6 +294,7 @@ private:
     void swatch(const Rect& r, const std::string& colour, float radius);
     void lit(const Rect& r, float radius, const std::string& id, bool can = true);  // the light under the pointer
     Color ink(const std::string& id, Color there, Color rest, bool can = true) { return draftui::blend(m_painter.tone(rest), m_painter.tone(there), can ? over(id) : 0.0f); }  // toned: drawn with Painter::plain
+    draftui::Feel feel(const std::string& id, bool can = true) { return {can ? over(id) : 0.0f, can ? held(id) : 0.0f, can}; }
     void fieldBox(const std::string& id, const Rect& r, bool typing);
     void card(const Rect& r, const std::string& title);  // what a dialog stands on
     // A control goes back into the screen while it is held (motion::pressedScale).
@@ -766,8 +766,9 @@ private:
     Host& m_host;
     Paths m_paths;
     Spec m_spec;
-    Painter m_painter;
-    Painter* m_c = nullptr;  // m_painter, once there is a canvas
+    draftui::Painter m_painter;
+    draftui::Widgets m_widgets{m_painter, m_paths.icons};
+    draftui::Painter* m_c = nullptr;  // m_painter, once there is a canvas
     float m_w = 0, m_h = 0;
     bool m_painting = false, m_again = false, m_trace = false;
     bool m_motion = true, m_ghost = false;
