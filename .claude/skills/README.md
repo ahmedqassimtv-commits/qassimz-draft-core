@@ -1,6 +1,7 @@
 # Project skills
 
 Start with `draft-core-playbook`: our own, written from the work on this repository.
+Before building anything that has a counterpart in an Adobe program, use `adobe-reference`: ours too, how those programs behave.
 
 84 more skills for work on Draft Core and its apps, loaded by any Claude session working in this repository.
 Source: claude-code-templates 1.29.7 (MIT, see LICENSE-claude-code-templates), selected for this project
