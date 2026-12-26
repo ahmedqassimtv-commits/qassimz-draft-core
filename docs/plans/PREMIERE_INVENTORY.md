@@ -15,8 +15,8 @@
 | 2 | Shift مع القفل أو Sync Lock أو العين أو الكتم كان بيغيّر تراك واحد | اتصلح |
 | 3 | Extract كان بيسيب علامات الجزء المقصوص ويزحلقها على مكان القص | اتصلح |
 | 4 | `Ctrl+Alt+R` و`Ctrl+Alt+E` مكتوبين في القائمة ومش شغالين، ومفاتيح ترتيب الطبقات والترجمة ناقصة | اتصلح |
-| 5 | Multi-camera: الزوايا بتبدأ مع بعض بس، من غير مزامنة بالتايم كود أو الصوت أو العلامة | الجاي |
-| 6 | تلات اختيارات ناقصة في تفضيلات القص (تحت) | |
+| 5 | Multi-camera: كان بيطلع من غير صوت، والكليب بصوته بيتعد زاويتين، والزوايا بتبدأ مع بعض بس | اتصلح: مزامنة بالبداية والنهاية والعلامة والصوت، وصوت الكاميرا الأولى أو كله |
+| 6 | تلات اختيارات ناقصة في تفضيلات القص (تحت) | الجاي |
 | 7 | مفاتيح لوحة لوحدها (نفس المفتاح بمعنى تاني حسب اللوحة) | |
 | 8 | Render and Replace، وExtract Audio، وفك الستيريو لمونو | |
 | 9 | عناصر جاهزة: Black Video، وColor Matte، وBars and Tone، وعدّ البداية، وفيديو شفاف | |
@@ -105,8 +105,8 @@
 
 | الصفحة | السلوك | عندنا |
 |---|---|---|
-| `edit-projects/set-up-multi-camera-sequences-for-editing/create-a-multi-camera-source-sequence` | المزامنة بـ In أو Out أو التايم كود أو الصوت أو علامة | ≠ الزوايا بتبدأ مع بعض وتقف على أقصر واحدة |
-| نفس الصفحة | صوت الكاميرا الأولى، أو كله، أو يتبدل مع الصورة؛ وتقديم الصوت بإطارات | ○ |
+| `edit-projects/set-up-multi-camera-sequences-for-editing/create-a-multi-camera-source-sequence` | المزامنة بـ In أو Out أو التايم كود أو الصوت أو علامة | ≠ ← ✔ اتأكد بـ `filmdraft2027_multicam_lines_up_by_sound_and_is_heard`؛ ○ التايم كود |
+| نفس الصفحة | صوت الكاميرا الأولى، أو كله، أو يتبدل مع الصورة؛ وتقديم الصوت بإطارات | ≠ ← ✔ الأولى أو كله؛ ○ يتبدل مع الصورة، وتقديم الصوت |
 | نفس الصفحة | أسماء الكاميرات بالعد أو التراك أو الكليب | ✔ |
 | `edit-projects/set-up-multi-camera-sequences-for-editing/create-and-edit-a-multi-camera-target-sequence` | التبديل بالأرقام وقت التشغيل | ✔ |
 | `edit-projects/set-up-multi-camera-sequences-for-editing/change-the-order-of-cameras-in-source-and-program-monitors` | Edit Cameras: ترتيب وإيقاف | ○ |

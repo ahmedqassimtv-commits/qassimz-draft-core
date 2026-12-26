@@ -1731,7 +1731,7 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return c.group && m_selected.count(c.id); });
     if (cmd == "Delete Tracks…") return idle && m_seq != 0;
     if (cmd == "Selection Follows Playhead" || cmd == "Show Through Edits") return true;
-    if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
+    if (cmd == "Create Multi-Camera Source Sequence…") return idle && multicamTakes().size() >= 2;
     if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
     if (cmd == "Remix Tool") return idle && m_seq != 0;
     if (cmd == "Remix Properties…" || cmd == "Revert Remix")

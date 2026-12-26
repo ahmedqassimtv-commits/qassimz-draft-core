@@ -1876,7 +1876,14 @@ private:
     float m_attrScroll = 0;
     void copyAttributes();    // Edit > Copy: the selected clip's attributes into the clipboard
     int m_cameraNames = 0;  // how its cameras are named: counted, by clip, by track
-    void createMulticam(const std::string& name);  // Sequence > Create Multi-Camera: one video track per selected clip
+    struct Take {  // a selected picture and the sound that is linked to it: one angle
+        qd_id picture = 0, sound = 0;
+        std::size_t track = 0;
+        double start = 0, duration = 0;
+        std::string name;
+    };
+    std::vector<Take> multicamTakes() const;
+    void createMulticam(const std::string& sequenceName, int by, bool everySound);  // by: as in qd_clips_synchronize
     std::string timelineName() const;              // the open sequence's name
     qd_id m_multicamSource = 0;                    // the sequence the multicam dialog was opened from
     double measureTrackLufs(qd_id track, bool& ok);  // one audio track's own mix, other tracks muted for it
