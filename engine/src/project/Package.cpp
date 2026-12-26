@@ -1,3 +1,4 @@
+#include "qd/media/MadeMedia.h"
 #include "qd/project/Package.h"
 #include "qd/core/SafeFile.h"
 
@@ -469,7 +470,7 @@ Result<void> savePackage(const Project& project, const std::string& path, const 
         std::optional<Error> failed;
         forEachMediaRef(projectJson, [&](Json& field) {
             std::string media = field.asString();
-            if (media.empty() || failed) return;
+            if (media.empty() || failed || isMade(media)) return;
             if (!mapped.count(media)) {
                 std::string inner = kMediaFolder + std::to_string(mapped.size()) + "_" + fs::path(media).filename().string();
                 std::error_code ec;

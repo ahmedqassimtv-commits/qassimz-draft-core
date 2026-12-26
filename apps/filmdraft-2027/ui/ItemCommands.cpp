@@ -183,6 +183,55 @@ bool Editor::acceptInterpret(const Dialog& d) {
     return true;
 }
 
+// The items of the project that no file holds, in the frame of the sequence that is open.
+void Editor::makeItem(const std::string& kind) {
+    if (!m_project || m_rendering || m_exporting) return;
+    const auto [num, den] = rateOf(m_fps > 0 ? m_fps : 25);
+    const BinView* in = binOf(m_openBin);
+    const qd_id made = qd_media_make(m_project, kind.c_str(), m_seqW > 0 ? m_seqW : 1920, m_seqH > 0 ? m_seqH : 1080, num, den, 0x808080, in && in->search.empty() ? in->id : 0);
+    if (!made) return void(m_host.ask("New Item", qd_last_error(), 1));
+    edited();
+    for (std::size_t i = 0; i < m_media.size(); ++i)
+        if (m_media[i].id == made) {
+            m_selectedMedia = int(i);
+            if (kind == "matte") colourMatte(int(i));
+        }
+}
+
+// Its colour, in the picker: every clip of it changes along.
+bool Editor::colourMatte(int item) {
+    if (item < 0 || item >= int(m_media.size()) || !m_media[std::size_t(item)].path.starts_with("made:matte ")) return false;
+    unsigned was = 0x808080;
+    int w = 0, h = 0, num = 0, den = 0;
+    (void)std::sscanf(m_media[std::size_t(item)].path.c_str(), "made:matte %dx%d %d-%d %x", &w, &h, &num, &den, &was);
+    pickFrom({(was >> 16 & 255) / 255.0, (was >> 8 & 255) / 255.0, (was & 255) / 255.0}, [this, id = m_media[std::size_t(item)].id](const std::array<double, 3>& to) {
+        unsigned now = 0;
+        for (const double v : to) now = now << 8 | unsigned(std::lround(std::clamp(v, 0.0, 1.0) * 255));
+        const auto m = std::ranges::find(m_media, id, &MediaView::id);
+        if (m != m_media.end() && qd_media_colour_matte(m_project, m->path.c_str(), now) == 1) edited();
+    });
+    return true;
+}
+
+std::vector<draftui::MenuItem> Editor::newItemRows(bool all) const {
+    std::vector<draftui::MenuItem> out;
+    const auto add = [&](const char* label, const char* command, const char* keys = "") {
+        draftui::MenuItem it;
+        it.label = label, it.command = command, it.shortcut = keys;
+        it.enabled = std::string_view(command) == "Project…" || enabled(command);
+        out.push_back(std::move(it));
+    };
+    const auto line = [&] {
+        draftui::MenuItem it;
+        it.separator = true;
+        out.push_back(std::move(it));
+    };
+    if (all) add("Project…", "Project…", "Ctrl+Alt+N");
+    add("Sequence…", "Sequence…", "Ctrl+N"), add("Sequence From Clip", "New Sequence From Clip"), add("Bin", "New Bin"), add("Bin From Selection", "New Bin From Selection"), add("Search Bin…", "New Search Bin…"), line();
+    add("Adjustment Layer", "make:adjustment"), add("Bars and Tone", "make:bars"), add("Black Video", "make:black"), add("Color Matte…", "make:matte"), add("Counting Leader", "make:leader"), add("Transparent Video", "make:clear");
+    return out;
+}
+
 bool Editor::itemCommand(const std::string& cmd) {
     static const std::set<std::string> ofItems{"item:Properties", "New Sequence From Clip", "Transcribe", "Attach Proxies…", "Detach Proxies", "Reconnect Full-Res Media…", "Replace Footage…"};
     if (ofItems.contains(cmd) && pickedMedia().empty()) return true;  // a shortcut with nothing chosen

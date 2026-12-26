@@ -1,3 +1,4 @@
+#include "qd/media/MadeMedia.h"
 #include "qd/project/Project.h"
 #include "qd/core/SafeFile.h"
 
@@ -109,6 +110,7 @@ void MediaPool::setInterpretations(std::map<std::string, Interpretation> how) {
 size_t MediaPool::refresh() {
     std::lock_guard lock(m_mutex);
     return std::erase_if(m_readers, [](const auto& one) {
+        if (isMade(one.second.path)) return false;
         std::error_code a, b;
         const auto file = std::filesystem::u8path(one.second.path);
         const auto changed = std::filesystem::last_write_time(file, a);
@@ -419,6 +421,7 @@ public:
         m_before = capture();
         if (auto r = m_apply(); !r) { restore(m_before); return r; }
         respond();
+        if (m_seq.automationFollows) carry();
         m_after = capture();
         return {};
     }
@@ -448,11 +451,60 @@ private:
             }
     }
 
+    // What the mixer wrote over a clip goes where the clip's sound went; what it wrote where no clip was stays, and what lay
+    // over a sound that is gone goes with it.
+    void carry() {
+        struct Went { std::size_t from; Time a, z, by; };  // [a, z) of an old track, `by` later on the new one
+        std::set<ObjectId> known;
+        for (const auto& t : m_before.tracks)
+            for (const ClipPtr& c : t) known.insert(c->id);
+        std::vector<std::vector<Went>> went(m_tracks.size());
+        std::vector<bool> changed(m_tracks.size(), false);
+        for (std::size_t to = 0; to < m_tracks.size(); ++to) {
+            if (m_tracks[to]->type != TrackType::Audio) continue;
+            for (const ClipPtr& now : m_tracks[to]->clips)
+                for (std::size_t from = 0; from < m_tracks.size(); ++from)
+                    for (const ClipPtr& was : m_before.tracks[from]) {
+                        if (was->id != now->id && (known.count(now->id) || was->mediaPath != now->mediaPath || was->kind != now->kind)) continue;
+                        // The moment of the sequence at which each plays the same moment of the sound.
+                        const bool plain = was->timeRemap.empty() && now->timeRemap.empty() && was->speed == now->speed && !was->reverse && !now->reverse;
+                        const Time by = plain ? (now->start - now->sourceIn / now->speed) - (was->start - was->sourceIn / was->speed) : now->start - was->start;
+                        const Time a = std::max(was->start, now->start - by), z = std::min(was->end(), now->end() - by);
+                        if (z > a) went[to].push_back({from, a, z, by});
+                    }
+            changed[to] = m_before.tracks[to].size() != m_tracks[to]->clips.size() || std::ranges::any_of(went[to], [to](const Went& w) { return w.from != to || w.by != Time{}; });
+        }
+        const auto over = [](const std::vector<ClipPtr>& clips, Time t) { return std::ranges::any_of(clips, [t](const ClipPtr& c) { return c->start <= t && t < c->end(); }); };
+        for (std::size_t to = 0; to < m_tracks.size(); ++to) {
+            if (!changed[to]) continue;
+            for (const auto line : {&Levels::volume, &Levels::pan}) {
+                const auto &old = m_before.levels[to].*line;
+                if (!old.isAnimated() && std::ranges::none_of(went[to], [&](const Went& w) { return (m_before.levels[w.from].*line).isAnimated(); })) continue;
+                AnimatedProperty<float> made(old.staticValue());
+                for (const auto& k : old.keyframes())
+                    if (!over(m_before.tracks[to], k.time) && !over(m_tracks[to]->clips, k.time)) made.setKeyframe(k.time, k.value, k.interp, k.easing);
+                for (const Went& w : went[to]) {
+                    const auto& source = m_before.levels[w.from].*line;
+                    if (!source.isAnimated() && !old.isAnimated()) continue;
+                    made.setKeyframe(w.a + w.by, source.valueAt(w.a));  // as it was at both ends, whatever comes beside it now
+                    for (const auto& k : source.keyframes())
+                        if (k.time >= w.a && k.time < w.z) made.setKeyframe(k.time + w.by, k.value, k.interp, k.easing);
+                    const Time last = w.z - Time(1, 1000);
+                    if (last > w.a) made.setKeyframe(last + w.by, source.valueAt(last));
+                }
+                (line == &Levels::volume ? m_tracks[to]->volumeDb : m_tracks[to]->pan) = std::move(made);
+            }
+        }
+    }
+
+    struct Levels { AnimatedProperty<float> volume, pan; };  // as the mixer wrote them
+
     // Clips of the tracks, plus the sequence markers (edits of either undo together).
     struct Snapshot {
         std::vector<std::vector<ClipPtr>> tracks;
         std::vector<Marker> markers;
         std::vector<int> labels;  // the tracks' colours
+        std::vector<Levels> levels;
         bool empty() const { return tracks.empty() && markers.empty(); }
         void push_back(std::vector<ClipPtr> v) { tracks.push_back(std::move(v)); }
         const std::vector<ClipPtr>& operator[](size_t i) const { return tracks[i]; }
@@ -463,6 +515,7 @@ private:
         s.markers = m_seq.markers;
         for (const auto& t : m_tracks) {
             s.labels.push_back(t->label);
+            s.levels.push_back({t->volumeDb, t->pan});
             std::vector<ClipPtr> copy;
             for (const auto& c : t->clips) {
                 auto r = Clip::fromJson(c->toJson()); // deep copy, same ids
@@ -476,6 +529,7 @@ private:
     void restore(const Snapshot& s) {
         for (size_t i = 0; i < m_tracks.size(); ++i) {
             m_tracks[i]->label = s.labels[i];
+            if (m_seq.automationFollows) m_tracks[i]->volumeDb = s.levels[i].volume, m_tracks[i]->pan = s.levels[i].pan;
             m_tracks[i]->clips.clear();
             for (const auto& c : s[i]) {
                 auto r = Clip::fromJson(c->toJson());
@@ -686,12 +740,13 @@ Result<ClipPtr> Editor::addMediaClip(Sequence& seq, ObjectId trackId, const std:
     TrackPtr track = seq.findTrack(trackId);
     if (!track) return makeError("track not found");
     if (track->locked) return makeError("track is locked");
+    if (const auto made = readMade(path); made && made.value().kind == Made::Adjustment) return addAdjustmentClip(seq, trackId, start, duration.value_or(Time(5)));
     auto info = m_project->media.probe(path);
     if (!info) return info.error();
     auto clip = std::make_shared<Clip>();
     clip->kind = Clip::Kind::Media;
     clip->mediaPath = path;
-    clip->name = path.substr(path.find_last_of("/\\") + 1);
+    clip->name = sourceTitle(path);
     clip->start = start;
     clip->sourceIn = sourceIn;
     // Stills (photos, PSD, EXR...) have no length of their own: 5 s by default, any length when trimmed.

@@ -549,6 +549,7 @@ const std::vector<PanelType>& panelTypes() {
         {"color_controls", "Color Controls", "native", 420, 190, {"effect"}}, {"clip_grid", "Clip Grid", "native", 180, 120, {"effect"}},
         {"scopes", "Draft Scopes", "native", 300, 200, {"effect"}},       {"essential_graphics", "Essential Graphics", "native", 260, 240, {"effect"}},
         {"essential_sound", "Essential Sound", "native", 220, 200, {"effect", "sound"}},
+        {"spectral", "Spectral Repair", "native", 320, 200, {"effect", "sound"}},
         {"audio_mixer", "Audio Track Mixer", "native", 240, 220, {"effect", "sound"}},
         {"audio_clip_mixer", "Audio Clip Mixer", "native", 240, 220, {"effect"}},
         {"audio_clip_effect_editor", "Audio Clip Effect Editor", "native", 240, 200, {"effect"}},
@@ -586,7 +587,7 @@ const PanelType* findPanelType(const std::string& id) {
 }
 
 std::vector<std::string> presetNames(const std::string& app) {
-    if (app == "effect") return {"Editing", "Color", "Color with Timeline", "Audio", "Captions and Graphics", "Assembly", "Effects", "Export"};
+    if (app == "effect") return {"Editing", "Essentials", "Color", "Color with Timeline", "Audio", "Captions and Graphics", "Text-Based Editing", "Assembly", "Vertical", "Effects", "Logging", "Review", "All Panels", "Export"};
     if (app == "motion") return {"Standard", "Animation", "Effects"};
     if (app == "foto") return {"Essentials", "Painting", "Photography"};
     if (app == "sound") return {"Default", "Mixing", "Restoration"};
@@ -607,6 +608,38 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
                                                   stack({"properties", "essential_graphics", "lumetri_color"}))),
                 split(true, {384, 48, 912, 76}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
                                                      stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
+        } else if (name == "Essentials") {
+            // One monitor and what the eye is on: for a small screen and for beginning.
+            w.root = split(false, {470, 348}, kids(
+                split(true, {420, 900, 300}, kids(stack({"project", "media_browser", "effects"}), stack({"program", "source"}), stack({"properties", "effect_controls"}))),
+                split(true, {48, 1300, 76}, kids(stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
+        } else if (name == "Text-Based Editing") {
+            // The words beside the picture, as high as the window over the timeline lets them be.
+            w.root = split(false, {520, 298}, kids(
+                split(true, {620, 760, 280}, kids(stack({"text", "project"}), stack({"program", "source"}), stack({"properties"}))),
+                split(true, {48, 1300, 76}, kids(stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
+        } else if (name == "Vertical") {
+            // A tall picture down the side; the rest beside it.
+            w.root = split(true, {1000, 440}, kids(
+                split(false, {390, 428}, kids(split(true, {500, 480}, kids(stack({"project", "media_browser", "effects"}), stack({"properties", "effect_controls", "source"}))),
+                                              split(true, {48, 900, 60}, kids(stack({"tools"}), stack({"timeline"}), stack({"audio_meters"}))))),
+                stack({"program"})));
+        } else if (name == "Logging") {
+            // What the material is: watched and written down before any of it is laid on a timeline.
+            w.root = split(true, {880, 560}, kids(
+                split(false, {470, 348}, kids(stack({"source", "program"}), stack({"project", "media_browser"}))),
+                split(false, {520, 298}, kids(stack({"metadata"}), stack({"markers", "info"})))));
+        } else if (name == "Review") {
+            // The picture as large as it gets, and what was said about it.
+            w.root = split(false, {600, 218}, kids(
+                split(true, {1240, 360}, kids(stack({"program"}), stack({"markers", "properties"}))),
+                split(true, {1360, 76}, kids(stack({"timeline"}), stack({"audio_meters"})))));
+        } else if (name == "All Panels") {
+            w.root = split(true, {1120, 320}, kids(
+                split(false, {392, 426}, kids(
+                    split(true, {562, 562}, kids(stack({"source", "effect_controls", "audio_clip_mixer", "audio_mixer", "metadata", "text"}), stack({"program", "reference_monitor"}))),
+                    split(true, {384, 48, 612, 76}, kids(stack({"project", "media_browser", "effects", "markers", "history", "info", "events"}), stack({"tools"}), stack({"timeline", "sequence_index", "spectral"}), stack({"audio_meters"}))))),
+                stack({"properties", "essential_graphics", "essential_sound", "lumetri_color", "scopes", "captions", "progress", "timecode"})));
         } else if (name == "Assembly") {
             // Choosing takes and laying them down: the clips as large as they get beside the picture, over the timeline.
             w.root = split(false, {470, 348}, kids(

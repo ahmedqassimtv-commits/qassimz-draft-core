@@ -195,6 +195,19 @@ private:
     bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
     bool m_useDiskCache = true;
     bool m_useAudioPreview = true;
+    // What was made for the repaired places of a file's sound; the least used go when they take too much room.
+    Result<std::shared_ptr<const audio::RepairPatch>> repairOf(const std::string& path, const audio::RepairSpot& spot, const AudioFormat& fmt, const audio::SourceSamples& source);
+    struct Repaired {
+        std::string path;
+        std::uint64_t file = 0;
+        audio::RepairSpot spot;
+        int rate = 0, channels = 0;
+        std::uint64_t used = 0;
+        std::shared_ptr<const audio::RepairPatch> patch;
+    };
+    std::mutex m_repairMutex;
+    std::vector<Repaired> m_repaired;
+    std::uint64_t m_repairUse = 0;
     MixMeters* m_meters = nullptr;
     ExportStats m_exportStats;
     // Smart rendering: the source file and media time when frame `frame` shows exactly one untouched media

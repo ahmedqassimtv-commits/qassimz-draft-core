@@ -5,7 +5,8 @@
 // restores the tracks, so the tools never leave a half-done timeline. One edit = one undo step.
 #include <algorithm>
 #include <cmath>
-#include <complex>
+#include <functional>
+#include <shared_mutex>
 #include <numeric>
 #include <map>
 #include <optional>
@@ -13,6 +14,8 @@
 #include <ranges>
 #include <set>
 
+#include "qd/media/MadeMedia.h"
+#include "qd/audio/SoundSync.h"
 #include "qd/media/Media.h"
 #include "qd/project/Project.h"
 
@@ -514,92 +517,128 @@ Result<void> Editor::switchAngle(Sequence& seq, const std::vector<ObjectId>& ang
 
 namespace {
 
-// In-place radix-2 FFT (size a power of two); inverse when `inverse`.
-void fft(std::vector<std::complex<double>>& a, bool inverse) {
-    const std::size_t n = a.size();
-    for (std::size_t i = 1, j = 0; i < n; ++i) {
-        std::size_t bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) std::swap(a[i], a[j]);
-    }
-    for (std::size_t len = 2; len <= n; len <<= 1) {
-        const double ang = 2 * 3.14159265358979323846 / double(len) * (inverse ? 1 : -1);
-        const std::complex<double> wl(std::cos(ang), std::sin(ang));
-        for (std::size_t i = 0; i < n; i += len) {
-            std::complex<double> w(1);
-            for (std::size_t k = 0; k < len / 2; ++k) {
-                const auto u = a[i + k], v = a[i + k + len / 2] * w;
-                a[i + k] = u + v;
-                a[i + k + len / 2] = u - v;
-                w *= wl;
-            }
-        }
-    }
-    if (inverse)
-        for (auto& x : a) x /= double(n);
+constexpr double kMaxSyncSeconds = 3 * 3600;
+
+// The sound of a clip's part of its file, as what is compared.
+struct SyncPart {
+    std::string name, path;
+    Time in, length;
+};
+Result<SyncPart> syncPart(const Clip& c) {
+    if (c.kind != Clip::Kind::Media || c.mediaPath.empty() || c.remix) return makeError("audio sync needs media clips");
+    if (!c.timeRemap.empty() || c.reverse || std::fabs(c.speed.toDouble() - 1) > 0.01) return makeError("audio sync needs clips at normal speed");
+    return SyncPart{c.name, c.mediaPath, c.sourceIn, c.sourceSpan()};
 }
-
-constexpr int kEnvelopeRate = 1000;  // one envelope value per millisecond
-constexpr double kMaxSyncSeconds = 600;
-
-// The sound of a clip's part of its media as a loudness envelope: mean |sample| per millisecond, with its slow
-// level taken off (so a quiet and a loud recording of the same sound still match) and scaled to unit energy.
-Result<std::vector<double>> audioEnvelope(const Clip& c, const MediaPool& media) {
-    if (c.kind != Clip::Kind::Media || c.mediaPath.empty()) return makeError("audio sync needs media clips");
-    if (c.hasTimeRemap()) return makeError("audio sync needs clips at normal speed");
-    auto reader = media.openOwn(c.mediaPath);
+Result<audio::SoundPrint> printOf(const SyncPart& c, const MediaPool& media, const std::function<bool(double)>& tell) {
+    auto reader = media.openOwn(c.path);
     if (!reader) return reader.error();
     if (!reader.value()->info().hasAudio) return makeError("\"" + c.name + "\" has no sound");
-    const int rate = 8000, per = rate / kEnvelopeRate;
-    const double seconds = std::min(c.duration.toDouble(), kMaxSyncSeconds);
-    std::vector<double> env;
-    env.reserve(std::size_t(seconds * kEnvelopeRate) + 1);
-    for (double t = 0; t < seconds; t += 1.0) {
-        auto block = reader.value()->audio(c.sourceIn + Time(Rational(int64_t(std::llround(t * 1000)), 1000)), std::size_t(rate), AudioFormat{rate, 1});
+    const std::size_t count = std::size_t(std::llround(std::min(c.length.toDouble(), kMaxSyncSeconds) * audio::kSyncRate));
+    std::vector<float> mono(count, 0.f);
+    constexpr std::size_t kPart = audio::kSyncRate * 4;
+    for (std::size_t at = 0; at < count; at += kPart) {
+        if (tell && !tell(double(at) / double(count))) return makeError("stopped");
+        auto block = reader.value()->audio(c.in + Rational(int64_t(at), audio::kSyncRate), std::min(kPart, count - at), AudioFormat{audio::kSyncRate, 1});
         if (!block) return block.error();
-        const float* d = block.value().data();
-        const std::size_t frames = block.value().frames();
-        for (std::size_t i = 0; i + per <= frames && double(env.size()) < seconds * kEnvelopeRate; i += std::size_t(per)) {
-            double sum = 0;
-            for (int k = 0; k < per; ++k) sum += std::fabs(d[i + std::size_t(k)]);
-            env.push_back(sum / per);
-        }
+        std::copy_n(block.value().data(), std::min(block.value().frames(), count - at), mono.begin() + std::ptrdiff_t(at));
     }
-    if (env.size() < 50) return makeError("\"" + c.name + "\" is too short to sync by sound");
-    // take off the level over the last 50 ms
-    std::vector<double> out(env.size());
-    double run = 0;
-    constexpr std::size_t win = 50;
-    for (std::size_t i = 0; i < env.size(); ++i) {
-        run += env[i];
-        if (i >= win) run -= env[i - win];
-        out[i] = env[i] - run / double(std::min(i + 1, win));
-    }
-    const double energy = std::sqrt(std::inner_product(out.begin(), out.end(), out.begin(), 0.0));
-    if (energy <= 1e-12) return makeError("\"" + c.name + "\" is silent");
-    for (auto& v : out) v /= energy;
-    return out;
-}
-
-// How many milliseconds `other`'s sound comes after the same sound in `ref` (negative: before).
-long long soundLag(const std::vector<double>& ref, const std::vector<double>& other) {
-    std::size_t n = 1;
-    while (n < ref.size() + other.size()) n <<= 1;
-    std::vector<std::complex<double>> a(n), b(n);
-    std::copy(ref.begin(), ref.end(), a.begin());
-    std::copy(other.begin(), other.end(), b.begin());
-    fft(a, false);
-    fft(b, false);
-    for (std::size_t i = 0; i < n; ++i) a[i] = std::conj(a[i]) * b[i];
-    fft(a, true);  // a[k] = sum ref[i] * other[i + k] (k wraps for negative lags)
-    std::size_t best = 0;
-    for (std::size_t k = 1; k < n; ++k)
-        if (a[k].real() > a[best].real()) best = k;
-    return best < n / 2 ? static_cast<long long>(best) : static_cast<long long>(best) - static_cast<long long>(n);
+    return audio::soundPrint(mono);
 }
 
 }  // namespace
+
+Result<std::vector<Editor::SoundPlace>> Editor::listenTogether(const Sequence& seq, const std::vector<ObjectId>& clipIds, bool drift, const std::function<bool(double)>& tell) const {
+    if (clipIds.size() < 2) return makeError("select two or more clips to synchronize");
+    std::vector<SyncPart> parts;
+    std::vector<SoundPlace> out;
+    std::vector<bool> pictured;
+    {
+        std::shared_lock lock(m_project->lock);
+        for (const ObjectId id : clipIds) {
+            const auto [track, clip] = seq.findClip(id);
+            if (!clip) return makeError("clip not found");
+            if (track->locked) return makeError("track is locked");
+            auto part = syncPart(*clip);
+            if (!part) return part.error();
+            parts.push_back(std::move(part.value()));
+            out.push_back({id, clip->start});
+            bool picture = track->type == TrackType::Video;
+            for (const auto& t : seq.videoTracks)
+                for (const auto& c : t->clips) picture |= clip->linkGroup && c->linkGroup == clip->linkGroup;
+            pictured.push_back(picture);
+        }
+    }
+    const double steps = double(parts.size()) * 2;
+    std::vector<audio::SoundPrint> prints;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        auto print = printOf(parts[i], m_project->media, [&](double v) { return !tell || tell((double(i) + v) / steps); });
+        if (!print) return print.error();
+        prints.push_back(std::move(print.value()));
+    }
+    // A recording that shares nothing with the first one may share something with another that found its place.
+    std::vector<double> offset(parts.size(), 0), rate(parts.size(), 1);
+    std::vector<std::size_t> placed{0};
+    out[0].found = true;
+    std::vector<std::vector<char>> tried(parts.size(), std::vector<char>(parts.size(), 0));
+    for (bool more = true; more;) {
+        more = false;
+        for (std::size_t i = 1; i < parts.size(); ++i) {
+            for (std::size_t k = 0; k < placed.size() && !out[i].found; ++k) {
+                const std::size_t by = placed[k];
+                if (std::exchange(tried[i][by], 1)) continue;
+                bool stopped = false;
+                const auto match = audio::matchSounds(prints[by], prints[i], drift, [&](double v) {
+                    stopped = tell && !tell((double(parts.size() + placed.size() - 1) + v) / steps);
+                    return !stopped;
+                });
+                if (stopped) return makeError("stopped");
+                if (!match || match->sure < audio::kSure) continue;
+                offset[i] = offset[by] + match->offset * rate[by], rate[i] = match->rate * rate[by];
+                out[i].found = more = true;
+                placed.push_back(i);
+            }
+        }
+    }
+    if (placed.size() < 2) return makeError(parts.size() == 2 ? "\"" + parts[1].name + "\" and \"" + parts[0].name + "\" have no sound in common" : std::string("these clips have no sound in common"));
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        if (!out[i].found) continue;
+        // A picture keeps its speed: it is then right in the middle, where being a little off is smallest at both ends.
+        if (pictured[i]) offset[i] += parts[i].length.toDouble() / 2 * (rate[i] - 1), rate[i] = 1;
+        out[i].start = out[0].start + Time(Rational(std::llround(offset[i] * 48000), 48000));
+        out[i].rate = rate[i];
+    }
+    return out;
+}
+
+Result<void> Editor::placeSounds(Sequence& seq, std::vector<SoundPlace> places) {
+    std::erase_if(places, [](const SoundPlace& p) { return !p.found; });
+    if (places.empty()) return makeError("nothing to line up");
+    for (const SoundPlace& p : places)
+        if (const auto [track, clip] = seq.findClip(p.clip); !clip || track->locked || !(p.rate > 0.9 && p.rate < 1.1)) return makeError(clip ? "track is locked" : "clip not found");
+    if (const Time first = std::ranges::min(places, {}, &SoundPlace::start).start; first < Time{})
+        for (SoundPlace& p : places) p.start -= first;
+    return edit(seq, "Synchronize", [this, &seq, places]() -> Result<void> {
+        std::set<ObjectId> moved;
+        for (const SoundPlace& p : places) {
+            const auto clip = seq.findClip(p.clip).second;
+            const Time delta = p.start - clip->start;
+            for (auto& l : membersOf(seq, p.clip, m_linkedSelection))
+                if (moved.insert(l.clip->id).second) l.clip->start += delta;
+        }
+        for (const auto& t : allTracks(seq)) t->sortClips();
+        for (const SoundPlace& p : places) {
+            const auto [track, clip] = seq.findClip(p.clip);
+            const Rational speed = std::fabs(p.rate - 1) < 1e-6 ? Rational(1) : Rational(std::llround(1e6 / p.rate), 1000000);
+            if (clip->speed == speed) continue;
+            Time length = Time(Rational(std::llround((clip->sourceSpan() / speed).toDouble() * 48000), 48000));
+            if (const auto next = track->touching(*clip, true); next) length = std::min(length, next->start - clip->start);
+            for (const auto& c : track->clips)
+                if (c->start >= clip->end()) length = std::min(length, c->start - clip->start);
+            clip->speed = speed, clip->duration = length, clip->maintainPitch = false;
+        }
+        return checkTimeline(seq, m_project->media);
+    });
+}
 
 Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& clipIds, SyncPoint by) {
     if (clipIds.size() < 2) return makeError("select two or more clips to synchronize");
@@ -628,14 +667,9 @@ Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& cli
             starts[i] = clips[i]->start + (*r - *m);
         }
     } else if (by == SyncPoint::Audio) {
-        auto r = audioEnvelope(*ref, m_project->media);
-        if (!r) return r.error();
-        for (std::size_t i = 1; i < clips.size(); ++i) {
-            auto e = audioEnvelope(*clips[i], m_project->media);
-            if (!e) return e.error();
-            const long long lag = soundLag(r.value(), e.value());  // its sound comes `lag` ms later than ref's
-            starts[i] = ref->start - Time(Rational(lag, kEnvelopeRate));
-        }
+        auto places = listenTogether(seq, clipIds, false);
+        if (!places) return places.error();
+        return placeSounds(seq, places.value());
     }
     // One that began before the others would start before the sequence does: then all of them come later by that much.
     if (const Time first = *std::ranges::min_element(starts); first < Time{})
@@ -759,7 +793,7 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
         if (!info) return info.error();
         picture = info.value().hasVideo;
         sound = info.value().hasAudio;
-        name = src.path.substr(src.path.find_last_of("/\\") + 1);
+        name = sourceTitle(src.path);
     }
     if (src.out <= src.in) return makeError("source out must be after in");
     if (at < Time{}) return makeError("cannot place before 0");
@@ -770,6 +804,8 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
     if (!vt && !at_) return makeError("no target track for this source");
     if ((vt && vt->locked) || (at_ && at_->locked)) return makeError("target track is locked");
     const Time len = src.out - src.in;
+    const auto what = readMade(src.path);
+    const bool adjusts = !src.nested && what && what.value().kind == Made::Adjustment;
     const ObjectId group = vt && at_ ? generateId() : 0;
     std::vector<ObjectId> made;
     auto r = edit(seq, insert ? "Insert" : "Overwrite", [&, this]() -> Result<void> {
@@ -789,6 +825,7 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
             c->kind = src.nested ? Clip::Kind::Nested : Clip::Kind::Media;
             c->nestedSequence = src.nested;
             c->mediaPath = src.path;
+            if (adjusts) c->kind = Clip::Kind::Adjustment, c->mediaPath.clear();
             c->name = name;
             c->start = at;
             c->sourceIn = src.in;

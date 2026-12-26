@@ -1,7 +1,7 @@
 # تسليم الشغل: FilmDraft Pro 2027
 
 للي هيكمّل بعد الجلسة دي. اقرا `AGENTS.md` الأول، وبعده الملف ده، وبعده `docs/plans/COURSE_NOTES.md`.
-الملف ده بيتحدّث مع كل دفعة شغل. آخر تحديث: 26 ديسمبر 2026.
+الملف ده بيتحدّث مع كل دفعة شغل، وقبل الـ push مش بعده: مفيش حاجة تتعمل من غير صف هنا يقول المشكلة، والحل، والملف، والاختبار (طلب المالك 26 ديسمبر 12:45). آخر تحديث: 26 ديسمبر 2026.
 
 ## طلب المالك الحالي
 
@@ -35,6 +35,35 @@
 | انتقالات النص | `engine/src/effects/TextTransitions.cpp` |
 | Paste وRemove Attributes | `ui/ClipDialogs.cpp` (`attrRows`) |
 | النصوص العربي | `ui/Arabic.cpp` و`ui/ArabicEffects.cpp`؛ اختبار `filmdraft2027_every_effect_speaks_arabic` بيمسك الناقص |
+
+### الصوت: مشاكل معروفة وحلولها (REG-338)
+
+كل صف: المشكلة اللي الناس بتقابلها، وإزاي اتحلت، والملف، والاختبار اللي بيثبتها.
+
+| المشكلة | الحل | فين | الاختبار |
+|---|---|---|---|
+| المزامنة بالصوت بتفشل مع تسجيل واطي أو فيه دوشة | بنقارن تغيّر النطاقات 100 مرة في الثانية (`soundPrint`)، وبعدها ضبط أدق من جزء من ألف من الثانية. الكليبات بتلاقي بعض عن طريق بعض، واللي مفيش صوت مشترك معاه بيفضل مكانه ويتقال اسمه. تحت درجة `kSure = 7` مفيش تطابق | `engine/src/audio/SoundSync.cpp`، `Editor::listenTogether` و`placeSounds` في `EditOps.cpp`، `Editor::syncBySound` | `two_recordings_find_each_other`، `clips_are_lined_up_by_way_of_each_other` |
+| مسجل خارجي توقيته بيزحف مع الوقت | Correct Drift: ميل الفرق (Theil-Sen) بيتحول لسرعة على كليب الصوت | نفس الملفات | نفس الاختبارات |
+| تكّة عند القص | Soft Audio Cuts: تلاشي 3 ms عند القص، إلا لو الصوت مكمّل من نفس الملف | `Sequence::softCuts`، `Renderer.cpp` | `a_cut_does_not_click` |
+| أوتوميشن الميكسر ما بيمشيش مع الكليب | Automation Follows Clips | `Sequence::automationFollows`، `TrackSnapshotCommand::carry` في `Project.cpp` | `what_the_mixer_wrote_goes_with_the_clip` |
+| صوت دخيل (كحة، تليفون، كرسي) | Spectral Repair: مكان من الوقت والدرجة؛ اللي أعلى من اللي قبله وبعده بينزل لمستواهم. الملف ما بيتكتبش فيه: الفرق بس بيتجمع وقت القراءة، ومتخزن في `Clip::repairs` بثواني الملف | `engine/src/audio/Repair.cpp`، `Renderer::repairOf`، `ui/SpectralPanel.cpp` | `repair_takes_a_whistle_out_and_leaves_the_rest`، `filmdraft_a_whistle_is_drawn_out_of_a_clip` |
+| صوت النفس | مؤثر Breath Control: هوا من غير صوت تحته، أوطى من الكلام، وأطول من 30 ms؛ حرف السين بيعدي | `engine/src/audio/AudioEffectsRepair.cpp` | `breath_control_lowers_breaths_and_nothing_else` |
+| فرقعة حرف P وB | مؤثر Pop Remover: بيقص الواطي بس وقت الفرقعة | نفس الملف | `pop_remover_takes_the_burst_and_leaves_the_voice` |
+| فراغ ميت بين الكلام | Fill Gaps with Room Tone: صوت المكان بيتعمل من أهدى لحظات الكليب بنفس الطيف ومن غير تكرار، ملف WAV في فولدر Room Tones جنب المشروع | `engine/src/audio/RoomTone.cpp`، `Editor::fillRoomTone` في `ui/Remix.cpp` | `room_tone_sounds_like_the_room` |
+| قياس الجهارة للكليب أو التراك لوحده | `measureAlone`: الكليب أو التراك بنسخة من مؤثراته. Auto-Match كان بيقيس الميكس كله، واتصلح | `engine/src/render/Analysis.cpp`، `Editor::measureSound` في `ui/ClipDialogs.cpp` | آخر `filmdraft_a_whistle_is_drawn_out_of_a_clip` |
+
+### فروق صور الكورس (REG-339)
+
+السجل صورة بصورة في `docs/plans/COURSE_IMAGES.md`. اللي اتعمل منه:
+
+| الحاجة | إزاي وفين |
+|---|---|
+| File › New وزر New Item: Bars and Tone، Black Video، Color Matte، Transparent Video، Counting Leader، Adjustment Layer | عنصر من غير ملف: مساره `made:<نوع> <مقاس> <معدل> <لون> <رقم>`، والقارئ `engine/src/media/MadeMedia.cpp` بيفتحه زي أي ملف، فكل أوامر الكليبات شغالة عليه. الواجهة `Editor::makeItem` و`colourMatte` في `ui/ItemCommands.cpp` |
+| Mark Out بيحسب الكادر الظاهر | `Editor::markIn`: `m_out` نهاية الكادر، وGo to Out بيرجع للكادر نفسه |
+| Media Browser: رجوع وتقدّم، Ingest، نوع الملف، بحث، قائمة أو صور، المدة، والفتح في Source من غير استيراد | `ui/MediaBrowser.cpp`. الملف بيعدي على الفاحص المعزول الأول (`m_onlyLookAt`)، وبيدخل المشروع لما يتحط على التايم لاين (`sourceIntoProject`) |
+| صورة السيكونس في لوحة المشروع | `Editor::askSequencePicture` في `ui/Sequences.cpp` |
+| Export: EDL وXML وFCPXML وOTIO والعلامات | `Editor::exportTimeline` و`exportMarkers` في `ui/ProjectTools.cpp` |
+| مساحات عمل زيادة، ومعدلات من 2 لـ 20 إطار، وProperties وAudio Meters في قائمة Window | `Workspace.cpp`، `kRates`، `kFps` في `ui/Modes.cpp` (الجديد بيتحط في الآخر عشان القوالب المحفوظة)، `menus.json` |
 
 ## إزاي تتأكد
 

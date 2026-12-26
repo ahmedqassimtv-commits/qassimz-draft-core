@@ -468,7 +468,8 @@ struct Frame { const char* name; int w, h; };
 constexpr Frame kFrames[] = {{"4K UHD (3840 x 2160)", 3840, 2160}, {"QHD (2560 x 1440)", 2560, 1440}, {"Full HD (1920 x 1080)", 1920, 1080}, {"HD (1280 x 720)", 1280, 720}, {"SD (854 x 480)", 854, 480},
                              {"Vertical HD (1080 x 1920)", 1080, 1920}, {"Portrait 4:5 (1080 x 1350)", 1080, 1350}, {"Square HD (1080 x 1080)", 1080, 1080}, {"Custom", 0, 0}};
 struct Rate { const char* name; int num, den; };
-constexpr Rate kFps[] = {{"23.976", 24000, 1001}, {"24", 24, 1}, {"25", 25, 1}, {"29.97", 30000, 1001}, {"30", 30, 1}, {"50", 50, 1}, {"59.94", 60000, 1001}, {"60", 60, 1}};
+constexpr Rate kFps[] = {{"23.976", 24000, 1001}, {"24", 24, 1}, {"25", 25, 1}, {"29.97", 30000, 1001}, {"30", 30, 1}, {"50", 50, 1}, {"59.94", 60000, 1001}, {"60", 60, 1},
+                         {"20", 20, 1}, {"15", 15, 1}, {"12.5", 25, 2}, {"12", 12, 1}, {"10", 10, 1}, {"8", 8, 1}, {"5", 5, 1}, {"4", 4, 1}, {"2", 2, 1}};  // presets keep the place in this list: new ones go at its end
 constexpr const char* kLevels[] = {"3.0", "3.1", "3.2", "4.0", "4.1", "4.2", "5.0", "5.1", "5.2"};
 struct Coding { const char* name; const char* profile; };
 constexpr Coding kProRes[] = {{"Apple ProRes 422 HQ", "hq"}, {"Apple ProRes 422", "standard"}, {"Apple ProRes 422 LT", "lt"}, {"Apple ProRes 422 Proxy", "proxy"}, {"Apple ProRes 4444", "4444"}, {"Apple ProRes 4444 XQ", "4444xq"}};

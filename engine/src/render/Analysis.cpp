@@ -1,6 +1,7 @@
 // Draft Core engine (EffectDraft Suite) - sequence analysis (see Analysis.h).
 #include "qd/render/Analysis.h"
 
+#include <functional>
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -86,20 +87,21 @@ Result<Image> renderScope(Renderer& renderer, const Sequence& seq, Time t, Scope
     return makeError("unknown scope");
 }
 
-Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, Time start, std::optional<Time> end,
-                                       const std::function<void(double)>& onProgress, const std::atomic<bool>* cancel) {
-    const Time stop = end.value_or(seq.duration());
+namespace {
+using ReadSound = std::function<Result<AudioBuffer>(Time, std::size_t)>;
+Result<LoudnessReport> measureRead(const ReadSound& read, const AudioFormat& fmt, Time start, Time stop, const std::function<void(double)>& onProgress, const std::atomic<bool>* cancel) {
     if (stop <= start) return makeError("empty range");
-    const AudioFormat fmt = seq.audioFormat;
     audio::LoudnessMeter meter(fmt.sampleRate, fmt.channels);
     const int64_t total = static_cast<int64_t>(((stop - start) * Rational(fmt.sampleRate)).toDouble());
     const int64_t chunk = fmt.sampleRate; // 1 s
+    double squares = 0;
     for (int64_t done = 0; done < total; done += chunk) {
         if (cancel && cancel->load()) return makeError("cancelled");
         const size_t n = static_cast<size_t>(std::min(chunk, total - done));
-        auto a = renderer.renderAudio(seq, start + Rational(done, fmt.sampleRate), n);
+        auto a = read(start + Rational(done, fmt.sampleRate), n);
         if (!a) return a.error();
         meter.add(a.value());
+        for (const float v : a.value().samples()) squares += double(v) * v;
         if (onProgress) onProgress(double(done + int64_t(n)) / double(total));
     }
     LoudnessReport r;
@@ -107,10 +109,43 @@ Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, 
     r.range = meter.loudnessRange();
     r.truePeak = meter.truePeakDb();
     r.samplePeak = meter.samplePeakDb();
+    r.rms = 10 * std::log10(squares / double(std::max<int64_t>(1, total) * fmt.channels) + 1e-20);
     r.maxMomentary = meter.maxMomentary();
     r.maxShortTerm = meter.maxShortTerm();
     r.seconds = meter.seconds();
     return r;
+}
+}  // namespace
+
+Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, Time start, std::optional<Time> end,
+                                       const std::function<void(double)>& onProgress, const std::atomic<bool>* cancel) {
+    return measureRead([&](Time at, size_t n) { return renderer.renderAudio(seq, at, n); }, seq.audioFormat, start, end.value_or(seq.duration()), onProgress, cancel);
+}
+
+Result<LoudnessReport> measureAlone(Renderer& renderer, const Sequence& seq, ObjectId track, ObjectId clip, Time start, Time end,
+                                    const std::function<void(double)>& onProgress, const std::atomic<bool>* cancel) {
+    TrackPtr of;
+    for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
+        for (const auto& t : *list)
+            if (clip ? t->findClip(clip) != nullptr : t->id == track) of = t;
+    if (!of) return makeError("nothing to measure");
+    auto own = Track::fromJson(of->toJson());  // effects of its own: the ones in the project may be playing
+    if (!own) return own.error();
+    Track& t = *own.value();
+    t.output = 0, t.muted = t.solo = false;
+    t.sends.clear();
+    if (end <= start) start = Time{}, end = t.end();
+    if (clip) {
+        std::erase_if(t.clips, [&](const ClipPtr& c) { return c->id != clip; });
+        t.audioEffects.clear();
+        t.volumeDb = 0.0f, t.pan = 0.0f;
+        const Clip& c = *t.clips.front();
+        start = std::max(start, c.start), end = std::min(end, c.end());
+    }
+    Sequence alone;
+    alone.width = seq.width, alone.height = seq.height, alone.frameRate = seq.frameRate, alone.audioFormat = seq.audioFormat;
+    (of->type == TrackType::Audio ? alone.audioTracks : alone.videoTracks).push_back(own.value());
+    return measureRead([&](Time at, size_t n) { return renderer.renderAudio(alone, at, n, seq.audioFormat, false); }, seq.audioFormat, start, end, onProgress, cancel);
 }
 
 Result<LoudnessEnvelope> measureEnvelope(Renderer& renderer, const Sequence& seq, Time start, Time end, Time hop,

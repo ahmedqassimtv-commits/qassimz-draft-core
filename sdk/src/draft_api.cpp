@@ -3,6 +3,7 @@
 #include "qd/core/Loading.h"
 #include "qd/audio/Spectrum.h"
 #include "qd/audio/Pauses.h"
+#include "qd/audio/RoomTone.h"
 #include "qd/media/ExportSelfCheck.h"
 #include "qassimz/draft.h"
 
@@ -1278,6 +1279,54 @@ int qd_clips_synchronize(qd_project* p, qd_id seq, const qd_id* clips, int count
     return r ? 1 : fail(r);
 }
 
+const char* qd_clips_listen(qd_project* p, qd_id seq, const qd_id* clips, int count, int correct_drift, int (*progress)(double done, void* user), void* user) {
+    static thread_local std::string text;
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return nullptr;
+    if (!clips || count < 2) return fail("select two or more clips to synchronize"), nullptr;
+    auto r = p->editor->listenTogether(*s, std::vector<ObjectId>(clips, clips + count), correct_drift != 0, [&](double v) { return !progress || progress(v, user) != 0; });
+    if (!r) return fail(r), nullptr;
+    Json out = Json::array();
+    for (const auto& place : r.value()) {
+        Json one = Json::object();
+        one["clip"] = std::to_string(place.clip), one["start"] = place.start.toDouble(), one["rate"] = place.rate, one["found"] = place.found;
+        out.push(std::move(one));
+    }
+    text = out.dump(0);
+    return text.c_str();
+    } catch (const std::exception& e) { return fail(e.what()), nullptr; } catch (...) { return fail("unhandled exception"), nullptr; }
+}
+
+int qd_clips_place_sounds(qd_project* p, qd_id seq, const char* places_json) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const auto read = Json::parse(places_json ? places_json : "");
+    if (!read || !read.value().isArray()) return fail("the places are not JSON");
+    std::vector<Editor::SoundPlace> places;
+    for (const Json& one : read.value().asArray())
+        places.push_back({std::strtoull(one.at("clip").asString().c_str(), nullptr, 10), secs(one.at("start").asNumber()), one.at("rate").asNumber(1), one.at("found").asBool()});
+    auto r = p->editor->placeSounds(*s, std::move(places));
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_sound_habit(qd_project* p, qd_id seq, int which, int set, int quietly) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || which < 0 || which > 1) return s ? (fail("no such setting"), -1) : -1;
+    bool Sequence::* habit = which ? &Sequence::automationFollows : &Sequence::softCuts;
+    if (set >= 0 && quietly) {
+        std::unique_lock l(p->project->lock);
+        (*s).*habit = set != 0;
+        s->touch();
+    } else if (set >= 0 && (*s).*habit != (set != 0))
+        if (auto r = p->editor->setSoundHabit(*s, habit, set != 0); !r) return fail(r), -1;
+    return (*s).*habit ? 1 : 0;
+    } catch (const std::exception& e) { return fail(e.what()), -1; } catch (...) { return fail("unhandled exception"), -1; }
+}
+
 int qd_clips_merge(qd_project* p, qd_id seq, const qd_id* clips, int count, int by, int drop_own_sound) {
     try {
     auto s = seqOf(p, seq);
@@ -2156,6 +2205,62 @@ int qd_remix_listen(qd_project* p, qd_id seq, qd_id clip, int only_ask, int (*pr
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_repairs(qd_project* p, qd_id seq, qd_id clip, const char* places) {
+    try {
+        auto s = seqOf(p, seq);
+        if (!s) return 0;
+        auto read = Json::parse(places ? places : "[]");
+        if (!read) return fail(read);
+        auto spots = audio::readRepairs(read.value());
+        if (!read.value().isArray() || spots.size() != read.value().size()) return fail("this part of the sound cannot be repaired");
+        {
+            std::shared_lock pl(p->project->lock);
+            const auto c = s->findClip(clip).second;
+            if (!c || c->kind != Clip::Kind::Media) return fail("only the sound of a file can be repaired");
+        }
+        auto r = p->editor->modifyClip(*s, clip, "Repair Sound", [&](Clip& c) { c.repairs = std::move(spots); });
+        return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sound_spectrogram(qd_project* p, const char* path, const char* places, double from, double to, int wide, int high, unsigned char* out, int (*on)(void* user), void* user) {
+    try {
+        if (!p || !path || !out) return fail("nothing to show");
+        auto reader = p->project->media.openOwn(path);
+        if (!reader) return fail(reader);
+        if (!reader.value()->info().hasAudio) return fail("the file has no sound");
+        constexpr int kRate = 48000;
+        const audio::SourceSamples plain = [&](std::int64_t first, std::size_t count) -> Result<AudioBuffer> {
+            if (first >= 0) return reader.value()->audio(Rational(first, kRate), count, AudioFormat{kRate, 1});
+            AudioBuffer whole(count, 1);
+            if (const auto late = std::size_t(-first); late < count) {
+                auto got = reader.value()->audio(Time{}, count - late, AudioFormat{kRate, 1});
+                if (!got) return got;
+                std::copy_n(got.value().data(), std::min(got.value().frames(), count - late), whole.data() + late);
+            }
+            return whole;
+        };
+        std::vector<audio::RepairPatch> patches;
+        auto read = Json::parse(places ? places : "[]");
+        if (!read) return fail(read);
+        for (const auto& spot : audio::readRepairs(read.value())) {
+            if (spot.to < from - 0.2 || spot.from > to + 0.2) continue;
+            if (on && !on(user)) return fail("stopped");
+            auto made = audio::repairPatch(spot, kRate, 1, plain);
+            if (!made) return fail(made);
+            patches.push_back(std::move(made.value()));
+        }
+        auto shown = audio::spectrogram(from, to, wide, high, kRate, [&](std::int64_t first, std::size_t count) {
+            auto got = plain(first, count);
+            if (got) for (const auto& patch : patches) audio::addPatch(got.value(), first, patch);
+            return got;
+        }, [&] { return on && !on(user); });
+        if (!shown) return fail(shown);
+        std::ranges::copy(shown.value(), out);
+        return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_remix(qd_project* p, qd_id seq, qd_id clip, double seconds, double segments, double variations) {
     try {
     if (qd_remix_listen(p, seq, clip, 0, nullptr, nullptr) != 1) return 0;
@@ -2933,6 +3038,35 @@ const char* qd_media_import(qd_project* p, const char* const* paths, int count, 
     out = j.dump(0);
     return out.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+qd_id qd_media_make(qd_project* p, const char* kind, int width, int height, int fps_num, int fps_den, unsigned colour, qd_id bin) {
+    try {
+        if (!p || !kind) return fail("nothing to make");
+        if (fps_num <= 0 || fps_den <= 0) return fail("the frame rate is not one");
+        MadeItem item;
+        item.width = width, item.height = height, item.rate.fps = Rational(fps_num, fps_den), item.colour = colour;
+        const auto known = readMade("made:" + std::string(kind) + " 16x16 25-1 0 1");
+        if (!known) return fail(known);
+        item.kind = known.value().kind;
+        if (auto fits = readMade(madePath(item)); !fits) return fail(fits);
+        auto r = p->editor->addMade(item, bin);
+        return r ? r.value() : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_media_colour_matte(qd_project* p, const char* path, unsigned colour) {
+    try {
+        if (!p || !path) return fail("nothing to colour");
+        auto item = readMade(path);
+        if (!item || item.value().kind != Made::Matte) return fail("only a colour matte has a colour");
+        MadeItem now = item.value();
+        now.colour = colour & 0xFFFFFF;
+        if (now.colour == item.value().colour) return 1;
+        while (p->project->panel.findPath(madePath(now))) ++now.number;
+        auto r = p->editor->relinkMedia(path, madePath(now));
+        return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
 qd_id qd_bin_add(qd_project* p, const char* name, qd_id parent) {
@@ -4432,6 +4566,42 @@ int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double 
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_room_tone_make(qd_project* p, const char* path, double from, double to, double seconds, const char* out_path, int (*progress)(double done, void* user), void* user) {
+    try {
+        if (!p || !path || !out_path) return fail("nothing to listen to");
+        auto reader = p->project->media.openOwn(path);
+        if (!reader) return fail(reader);
+        const auto info = reader.value()->info();
+        if (!info.hasAudio) return fail("the file has no sound");
+        constexpr int kRate = 48000;
+        const int channels = std::clamp(info.channels, 1, 2);
+        auto made = audio::roomTone(std::max(0.0, from), to, seconds, kRate, channels, [&](std::int64_t first, std::size_t count) {
+            return reader.value()->audio(Rational(first, kRate), count, AudioFormat{kRate, channels});
+        }, [&](double v) { return !progress || progress(v, user) != 0; });
+        if (!made) return fail(made);
+        auto r = audio::writeWav(out_path, made.value(), kRate);
+        return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_sound_measure_json(qd_project* p, qd_id seq, qd_id track, qd_id clip, double start, double end, int (*progress)(double done, void* user), void* user) {
+    try {
+        auto s = seqOf(p, seq);
+        if (!s) return nullptr;
+        std::atomic<bool> stop{false};
+        const auto tell = [&](double done) { if (progress && !progress(done, user)) stop = true; };
+        auto r = track || clip ? measureAlone(*p->renderer, *s, track, clip, secs(start), secs(end), tell, &stop)
+                               : measureLoudness(*p->renderer, *s, secs(start), end > start ? std::optional<Time>(secs(end)) : std::nullopt, tell, &stop);
+        if (!r) return g_error = r.error().message, nullptr;
+        const LoudnessReport& m = r.value();
+        Json j = Json::object();
+        for (const auto& [name, v] : {std::pair{"integrated", m.integrated}, {"range", m.range}, {"truePeak", m.truePeak}, {"samplePeak", m.samplePeak}, {"rms", m.rms}, {"momentary", m.maxMomentary}, {"shortTerm", m.maxShortTerm}, {"seconds", m.seconds}})
+            j[name] = std::isfinite(v) && v > -150 ? Json(v) : Json();
+        g_scratch = j.dump(0);
+        return g_scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return nullptr; } catch (...) { g_error = "unhandled exception"; return nullptr; }
+}
+
 const char* qd_sequence_loudness_envelope_json(qd_project* p, qd_id seq, double start, double end, double hop) {
     try {
     auto s = seqOf(p, seq);
@@ -4553,6 +4723,7 @@ Json timelineJson(const Sequence& s) {
                 if (c->nestedSequence) cj["nested"] = std::to_string(c->nestedSequence);
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 if (c->remix) cj["remix"] = remixJson(*c->remix);
+                if (!c->repairs.empty()) cj["repairs"] = audio::repairsJson(c->repairs);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
@@ -4809,6 +4980,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["pan"] = double(c->pan);
         j["soundKind"] = c->soundKind;
         if (c->remix) j["remix"] = remixJson(*c->remix);
+        if (!c->repairs.empty()) j["repairs"] = audio::repairsJson(c->repairs);
         j["channels"] = static_cast<int64_t>(c->channels);
         // The size a mask or a position on this clip is written in.
         int pw = s->width, ph = s->height;

@@ -29,6 +29,7 @@ struct LoudnessReport {
     double range = 0;         // LU
     double truePeak = 0;      // dBTP
     double samplePeak = 0;    // dBFS
+    double rms = 0;           // dBFS, all channels together
     double maxMomentary = 0;  // LUFS
     double maxShortTerm = 0;  // LUFS
     double seconds = 0;
@@ -39,6 +40,10 @@ Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, 
                                        std::optional<Time> end = std::nullopt,
                                        const std::function<void(double)>& onProgress = {},
                                        const std::atomic<bool>* cancel = nullptr);
+// The same of one track alone (its level and effects in, what the others and the master do out), or of one clip alone (its
+// own level and effects). [start, end) is cut to where the clip is; end <= start: all of it.
+Result<LoudnessReport> measureAlone(Renderer& renderer, const Sequence& seq, ObjectId track, ObjectId clip, Time start, Time end,
+                                    const std::function<void(double)>& onProgress = {}, const std::atomic<bool>* cancel = nullptr);
 
 // Momentary loudness (400 ms window, ITU-R BS.1770-4) at each hop across [start, end), in LUFS. Ducking needs
 // to know when the key is talking, not one number for the whole programme. One pass over the mix; the 400 ms

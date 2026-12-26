@@ -150,6 +150,8 @@ struct Editor::ColourWork {
 
 void Editor::stopColourWork() {
     m_colourWork.reset();
+    m_specWork.reset();
+    m_seqPictureWork.reset(), m_seqPictures.clear();
     m_scopeWork.reset();  // it reads the project that is about to go
 }
 

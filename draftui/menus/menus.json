@@ -455,6 +455,12 @@
      "label": "Auto Ducking…"
     },
     {
+     "label": "Fill Gaps with Room Tone"
+    },
+    {
+     "label": "Measure Loudness…"
+    },
+    {
      "label": "Make Subsequence",
      "shortcut": "Shift+U"
     },
@@ -718,6 +724,9 @@
      "checked": true
     },
     {
+     "label": "Audio Meters"
+    },
+    {
      "label": "Capture"
     },
     {
@@ -773,6 +782,9 @@
      "submenu": true
     },
     {
+     "label": "Properties"
+    },
+    {
      "label": "Reference Monitor"
     },
     {
@@ -784,6 +796,9 @@
     {
      "label": "Source Monitor",
      "submenu": true
+    },
+    {
+     "label": "Spectral Repair"
     },
     {
      "label": "Text"

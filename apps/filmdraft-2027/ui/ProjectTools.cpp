@@ -35,7 +35,7 @@ std::string lower(std::string s) {
 bool has(const std::string& text, const std::string& words) { return lower(text).find(lower(words)) != std::string::npos; }
 
 struct Rate { const char* name; int num, den; };
-constexpr Rate kRates[] = {{"23.976 fps", 24000, 1001}, {"24 fps", 24, 1}, {"25 fps", 25, 1}, {"29.97 fps", 30000, 1001}, {"30 fps", 30, 1},
+constexpr Rate kRates[] = {{"10 fps", 10, 1}, {"12 fps", 12, 1}, {"12.5 fps", 25, 2}, {"15 fps", 15, 1}, {"23.976 fps", 24000, 1001}, {"24 fps", 24, 1}, {"25 fps", 25, 1}, {"29.97 fps", 30000, 1001}, {"30 fps", 30, 1},
                            {"50 fps", 50, 1}, {"59.94 fps", 60000, 1001}, {"60 fps", 60, 1}, {"120 fps", 120, 1}};
 Json parse(const char* text) {
     auto r = Json::parse(text ? text : "{}");
@@ -957,6 +957,39 @@ void Editor::keepFormat() {
 }
 
 // ---------------------------------------------------------------- the commands
+// The timeline as other programs read it.
+void Editor::exportTimeline(const std::string& kind) {
+    struct Way { const char *kind, *title; };
+    static constexpr Way kWays[] = {{"edl", "Edit Decision List (CMX 3600)"}, {"xml", "Final Cut Pro XML"}, {"fcpxml", "FCPXML"}, {"otio", "OpenTimelineIO"}};
+    const auto way = std::ranges::find_if(kWays, [&](const Way& w) { return kind == w.kind; });
+    if (way == std::end(kWays) || !m_project || !m_seq) return;
+    const std::string path = m_host.saveFile("Export Timeline", {{way->title, "*." + kind}}, kind, m_seqName);
+    if (path.empty()) return;
+    if (qd_sequence_export_interchange(m_project, m_seq, path.c_str()) == 1) logEvent("Export Timeline", path);
+    else (void)m_host.ask("Export Timeline", qd_last_error(), 1);
+}
+
+// One line for each marker: its name, where it stands, how long it is, its kind and what is written in it.
+void Editor::exportMarkers() {
+    const std::string path = m_host.saveFile("Export Markers", {{"Comma-separated text", "*.csv"}}, "csv", m_seqName + " markers");
+    if (path.empty()) return;
+    const auto field = [](const std::string& s) {
+        std::string out = "\"";
+        for (const char c : s) out += c == '"' ? "\"\"" : std::string(1, c);
+        return out + "\"";
+    };
+    std::ofstream out(u8path(path), std::ios::binary | std::ios::trunc);
+    out << "\xEF\xBB\xBFName,In,Out,Duration,Type,Comment\r\n";
+    for (const Json& m : m_markers) {
+        const double at = m.at("time").asNumber(), length = m.at("duration").asNumber(0);
+        const auto said = [&](const char* k) { return m.at(k).isString() ? m.at(k).asString() : std::string(); };
+        out << field(said("name")) << ',' << shownTime(at) << ',' << shownTime(at + length) << ',' << shownTime(length) << ',' << field(said("type")) << ',' << field(said("comment")) << "\r\n";
+    }
+    out.flush();
+    if (!out) (void)m_host.ask("Export Markers", shownText("The file could not be written") + ":\n" + path, 1);
+    else logEvent("Export Markers", path);
+}
+
 bool Editor::toolCommand(const std::string& cmd) {
     if (cmd == "Sequence Settings…") openToolDialog("seq-settings");
     else if (cmd == "Find…") openToolDialog("find");
@@ -1003,6 +1036,20 @@ bool Editor::toolCommand(const std::string& cmd) {
             m_search.clear();
             edited();
         });
+    } else if (cmd.starts_with("timeline:")) {
+        exportTimeline(cmd.substr(9));
+    } else if (cmd == "Export Markers…") {
+        exportMarkers();
+    } else if (cmd.starts_with("make:")) {
+        makeItem(cmd.substr(5));
+    } else if (cmd == "New Bin From Selection") {
+        const Step one(*this);
+        std::vector<qd_id> items;
+        for (const int i : pickedMedia()) items.push_back(m_media[std::size_t(i)].id);
+        const BinView* in = binOf(m_openBin);
+        const qd_id bin = qd_bin_add(m_project, nullptr, in && in->search.empty() ? in->id : 0);
+        if (bin && !items.empty()) qd_panel_move(m_project, items.data(), int(items.size()), bin);
+        edited();
     } else if (cmd == "New Bin") {
         const BinView* in = binOf(m_openBin);
         if (qd_bin_add(m_project, nullptr, in && in->search.empty() ? in->id : 0)) edited();
@@ -1033,7 +1080,9 @@ std::optional<bool> Editor::toolEnabled(const std::string& cmd) const {
     if (cmd == "Remove Pauses…") return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return !m_tracks[c.track].video; });
     if (cmd == "Render Audio") return idle && m_seq != 0 && m_duration > 0;
     if (cmd == "Render Effects In to Out") return idle && m_in >= 0 && m_out > m_in;
-    if (cmd == "Find…" || cmd == "Refresh All Projects" || cmd == "Ripple Sequence Markers" || cmd == "New Bin" || cmd == "New Search Bin…") return idle;
+    if (cmd == "Find…" || cmd == "Refresh All Projects" || cmd == "Ripple Sequence Markers" || cmd == "New Bin" || cmd == "New Search Bin…" || cmd.starts_with("make:")) return idle;
+    if (cmd.starts_with("timeline:") || cmd == "Export Markers…") return idle && m_seq != 0;
+    if (cmd == "New Bin From Selection") return idle && !pickedMedia().empty();
     if (cmd == "Toggle All Source Video" || cmd == "Toggle All Source Audio") return m_project != nullptr;
     if (cmd == "Edit Original" || cmd == "Make Offline…") return idle && !pickedFiles().empty();
     if (cmd == "Import from Media Browser") return idle && !m_browsePicked.empty();

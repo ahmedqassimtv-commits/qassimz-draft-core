@@ -1045,6 +1045,29 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
     return ConstImagePtr(canvas);
 }
 
+Result<std::shared_ptr<const audio::RepairPatch>> Renderer::repairOf(const std::string& path, const audio::RepairSpot& spot, const AudioFormat& fmt, const audio::SourceSamples& source) {
+    const std::uint64_t file = fileIdentity(path);
+    {
+        const std::lock_guard lock(m_repairMutex);
+        for (auto& r : m_repaired)
+            if (r.spot == spot && r.rate == fmt.sampleRate && r.channels == fmt.channels && r.file == file && r.path == path) return r.used = ++m_repairUse, r.patch;
+    }
+    auto made = audio::repairPatch(spot, fmt.sampleRate, fmt.channels, source);
+    if (!made) return made.error();
+    auto patch = std::make_shared<const audio::RepairPatch>(std::move(made.value()));
+    const std::lock_guard lock(m_repairMutex);
+    m_repaired.push_back({path, file, spot, fmt.sampleRate, fmt.channels, ++m_repairUse, patch});
+    constexpr std::size_t kRoom = 64u << 20;
+    std::size_t bytes = 0;
+    for (const auto& r : m_repaired) bytes += r.patch->add.samples().size() * sizeof(float);
+    while (bytes > kRoom && m_repaired.size() > 1) {
+        const auto oldest = std::ranges::min_element(m_repaired, {}, &Repaired::used);
+        bytes -= oldest->patch->add.samples().size() * sizeof(float);
+        m_repaired.erase(oldest);
+    }
+    return patch;
+}
+
 Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t frames, const AudioFormat& fmt) {
     // Source reader in the output format, for any clip kind. Times before 0 read as silence.
     std::function<Result<AudioBuffer>(Time, size_t)> read;
@@ -1077,7 +1100,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
     } else {
         return AudioBuffer(frames, fmt.channels);
     }
-    auto readPadded = [&](Time at, size_t n) -> Result<AudioBuffer> {
+    auto readWhole = [&](Time at, size_t n) -> Result<AudioBuffer> {
         if (at >= Time{}) return read(at, n);
         // Leading silence before the start of the source.
         const int64_t lead = std::min<int64_t>(static_cast<int64_t>(n),
@@ -1089,6 +1112,22 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
             std::copy(tail.value().samples().begin(), tail.value().samples().end(), out.data() + lead * fmt.channels);
         }
         return out;
+    };
+
+    // Sounds taken out of the file's own: what was made for each place is added where it is read.
+    const auto readPadded = [&](Time at, size_t n) -> Result<AudioBuffer> {
+        auto got = readWhole(at, n);
+        if (!got || clip.repairs.empty() || clip.kind != Clip::Kind::Media) return got;
+        const int64_t first = static_cast<int64_t>(std::llround(at.toDouble() * fmt.sampleRate)), last = first + static_cast<int64_t>(n);
+        const auto beside = [&](int64_t from2, size_t much) { return readWhole(Rational(from2, fmt.sampleRate), much); };
+        for (const auto& spot : clip.repairs) {
+            const double slack = 0.1;  // a window on either side
+            if ((spot.to + slack) * fmt.sampleRate < double(first) || (spot.from - slack) * fmt.sampleRate > double(last)) continue;
+            auto patch = repairOf(clip.mediaPath, spot, fmt, beside);
+            if (!patch) return patch.error();
+            audio::addPatch(got.value(), first, *patch.value());
+        }
+        return got;
     };
 
     // Music that was remixed is one new sound, made of pieces of the file; speed and direction are of that one.
@@ -1247,10 +1286,23 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             float g1 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(oe)));
             AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
             audio::mixInto(slice, buf.value(), g0, g1, clip->pan);
-            if (clip->fadeIn > Time{} || clip->fadeOut > Time{}) {  // a sine keeps the loudness of a fade even
+            Time comesIn = clip->fadeIn, goesOut = clip->fadeOut;
+            if (seq.softCuts) {
+                // Two parts of one sound with nothing left out between them are one sound.
+                const auto goesOn = [](const ClipPtr& a, const ClipPtr& b) {
+                    return a && b && a->enabled && b->enabled && a->kind == b->kind && a->mediaPath == b->mediaPath && a->nestedSequence == b->nestedSequence && a->speed == b->speed && a->reverse == b->reverse && !a->reverse &&
+                           a->timeRemap.empty() && b->timeRemap.empty() && bool(a->remix) == bool(b->remix) &&
+                           std::fabs((a->sourceIn + a->sourceSpan() - b->sourceIn).toDouble()) < 1e-4;
+                };
+                const Time soft(3, 1000);
+                const bool crossIn = std::ranges::any_of(crosses, &Cross::in), crossOut = std::ranges::any_of(crosses, [](const Cross& x) { return !x.in; });
+                if (comesIn <= Time{} && !crossIn && !goesOn(track.touching(*clip, false), clip)) comesIn = soft;
+                if (goesOut <= Time{} && !crossOut && tail <= 0 && !goesOn(next, clip) && !goesOn(clip, next)) goesOut = soft;
+            }
+            if (comesIn > Time{} || goesOut > Time{}) {  // a sine keeps the loudness of a fade even
                 float* sd = slice.data();
                 const double from = clip->localTime(os).toDouble(), length = clip->duration.toDouble();
-                double in = std::max(0.0, clip->fadeIn.toDouble()), out = std::max(0.0, clip->fadeOut.toDouble());
+                double in = std::max(0.0, comesIn.toDouble()), out = std::max(0.0, goesOut.toDouble());
                 if (in + out > length) { const double k = length / (in + out); in *= k; out *= k; }
                 for (size_t k = 0; k < slice.frames(); ++k) {
                     const double t = from + static_cast<double>(k) / fmt.sampleRate;

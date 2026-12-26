@@ -373,12 +373,13 @@ void Editor::paintEssentialSound(const Rect& all) {
                 for (const auto& [id, track] : heard) {
                     const auto c = std::ranges::find(m_clips, id, &ClipView::id);
                     if (c == m_clips.end()) continue;
-                    qd_loudness l{};
-                    if (qd_sequence_measure_loudness(m_project, m_seq, c->start, c->start + c->duration, &l) != 1 || l.integrated < -70) {
+                    bool heardIt = false;
+                    const double now = measureTrackLufs(0, heardIt, id);  // the clip alone, not what plays with it
+                    if (!heardIt || now < -70) {
                         m_host.ask("Loudness", "The clip's loudness could not be measured.", 1);
                         break;
                     }
-                    const double was = c->volumeDb, gain = std::clamp(was + (kLoudness[kind] - l.integrated), -40.0, 15.0);
+                    const double was = c->volumeDb, gain = std::clamp(was + (kLoudness[kind] - now), -40.0, 15.0);
                     addVolume(id, gain - was);
                     m_matched[id] = kLoudness[kind];
                 }

@@ -20,6 +20,7 @@
 #include "qd/anim/Keyframes.h"
 #include "qd/audio/AudioEffects.h"
 #include "qd/audio/Remix.h"
+#include "qd/audio/Repair.h"
 #include "qd/core/Id.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/image/ImageOps.h"
@@ -147,6 +148,7 @@ public:
         double sourceAt(double t) const;  // the time in the file of a time in the new sound
     };
     std::optional<Remix> remix;
+    std::vector<audio::RepairSpot> repairs;  // sounds taken out of the file's sound, at times of the file
 
     // Media clips.
     std::string mediaPath;
@@ -349,6 +351,11 @@ public:
     static constexpr std::size_t kMaxSends = 5;
     std::vector<TrackPtr> submixes;
     TrackPtr mix;
+    // A cut in the middle of a sound clicks: with this, a clip comes in and goes out over three thousandths of a second where
+    // it has no fade or crossfade and the sound beside it is not simply going on.
+    bool softCuts = false;
+    // What the mixer wrote on an audio track goes along when a clip under it is moved, instead of staying at its time.
+    bool automationFollows = false;
     TrackPtr findStrip(ObjectId id) const;  // a track, a submix or the mix
     TrackPtr findSubmix(ObjectId id) const;
     // Whether sound put into `from` comes out of `to`, by outputs and sends.

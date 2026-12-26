@@ -319,6 +319,7 @@ bool Editor::newProject() {
     m_project = qd_project_new("Untitled");
     m_openSeqs.clear();
     m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
+    (void)qd_sequence_sound_habit(m_project, m_seq, 0, 1, 1);
     // Premiere's new sequence: three video tracks over three audio tracks.
     if (parse(qd_sequence_tracks_json(m_project, m_seq)).size() == 0) {
         for (int i = 0; i < 3; ++i) addTrack(m_seq, true);
@@ -368,6 +369,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_seq = qd_project_active_sequence(m_project);
     if (!m_seq) {
         m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
+    (void)qd_sequence_sound_habit(m_project, m_seq, 0, 1, 1);
         for (int i = 0; i < 3; ++i) addTrack(m_seq, true);
         for (int i = 0; i < 3; ++i) addTrack(m_seq, false);
     }
@@ -565,6 +567,9 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 if (const Json& r = c.at("remix"); r.isObject())
                     for (const Json& p : r.at("pieces").asArray()) v.pieces.emplace_back(p.asArray()[0].asNumber(), p.asArray()[1].asNumber());
+                if (const Json& r = c.at("repairs"); r.isArray())
+                    for (const Json& p : r.asArray())
+                        for (auto& to = v.repairs.emplace_back(); std::size_t i : {0u, 1u, 2u, 3u, 4u}) to[i] = p.asArray()[i].asNumber();
                 v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
                 const Json& effects = c.at(m_tracks.back().video ? "effects" : "audioEffects");
@@ -713,6 +718,7 @@ void Editor::autoSave() {
 }
 
 void Editor::edited() {
+    ++m_changes;
     ++m_editStamp;
     m_dirty = true;
     ++m_changesSinceSave;
@@ -1017,7 +1023,7 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
             std::string to;
             {
                 std::lock_guard lock(m_sandboxLock);
-                way = m_ingest, to = m_ingestTo;
+                way = m_onlyLookAt.contains(p) ? 0 : m_ingest, to = m_ingestTo;
             }
             if (way && (v == QD_SANDBOX_OK || v == QD_SANDBOX_UNSUPPORTED || v == QD_SANDBOX_UNAVAILABLE)) {
                 std::string why;
@@ -1062,6 +1068,7 @@ void Editor::drainSandbox() {
         return;
     }
     std::vector<std::string> accepted;
+    std::vector<std::string> looked;  // shown in the Source monitor, not brought in
     std::string refused, stopped;  // turned away with a reason; and those that stopped the checker, which is a warning
     for (const auto& d : done) {
         // Unsupported means the worker read the file safely and cannot decode it yet; the import decides what to do
@@ -1087,6 +1094,16 @@ void Editor::drainSandbox() {
             logEvent("Isolated media checker",
                      "not available on this computer, so files are read in-process: " + m_sandboxWhy);
         }
+    }
+    {
+        const std::lock_guard lock(m_sandboxLock);
+        std::erase_if(accepted, [&](const std::string& p) { return m_onlyLookAt.contains(p) && (looked.push_back(p), true); });
+        for (const auto& d : done) m_onlyLookAt.erase(d.path);
+    }
+    if (!looked.empty()) {
+        MediaView m;
+        m.path = looked.back(), m.name = u8str(u8path(m.path).filename());
+        openInSource(m);
     }
     if (!accepted.empty()) {
         const std::size_t before = m_media.size();
@@ -1204,6 +1221,8 @@ void Editor::askThumb(const MediaView& m) {
     m_background.run([this, path, at] {  // decoding never runs on the interface thread
         int w = 0, h = 0;
         std::vector<std::uint8_t> px;
+        qd_media_info info{};
+        const double seconds = qd_media_probe(path.c_str(), &info) ? info.duration : 0;
         if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
             const int allocW = w, allocH = h;
             px.resize(std::size_t(allocW) * std::size_t(allocH) * 4);
@@ -1218,6 +1237,7 @@ void Editor::askThumb(const MediaView& m) {
             t.px = std::move(px);
             t.w = w;
             t.h = h;
+            t.seconds = seconds;
             t.stamp = ++m_thumbStamp;
         }
         m_host.post([this] { m_host.invalidate(); });
@@ -1248,7 +1268,11 @@ void Editor::closeSource() {
 
 void Editor::openInSource(int index) {
     if (index < 0 || index >= int(m_media.size())) return;
-    const MediaView m = m_media[std::size_t(index)];
+    openInSource(m_media[std::size_t(index)]);
+}
+
+void Editor::openInSource(const MediaView& of) {
+    const MediaView m = of;  // closing may move what it stands in
     closeSource();
     m_src.path = m.path;
     m_src.name = m.name;
@@ -1339,8 +1363,14 @@ std::size_t Editor::patchTrack(bool video) const {
     return first;
 }
 
+// A file that was only looked at is a part of the project from the moment it is used.
+void Editor::sourceIntoProject() {
+    if (!m_src.path.empty() && !m_src.offline && std::ranges::none_of(m_media, [this](const MediaView& m) { return m.path == m_src.path; })) importFiles({m_src.path});
+}
+
 void Editor::edit(bool insert) {
     if (!m_project || m_src.path.empty() || m_opening || m_exporting) return;
+    sourceIntoProject();
     qd_id v = 0, a = 0;
     if (const std::size_t t = patchTrack(true); t < m_tracks.size()) v = m_tracks[t].id;
     if (const std::size_t t = patchTrack(false); t < m_tracks.size()) a = m_tracks[t].id;
@@ -1377,10 +1407,14 @@ void Editor::liftExtract(bool extract) {
 
 void Editor::markIn(bool program, bool out) {
     if (program) {
-        (out ? m_out : m_in) = m_position;
+        // The frame that is shown is the last one inside; m_out is where it ends.
+        (out ? m_out : m_in) = out ? std::min((std::floor(m_position * m_fps + 1e-3) + 1) / std::max(1.0, m_fps), std::max(m_position, m_duration)) : m_position;
+        if (m_in >= 0 && m_out >= 0 && m_out <= m_in) (out ? m_in : m_out) = -1;  // the other one is of an older range
         if (m_pb) qd_playback_set_range(m_pb, m_in, m_out);
     } else {
-        (out ? m_src.out : m_src.in) = m_src.position;
+        const double rate = m_src.fps > 0 ? m_src.fps : m_fps;
+        (out ? m_src.out : m_src.in) = out ? std::min((std::floor(m_src.position * rate + 1e-3) + 1) / std::max(1.0, rate), std::max(m_src.position, m_src.duration)) : m_src.position;
+        if (m_src.in >= 0 && m_src.out >= 0 && m_src.out <= m_src.in) (out ? m_src.in : m_src.out) = -1;
         m_src.split[out ? 1 : 0] = m_src.split[out ? 3 : 2] = -1;  // one point for both again
     }
     m_host.invalidate();
@@ -1589,9 +1623,9 @@ const std::map<std::string, std::string, std::less<>> kPanelOf{
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
     {"Draft Color", "lumetri_color"}, {"Color Controls", "color_controls"}, {"Clip Grid", "clip_grid"}, {"Draft Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
-    {"Sequence Index", "sequence_index"}, {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Search", "search"}, {"Project", "project"},
+    {"Sequence Index", "sequence_index"}, {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Properties", "properties"}, {"Audio Meters", "audio_meters"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Search", "search"}, {"Project", "project"},
     {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
-    {"Timelines", "timeline"}, {"Tools", "tools"}};
+    {"Spectral Repair", "spectral"}, {"Timelines", "timeline"}, {"Tools", "tools"}};
 }  // namespace
 
 namespace {
@@ -1664,9 +1698,11 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Delete Tracks…") return "open a sequence first";
     if (cmd == "Create Multi-Camera Source Sequence…") return "select two or more clips first";
     if (cmd == "Normalize Mix Track…") return "select a clip on an audio track first";
+    if (cmd == "Measure Loudness…") return "open a sequence with clips first";
+    if (cmd == "Fill Gaps with Room Tone") return "select a clip on an audio track that has gaps between its clips first";
     if (cmd == "Auto Ducking…" || cmd == "Remix Properties…") return "select a clip on an audio track first";
     if (cmd == "Revert Remix") return "select a remixed clip first";
-    if (cmd == "Remix Tool") return "open a sequence first";
+    if (cmd == "Remix Tool" || cmd == "Soft Audio Cuts" || cmd == "Automation Follows Clips") return "open a sequence first";
     if (cmd == "Paste Attributes…")
         return !m_attrClip.filled ? "copy a clip first"
              : m_attrClip.sequence != m_seq ? "copy a clip in this sequence first"
@@ -1727,8 +1763,11 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Delete Tracks…") return idle && m_seq != 0;
     if (cmd == "Selection Follows Playhead" || cmd == "Show Through Edits") return true;
     if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
+    if (cmd == "Measure Loudness…") return idle && m_seq != 0 && !m_clips.empty();
+    if (cmd == "Fill Gaps with Room Tone")
+        return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && c.kind == "media" && !m_tracks[c.track].video && !m_tracks[c.track].locked && !soundGaps(c.track).empty(); });
     if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
-    if (cmd == "Remix Tool") return idle && m_seq != 0;
+    if (cmd == "Remix Tool" || cmd == "Soft Audio Cuts" || cmd == "Automation Follows Clips") return idle && m_seq != 0;
     if (cmd == "Remix Properties…" || cmd == "Revert Remix")
         return idle && std::ranges::any_of(m_clips, [&](const ClipView& c) { return m_selected.count(c.id) && canRemix(c) && (cmd != "Revert Remix" || !c.pieces.empty()); });
     if (cmd == "Auto Ducking…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
@@ -1798,6 +1837,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Multi-Camera View") return m_multicam.on;
     if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
     if (cmd == "Linked Selection") return m_linked;
+    if (cmd == "Soft Audio Cuts" || cmd == "Automation Follows Clips") return m_project && m_seq && qd_sequence_sound_habit(m_project, m_seq, cmd[0] == 'A', -1, 0) == 1;
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
     if (cmd.rfind("quality:", 0) == 0) return std::fabs(std::stof(cmd.substr(8)) - m_quality) < 1e-3;
@@ -1928,7 +1968,7 @@ void Editor::command(const std::string& cmd) {
                 {"source", "program"},        {"reference_monitor", "program"}, {"effect_controls", "source"},
                 {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
                 {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
-                {"essential_sound", "properties"}, {"audio_mixer", "source"}, {"events", "project"},
+                {"spectral", "source"}, {"essential_sound", "properties"}, {"audio_mixer", "source"}, {"events", "project"},
                 {"export_queue", "properties"}, {"search", "properties"}, {"progress", "project"}, {"audio_clip_effect_editor", "source"}, {"audio_track_effect_editor", "source"}};
             const auto near = kPanelNear.find(it->second);
             workspaceCall("workspace.open", "\"panel\":\"" + it->second +
@@ -1980,7 +2020,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Exit") { m_host.quit(); return; }
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
-    if (cmd == "Clear" && removeTransition()) return;
+    if (cmd == "Clear" && (removeRepair() || removeTransition())) return;
     if (cmd == "Clear" && (m_focus == "timeline" || m_focus == "effect_controls") && !m_chosenKeys.empty() && deleteKeyframe()) return;
     if (cmd == "Clear") { if (!deleteSpeedKey() && !deletePoints()) removeSelected(false); return; }
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
@@ -2030,6 +2070,8 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Create Multi-Camera Source Sequence…") { openClipDialog("multicam"); return; }
     if (cmd == "Normalize Mix Track…") { openClipDialog("normalize-track"); return; }
+    if (cmd == "Fill Gaps with Room Tone") { fillRoomTone(); return; }
+    if (cmd == "Measure Loudness…") { measureSound(std::ranges::any_of(m_selected, [this](qd_id c) { return trackOfClip(c) != 0; }) ? 0 : 2); return; }
     if (cmd == "Remix Tool") { m_tool = "remix"; m_host.invalidate(); return; }
     if (cmd == "Remix Properties…" || cmd == "Revert Remix") {
         {
@@ -2093,6 +2135,10 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Snap in Timeline") { m_snap = !m_snap; m_host.invalidate(); return; }
+    if (cmd == "Soft Audio Cuts" || cmd == "Automation Follows Clips") {
+        (void)qd_sequence_sound_habit(m_project, m_seq, cmd[0] == 'A', checked(cmd) ? 0 : 1, 0);
+        return edited();
+    }
     if (cmd == "Linked Selection") { m_linked = !m_linked; if (m_project) qd_set_linked_selection(m_project, m_linked); m_host.invalidate(); return; }
     if (cmd == "Mark In") { markIn(!m_sourceActive, false); return; }
     if (cmd == "Mark Out") { markIn(!m_sourceActive, true); return; }
@@ -2104,7 +2150,7 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Go to In") { if (m_sourceActive) sourceSeek(std::max(0.0, m_src.in)); else seek(std::max(0.0, m_in)); return; }
-    if (cmd == "Go to Out") { if (m_sourceActive) sourceSeek(m_src.out >= 0 ? m_src.out : m_src.duration); else seek(m_out >= 0 ? m_out : m_duration); return; }
+    if (cmd == "Go to Out") { if (m_sourceActive) sourceSeek(m_src.out > 0 ? m_src.out - 1 / std::max(1.0, m_src.fps > 0 ? m_src.fps : m_fps) : m_src.duration); else seek(m_out > 0 ? m_out - 1 / std::max(1.0, m_fps) : m_duration); return; }
     if (cmd == "Clear In") { if (m_sourceActive) m_src.in = -1; else m_in = -1; if (m_pb) qd_playback_set_range(m_pb, m_in, m_out); m_host.invalidate(); return; }
     if (cmd == "Clear Out") { if (m_sourceActive) m_src.out = -1; else m_out = -1; if (m_pb) qd_playback_set_range(m_pb, m_in, m_out); m_host.invalidate(); return; }
     if (cmd == "Clear In and Out") {
@@ -2490,6 +2536,8 @@ void Editor::tick() {
     }
     sourceOpened();
     scopesMeasured();
+    spectralMade();
+    sequencePictureMade();
     lookMade();
     if (m_scopeAgain != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > m_scopeAgain) {
         m_scopeAgain = {};

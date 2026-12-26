@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <set>
 
+#include "qd/media/MadeMedia.h"
 #include "qd/media/Media.h"
 #include "qd/project/Project.h"
 
@@ -185,7 +186,7 @@ Result<ImportReport> Editor::importMedia(const std::vector<std::string>& paths, 
         for (const auto& raw : paths) {
             std::error_code ec;
             std::filesystem::path fp(raw);
-            const std::string path = std::filesystem::absolute(fp, ec).lexically_normal().string();
+            const std::string path = isMade(raw) ? raw : std::filesystem::absolute(fp, ec).lexically_normal().string();
             if (const MediaItem* have = m_project->panel.findPath(path)) {  // already imported: point at it
                 report.existing.push_back(have->id);
                 continue;
@@ -200,7 +201,7 @@ Result<ImportReport> Editor::importMedia(const std::vector<std::string>& paths, 
             MediaItem m;
             m.id = generateId();
             m.path = path;
-            m.name = fp.filename().string();
+            m.name = isMade(raw) ? sourceTitle(raw) : fp.filename().string();
             m.bin = bin;
             added.push_back(m);
         }
@@ -226,6 +227,26 @@ Result<void> checkPart(const Result<MediaInfo>& info, Time in, Time out) {
     return {};
 }
 }  // namespace
+
+Result<ObjectId> Editor::addMade(MadeItem item, ObjectId bin) {
+    MediaItem m;
+    m.id = generateId();
+    m.bin = bin;
+    auto r = editPanel("New Item", [&](ProjectPanel& p) -> Result<void> {
+        if (bin && !p.findBin(bin)) return makeError("that bin is not in the project");
+        const auto there = [&p](const std::string& path) { return std::ranges::any_of(p.items, [&path](const MediaItem& i) { return i.path == path; }); };
+        for (item.number = 1; there(madePath(item)); ++item.number) {}
+        m.path = madePath(item);
+        if (item.kind == Made::Bars) m.out = Time(5);  // an hour of them can be pulled out; five seconds are laid down
+        m.name = madeTitle(item.kind);
+        const auto taken = [&p](const std::string& n) { return std::ranges::any_of(p.items, [&n](const MediaItem& i) { return i.name == n; }); };
+        for (int i = 1; taken(m.name); ++i) m.name = madeTitle(item.kind) + (i < 10 ? " 0" : " ") + std::to_string(i);
+        p.items.push_back(m);
+        return {};
+    });
+    if (!r) return r.error();
+    return m.id;
+}
 
 Result<ObjectId> Editor::addSubclip(const std::string& path, const std::string& name, Time in, Time out) {
     if (name.empty()) return makeError("a name cannot be empty");

@@ -38,13 +38,13 @@ struct Rate {
     const char* label;
     int num, den;
 };
-const Rate kRates[] = {{"23.976 frames/second", 24000, 1001}, {"24.00 frames/second", 24, 1}, {"25.00 frames/second", 25, 1},
+const Rate kRates[] = {{"10.00 frames/second", 10, 1}, {"12.00 frames/second", 12, 1}, {"12.50 frames/second", 25, 2}, {"15.00 frames/second", 15, 1}, {"23.976 frames/second", 24000, 1001}, {"24.00 frames/second", 24, 1}, {"25.00 frames/second", 25, 1},
                        {"29.97 frames/second", 30000, 1001},  {"30.00 frames/second", 30, 1}, {"50.00 frames/second", 50, 1},
                        {"59.94 frames/second", 60000, 1001},  {"60.00 frames/second", 60, 1}};
 int rateIndex(int num, int den) {
     for (int i = 0; i < int(std::size(kRates)); ++i)
         if (kRates[i].num == num && kRates[i].den == den) return i;
-    return 2;
+    return 6;
 }
 std::string aspect(int w, int h) {
     int a = w, b = h;
@@ -784,7 +784,7 @@ void Editor::acceptNewSequence() {
         m_host.ask("New Sequence", "The frame size must be between 16 and 16384 pixels.", 1);
         return;
     }
-    const Rate& r = kRates[std::size_t(std::clamp(dd.choice.at("rate"), 0, 7))];
+    const Rate& r = kRates[std::size_t(std::clamp(dd.choice.at("rate"), 0, int(std::size(kRates)) - 1))];
     m_dialog.reset();
     m_editId.clear();
     if (!m_project && !newProject()) return;
@@ -876,6 +876,7 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
         m_host.ask("New Sequence", "The sequence was not made:\n" + std::string(qd_last_error()), 1);
         return;
     }
+    (void)qd_sequence_sound_habit(m_project, seq, 0, 1, 1);  // a new sequence cuts softly
     if (Json::parse(qd_sequence_tracks_json(m_project, seq)).value().size() == 0) {
         for (int i = 0; i < 3; ++i) addTrack(seq, true);
         for (int i = 0; i < 3; ++i) addTrack(seq, false);
@@ -1011,7 +1012,7 @@ void Editor::paintNewSequence(const Rect& card) {
     choiceField("ns:colour", {fx, y, fw, 24}, {"Rec. 709"}, d.choice["colour"]);
     y += 32;
     label("Display format");
-    const std::string tcLabel = std::string(kRates[std::size_t(std::clamp(d.choice["rate"], 0, 7))].label).substr(0, 5) + " fps timecode";
+    const std::string tcLabel = std::string(kRates[std::size_t(std::clamp(d.choice["rate"], 0, int(std::size(kRates)) - 1))].label).substr(0, 5) + " fps timecode";
     choiceField("ns:display", {fx, y, fw, 24}, {tcLabel}, d.choice["rate-display"]);
     y += 34;
     section("AUDIO");

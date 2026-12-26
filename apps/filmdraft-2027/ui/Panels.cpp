@@ -131,7 +131,7 @@ void Editor::paintPanelBody(const std::string& id, const Rect& bIn) {
     // left to right. Mirroring is switched off around the panel and its box is mirrored by hand, which is the same
     // thing QML does with LayoutMirroring.enabled: false on the part that holds the time.
     const bool keepsDirection = id == "timeline" || id == "program" || id == "source" || id == "reference_monitor" ||
-                                id == "timecode" || id == "audio_meters";  // left is left in every language
+                                id == "timecode" || id == "audio_meters" || id == "spectral";  // left is left in every language
     Rect b = bIn;
     if (m_rtl && keepsDirection) {
         b.x = m_w - bIn.x - bIn.w;
@@ -155,6 +155,7 @@ void Editor::paintPanelBody(const std::string& id, const Rect& bIn) {
     else if (id == "color_controls") paintColorControls(b);
     else if (id == "clip_grid") paintClipGrid(b);
     else if (id == "scopes") paintScopes(b);
+    else if (id == "spectral") paintSpectral(b);
     else if (id == "audio_mixer") paintAudioMixer(b);
     else if (id == "essential_sound") paintEssentialSound(b);
     else if (id == "text") paintTextPanel(b, false);
@@ -801,7 +802,9 @@ void Editor::paintProject(const Rect& b) {
         command("New Bin");
     });
     m_nextHits.back().tip = shownText("New Bin");
-    iconButton("prj:new", "plus", place(rx - step), S::smallIcon, C::text, [this] { importDialog(); });
+    iconButton("prj:new", "plus", place(rx - step), S::smallIcon, C::text, [this, at = place(rx - step)] {
+        if (const std::string cmd = menu(newItemRows(false), at.x, at.bottom() + 4); !cmd.empty()) command(cmd);
+    });
     m_nextHits.back().tip = shownText("New Item");
     iconButton("prj:trash", "trash", place(rx), S::smallIcon, m_selectedMedia >= 0 || m_pickedSequence ? C::text : C::textOff, [this] {
         clearProjectChoice();
@@ -1103,7 +1106,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
             sequenceHits(h, r.id);
         } else {
             h.down = [this, item = r.item](const Mouse& m0) { carryMedia(item, m0); };
-            h.dbl = [this, item = r.item](const Mouse&) { openInSource(item); };
+            h.dbl = [this, item = r.item](const Mouse&) { if (!colourMatte(item)) openInSource(item); };
             h.right = [this, item = r.item](const Mouse& m) {
                 if (!isPicked(item)) pickMedia(item, 0);
                 projectItemMenu(item, m.x, m.y);
@@ -1237,7 +1240,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         tile.h += 26;
         auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom(), area.bottom()) - std::max(tile.y, area.y))}, id);
         h.down = [this, i](const Mouse& m0) { carryMedia(i, m0); };
-        h.dbl = [this, i](const Mouse&) { openInSource(i); };
+        h.dbl = [this, i](const Mouse&) { if (!colourMatte(i)) openInSource(i); };
         h.right = [this, i](const Mouse& m) {
             if (!isPicked(i)) pickMedia(i, 0);
             projectItemMenu(i, m.x, m.y);
@@ -1510,6 +1513,7 @@ void Editor::carrySource(int mode, const Mouse& m0) {
             m_carriedIcon.clear();
             m_snapLine.reset();
             if (!m_project || m_src.path.empty() || m_src.offline) return;
+            sourceIntoProject();
             const bool wantV = mode != 2 && m_src.hasVideo;
             const bool wantA = mode != 1 && m_src.hasAudio;
             if (!wantV && !wantA) return;
@@ -2299,7 +2303,7 @@ void Editor::clipMenu(qd_id clip, float x, float y) {
         "Edit Original", "Replace With Clip>", "",
         "Enable", "Unlink", "Group", "Ungroup", "Synchronize…", "Merge Clips…", "Nest…", "Make Subsequence", "Multi-Camera>", "",
         "Label>", "",
-        "Speed/Duration…", "Remix>", "Scene Edit Detection…", "Audio Gain…", "Audio Channels…", "Frame Hold Options…", "Add Frame Hold", "Insert Frame Hold Segment", "Set to Frame Size", "Scale to Frame Size", "Fill Frame", "Join Through Edits", "Adjustment Layer", "",
+        "Speed/Duration…", "Remix>", "Scene Edit Detection…", "Audio Gain…", "Audio Channels…", "Measure Loudness…", "Fill Gaps with Room Tone", "Frame Hold Options…", "Add Frame Hold", "Insert Frame Hold Segment", "Set to Frame Size", "Scale to Frame Size", "Fill Frame", "Join Through Edits", "Adjustment Layer", "",
         "Link Media…", "Make Offline…", "Rename…", "Make Subclip…", "Reveal in Finder…", "Reveal in Project", "Properties"};
     m_focus = "timeline";
     std::vector<MenuItem> items;

@@ -64,6 +64,20 @@ private:
     std::string m_from, m_to;
 };
 
+class HabitCommand final : public Command {
+public:
+    HabitCommand(Sequence& seq, bool Sequence::* habit, bool on) : m_seq(seq), m_habit(habit), m_on(on), m_was(seq.*habit) {}
+    std::string name() const override { return m_habit == &Sequence::softCuts ? "Soft Audio Cuts" : "Automation Follows Clips"; }
+    Result<void> redo() override { return set(m_on), Result<void>{}; }
+    void undo() override { set(m_was); }
+
+private:
+    void set(bool on) { m_seq.*m_habit = on, m_seq.touch(); }
+    Sequence& m_seq;
+    bool Sequence::* m_habit;
+    bool m_on, m_was;
+};
+
 class RemoveCommand final : public Command {
 public:
     RemoveCommand(Project& project, SequencePtr seq) : m_project(project), m_seq(std::move(seq)) {}
@@ -93,6 +107,10 @@ Result<void> Editor::setSequenceFormat(Sequence& seq, const Format& to, bool sca
     if (to.width == seq.width && to.height == seq.height && to.frameRate.fps == seq.frameRate.fps && to.sampleRate == seq.audioFormat.sampleRate)
         return {};
     return m_history.push(std::make_unique<FormatCommand>(seq, to, scaleMotion));
+}
+
+Result<void> Editor::setSoundHabit(Sequence& seq, bool Sequence::* habit, bool on) {
+    return m_history.push(std::make_unique<HabitCommand>(seq, habit, on));
 }
 
 Result<void> Editor::renameSequence(Sequence& seq, const std::string& name) {

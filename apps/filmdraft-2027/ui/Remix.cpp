@@ -1,6 +1,8 @@
 // Music made to fit: the Remix tool, Essential Sound > Duration, and the seams of a remixed clip on the timeline.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
 #include <set>
 
 #include "Editor.h"
@@ -11,6 +13,12 @@ using namespace draftui;
 using qd::Json;
 
 std::string timecode(double seconds, double fps);  // Panels.cpp
+
+namespace {
+namespace fs = std::filesystem;
+fs::path pathOf(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+std::string textOf(const fs::path& p) { const auto u = p.u8string(); return {u.begin(), u.end()}; }
+}  // namespace
 
 bool Editor::canRemix(const ClipView& c) const {
     return c.track < m_tracks.size() && !m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind == "media" && !c.media.empty() && !c.reverse && !c.remapped;
@@ -50,6 +58,99 @@ void Editor::remixClip(qd_id clip, double seconds, double segments, double varia
     }, [this, make](const std::string& why) {
         if (why.empty()) return make();
         if (!m_workCancel) (void)m_host.ask("Remix", why, 1);
+        edited();
+    });
+}
+
+// Listened to on a thread of its own, however long the recordings are; then one step on the timeline.
+void Editor::syncBySound(std::vector<qd_id> clips, bool drift) {
+    if (m_rendering || m_exporting || !m_project) return;
+    const auto found = std::make_shared<std::string>();
+    runWork("Synchronize", m_seqName, [this, p = m_project, seq = m_seq, clips, drift, found](const std::function<void(double)>& tell) {
+        struct Told { Editor* ed; const std::function<void(double)>* tell; } told{this, &tell};
+        const auto pass = [](double v, void* user) {
+            const auto* t = static_cast<const Told*>(user);
+            (*t->tell)(v);
+            return t->ed->m_workCancel ? 0 : 1;
+        };
+        if (const char* places = qd_clips_listen(p, seq, clips.data(), int(clips.size()), drift, pass, &told)) return *found = places, std::string();
+        return std::string(qd_last_error());
+    }, [this, found](const std::string& why) {
+        if (m_workCancel) return edited();
+        std::string said = why;
+        if (said.empty() && qd_clips_place_sounds(m_project, m_seq, found->c_str()) != 1) said = qd_last_error();
+        if (said.empty()) {  // which ones share no sound with the others
+            const auto read = Json::parse(*found);
+            for (const Json& one : read.value().asArray())
+                if (const auto c = std::ranges::find(m_clips, qd_id(std::strtoull(one.at("clip").asString().c_str(), nullptr, 10)), &ClipView::id); c != m_clips.end() && !one.at("found").asBool()) said += (said.empty() ? shownText("No sound in common") + ": " : ", ") + c->name;
+        }
+        edited();
+        if (!said.empty()) (void)m_host.ask("Synchronize", said, 1);
+    });
+}
+
+// The empty stretches between the clips of an audio track, inside In and Out where they are set.
+std::vector<std::pair<double, double>> Editor::soundGaps(std::size_t track) const {
+    std::vector<std::pair<double, double>> all, out;
+    for (const auto& c : m_clips)
+        if (c.track == track) all.emplace_back(c.start, c.start + c.duration);
+    std::ranges::sort(all);
+    const double least = 0.5 / std::max(1.0, m_fps), in = m_in >= 0 ? m_in : 0, end = m_out > in ? m_out : 1e9;
+    for (std::size_t i = 0; i + 1 < all.size(); ++i) {
+        const double from = std::max(in, all[i].second), to = std::min(end, all[i + 1].first);
+        if (to - from > least) out.emplace_back(from, to);
+    }
+    return out;
+}
+
+// The room of the chosen clip, laid into the gaps of its track as clips of their own.
+void Editor::fillRoomTone() {
+    const auto it = std::ranges::find_if(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && c.kind == "media" && !c.media.empty() && !m_tracks[c.track].video && !m_tracks[c.track].locked; });
+    if (it == m_clips.end() || m_rendering || m_exporting) return;
+    const auto gaps = soundGaps(it->track);
+    if (gaps.empty()) return;
+    double longest = 0, whole = 0;
+    for (const auto& [a, z] : gaps) longest = std::max(longest, z - a), whole += z - a;
+    const double seconds = std::clamp(whole, longest, std::max(120.0, longest));
+    fs::path dir = m_projectPath.empty() ? pathOf(m_host.documentsDir()) / "FilmDraft Pro" : pathOf(m_projectPath).parent_path();
+    dir /= "Room Tones";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    fs::path file;
+    for (int n = 1; n < 10000; ++n) {
+        char number[32];
+        std::snprintf(number, sizeof number, "Room Tone %02d.wav", n);
+        if (file = dir / number; !fs::exists(file, ec)) break;
+    }
+    // The whole file, when time in the clip does not run evenly; else the part it uses.
+    const bool even = it->pieces.empty() && !it->remapped;
+    double from = even ? it->sourceIn : 0, to = even ? it->sourceIn + it->duration * std::fabs(it->speed) : 0;
+    for (const auto& m : m_media)
+        if (m.path == it->media && !even) to = m.duration;
+    if (to <= from) to = from + it->duration;
+    runWork("Room Tone", it->name, [this, p = m_project, path = it->media, from, to, seconds, out = textOf(file)](const std::function<void(double)>& tell) {
+        struct Told { Editor* ed; const std::function<void(double)>* tell; } told{this, &tell};
+        const auto pass = [](double v, void* user) {
+            const auto* t = static_cast<const Told*>(user);
+            (*t->tell)(v);
+            return t->ed->m_workCancel ? 0 : 1;
+        };
+        return qd_room_tone_make(p, path.c_str(), from, to, seconds, out.c_str(), pass, &told) == 1 ? std::string() : std::string(qd_last_error());
+    }, [this, gaps, seconds, out = textOf(file), track = m_tracks[it->track].id](const std::string& why) {
+        if (m_workCancel) return;
+        if (!why.empty()) return void(m_host.ask("Room Tone", why, 1));
+        qd_history_group(m_project, 1, "Room Tone");
+        importFiles({out});
+        double at = 0;  // another part of the tone in each gap
+        for (const auto& [a, z] : gaps) {
+            if (at + (z - a) > seconds) at = 0;
+            if (!qd_clip_add_media(m_project, m_seq, track, out.c_str(), a, at, z - a)) {
+                (void)m_host.ask("Room Tone", qd_last_error(), 1);
+                break;
+            }
+            at += z - a;
+        }
+        qd_history_group(m_project, 0, nullptr);
         edited();
     });
 }

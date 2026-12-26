@@ -159,8 +159,6 @@ void Editor::createMulticam(const std::string& sequenceName) {
     edited();
 }
 
-// One audio track's own mix. qd_sequence_measure_loudness measures the whole sequence, so every other audio track is
-// muted for the measurement and put back exactly as it was: a normalize must not leave the mix changed.
 // The audio track a clip sits on, or 0 when the clip is not on an audio track (or is not in the view yet).
 qd_id Editor::trackOfClip(qd_id clip) const {
     for (const auto& c : m_clips)
@@ -168,20 +166,14 @@ qd_id Editor::trackOfClip(qd_id clip) const {
     return 0;
 }
 
-double Editor::measureTrackLufs(qd_id track, bool& ok) {
+// One audio track, or one clip, whatever else plays with it.
+double Editor::measureTrackLufs(qd_id track, bool& ok, qd_id clip) {
     ok = false;
     if (!m_project || m_seq == 0) return 0;
-    std::vector<qd_id> silenced;  // the tracks this measurement muted, to be put back unmuted
-    for (const auto& t : m_tracks) {
-        if (t.video || t.id == track || t.muted) continue;
-        if (qd_track_hold_level(m_project, m_seq, t.id, "volume", -96, 1) == 1) silenced.push_back(t.id);
-    }
-    qd_loudness l{};
-    const int r = qd_sequence_measure_loudness(m_project, m_seq, m_in >= 0 ? m_in : 0.0, m_out > m_in ? m_out : 0.0, &l);
-    for (qd_id id : silenced) qd_track_hold_level(m_project, m_seq, id, "volume", 0, 0);
-    if (!r) return 0;
-    ok = true;
-    return l.integrated;
+    const char* found = qd_sound_measure_json(m_project, m_seq, track, clip, !clip && m_in >= 0 ? m_in : 0.0, !clip && m_out > m_in ? m_out : 0.0, nullptr, nullptr);
+    const auto read = found ? Json::parse(found) : qd::Result<Json>(qd::makeError("silence"));
+    ok = read && read.value().at("integrated").isNumber();
+    return ok ? read.value().at("integrated").asNumber() : 0;
 }
 
 // Clip > Audio Options > Auto Ducking: while the other audio tracks are talking, this clip goes down to the level
@@ -282,6 +274,41 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
         if (qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), at) != 1) { why = lastError(); return false; }
     edited();
     return true;
+}
+
+void Editor::measureSound(int what) {
+    if (m_rendering || m_exporting || !m_project || !m_seq) return;
+    qd_id clip = 0, track = 0;
+    for (const auto& c : m_clips)
+        if (!clip && m_selected.count(c.id) && trackOfClip(c.id)) clip = c.id, track = trackOfClip(c.id);
+    if (!clip) what = 2;
+    const auto found = std::make_shared<std::string>();
+    const double from = what && m_in >= 0 ? m_in : 0, to = what && m_out > std::max(0.0, m_in) ? m_out : 0;
+    runWork("Measure Loudness", m_seqName, [this, p = m_project, seq = m_seq, clip = what == 0 ? clip : 0, track = what == 1 ? track : 0, from, to, end = m_duration, found](const std::function<void(double)>& tell) {
+        struct Told { Editor* ed; const std::function<void(double)>* tell; } told{this, &tell};
+        const auto pass = [](double v, void* user) {
+            const auto* t = static_cast<const Told*>(user);
+            (*t->tell)(v);
+            return t->ed->m_workCancel ? 0 : 1;
+        };
+        const char* got = qd_sound_measure_json(p, seq, track, clip, from, from > 0 && to <= from ? end : to, pass, &told);
+        if (got) *found = got;
+        return got ? std::string() : std::string(qd_last_error());
+    }, [this, what, found](const std::string& why) {
+        if (m_workCancel) return;
+        if (!why.empty()) return void(m_host.ask("Measure Loudness", why, 1));
+        const auto read = Json::parse(*found);
+        if (!read) return;
+        Dialog d;
+        d.kind = "measured", d.w = 340, d.h = 320;
+        d.choice["what"] = what;
+        for (const char* k : {"integrated", "range", "momentary", "shortTerm", "truePeak", "samplePeak", "rms"}) {
+            const Json& v = read.value().at(k);
+            d.text[k] = v.isNumber() ? fixed1(v.asNumber()) : "-∞";
+        }
+        m_dialog = std::move(d);
+        m_host.invalidate();
+    });
 }
 
 void Editor::openClipDialog(const std::string& kind) {
@@ -387,6 +414,8 @@ void Editor::openClipDialog(const std::string& kind) {
         if (sel.size() < 2) return;
         d.w = 380;
         d.h = 226;
+        d.flag["drift"] = true;
+        d.h = 254;
         d.choice["by"] = 3;  // the sound: what two cameras of one scene have in common
     } else if (kind == "frame-hold") {
         qd_id clip = 0;
@@ -532,6 +561,7 @@ void Editor::paintClipDialog(const Rect& card) {
         const char* ways[] = {"Clip Start", "Clip End", "Clip Marker", "Audio"};
         for (int i = 0; i < 4; ++i)
             radio("dlg:sync" + std::to_string(i), card.x + 16, card.y + 56 + float(i) * 28, d.choice["by"] == i, ways[i], [this, i] { m_dialog->choice["by"] = i; });
+        checkBox("dlg:drift", card.x + 38, card.y + 56 + 4 * 28, d.flag["drift"], "Correct Drift", d.choice["by"] == 3);
     } else if (d.kind == "frame-hold") {
         dialogFrame(card, "Frame Hold Options");
         checkBox("dlg:on", card.x + 16, card.y + 56, d.flag["on"], "Hold On");
@@ -570,6 +600,20 @@ void Editor::paintClipDialog(const Rect& card) {
         textField("nt:target", {card.x + 140, card.y + 55, 80, 24}, d.text["target"]);
         text("LUFS", {card.x + 228, card.y + 60, 40, 14}, 12, C::textMuted);
         ownText(shownText("Measured now") + ": " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "measured") {
+        dialogFrame(card, "Measure Loudness");
+        choiceField("ml:what", {card.x + 16, card.y + 52, card.w - 32, 24}, {"Clip", "Track", "Sequence"}, d.choice["what"], [this](int i) {
+            m_dialog.reset();
+            measureSound(i);
+        });
+        float y = card.y + 92;
+        struct Row { const char *name, *key, *unit; };
+        for (const auto& [name, key, unit] : {Row{"Integrated Loudness", "integrated", "LUFS"}, Row{"Loudness Range", "range", "LU"}, Row{"Momentary Maximum", "momentary", "LUFS"}, Row{"Short-term Maximum", "shortTerm", "LUFS"},
+                                              Row{"True Peak", "truePeak", "dBTP"}, Row{"Sample Peak", "samplePeak", "dBFS"}, Row{"RMS", "rms", "dBFS"}}) {
+            text(name, {card.x + 16, y, 180, 14}, 12, C::textMuted);
+            ownText(d.text[key] + " " + unit, {card.right() - 136, y, 120, 14}, 12, C::textStrong, 400, 2);
+            y += 24;
+        }
     } else if (d.kind == "auto-duck") {
         dialogFrame(card, "Auto Ducking");
         text("Duck to", {card.x + 16, card.y + 60, 90, 14}, 12, C::textMuted);
@@ -798,6 +842,12 @@ bool Editor::acceptClipDialog() {
         std::set<qd_id> links;  // the picture and the sound of one take move as one: the engine takes the rest along
         for (const ClipView* c : on)
             if (!m_linked || !c->link || links.insert(c->link).second) order.push_back(c->id);
+        if (d.choice.at("by") == 3) {
+            const bool drift = d.flag.at("drift");
+            m_dialog.reset();
+            syncBySound(std::move(order), drift);
+            return true;
+        }
         ok = qd_clips_synchronize(m_project, m_seq, order.data(), int(order.size()), d.choice.at("by")) == 1;
         if (!ok) why = lastError();
     } else if (d.kind == "frame-hold") {

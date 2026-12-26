@@ -398,6 +398,7 @@ Json Clip::toJson() const {
         r["segments"] = double(remix->segments), r["variations"] = double(remix->variations);
         j["remix"] = std::move(r);
     }
+    if (!repairs.empty()) j["repairs"] = audio::repairsJson(repairs);
     if (keepOut > Time{}) j["keepIn"] = timeToJson(keepIn), j["keepOut"] = timeToJson(keepOut);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (source == Kind::Media) {
@@ -510,6 +511,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->start = timeFromJson(j.at("start"));
     c->duration = timeFromJson(j.at("duration"));
     c->sourceIn = timeFromJson(j.at("sourceIn"));
+    c->repairs = audio::readRepairs(j.at("repairs"));
     if (const Json& r = j.at("remix"); r.isObject()) {
         Remix m;
         for (const Json& p : r.at("pieces").asArray())
@@ -920,6 +922,8 @@ Json Sequence::toJson() const {
     j["fps"] = timeToJson(frameRate.fps);
     j["sampleRate"] = audioFormat.sampleRate;
     j["channels"] = audioFormat.channels;
+    if (softCuts) j["softCuts"] = true;
+    if (automationFollows) j["automationFollows"] = true;
     j["background"] = valueToJson(background);
     Json v = Json::array(), a = Json::array();
     for (const auto& t : videoTracks) v.push(t->toJson());
@@ -962,6 +966,8 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
     s->audioFormat.sampleRate = static_cast<int>(j.at("sampleRate").asInt(48000));
     s->audioFormat.channels = static_cast<int>(j.at("channels").asInt(2));
     valueFromJson(j.at("background"), s->background);
+    s->softCuts = j.at("softCuts").asBool(false);
+    s->automationFollows = j.at("automationFollows").asBool(false);
     for (const auto& tj : j.at("videoTracks").asArray()) {
         auto t = Track::fromJson(tj);
         if (!t) return t.error();

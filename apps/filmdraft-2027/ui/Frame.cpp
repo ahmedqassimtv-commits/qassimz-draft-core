@@ -335,12 +335,16 @@ std::vector<MenuItem> Editor::barItems(int index) {
         it.shortcut = std::move(shortcut);
         return it;
     };
-    if (auto* n = sub("New")) n->items = {row("Project…", "Project…", "Ctrl+Alt+N"), row("Sequence…", "Sequence…", "Ctrl+N")};
+    if (auto* n = sub("New")) n->items = newItemRows(true);
     if (auto* r = sub("Open Recent")) {
         r->items.clear();
         for (const auto& p : recent()) r->items.push_back(row(u8name(p, true), "open:" + p));
     }
-    if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
+    if (auto* e = sub("Export")) {
+        draftui::MenuItem line;
+        line.separator = true;
+        e->items = {row("Media…", "Media…", "Ctrl+M"), line, row("Markers…", "Export Markers…"), line, row("EDL…", "timeline:edl"), row("Final Cut Pro XML…", "timeline:xml"), row("FCPXML…", "timeline:fcpxml"), row("OpenTimelineIO…", "timeline:otio")};
+    }
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
     if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T"), row("Vertical Text", "newlayer:Vertical Text"), row("Rectangle", "newlayer:Rectangle", "Ctrl+Alt+R"), row("Ellipse", "newlayer:Ellipse", "Ctrl+Alt+E"), row("Polygon", "newlayer:Polygon"), row("Star", "newlayer:Star"), row("From File…", "newlayer:From File")};
     // Help: the Draft Space account (sign-in; the boards' Help menu has no row for it)
@@ -1039,6 +1043,18 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         if (!plays.enabled) plays.reason = gone.reason = "choose an effect first";
         else plays.checked = effectPlays(chosen->fx);
         for (const MenuItem& it : {line, all, plays, gone, none, line, timed, pin}) items.push_back(it);
+    }
+    if (panel == "audio_mixer" || panel == "timeline") {
+        MenuItem line;
+        line.separator = true;
+        items.push_back(line);
+        for (const char* habit : {"Soft Audio Cuts", "Automation Follows Clips"}) {
+            MenuItem row;
+            row.label = row.command = habit;
+            row.enabled = enabled(habit), row.checked = row.enabled && checked(habit);
+            if (!row.enabled) row.reason = "open a sequence first";
+            items.push_back(row);
+        }
     }
     if (panel == "program" || panel == "source")
         for (MenuItem& it : monitorRows(panel == "program")) items.push_back(std::move(it));

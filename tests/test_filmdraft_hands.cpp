@@ -23,6 +23,7 @@
 #include "../apps/shared/Curve.h"
 #include "draftui/Canvas.h"
 #include "qd/audio/AudioBuffer.h"
+#include "qd/audio/RoomTone.h"
 #include "qd/image/ImageOps.h"
 #include "qd/media/Media.h"
 
@@ -4453,4 +4454,90 @@ FTEST(filmdraft_music_is_made_to_fit) {
     FCHECK(std::fabs(d.at(clip).length - was) < 3);
     d.ed.command("Revert Remix");
     FCHECK(is(d.at(clip), 0, 24));
+}
+
+// Spectral Repair: a place drawn over a whistle takes it out of the clip; it is moved, changed, deleted and undone. Fill Gaps with
+// Room Tone and Measure Loudness work on the same clip, whatever plays beside it.
+FTEST(filmdraft_a_whistle_is_drawn_out_of_a_clip) {
+    Desk d("fd_hand_spectral");
+    if (!d.ready || !qd::mediaBackendAvailable()) return;
+    qd_project* p = d.ed.projectForTests();
+    const std::string file = (fs::temp_directory_path() / "qd-hands-whistle.wav").string();
+    {
+        qd::AudioBuffer a(48000 * 6, 1);
+        unsigned dice = 1;
+        for (std::size_t i = 0; i < a.frames(); ++i) {
+            const double t = double(i) / 48000;
+            dice = dice * 1103515245u + 12345u;
+            a.data()[i] = float((t < 4 ? 0.1 * std::sin(6.2831853 * 300 * t) : 0) + 0.002 * (double(dice >> 16 & 0x7FFF) / 16384 - 1) + (t > 2 && t < 3 ? 0.4 * std::sin(6.2831853 * 3000 * t) : 0));
+        }
+        FCHECK(qd::audio::writeWav(file, a, 48000).ok());
+    }
+    qd_id track = 0, other = 0;
+    const auto tracks = qd::Json::parse(qd_sequence_tracks_json(p, d.seq)).value();
+    for (const auto& t : tracks.asArray())
+        if (t.at("kind").asString() == "audio") (track ? other : track) = qd_id(std::stoull(t.at("id").asString()));
+    const qd_id clip = qd_clip_add_media(p, d.seq, track, file.c_str(), 0, 0, 6), after = qd_clip_add_media(p, d.seq, track, file.c_str(), 9, 0, 4);
+    FCHECK(clip != 0 && after != 0);
+    d.host.queued = true;
+    const auto settle = [&] {
+        for (int i = 0; i < 400 && (d.ed.workingForTests() || i < 3); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20)), d.host.pump();
+        d.ed.spectralMade(true);
+        d.paint();
+    };
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+    d.ed.command("Spectral Repair");
+    d.paint();
+    settle();
+    const auto asked = [&](const std::string& what, const std::string& more) {
+        const std::string q = "{\"id\":1,\"method\":\"" + what + "\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\"" + more + "}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const auto measured = [&](qd_id one) { return qd::Json::parse(qd_sound_measure_json(p, d.seq, 0, one, 0, 0, nullptr, nullptr)).value(); };
+    const double loud = measured(clip).at("samplePeak").asNumber();
+    FCHECK(loud > -7);
+    draftui::Rect ground{};
+    for (const auto& h : d.ed.hitsForTests())
+        if (h.id == "spec:ground") ground = h.r;
+    FCHECK(ground.w > 100 && ground.h > 60);
+    if (ground.w <= 100) return;
+    const auto yOf = [&](double hz) { return ground.bottom() - float(std::log(hz / 40) / std::log(500.0)) * ground.h; };
+    d.drag(ground.x + ground.w * 1.95f / 6, yOf(4000), ground.x + ground.w * 3.05f / 6, yOf(2200));
+    settle();
+    const auto places = [&] {
+        const auto j = asked("clip.get", ",\"clip\":\"" + std::to_string(clip) + "\"");
+        return j.at("repairs").isArray() ? j.at("repairs").size() : 0;
+    };
+    FCHECK(places() == 1);
+    FCHECK(measured(clip).at("samplePeak").asNumber() < -18);  // the whistle is gone, the tone of 0.1 is there
+    float x = 0, y = 0;
+    FCHECK(d.ed.controlPoint("spec:place:0", &x, &y) && d.ed.controlPoint("spec:v:Amount", &x, &y));
+    d.ed.command("Clear");  // Delete is for the place now, not for the clip
+    settle();
+    FCHECK(places() == 0 && d.at(clip).length > 5.9);
+    d.ed.command("Undo");
+    settle();
+    FCHECK(places() == 1);
+
+    FCHECK(d.ed.enabledForTests("Fill Gaps with Room Tone"));
+    d.ed.command("Fill Gaps with Room Tone");
+    settle();
+    const auto now = asked("timeline.get", "");
+    int filled = 0;
+    for (const auto& t : now.at("audioTracks").asArray())
+        for (const auto& c : t.at("clips").asArray())
+            if (std::fabs(c.at("start").asNumber() - 6) < 0.01 && std::fabs(c.at("duration").asNumber() - 3) < 0.05) ++filled;
+    FCHECK(filled == 1);
+    d.ed.command("Undo");
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+
+    // A second sound beside it does not change what the clip measures.
+    const double alone = measured(clip).at("integrated").asNumber();
+    if (other) FCHECK(qd_clip_add_media(p, d.seq, other, file.c_str(), 0, 0, 6) != 0);
+    FCHECK(std::fabs(measured(clip).at("integrated").asNumber() - alone) < 0.01);
+    d.ed.command("Measure Loudness…");
+    settle();
+    FCHECK(d.ed.controlPoint("ml:what", &x, &y));
 }

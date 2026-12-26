@@ -779,6 +779,7 @@ AudioEffectRegistry& AudioEffectRegistry::instance() {
 void registerAudioEffectsBatch3(AudioEffectRegistry& reg);
 void registerAudioEffectsBatch4(AudioEffectRegistry& reg);
 void registerAudioEffectsBatch5(AudioEffectRegistry& reg);
+void registerAudioEffectsRepair(AudioEffectRegistry& reg);
 
 AudioEffectRegistry::AudioEffectRegistry() {
     auto A = [this](std::string t, std::string n, std::string cat, std::string adobe, std::function<AudioEffectPtr()> f) {
@@ -819,6 +820,7 @@ AudioEffectRegistry::AudioEffectRegistry() {
     registerAudioEffectsBatch3(*this);
     registerAudioEffectsBatch4(*this);
     registerAudioEffectsBatch5(*this);
+    registerAudioEffectsRepair(*this);
 }
 
 AudioEffectPtr AudioEffectRegistry::create(const std::string& type) const {

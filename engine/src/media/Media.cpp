@@ -1,5 +1,6 @@
 #include "qd/media/ExternalEncoder.h"
 #include "qd/media/Media.h"
+#include "qd/media/MadeMedia.h"
 #include "qd/media/StillImage.h"
 
 #include <algorithm>
@@ -232,6 +233,7 @@ bool mediaBackendAvailable() {
 }
 
 Result<std::unique_ptr<MediaReader>> openMediaReader(const std::string& path) {
+    if (isMade(path)) return openMade(path);
     // Photos and design files: the hardened qcore readers first. A file they found broken is refused here; only
     // one they decline (an unsupported variant, too large for memory) goes on to FFmpeg.
     if (stillRouteFor(path) == StillRoute::Qcore) {

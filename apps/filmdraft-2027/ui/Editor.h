@@ -586,6 +586,7 @@ public:
             if (c.id == id) return clipLabel(c);
         return {};
     }
+    void spectralMade(bool wait = false);  // the picture of the Spectral Repair panel
     void openSoundWindowForTests(qd_id owner, qd_id effect) { openSoundWindow(owner, effect); }
     // The fx mark of a clip: 0 as it came, 1 changed, 2 with effects, 3 both.
     int fxMarkForTests(qd_id id) const {
@@ -775,6 +776,7 @@ private:
         double keepIn = 0, keepOut = 0;  // Restrict Trims to Subclip: the part of the file its edges stay in; 0: all of it
         std::string media;
         std::vector<std::pair<double, double>> pieces;  // music that was remixed: from .first of the new sound on, .second of the file
+        std::vector<std::array<double, 5>> repairs;  // sounds taken out: from and to in the file, lowest and highest pitch, how much
         double pictureLate = 0;  // while one piece of it is drawn: how far into the clip that is
         qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
@@ -845,6 +847,7 @@ private:
     struct Thumb {
         std::vector<std::uint8_t> px;
         int w = 0, h = 0;
+        double seconds = 0;  // how long the file is, where somebody shows it
         bool asked = false;
         std::uint64_t stamp = 0;
     };
@@ -1110,6 +1113,9 @@ private:
     void rangeStrip(const std::string& id, const char* label, const Rect& r, double lo, double hi, double soft, const std::function<draftui::Color(double)>& paint, std::function<void(double, double, double)> put);
     bool playing() const { return m_pb && qd_playback_is_playing(m_pb); }
 
+    void makeItem(const std::string& kind);  // ItemCommands.cpp: bars, black, a matte, a leader, an adjustment layer
+    bool colourMatte(int item);
+    std::vector<draftui::MenuItem> newItemRows(bool all) const;
     void pickColour(const std::string& what);
     void colourPicked(float x, float y);
     void applyAuto(double intensity);
@@ -1461,7 +1467,7 @@ private:
     // The kinds ClipDialogs.cpp draws and answers. One list: a kind missing from either of two lists was a dialog that
     // dimmed the program and drew nothing.
     static bool isClipDialog(std::string_view kind) {
-        for (const std::string_view k : {"speed", "gain", "nest", "proxies", "export-frame", "multicam", "normalize-track", "auto-duck", "paste-attrs",
+        for (const std::string_view k : {"speed", "gain", "nest", "proxies", "export-frame", "multicam", "normalize-track", "auto-duck", "measured", "paste-attrs",
                                          "remove-attrs", "sync", "frame-hold", "guide"})
             if (k == kind) return true;
         return isToolDialog(kind);
@@ -1780,6 +1786,7 @@ private:
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
+    void syncBySound(std::vector<qd_id> clips, bool drift);  // the first stays, the others come to it (Remix.cpp)
     // Music made to last another time (Remix.cpp).
     bool canRemix(const ClipView& c) const;
     void remixClip(qd_id clip, double seconds, double segments, double variations, double start = -1);
@@ -1874,7 +1881,10 @@ private:
     void createMulticam(const std::string& name);  // Sequence > Create Multi-Camera: one video track per selected clip
     std::string timelineName() const;              // the open sequence's name
     qd_id m_multicamSource = 0;                    // the sequence the multicam dialog was opened from
-    double measureTrackLufs(qd_id track, bool& ok);  // one audio track's own mix, other tracks muted for it
+    double measureTrackLufs(qd_id track, bool& ok, qd_id clip = 0);  // one audio track alone, or one clip alone
+    void measureSound(int what);  // Measure Loudness: 0 the clip, 1 its track, 2 the sequence; from In to Out where they are set
+    void fillRoomTone();
+    std::vector<std::pair<double, double>> soundGaps(std::size_t track) const;
     qd_id trackOfClip(qd_id clip) const;  // the audio track a clip sits on, or 0 when it is not on one
     void normalizeMixTrack();  // Clip > Audio Options > Normalize Mix Track
     bool autoDuck(double level, double under, double fade, std::string& why);  // Clip > Audio Options > Auto Ducking
@@ -2339,7 +2349,9 @@ private:
     std::size_t sandboxFinished() const { return m_sandboxFinished; }
     const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
     int sandboxState() const { return m_sandboxState; }  // 0 not started, 3 starting, 1 running, 2 unavailable
+    void sourceIntoProject();
     void openInSource(int media);
+    void openInSource(const MediaView& of);
     // Reading a file, its sound and its first picture takes as long as the disk and the file take: the parts of the Source
     // monitor are made on a thread of their own, and put in place by tick(). What it showed before is taken down the same way.
     struct SourceOpening {
@@ -2718,6 +2730,55 @@ private:
         ~ScopeWork() { if (thread.joinable()) thread.join(); }
     };
     std::unique_ptr<ScopeWork> m_scopeWork;
+    // Sequences.cpp: what a sequence shows, on its tile in the project
+    struct SequencePicture {
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0;
+        std::uint64_t stamp = 0;
+        long long asked = 0;  // at which change of the project
+    };
+    struct SequencePictureWork {
+        qd_id sequence = 0;
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0;
+        std::atomic<bool> done{false};
+        std::thread thread;
+        ~SequencePictureWork() { if (thread.joinable()) thread.join(); }
+    };
+    std::map<qd_id, SequencePicture> m_seqPictures;
+    std::unique_ptr<SequencePictureWork> m_seqPictureWork;
+    long long m_changes = 0;  // goes up with every change, and with undo
+    void askSequencePicture(qd_id sequence, double duration);
+    void sequencePictureMade(bool wait = false);
+    void exportTimeline(const std::string& kind);  // ProjectTools.cpp: edl, xml, fcpxml, otio
+    void exportMarkers();
+    // SpectralPanel.cpp
+    struct SpectralWork {
+        qd_id clip = 0;
+        double from = 0, to = 0;
+        int wide = 0, high = 0;
+        std::vector<std::uint8_t> seen;
+        std::atomic<bool> done{false}, stop{false};
+        std::thread thread;
+        ~SpectralWork() { stop = true; if (thread.joinable()) thread.join(); }
+    };
+    struct SpectralView {
+        qd_id clip = 0, shownClip = 0;
+        double from = 0, to = 0, shownFrom = 0, shownTo = 0;  // seconds of the file
+        bool whole = true;
+        int wide = 0, high = 0, chosen = -1;
+        int pulling = -2;  // -2 nothing, -1 a new place, else which one
+        std::array<double, 4> pulled{};
+        std::vector<std::uint8_t> shown, rgba;
+        std::string key, drawn;
+        std::uint64_t stamp = 0, pictures = 0;
+    };
+    SpectralView m_spec;
+    std::unique_ptr<SpectralWork> m_specWork;
+    const ClipView* spectralClip() const;
+    void setRepairs(qd_id clip, const std::vector<std::array<double, 5>>& places);
+    bool removeRepair();
+    void paintSpectral(const Rect& b);
     void scopesMeasured(bool wait = false);
     std::chrono::steady_clock::time_point m_scopeAgain{};  // when one that could not be measured is tried once more
     std::string m_carriedType;  // the effect in the hand
@@ -2927,7 +2988,22 @@ private:
     // format's defaults instead of being carried across.
     std::string m_exportLastFormat;
     // Media Browser
-    std::string m_browseDir;
+    std::string m_browseDir, m_browseSearch, m_browseLast;
+    std::vector<std::string> m_browseBack, m_browseAhead;
+    int m_browseKind = 0;  // 0 all, 1 video, 2 sound, 3 pictures
+    bool m_browsePrefs = false, m_browseRows = false;
+    float m_browseZoom = 1;
+    struct BrowseList {
+        std::string dir;
+        std::vector<std::string> dirs;
+        std::vector<std::pair<std::string, int>> files;  // and what each is, as m_browseKind says it
+        std::chrono::steady_clock::time_point read{};
+    };
+    BrowseList m_browseList;
+    const BrowseList& browseList();
+    void browseTo(const std::string& dir);
+    void browseOpen(const std::string& path);
+    std::set<std::string> m_onlyLookAt;  // files on their way to the Source monitor, not into the project (m_sandboxLock)
     float m_browseScroll = 0;
 
     // export

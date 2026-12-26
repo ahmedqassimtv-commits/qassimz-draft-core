@@ -180,6 +180,12 @@ QD_API qd_id qd_sequence_at(qd_project* p, int index);
 /* Sequence Settings: the frame, its rate and the sound's rate of a sequence, read and changed. Clips keep their times.
  * scale_motion 1: positions keep their place in the frame in proportion. One undo step. Any pointer may be NULL. */
 QD_API int qd_sequence_format(qd_project* p, qd_id seq, int* width, int* height, int* fps_num, int* fps_den, int* sample_rate);
+/* Two habits of a sequence's sound, saved with it. set: 1 or 0, an undo step of its own unless `quietly`
+ * (a sequence that was just made); -1 only asks. Returns what it is, or
+ * -1 with qd_last_error(). which 0, soft cuts: a clip comes in and goes out over 3 ms where nothing else fades it and the sound
+ * beside it is not simply going on, so a cut does not click. which 1, automation follows: what the mixer wrote over a clip
+ * moves with the clip. */
+QD_API int qd_sequence_sound_habit(qd_project* p, qd_id seq, int which, int set, int quietly);
 QD_API int qd_sequence_set_format(qd_project* p, qd_id seq, int width, int height, int fps_num, int fps_den, int sample_rate,
                                   int scale_motion);
 /* The sequence to open a project on: the one the file recorded, else the first sequence that holds a clip, else
@@ -321,6 +327,12 @@ QD_API int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double fade_i
  * 2 first clip marker, 3 sound (audio cross-correlation, clips at normal speed). Linked clips move along.
  * One undo step. Returns 1, or 0 (qd_last_error). */
 QD_API int qd_clips_synchronize(qd_project* p, qd_id seq, const qd_id* clips, int count, int by);
+/* By sound in two steps, for recordings of any length and level. qd_clips_listen finds where each clip belongs beside
+ * clips[0]: call it from a thread of its own (progress returns 0 to stop); it changes nothing. correct_drift 1: a sound whose
+ * recorder ran at another speed is measured too. Returns JSON [{"clip":"id","start":s,"rate":r,"found":b}], or NULL with
+ * qd_last_error(). qd_clips_place_sounds makes that one undo step; clips that were not found stay where they are. */
+QD_API const char* qd_clips_listen(qd_project* p, qd_id seq, const qd_id* clips, int count, int correct_drift, int (*progress)(double done, void* user), void* user);
+QD_API int qd_clips_place_sounds(qd_project* p, qd_id seq, const char* places_json);
 /* Merge Clips: one video clip and up to sixteen sounds line up as in qd_clips_synchronize and are linked. drop_own_sound 1:
  * the sound that came with the video goes. One undo step. Returns 1, or 0 (qd_last_error). */
 QD_API int qd_clips_merge(qd_project* p, qd_id seq, const qd_id* clips, int count, int by, int drop_own_sound);
@@ -465,6 +477,15 @@ QD_API const char* qd_stabilize_analyze(qd_project* p, qd_id seq, qd_id clip, in
 QD_API int qd_remix_listen(qd_project* p, qd_id seq, qd_id clip, int only_ask, int (*progress)(double done, void* user), void* user);
 QD_API int qd_clip_remix(qd_project* p, qd_id seq, qd_id clip, double seconds, double segments, double variations);
 QD_API int qd_clip_remix_revert(qd_project* p, qd_id seq, qd_id clip);
+/* Sounds taken out of a clip's own sound by the stretch of time and of pitch they fill, with what is before and after carried
+ * through; the file stays as it is. The places are a list of [from, to, lowest, highest, amount]: seconds of the file, Hz, and
+ * 0..1. qd_clip_set_repairs puts a list in place of the clip's ("[]": none), as one step that can be undone; the clip's JSON has
+ * it under "repairs". qd_sound_spectrogram shows a stretch of a file's sound with such a list worked in: `wide` columns of `high`
+ * rows, one byte each, 0..255 for -110..-10 dB, the highest pitch first; row y starts at the pitch
+ * 40 * 500^((high - 1 - y) / high) Hz. Takes its time: call it from a thread of its own; `on` returns 0 to stop.
+ * 1, or 0 with qd_last_error(). */
+QD_API int qd_clip_set_repairs(qd_project* p, qd_id seq, qd_id clip, const char* places);
+QD_API int qd_sound_spectrogram(qd_project* p, const char* path, const char* places, double from, double to, int wide, int high, unsigned char* out, int (*on)(void* user), void* user);
 /* Where the letters of a text stand in the frame at `time`: how many places there are - one for each code point ('\n' counted,
  * '\r' not) and one for its end -, the first `room` of them written to `out`, eight numbers each: the side of the letter reading
  * comes to first (x and y of its top, then of its bottom) and the other side the same. 0: nothing is written there. */
@@ -727,6 +748,11 @@ QD_API const char* qd_project_info_json(qd_project* p);
  * the project is not added twice. Returns {"imported":[ids],"existing":[ids],"failed":[{"path","reason"}]},
  * or NULL with qd_last_error(). */
 QD_API const char* qd_media_import(qd_project* p, const char* const* paths, int count, qd_id bin);
+/* An item of the project that no file holds: kind = "bars" (with a tone of 1 kHz at -12 dB), "black", "matte" (colour 0xRRGGBB),
+ * "clear", "leader" (8 to 2, a beep two seconds before the film) or "adjustment". It has a path as a file has one, by which it is
+ * placed and shown. qd_media_colour_matte gives a matte another colour, wherever it lies on a timeline too. */
+QD_API qd_id qd_media_make(qd_project* p, const char* kind, int width, int height, int fps_num, int fps_den, unsigned colour, qd_id bin);
+QD_API int qd_media_colour_matte(qd_project* p, const char* path, unsigned colour);
 QD_API qd_id qd_bin_add(qd_project* p, const char* name /* NULL or "" = "Bin", "Bin 01"... */, qd_id parent);
 /* A bin that shows whatever in the project has these words in its name or coding. qd_panel_json: "search" on the bin. */
 QD_API qd_id qd_search_bin_add(qd_project* p, const char* words, qd_id parent);
@@ -1072,6 +1098,14 @@ typedef struct qd_loudness {
 } qd_loudness;
 /* Loudness of the mix over [start, end); end <= start measures to the end of the sequence. */
 QD_API int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double end, qd_loudness* out);
+/* The sound of the room in [from, to) seconds of a file, made from its quiet moments as long as is asked for and written to
+ * out_path (WAV, 48 kHz, as many channels as the file has, two at most). Takes its time: call it from a thread of its own;
+ * progress returns 0 to stop. 1, or 0 with qd_last_error(). */
+QD_API int qd_room_tone_make(qd_project* p, const char* path, double from, double to, double seconds, const char* out_path, int (*progress)(double done, void* user), void* user);
+/* The same figures as text, {"integrated","range","truePeak","samplePeak","rms","momentary","shortTerm","seconds"} (null: silence),
+ * of the mix (track and clip 0), of one track alone, or of one clip alone, whatever plays with it. end <= start: all of it.
+ * Takes its time: call it from a thread of its own; progress returns 0 to stop. NULL with qd_last_error(). */
+QD_API const char* qd_sound_measure_json(qd_project* p, qd_id seq, qd_id track, qd_id clip, double start, double end, int (*progress)(double done, void* user), void* user);
 /* Momentary loudness (400 ms window) at each hop across [start, end), for ducking: {"hop":0.05,"from":2.0,
    "lufs":[...]}. A null entry is a hop where nothing was playing. hop <= 0 asks for 0.05 s. */
 QD_API const char* qd_sequence_loudness_envelope_json(qd_project* p, qd_id seq, double start, double end, double hop);

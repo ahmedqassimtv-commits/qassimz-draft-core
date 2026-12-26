@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "qd/media/MadeMedia.h"
 #include "qd/media/Interpretation.h"
 #include "qd/core/Signal.h"
 #include "qd/project/ProjectPanel.h"
@@ -421,6 +422,19 @@ public:
     // reference) by their starts, their ends, their first clip markers, or their sound (cross-correlation of the
     // audio envelopes; the clips must play at normal speed). Linked clips move along. One undo step.
     enum class SyncPoint { ClipStart, ClipEnd, ClipMarker, Audio };
+    Result<void> setSoundHabit(Sequence& seq, bool Sequence::* habit, bool on);  // Sequence::softCuts, automationFollows
+    // By sound in two steps, so the listening can be done on a thread of its own: where each clip belongs, and the edit
+    // that puts them there. The first clip stays; the others may be found by way of each other. drift: a recorder whose
+    // clock ran faster or slower is brought to the first one's (a clip with a picture is only moved). Clips that share no
+    // sound with any other have found = false and stay where they are; an error when that is all of them.
+    struct SoundPlace {
+        ObjectId clip = 0;
+        Time start;
+        double rate = 1;  // how much longer it has to last
+        bool found = false;
+    };
+    Result<std::vector<SoundPlace>> listenTogether(const Sequence& seq, const std::vector<ObjectId>& clipIds, bool drift, const std::function<bool(double)>& tell = {}) const;
+    Result<void> placeSounds(Sequence& seq, std::vector<SoundPlace> places);
     Result<void> synchronize(Sequence& seq, const std::vector<ObjectId>& clipIds, SyncPoint by);
     // Frame Hold Options: hold the clip's picture on the frame it shows at timeline time `at` (or release it
     // when `on` is false); holdFilters also stops its effects and motion there. One undo step.
@@ -497,6 +511,7 @@ public:
     // reported in `failed` and the rest still import. A file already in the project is not added twice.
     Result<ImportReport> importMedia(const std::vector<std::string>& paths, ObjectId bin = 0);
     // A part [in, out) of a file as an item of its own; the file's whole item gives the bin.
+    Result<ObjectId> addMade(MadeItem item, ObjectId bin = 0);  // bars, a matte, a leader...: an item no file holds
     Result<ObjectId> addSubclip(const std::string& path, const std::string& name, Time in, Time out);
     // Its ends and its name. `whole`: it is the whole file again.
     Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
