@@ -254,6 +254,17 @@ STEST(interpret_footage_reads_a_file_at_another_rate) {
         SCHECK(std::abs(turns - 352) <= 2);  // 440 Hz at four fifths
         SCHECK(!reader.value()->compressedFormat());
     }
+    // Whoever is reading a file goes on reading it although an undo lets go of it meanwhile: playback gets the clip after
+    // the next cut ready on its own thread.
+    if (reader) {
+        const std::weak_ptr<qd::MediaReader> watched = reader.value();
+        ed.history().undo();
+        SCHECK(!watched.expired());
+        SCHECK(reader.value()->videoFrame(Rational(1, 2)).ok());
+        reader = qd::makeError("let go");
+        SCHECK(watched.expired());
+        ed.history().redo();
+    }
     auto again = Project::fromJson(project->toJson());
     SCHECK(again.ok() && again.value()->media.probe(file).value().frameRate.fps == Rational(20));
     // Faster than the clip has film for: refused, and nothing has changed.

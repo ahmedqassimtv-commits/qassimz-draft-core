@@ -92,6 +92,13 @@ qd::Result<void> drawField(Canvas& canvas, const Rect& r, std::string_view text,
     return drawBox(canvas, r, text, style, Align::Leading);
 }
 
+void drawColourSquare(Canvas& canvas, float x, float centre, float size, Color colour) {
+    const float px = 1 / canvas.scale().factor(), edge = std::max(px, canvas.onPixel(1));
+    const float side = std::max(3 * edge, canvas.onPixel(size)), x0 = canvas.onPixel(x), y0 = canvas.onPixel(centre - side / 2);
+    canvas.fillRect({x0, y0, side, side}, rgba(0x000000A6));
+    canvas.fillRect({x0 + edge, y0 + edge, side - 2 * edge, side - 2 * edge}, colour);
+}
+
 void drawCheckBox(Canvas& canvas, float x, float y, Check value, bool disabled) {
     const Rect box{x, y, 14, 14};
     if (value == Check::Off) {

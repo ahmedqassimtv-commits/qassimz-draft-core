@@ -21,7 +21,7 @@ using namespace glsl;
 struct Numbers {
     int w = 0, h = 0, mode = 0, seed = 0;
     float t = 0;
-    std::array<float, 20> p{};
+    std::array<float, 26> p{};
 };
 
 struct Kernel {
@@ -143,13 +143,18 @@ const std::vector<Entry>& table() {
         {"fx.image.color_replace", "Color Replace", "Image Control", "Color Replace", F::Light, 11,
          {percent(0, "similarity", "Similarity", 20), tick(3, "solid", "Solid Colors", false), colour(Color(0.8f, 0.1f, 0.1f, 1), 8, "target", "Target Color"), colour(Color(0.1f, 0.3f, 0.8f, 1), 11, "replace", "Replace Color")}},
         {"fx.video.sdr_conform", "SDR Conform", "Video", "SDR Conform", F::Light, 12, {percent(1, "brightness", "Brightness", 100, 0, 400), percent(0, "contrast", "Contrast", 100, 0, 200), percent(2, "soft_knee", "Soft Knee", 50)}},
+        {"fx.opacity.mask", "Opacity Mask", "Keying", "", F::Light, 16, {}},
+        {"fx.color.video_limiter", "Video Limiter", "Color Correction", "Video Limiter", F::Light, 15, {percent(1, "least", "Clip Level Low", 0, 0, 40), percent(0, "most", "Clip Level", 100, 60, 110)}},
         {"fx.keying.color_key", "Color Key", "Keying", "Color Key", F::Light, 13,
          {colour(Color(0.1f, 0.7f, 0.2f, 1), 8, "color", "Key Color"), percent(0, "tolerance", "Color Tolerance", 25), percent(1, "feather", "Edge Feather", 10), tick(3, "invert", "Invert", false)}},
         {"fx.keying.alpha_adjust", "Alpha Adjust", "Keying", "Alpha Adjust", F::Light, 14, {percent(0, "opacity", "Opacity", 100), tick(1, "ignore", "Ignore Alpha", false), tick(2, "invert", "Invert Alpha", false), tick(3, "mask", "Mask Only", false)}},
         // Transform, Distort, Stylize, Transition, Motion
         {"fx.transform.rounded_crop", "Rounded Crop", "Transform", "Rounded Crop", F::Shape, 0,
          {percent(0, "left", "Left", 8), percent(1, "top", "Top", 8), percent(2, "right", "Right", 8), percent(3, "bottom", "Bottom", 8), pixels(4, "roundness", "Roundness", 60, 2000), pixels(7, "feather", "Feather", 0, 500),
-          pixels(5, "border", "Border", 0, 200), colour(white, 8, "color", "Border Color")}},
+          pixels(5, "border", "Border", 0, 200), colour(white, 8, "color", "Border Color"), pixels(11, "offset_x", "Offset X", 0, 4000, -4000), pixels(12, "offset_y", "Offset Y", 0, 4000, -4000),
+          angle(13, 0, "angle", "Angle"), percent(14, "scale", "Scale", 100, 1, 1000), tick(15, "zoom", "Zoom to Crop", false), tick(16, "invert", "Invert Crop", false),
+          tick(17, "symmetrical", "Symmetrical Crop", false), tick(18, "corners", "Custom Roundness", false), pixels(19, "top_left", "Top Left Roundness", 60, 2000), pixels(20, "top_right", "Top Right Roundness", 60, 2000),
+          pixels(21, "bottom_left", "Bottom Left Roundness", 60, 2000), pixels(22, "bottom_right", "Bottom Right Roundness", 60, 2000)}},
         {"fx.transform.edge_feather", "Edge Feather", "Transform", "Edge Feather", F::Shape, 1, {pixels(0, "amount", "Amount", 60, 1000)}},
         {"fx.stylize.motion_tile", "Motion Tile", "Stylize", "Motion Tile", F::Shape, 2,
          {percent(5, "center_x", "Tile Center X", 50, -1000, 1000), percent(6, "center_y", "Tile Center Y", 50, -1000, 1000), percent(0, "tile_width", "Tile Width", 50, 1, 500), percent(1, "tile_height", "Tile Height", 50, 1, 500),

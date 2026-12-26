@@ -29,6 +29,7 @@ extern "C" {
 #include "FFmpegHw.h"
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
+#include "qd/core/MemoryBudget.h"
 #include "qd/core/SystemInfo.h"
 #include "qd/media/Media.h"
 #include "qd/color/ColorManagement.h"
@@ -669,8 +670,7 @@ public:
     // Decoded frames of every open file together. A film cut from forty files must not hold forty times what one may.
     static inline std::atomic<int64_t> s_kept{0};
     static int64_t mostKept() {
-        static const int64_t most = std::clamp<int64_t>(int64_t(sys::systemInfo().ramBytes / 12), int64_t(256) << 20, int64_t(1536) << 20);
-        return most;
+        return std::clamp<int64_t>(int64_t(memory::machineBytes() / 12), int64_t(256) << 20, int64_t(1536) << 20);
     }
     using DecodedPtr = std::shared_ptr<Decoded>;
 

@@ -29,6 +29,7 @@
 #include "Editor.h"
 #include "Style.h"
 #include "draftui/Board.h"
+#include "draftui/Controls.h"
 
 namespace fd {
 using namespace draftui;
@@ -183,10 +184,39 @@ std::vector<PrefWidget> parsePage(const Board& b) {
 }
 }  // namespace
 
+namespace {
+struct Family {
+    const char *mark, *app;
+    bool open;
+};
+// The ones that hold pictures and sound in memory, in the order an editor knows from there.
+constexpr Family kFamily[] = {{"app-motiondraft", "MotionDraft Pro", false}, {"app-filmdraft", "FilmDraft Pro", true}, {"app-draftencoder", "DraftEncoder", false},
+                              {"app-fotodraft", "FotoDraft", false}, {"app-audiodraft", "AudioDraft", false}};
+}  // namespace
+
 // A board's sample figure as it is on this computer (installed RAM, the media cache's size).
+double Editor::reservedRam() const {
+    const double total = installedRamGB(), most = std::max(1.0, std::floor(total * 0.8)), own = std::atof(prefString("Memory", "RAM reserved for other apps", "").c_str());
+    return std::clamp(own > 0 ? own : std::round(total * 5 / 16), std::min(1.0, most), most);  // nobody said: five of sixteen
+}
+
+// The programs that are chosen share what is left of the memory in equal parts; this one is always among them. Optimised
+// for memory, it keeps half of its part for pictures and leaves the rest free while it renders.
+double Editor::ownRam() const {
+    int share = 1;
+    for (const Family& f : kFamily) share += !f.open && prefBool("Memory", std::string("With ") + f.app, false);
+    return std::max(0.5, installedRamGB() - reservedRam()) / share;
+}
+
+void Editor::applyMemory() {
+    const bool asked = !prefString("Memory", "RAM reserved for other apps", "").empty(), sparing = prefString("Memory", "Optimise rendering for", "Performance") == "Memory";
+    const bool alone = ownRam() >= installedRamGB() - reservedRam() - 1e-6;
+    qd_memory_share_set(!asked && !sparing && alone ? 0 : ownRam() * (sparing ? 0.5 : 1.0));
+}
+
 std::string Editor::liveText(const std::string& page, const std::string& s) {
     if (page == "Memory") {
-        const double total = installedRamGB(), reserved = std::min(std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str()), total * 0.75);
+        const double total = installedRamGB(), reserved = reservedRam();
         if (s.rfind("Installed RAM", 0) == 0) return "Installed RAM " + gb(total);
         if (s.rfind("FilmDraft Pro and other EffectDraft apps", 0) == 0) return "FilmDraft Pro and other EffectDraft apps " + gb(std::max(0.0, total - reserved));
         if (s.rfind("Other apps", 0) == 0) return "Other apps " + gb(reserved);
@@ -207,7 +237,77 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
 }
 
 // The key a control's value is stored under: page/label, exactly as the board writes the row.
-std::string Editor::prefKey(const std::string& page, const std::string& label) const { return page + "/" + label; }
+std::string Editor::prefKey(const std::string& page, const std::string& label) const {
+    if (label == "Rectify audio waveforms") return "Timeline view/Rectified Audio Waveforms";  // the one the timeline's own menu has
+    if (page == "Playback" && label == "Audio device") return "Audio Hardware/Default output";  // one device, wherever it is chosen
+    return page + "/" + label;
+}
+
+// Where a board's sample is not what the program does when nobody has chosen.
+namespace {
+std::filesystem::path pathOf(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+std::string utf8Of(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return {s.begin(), s.end()};
+}
+bool checkDefault(const std::string& key, bool board) {
+    static const std::set<std::string, std::less<>> off{"Timeline/Snap playhead in Timeline when Snap is enabled",
+                                                        "Timeline/Display out of sync indicators for unlinked clips",
+                                                        "Trim/Allow selection tool to choose Roll and Ripple trims without modifier key"};
+    return board && !off.count(key);
+}
+}  // namespace
+
+int Editor::manyFrames(const char* page, const char* label) const { return std::clamp(std::atoi(prefString(page, label, "5").c_str()), 1, 1000); }
+
+std::string Editor::cacheDir() const {
+    const std::string own = prefString("Media Cache", "Cache files", "");
+    return own.empty() || own == utf8Of(pathOf(m_host.settingsDir()) / "Media Cache") ? utf8Of(pathOf(m_host.settingsDir()) / "Media Cache") : own;
+}
+
+// How large the cache may grow when nobody said: a tenth of the disk it is on, in GB.
+int Editor::cacheLimit() const {
+    std::error_code ec;
+    auto at = pathOf(cacheDir());
+    while (!at.empty() && !std::filesystem::exists(at, ec) && at.has_parent_path() && at.parent_path() != at) at = at.parent_path();
+    const auto disk = std::filesystem::space(at, ec);
+    return ec ? 10 : std::max(1, int(disk.capacity / 10 >> 30));
+}
+
+// Preferences > Media Cache: what nobody has used for so many days goes, or the oldest until the rest is under the limit
+// that was set. Only what the program itself measured into its own folder, and all of it can be measured again.
+void Editor::tidyCache(bool all) {
+    const std::string rule = prefString("Media Cache", "radio@286", "Delete cache files older than");
+    if (!all && rule == "Do not delete cache files automatically") return;
+    const std::uintmax_t limit = std::uintmax_t(std::max(1.0, std::atof(prefString("Media Cache", "Cache limit", std::to_string(cacheLimit())).c_str()))) << 30;
+    const double days = std::max(1.0, std::atof(prefString("Media Cache", "Field 7", "90").c_str()));
+    m_background.run([dir = pathOf(cacheDir()) / "Waveforms", all, days, limit, bySize = rule.rfind("Delete oldest", 0) == 0] {
+        namespace fs = std::filesystem;
+        struct File { fs::path path; fs::file_time_type at; std::uintmax_t bytes; };
+        std::vector<File> files;
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code each;
+            if (it->path().extension() == ".edpeak" && it->is_regular_file(each)) files.push_back({it->path(), it->last_write_time(each), it->file_size(each)});
+        }
+        std::ranges::sort(files, {}, &File::at);
+        const auto old = fs::file_time_type::clock::now() - std::chrono::hours(std::int64_t(days * 24));
+        std::uintmax_t total = 0;
+        for (const File& f : files) total += f.bytes;
+        for (const File& f : files) {
+            if (!(all || (bySize ? total > limit : f.at < old))) break;  // oldest first: the rest stay
+            if (std::error_code gone; fs::remove(f.path, gone)) total -= f.bytes;
+        }
+    });
+}
+
+void Editor::openAtStart() {
+    tidyCache();
+    if (prefString("General", "Show", "Home") != "Most recent project" || !m_home) return;
+    const auto known = recent();
+    std::error_code ec;
+    if (!known.empty() && std::filesystem::exists(pathOf(known.front()), ec)) openProject(known.front());
+}
 
 // A preference control is either read by the program, or it states why it cannot be used. Nothing on a Preferences
 // page is left looking live and doing nothing: the user found the whole Text section of Graphics inert.
@@ -218,9 +318,34 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Audio/Play audio while scrubbing",
     "Transcription/Caption line length",
     "Transcription/Language",
-    "Appearance/Brightness",
-    "Appearance/Interactive controls",
-    "Appearance/Focus indicators",
+    "General/Show",
+    "General/Double-click",
+    "Media/Indeterminate media timebase",
+    "General/+ Ctrl",
+    "General/+ Alt",
+    "General/When opening a project",
+    "Audio/Automatch time",
+    "Audio/Large volume adjustment",
+    "Playback/Preroll",
+    "Playback/Postroll",
+    "Playback/Disable video output when in background",
+    "Playback/Transmit to",
+    "Playback/Audio device",
+    "Playback/Step forward / back many frames",
+    "Timeline/Audio transition",
+    "Timeline/Mouse scrolling",
+    "Timeline/Snap playhead in Timeline when Snap is enabled",
+    "Timeline/Show clip mismatch warning dialog",
+    "Timeline/Display out of sync indicators for unlinked clips",
+    "Timeline/Rectify audio waveforms",
+    "Trim/Large trim offset",
+    "Trim/Show trim view in Program monitor while trimming",
+    "Trim/Allow selection tool to choose Roll and Ripple trims without modifier key",
+    "Trim/Play around edit after trim",
+    "Media Cache/Do not delete cache files automatically",
+    "Media Cache/Delete cache files older than",
+    "Media Cache/Field 7",
+    "Media Cache/Delete oldest cache files when cache exceeds",
     "Labels/Audio",
     "Labels/Graphic",
     "Labels/New audio tracks",
@@ -233,6 +358,8 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Auto Save/Location",
     "Auto Save/Save every",
     "General/Show tool tips",
+    "General/Show events indicator",
+    "Graphics/Show safe margins when a text layer is selected",
     "General/Default sequence preset",
     "General/New in 2027",
     "Media Cache/Cache files",
@@ -249,19 +376,44 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Appearance/Interface language",
     "Appearance/Interface scale",
     "Appearance/Right-to-left panel layout",
-    "Appearance/Use Vazirmatn for Arabic text"};
+    "Appearance/Use Vazirmatn for Arabic text",
+    "General/Render audio when rendering video",
+    "Memory/Optimise rendering for",
+    "Media/Default media scaling"};
 
 // Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
 const std::map<std::string, const char*, std::less<>> kWhyNot{
+    {"Appearance/Brightness", "The theme and Accessible colour contrast decide it."},  // these three are not on the page
+    {"Appearance/Interactive controls", "The theme and Accessible colour contrast decide it."},
+    {"Appearance/Focus indicators", "The theme and Accessible colour contrast decide it."},
+    {"General/Display colour management settings", "The colour settings of a sequence are always shown in Sequence Settings."},
+    {"Audio/5.1 mixdown type", "The engine mixes in stereo, so there is no 5.1 sound to fold down."},
+    {"Audio/Mute input during timeline recording", "The microphone is never played back while it records, so there is nothing to mute."},
+    {"Audio/Maintain pitch while shuttling", "At other speeds than its own the sound goes up and down with the speed."},
+    {"Audio/Audio editor", "Sound is edited here, in Essential Sound and the mixer. No other program is started."},
+    {"Auto Save/Save backup project to cloud", "Projects are kept on this computer. There is no cloud folder to save to yet."},
+    {"Media/Timecode", "The Source monitor counts from the file's first frame."},
+    {"Media/Frame count", "Frames are counted from 0."},
+    {"Media/Write XMP ID to files on import", "The program never writes into the files you import."},
+    {"Media/Enable clip and XMP metadata linking", "The program never writes into the files you import."},
+    {"Media/Include captions on import", "Captions come in from their own file: File > Import."},
+    {"Media/Allow duration to change on refresh", "A file that got shorter or longer is read again as it is now."},
+    {"Media/Enable accelerated Intel H.264 decoding", "The program takes the fastest decoder the computer has by itself, whoever made it."},
+    {"Media Cache/Database", "What is in the cache is read from the cache folder itself; there is no second file."},
+    {"Playback/Pause media encoder queue during playback", "An export runs on its own and gives way to playback by itself."},
+    {"Playback/Use frame-accurate scrubbing", "Scrubbing always shows the frame under the playhead."},
+    {"Trim/Audio large trim offset", "Trims go by whole frames of the sequence, sound included."},
+    {"Transcription/Transcribe on import", "Text comes from the words only when you ask for it, in the Text panel."},
+    {"Transcription/Recognise different speakers", "The speech model writes the words, not who said them."},
+    {"Transcription/Processing", "Speech is always read on this computer, and nothing is sent anywhere."},
+    {"Transcription/Caption duration", "A caption lasts as long as its words are spoken."},
+    {"Transcription/Mark filler words", "The speech model writes the words, not which of them are fillers."},
     {"Graphics/Text engine",
      "The engine has one text engine: FriBidi shaping with DirectWrite (fontconfig on Linux). There is nothing to "
      "choose between."},
     {"Graphics/Install fonts used in templates automatically",
      "The program never writes to the system fonts folder, so it cannot install a font for you. Put the font in the "
      "Windows fonts folder yourself and it appears in the list."},
-    {"Graphics/Show safe margins when a text layer is selected",
-     "Safe margins are not drawn in the Program Monitor yet. The engine and the monitor have no title-safe or "
-     "action-safe overlay."},
     {"Audio Hardware/Device class",
      "The engine opens one output device through WASAPI's shared mode, so there is no device class to choose."},
     {"Audio Hardware/Master clock",
@@ -326,6 +478,7 @@ void Editor::applyRenderBackend() {
 // write them: Interface language picks the Arabic strings, Right-to-left panel layout mirrors the screens, and Use
 // Vazirmatn for Arabic text picks the Arabic font over the interface font.
 void Editor::applyLanguage() {
+    draftui::reduceMotion(prefBool("Appearance", "Reduce motion", false));
     m_arabic = prefString("Appearance", "Interface language", "English") == "العربية";
     m_rtl = prefBool("Appearance", "Right-to-left panel layout", false);
     // The house font writes Arabic itself: a second family for it would set the letters and the figures apart again.
@@ -352,6 +505,9 @@ void Editor::loadPrefs() {
     }
     for (const auto& [label, to] : {std::pair{"Picture tracks' height", &m_videoHeight}, std::pair{"Sound tracks' height", &m_audioHeight}})
         if (const Json& h = m_prefs.at(prefKey("Timeline view", label)); h.isNumber()) *to = std::clamp(float(h.asNumber()), 0.6f, 6.f);
+    m_trackHeights.clear();
+    if (const Json& own = m_prefs.at(prefKey("Timeline view", "Tracks by themselves")); own.isObject())
+        for (const auto& [id, h] : own.asObject()) m_trackHeights[std::strtoull(id.c_str(), nullptr, 10)] = std::clamp(float(h.asNumber(1)), 0.6f, 6.f);
     applyInterfaceFonts();
     applyLabels();
     applyAccent();
@@ -361,6 +517,10 @@ void Editor::loadPrefs() {
 void Editor::keepTrackHeights() {
     m_prefs[prefKey("Timeline view", "Picture tracks' height")] = double(m_videoHeight);
     m_prefs[prefKey("Timeline view", "Sound tracks' height")] = double(m_audioHeight);
+    Json own = Json::object();
+    if (m_trackHeights.size() > 400) m_trackHeights.clear();  // of projects long gone
+    for (const auto& [id, h] : m_trackHeights) own[std::to_string(id)] = double(h);
+    m_prefs[prefKey("Timeline view", "Tracks by themselves")] = std::move(own);
     savePrefs();
 }
 
@@ -454,6 +614,7 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     }
     else if (label == "Paragraph direction") o = {"Automatic", "Right-to-left", "Left-to-right"};
     else if (label == "Indeterminate media timebase") o = {"23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"};
+    else if (label == "Default media scaling") o = {"Set to frame size", "None"};
     else if (label == "Timecode") o = {"Use media source", "Generate from 00:00:00:00"};
     else if (label == "Frame count") o = {"Start at 0", "Start at 1", "Timecode conversion"};
     else if (label == "Optimise rendering for") o = {"Performance", "Memory"};
@@ -487,6 +648,8 @@ std::string Editor::prefDefault(const std::string& page, const std::string& labe
     if (label == "Default input") return "Default microphone";
     if (page == "Media Cache" && label == "Cache files") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache").string();
     if (page == "Media Cache" && label == "Database") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache" / "DB").string();
+    if (label == "Large volume adjustment") return "6";
+    if (label == "Step forward / back many frames") return "5";
     if (page == "Auto Save" && label == "Location") return (std::filesystem::path(m_host.documentsDir()) / "FilmDraft Pro" / "Auto Save").string();
     return boardValue;
 }
@@ -632,10 +795,11 @@ void Editor::paintLabelsPage(const Rect& card) {
             set.asArray()[i]["name"] = name;
             setLabels(set);
         }
-        const Rect box{x + 132, y, 54, 24};
+        const Rect box{m_c->onPixel(x + 132), m_c->onPixel(y + 1), 54, 22};
         const std::string id = "pref:" + key + ":colour";
-        m_c->fillRoundRect(box, kSmall.radius, kLabels[i].clip);
-        m_c->strokeRoundRect(box, kSmall.radius, hot(id) ? 2.f : 1.f, T(hot(id) ? ControlInk::inkOver : ControlInk::borderOver));
+        // The colour alone, to its very edge: a light line drawn over the rim mixes with it and looks out of focus.
+        m_c->fillRoundRect(box, 3, kLabels[i].clip);
+        if (hot(id)) m_c->strokeRoundRect({box.x - 3, box.y - 3, box.w + 6, box.h + 6}, 5, 1, T(ControlInk::inkOver));
         auto& press = hit(box, id, Cursor::Hand);
         press.tip = "Change the colour";
         press.down = [this, i](const Mouse&) {
@@ -656,7 +820,7 @@ void Editor::paintLabelsPage(const Rect& card) {
         const std::string id = std::string("pref:Labels/") + key;
         text(name, {x2, y + 5, labelW, 14}, 12, C::textMuted);
         auto& press = picker(id, r, now ? kLabels[std::size_t(now - 1)].name : none, true, now ? 20.f : 0.f);
-        if (now) m_c->fillRoundRect({r.x + kSmall.edge, y + 6, 12, 12}, 2, kLabels[std::size_t(now - 1)].clip);
+        if (now) draftui::drawColourSquare(*m_c, r.x + kSmall.edge, r.y + r.h / 2, 12, kLabels[std::size_t(now - 1)].clip);
         press.down = [this, r, now, none, key = std::string(key)](const Mouse&) {
             const std::string c = menu(labelItems("pref:", now, none), r.x, r.bottom() + 2);
             if (c.rfind("pref:", 0) == 0) m_prefs[prefKey("Labels", key)] = double(std::stoi(c.substr(5)));
@@ -744,8 +908,76 @@ void Editor::paintLabelsPage(const Rect& card) {
     });
 }
 
+// ---------------------------------------------------------------- the pages
+// Each page in the order an editor knows it: a line is a name, its control and its unit; ticks stand under one another;
+// what belongs together is in a box with its name in the line. The controls themselves - what they hold, what they start
+// from, whether they can work - are the board's; a control no list names is put at the end of its page, never lost.
+namespace {
+struct PrefRow {
+    enum Kind { Line, Tick, Pick, Press, Box, End, Note, Themes, Accent, Contrast, Renderer, Installed, Reserved, Ram, Outputs, Own } kind;
+    std::string name;
+    const char* unit = "";
+    const char* more = "";  // Pick: the field that stands in the same line. Line: the button after it. Press: its name
+};
+using R = PrefRow;
+const std::map<std::string, std::vector<PrefRow>, std::less<>>& prefPages() {
+    static const std::map<std::string, std::vector<PrefRow>, std::less<>> pages{
+        {"General",
+         {{R::Line, "Show"}, {R::Line, "When opening a project"}, {R::Line, "Default sequence preset"},
+          {R::Box, "Bins"}, {R::Line, "Double-click"}, {R::Line, "+ Ctrl"}, {R::Line, "+ Alt"}, {R::End, ""},
+          {R::Tick, "Show events indicator"}, {R::Tick, "Show tool tips"}, {R::Tick, "Render audio when rendering video"}, {R::Tick, "Display colour management settings"}}},
+        {"Appearance",
+         {{R::Themes, ""}, {R::Contrast, "Accessible colour contrast"},
+          {R::Accent, "Accent colour"}, {R::Line, "Interface scale"}, {R::Line, "Interface language"},
+          {R::Tick, "Right-to-left panel layout"}, {R::Tick, "Use Vazirmatn for Arabic text"}, {R::Own, "Reduce Contrast"}, {R::Own, "Reduce motion"}}},
+        {"Audio",
+         {{R::Line, "Automatch time", "seconds"}, {R::Line, "5.1 mixdown type"}, {R::Line, "Large volume adjustment", "dB"},
+          {R::Tick, "Play audio while scrubbing"}, {R::Tick, "Maintain pitch while shuttling"}, {R::Tick, "Mute input during timeline recording"},
+          {R::Box, "External editor"}, {R::Line, "Audio editor"}, {R::End, ""}, {R::Press, "Audio Plug-in Manager…"}}},
+        {"Audio Hardware",
+         {{R::Line, "Device class"}, {R::Line, "Default input"}, {R::Line, "Default output"}, {R::Line, "Master clock"}, {R::Line, "I/O buffer size"}, {R::Line, "Sample rate"},
+          {R::Press, "Play test tone", "", "Test"}, {R::Press, "Output Mapping…", "", "Output mapping"}}},
+        {"Auto Save",
+         {{R::Box, "Projects"}, {R::Tick, "Automatically save projects"}, {R::Line, "Save every", "minutes"}, {R::Line, "Keep versions"},
+          {R::Tick, "Save backup project to cloud"}, {R::Tick, "Auto Save also saves the current project"}, {R::Line, "Location", "", "Browse…"}, {R::End, ""}}},
+        {"Graphics",
+         {{R::Box, "Picture"}, {R::Renderer, "Renderer"}, {R::End, ""},
+          {R::Box, "Text"}, {R::Line, "Text engine"}, {R::Line, "Default font"}, {R::Line, "Default size", "px"}, {R::Line, "Paragraph direction"},
+          {R::Tick, "Install fonts used in templates automatically"}, {R::Tick, "Show safe margins when a text layer is selected"}, {R::End, ""}}},
+        {"Media",
+         {{R::Line, "Default media scaling"}, {R::Line, "Indeterminate media timebase"}, {R::Line, "Timecode"}, {R::Line, "Frame count"}, {R::Tick, "Write XMP ID to files on import"},
+          {R::Tick, "Enable clip and XMP metadata linking"}, {R::Tick, "Include captions on import"}, {R::Tick, "Allow duration to change on refresh"},
+          {R::Tick, "Enable accelerated Intel H.264 decoding"}}},
+        {"Media Cache",
+         {{R::Box, "Media cache files"}, {R::Line, "Cache files", "", "Browse…"}, {R::Press, "Delete…", "", "Remove media cache files"}, {R::End, ""},
+          {R::Box, "Media cache database"}, {R::Line, "Database", "", "Browse…"}, {R::End, ""},
+          {R::Box, "Media cache management"}, {R::Pick, "Do not delete cache files automatically"}, {R::Pick, "Delete cache files older than", "days", "Field 7"},
+          {R::Pick, "Delete oldest cache files when cache exceeds", "GB", "Cache limit"}, {R::Note, "Using "},
+          {R::End, ""}}},
+        {"Memory", {{R::Installed, "Installed RAM"}, {R::Reserved, "RAM reserved for other apps", "GB"}, {R::Ram, "RAM available for"},
+          {R::Line, "Optimise rendering for"}}},
+        {"Playback",
+         {{R::Line, "Preroll", "seconds"}, {R::Line, "Postroll", "seconds"}, {R::Line, "Step forward / back many frames", "frames"},
+          {R::Tick, "Pause media encoder queue during playback"}, {R::Tick, "Use frame-accurate scrubbing"}, {R::Own, Editor::kTransmit},
+          {R::Line, "Audio device"}, {R::Outputs, "Monitors", "", "Transmit to"}, {R::Tick, "Disable video output when in background"}}},
+        {"Timeline",
+         {{R::Line, "Video transition", "seconds"}, {R::Line, "Audio transition", "seconds"}, {R::Line, "Still image", "seconds"}, {R::Line, "Playback auto-scrolling"}, {R::Line, "Mouse scrolling"},
+          {R::Own, Editor::kFocusEdits}, {R::Tick, "Snap playhead in Timeline when Snap is enabled"}, {R::Own, Editor::kFromStart}, {R::Tick, "Display out of sync indicators for unlinked clips"},
+          {R::Own, Editor::kPlayRendered}, {R::Tick, "Show clip mismatch warning dialog"}, {R::Tick, "Rectify audio waveforms"}, {R::Own, Editor::kRestoreTabs}}},
+        {"Trim",
+         {{R::Line, "Large trim offset", "frames"}, {R::Line, "Audio large trim offset", "ms"}, {R::Tick, "Allow selection tool to choose Roll and Ripple trims without modifier key"},
+          {R::Tick, "Show trim view in Program monitor while trimming"}, {R::Tick, "Play around edit after trim"}}},
+        {"Transcription",
+         {{R::Box, "Language"}, {R::Line, "Language"}, {R::Line, "Processing"}, {R::Tick, "Transcribe on import"}, {R::Tick, "Recognise different speakers"}, {R::Tick, "Mark filler words"}, {R::End, ""},
+          {R::Box, "Captions"}, {R::Line, "Caption line length", "characters"}, {R::Line, "Caption duration", "seconds"}, {R::End, ""}}}};
+    return pages;
+}
+}  // namespace
+
 void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
-    if (page == "Labels") return paintLabelsPage(card);
+    // Where a page is drawn: beside the list of pages, over the row of buttons.
+    const Rect room{card.x + 250, card.y + 41, card.w - 250, card.h - 41 - 58};
+    if (page == "Labels") return paintLabelsPage({card.x + 44, card.y, card.w - 44, card.h});
     std::string name = "Prefs-";
     for (char ch : page)
         if (ch != ' ') name += ch;
@@ -754,212 +986,360 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         cache.loaded = true;
         if (auto b = loadBoard(m_paths.boards, name)) cache.widgets = std::make_shared<std::vector<PrefWidget>>(parsePage(b.value()));
     }
-    const float ox = card.x - kCardX, oy = card.y - kCardY;
-    if (!cache.widgets) {
-        text(page, {card.x + 206, card.y + 60, 400, 16}, 13, C::textStrong, 600);
-        text("There is no board for this page", {card.x + 206, card.y + 88, 400, 14}, 12, C::textOff);
+    const auto listed = prefPages().find(page);
+    if (!cache.widgets || listed == prefPages().end()) {
+        text("There is nothing to set on this page yet", {room.x, room.y + 16, 400, 14}, 12, C::textOff);
         return;
     }
-    // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
-    // by one row on this page only. Nothing else on the page moves.
-    const float themeShift = page == "Appearance" ? 106.f : 0.f;
-    // Graphics gains the renderer choice the design has no row for, above the page's own rows; those move down one row
-    // and nothing else on the page moves.
-    const float renderShift = page == "Graphics" ? 31.f : 0.f;
-    auto at = [&](const Rect& r) {
-        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f) + (r.y >= 100 ? renderShift : 0.f), r.w, r.h};
+    const auto& widgets = *cache.widgets;
+    const auto of = [&](const std::string& what, bool button = false) -> const PrefWidget* {
+        const auto it = std::ranges::find_if(widgets, [&](const PrefWidget& w) {
+            if (button) return w.kind == PrefWidget::Button && w.value == what;
+            return w.label == what && w.kind != PrefWidget::Header && w.kind != PrefWidget::Text && w.kind != PrefWidget::Button;
+        });
+        return it == widgets.end() ? nullptr : &*it;
     };
-    m_c->pushClip(card);  // a page draws inside its card, never over the dialog's edge
-    if (page == "Graphics") {
-        // Renderer: which path draws the picture. Automatic is what the program has always done (GPU when a device
-        // exists, the processor otherwise); GPU forces the device path; Software only renders on the processor, which is
-        // the way out when the graphics device is what goes wrong on a machine. The choice reaches the engine through
-        // qd_render_set_backend, so it changes which path renders rather than being stored and ignored.
-        // In the row the page's first one had, in the columns of the rows below it.
-        const Rect slot{514 + ox, 100 + oy, 370, 24};
-        text("Renderer", {286 + ox, 105 + oy, slot.x - 286 - ox - 8, 14}, 12, C::textMuted);
-        const std::vector<std::string> opts{"Automatic", "GPU", "Software only"};
-        const std::string cur = prefString("Graphics", "Renderer", "Automatic");
-        const int idx = int(std::find(opts.begin(), opts.end(), cur) - opts.begin());
-        int shown = idx >= 0 && idx < int(opts.size()) ? idx : 0;
-        choiceField("pref:Graphics/Renderer", slot, opts, shown,
-                    [this, opts](int i) {
-                        if (i < 0 || i >= int(opts.size())) return;
-                        m_prefs["Graphics/Renderer"] = opts[std::size_t(i)];
-                        applyRenderBackend();
-                    });
+    std::vector<PrefRow> rows = listed->second;
+    for (const PrefWidget& w : widgets) {  // what the list above forgot
+        const PrefRow::Kind kind = w.kind == PrefWidget::Choice || w.kind == PrefWidget::Field ? R::Line : w.kind == PrefWidget::Check ? R::Tick : R::End;  // the board's sliders are left out: a theme is chosen whole
+        if (kind == R::End || w.label.empty()) continue;
+        if (std::ranges::none_of(rows, [&](const PrefRow& r) { return r.name == w.label || w.label == r.more; })) rows.push_back({kind, w.label});
     }
-    // Appearance: the board writes the accent as a fixed value under an old name. Here it is a choice, and the theme
-    // is chosen in the row above it.
-    const auto drawnHere = [&](const PrefWidget& w) {
-        return page == "Appearance" && (w.kind == PrefWidget::Swatch || (w.kind == PrefWidget::Text && w.r.y > 220 && w.r.y < 240));
+
+    constexpr float kLine = 34, kTick = 24, kInset = 10, kTitle = 24, kFoot = 18, kLabelGap = 8;
+    // A name the board keeps short is said in full here; what is kept in the settings is the board's.
+    const auto full = [](const std::string& what) -> std::string {
+        return what == "Show" ? "At startup" : what == "Audio device" ? "Primary audio device" : what == "Reduce Contrast" ? "Softer sound waves in the timeline" : what;
     };
-    if (page == "Appearance") {
-        const float cx = 514 + ox, labelW = cx - card.x - 212;
-        text("Color Theme", {card.x + 206, 238 + oy, labelW, 14}, 12, C::text);
-        float sx = cx;
-        for (const auto& [name, id] : {std::pair{"Darkest", "darkest"}, std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
-            const bool on = m_theme == id;
-            // The program itself in small, in that theme's own colours: it is picked by its look, not by its name.
-            const Rect seg{sx, 222 + oy, 64, 46};
-            paintThemeCard(seg, id);
-            const std::string hitId = std::string("pref:theme:") + id;
-            if (on || hot(hitId)) m_c->strokeRoundRect({seg.x - 4, seg.y - 4, seg.w + 8, seg.h + 8}, 3, 2, T(on ? C::accent : C::pillRing));
-            text(name, {seg.x - 8, seg.bottom() + 9, seg.w + 16, 14}, 12, on ? C::textStrong : C::text, 400, 1);
-            hit({seg.x - 4, seg.y - 4, seg.w + 8, seg.h + 30}, hitId, Cursor::Hand).down = [this, id = std::string(id)](const Mouse&) { setTheme(id); };
-            sx += seg.w + 18;
+    const auto caption = [this, full](const PrefRow& r) { return shownText(r.kind == R::Press ? r.more : full(r.name)) + (r.kind == R::Ram ? "" : ":"); };
+    float column = 0;  // where the controls begin: after the longest of the names
+    for (const PrefRow& r : rows)
+        if (r.kind == R::Line || r.kind == R::Accent || r.kind == R::Renderer || r.kind == R::Installed || r.kind == R::Reserved || r.kind == R::Ram || (r.kind == R::Press && *r.more)) column = std::max(column, measure(caption(r), 12));
+    column = std::ceil(std::min(column, 250.f));
+    const float wide = room.w - 20, noteW = wide - 2 * kInset;
+    const auto wrapped = [&](const std::string& s) {  // the lines a note takes
+        std::vector<std::string> out(1);
+        std::stringstream in(s);
+        for (std::string word; in >> word;) {
+            const std::string longer = out.back().empty() ? word : out.back() + " " + word;
+            if (!out.back().empty() && measure(longer, 12) > noteW) out.push_back(word);
+            else out.back() = longer;
         }
-        const std::string key = prefKey(page, "Accent colour"), now = prefString(page, "Accent colour", accentChoices().front().label);
-        std::vector<std::string> opts;
-        for (const auto& c : accentChoices()) opts.push_back(c.label);
-        const auto at0 = std::find(opts.begin(), opts.end(), now);
-        text("Accent colour", {card.x + 206, 302 + oy, labelW, 14}, 12, C::textMuted);
-        int shown = at0 == opts.end() ? 0 : int(at0 - opts.begin());
-        choiceField("pref:" + key, {cx, 297 + oy, 370, 24}, opts, shown, [this, key, opts](int i) {
-            if (i < 0 || i >= int(opts.size())) return;
-            m_prefs[key] = opts[std::size_t(i)];
-            applyAccent();
-        });
-        const std::string soft = prefKey(page, "Reduce Contrast");
-        bool softer = prefBool(page, "Reduce Contrast", false);
-        checkBox("pref:" + soft, cx, 333 + oy, softer, "Reduce Contrast", true, [this, soft](bool on) { m_prefs[soft] = on; });
-        const std::string sharp = prefKey(page, "Accessible colour contrast");
-        bool sharper = prefBool(page, "Accessible colour contrast", false);
-        checkBox("pref:" + sharp, cx + 170, 333 + oy, sharper, "Accessible colour contrast", true, [this, sharp](bool on) {
-            m_prefs[sharp] = on;
-            rebuildColors();
-        });
-    }
+        return out;
+    };
+    const auto noteOf = [&](const PrefRow& r) {
+        for (const PrefWidget& w : widgets)
+            if (w.kind == PrefWidget::Text && w.label.rfind(r.name, 0) == 0) return liveText(page, w.label);
+        return shownText(r.name);
+    };
+    const auto height = [&](const PrefRow& r) -> float {
+        switch (r.kind) {
+        case R::Tick: case R::Own: return kTick;
+        case R::Pick: return *r.more ? 28.f : kTick;
+        case R::Box: return kTitle;
+        case R::End: return kFoot;
+        case R::Note: return 17.f * float(wrapped(noteOf(r)).size()) + 5;
+        case R::Themes: return 92;
+        case R::Contrast: return 40;
+        case R::Outputs: return 196;
+        case R::Installed: case R::Reserved: return 24;
+        default: return kLine;
+        }
+    };
+    const auto apart = [&](std::size_t i) { return i && rows[i].kind == R::Box && rows[i - 1].kind != R::End ? 12.f : 0.f; };  // a box keeps off what is over it
+    float all = 32;
+    for (std::size_t i = 0; i < rows.size(); ++i) all += height(rows[i]) + apart(i);
+    float& scroll = m_prefScroll;
+    const float most = std::max(0.f, all - room.h);
+    scroll = std::clamp(scroll, 0.f, most);
+    auto& ground = hit(room, "pref:page");
+    ground.container = true;
+    ground.wheel = [this, most](float n, unsigned) { m_prefScroll = std::clamp(m_prefScroll - n * 48, 0.f, most); };
+    m_c->pushClip(room);
+    const std::size_t firstHit = m_nextHits.size();
+
     Dialog& d = *m_dialog;
-    (void)d;
-    for (const auto& w : *cache.widgets) {
-        if (drawnHere(w)) continue;
-        const std::string key = prefKey(page, w.label);
-        const Rect r = at(w.r);
-        switch (w.kind) {
-        case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
-        case PrefWidget::Text: {
-            // A figure at the end of its line grows back from the card's edge when it is wider than the board's sample.
-            const std::string shown = liveText(page, w.label);
-            const float end = card.right() - 16, x = std::min(r.x, end - std::ceil(measure(shown, w.size, w.weight)) - 1);
-            text(shown, {std::max(x, card.x + 206), r.y, end - std::max(x, card.x + 206), w.size + 3}, w.size, w.colour, w.weight);
+    float y = room.y + 16 - scroll, x = room.x, right = room.x + wide;
+    const auto label = [&](const PrefRow& r, bool can) { ownText(caption(r), {x, y + 5, column, 14}, 12, can ? C::text : C::textOff, 400, 2); };
+    const auto refuse = [&](const std::string& what, const std::string& why) {
+        m_nextHits.back().tip = what;
+        m_nextHits.back().tipWhy = why;
+    };
+    const auto fieldText = [&](const std::string& key, const std::string& start) -> std::string& {
+        auto it = d.text.find(key);
+        if (it == d.text.end()) it = d.text.emplace(key, m_prefs.contains(key) && m_prefs.at(key).isString() ? m_prefs.at(key).asString() : start).first;
+        return it->second;
+    };
+    const auto keep = [&](const std::string& key, const std::string& now) {
+        if (!m_prefs.contains(key) || m_prefs.at(key).asString() != now) m_prefs[key] = now;
+    };
+    const auto tick = [&](const std::string& what, bool start) {
+        const std::string key = prefKey(page, what), why = prefWhyNot(key);
+        bool on = prefBool(page, what, start);
+        if (!why.empty()) {
+            checkBox("pref:" + key, x, y, on, what, false, nullptr);
+            hit({x - 4, y - 4, right - x, 22}, "pref:" + key);
+            refuse(what, why);
+            return;
+        }
+        checkBox("pref:" + key, x, y, on, full(what), true, [this, key](bool to) {
+            m_prefs[key] = to;
+            if (key == "Timeline/Display out of sync indicators for unlinked clips") markSync();
+        });
+    };
+    const auto choice = [&](const std::string& id, const std::vector<std::string>& opts, int at, float cx, std::function<void(int)> set) {
+        float w = 139;
+        for (const std::string& o : opts) w = std::max(w, pickerWidth(shownText(o), 24));
+        int shown = at;
+        choiceField(id, {cx, y, std::min(w, right - cx), 24}, opts, shown, std::move(set));
+        return cx + std::min(w, right - cx);
+    };
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const PrefRow& r = rows[i];
+        const float cx = x + column + kLabelGap;
+        y += apart(i);
+        switch (r.kind) {
+        case R::Box: {
+            float tall = 0;
+            for (std::size_t k = i; k < rows.size() && rows[k].kind != R::End; ++k) tall += height(rows[k]);
+            const std::string title = shownText(r.name);
+            const Rect box{x, y, wide, tall + 4};
+            m_c->strokeRoundRect(box, 4, 1, T(ControlInk::border));
+            m_c->fillRect({box.x + 9, y - 1, std::ceil(measure(title, 12)) + 8, 3}, T(ControlInk::popover));  // the name stands in the line
+            ownText(title, {box.x + 13, y - 7, wide - 30, 14}, 12, C::text);
+            x += kInset;
+            right -= kInset;
             break;
         }
-        case PrefWidget::Choice: {
-            const std::string why = prefWhyNot(key);
-            const std::string def = prefDefault(page, w.label, w.value);
-            if (!why.empty()) {
-                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textOff);
-                auto& h = picker("pref:" + key, r, prefString(page, w.label, def), false);
-                h.tip = w.label;
-                h.tipWhy = why;
-                break;
+        case R::End:
+            if (x > room.x) x -= kInset, right += kInset;
+            break;
+        case R::Line: {
+            const PrefWidget* w = of(r.name);
+            if (!w) break;
+            const std::string key = prefKey(page, w->label), why = prefWhyNot(key), start = prefDefault(page, w->label, w->value);
+            const PrefWidget* after = *r.more ? of(r.more, true) : nullptr;
+            label(r, why.empty());
+            float end = cx;
+            if (w->kind == PrefWidget::Choice) {
+                auto opts = prefChoices(page, w->label, start);
+                const std::string cur = prefString(page, w->label, start);
+                if (std::ranges::find(opts, cur) == opts.end()) opts.insert(opts.begin(), cur);
+                if (!why.empty()) {
+                    const float cw = std::min(right - cx, std::max(139.f, pickerWidth(shownText(cur), 24)));
+                    picker("pref:" + key, {cx, y, cw, 24}, cur, false);
+                    refuse(w->label, why);
+                    end = cx + cw;
+                } else {
+                    end = choice("pref:" + key, opts, int(std::ranges::find(opts, cur) - opts.begin()), cx, [this, key, opts](int to) {
+                        if (to >= 0 && to < int(opts.size())) m_prefs[key] = opts[std::size_t(to)];
+                    });
+                }
+            } else {
+                const float fw = after ? right - cx - 78 : 80;  // a folder takes the line, a figure what a figure needs
+                const Rect f{cx, y, fw, 24};
+                if (!why.empty()) {
+                    m_c->strokeRoundRect(f, kSmall.radius, kFieldBorder, T(ControlInk::border));
+                    text(prefString(page, w->label, start), {f.x + kSmall.edge, f.y + 5, f.w - 2 * kSmall.edge, 14}, 12, C::textOff);
+                    hit(f, "pref:" + key);
+                    refuse(w->label, why);
+                } else {
+                    std::string& now = fieldText(key, prefString(page, w->label, start));
+                    textField("pref:" + key, f, now);
+                    keep(key, now);
+                }
+                end = f.right();
+                if (after) {
+                    const auto browse = [this, key] {
+                        const std::string folder = m_host.chooseFolder("Choose a folder", m_dialog->text[key]);
+                        if (!folder.empty()) m_dialog->text[key] = folder, m_prefs[key] = folder;
+                    };
+                    dialogButton("pref:btn:" + key, {right - 70, y, 70, 24}, after->value, false, why.empty() ? std::function<void()>(browse) : nullptr);
+                }
             }
-            text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-            auto opts = prefChoices(page, w.label, def);
-            const std::string cur = prefString(page, w.label, def);
-            if (std::find(opts.begin(), opts.end(), cur) == opts.end()) opts.insert(opts.begin(), cur);
-            int idx = int(std::find(opts.begin(), opts.end(), cur) - opts.begin());
-            choiceField("pref:" + key, r, opts, idx, [this, key, opts](int i) {
-                if (i >= 0 && i < int(opts.size())) m_prefs[key] = opts[std::size_t(i)];
+            if (*r.unit) text(r.unit, {end + 12, y + 5, 90, 14}, 12, why.empty() ? C::text : C::textOff);
+            break;
+        }
+        case R::Tick: {
+            const PrefWidget* w = of(r.name);
+            tick(r.name, checkDefault(prefKey(page, r.name), w && w->on));
+            break;
+        }
+        case R::Own: tick(r.name, r.name == kFromStart || r.name == kRestoreTabs || r.name == kTransmit); break;
+        case R::Pick: {
+            const PrefWidget* w = of(r.name);
+            if (!w) break;
+            const std::string group = prefKey(page, "radio@" + std::to_string(int(w->r.x))), cur = m_prefs.contains(group) ? m_prefs.at(group).asString() : std::string();
+            const bool on = cur.empty() ? w->on : cur == w->label;
+            radio("pref:" + prefKey(page, w->label), x, y + (*r.more ? 5 : 0), on, w->label, [this, group, l = w->label] { m_prefs[group] = l; });
+            if (*r.more) {
+                const std::string key = prefKey(page, r.more);
+                const float fx = x + 22 + std::ceil(measure(shownText(w->label), 12)) + 12;
+                std::string& now = fieldText(key, std::string_view(r.more) == "Cache limit" ? std::to_string(cacheLimit()) : prefDefault(page, r.more, "90"));
+                textField("pref:" + key, {fx, y, 80, 24}, now);
+                keep(key, now);
+                text(r.unit, {fx + 92, y + 5, 60, 14}, 12, C::text);
+            }
+            break;
+        }
+        case R::Press: {
+            const PrefWidget* w = of(r.name, true);
+            if (!w) break;
+            std::function<void()> act;
+            if (r.name == "Delete…")
+                act = [this] {
+                    if (m_host.ask("Delete Media Cache Files", "The waveforms are measured again the next time they are shown. Delete them now?", 2, {"Delete", "Cancel"}) != 0) return;
+                    m_waves.clear();
+                    tidyCache(true);
+                };
+            else if (r.name == "Play test tone") act = [] { std::thread([] { (void)qd_audio_sync_measure_json(1.0, 0); }).detach(); };
+            const bool named = *r.more != 0;
+            if (named) label(r, act != nullptr);
+            const Rect at{named ? cx : x, y, std::ceil(measure(shownText(w->value), 12, 500)) + 20, 24};
+            const bool can = act != nullptr;
+            dialogButton("pref:btn:" + prefKey(page, w->label) + w->value, at, w->value, false, std::move(act));
+            if (!can) refuse(w->value, page == "Audio" ? "Sound plug-ins (VST3, CLAP) are not loaded yet." : prefWhyNot("Audio Hardware/Output mapping"));
+            break;
+        }
+        case R::Note: {
+            float line = y;
+            for (const std::string& s : wrapped(noteOf(r))) ownText(s, {x, line, noteW, 15}, 12, C::textMuted), line += 17;
+            break;
+        }
+        case R::Themes: {
+            // The program itself in small, in each theme's own colours: it is picked by its look, not by its name.
+            const std::string title = shownText("Colour theme");
+            ownText(title, {x, y + 20, 100, 14}, 12, C::text);
+            float sx = x + std::ceil(measure(title, 12)) + 14;
+            for (const auto& [shown, id] : {std::pair{"Darkest", "darkest"}, std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
+                const bool on = m_theme == id;
+                const Rect seg{sx, y + 4, 64, 46};
+                paintThemeCard(seg, id);
+                const std::string hitId = std::string("pref:theme:") + id;
+                if (on || hot(hitId)) m_c->strokeRoundRect({seg.x - 4, seg.y - 4, seg.w + 8, seg.h + 8}, 3, 2, T(on ? C::accent : C::pillRing));
+                text(shown, {seg.x - 8, seg.bottom() + 9, seg.w + 16, 14}, 12, on ? C::textStrong : C::text, 400, 1);
+                hit({seg.x - 4, seg.y - 4, seg.w + 8, seg.h + 30}, hitId, Cursor::Hand).down = [this, id = std::string(id)](const Mouse&) { setTheme(id); };
+                sx += seg.w + 14;
+            }
+            break;
+        }
+        case R::Contrast: {
+            const std::string key = prefKey(page, r.name), id = "pref:" + key;
+            const bool on = prefBool(page, r.name, false);
+            const Rect sw{x, y + 1, kSmall.switchWidth, kSmall.switchHeight};
+            switchMark(id, sw, on, true);
+            text(r.name, {sw.right() + 9, y, 300, 14}, 12, lit(id, C::textStrong, C::text));
+            auto& h = hit({x - 4, y - 5, sw.w + 20 + measure(shownText(r.name), 12), 24}, id, Cursor::Hand);
+            h.gives = true;
+            h.tip = "Words, lines and marks stand further out of what is behind them";
+            h.down = [this, key, on](const Mouse&) {
+                m_prefs[key] = !on;
+                rebuildColors();
+            };
+            break;
+        }
+        case R::Accent: {
+            const std::string key = prefKey(page, r.name), now = prefString(page, r.name, accentChoices().front().label);
+            std::vector<std::string> opts;
+            for (const auto& c : accentChoices()) opts.push_back(c.label);
+            label(r, true);
+            const auto at = std::ranges::find(opts, now);
+            choice("pref:" + key, opts, at == opts.end() ? 0 : int(at - opts.begin()), cx, [this, key, opts](int to) {
+                if (to < 0 || to >= int(opts.size())) return;
+                m_prefs[key] = opts[std::size_t(to)];
+                applyAccent();
             });
             break;
         }
-        case PrefWidget::Field: {
-            if (w.label.rfind("Label ", 0) != 0 && w.label.rfind("Field ", 0) != 0)
-                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-            auto it = d.text.find(key);
-            if (it == d.text.end()) it = d.text.emplace(key, prefString(page, w.label, prefDefault(page, w.label, w.value))).first;
-            textField("pref:" + key, r, it->second);
-            if (!m_prefs.contains(key) || m_prefs.at(key).asString() != it->second) m_prefs[key] = it->second;
+        case R::Renderer: {
+            // Which path draws the picture. Automatic takes the graphics card when there is one; GPU insists on it; Software
+            // only draws on the processor, the way out when the card is what goes wrong.
+            const std::vector<std::string> opts{"Automatic", "GPU", "Software only"};
+            const auto at = std::ranges::find(opts, prefString("Graphics", "Renderer", "Automatic"));
+            label(r, true);
+            choice("pref:Graphics/Renderer", opts, at == opts.end() ? 0 : int(at - opts.begin()), cx, [this, opts](int to) {
+                if (to < 0 || to >= int(opts.size())) return;
+                m_prefs["Graphics/Renderer"] = opts[std::size_t(to)];
+                applyRenderBackend();
+            });
             break;
         }
-        case PrefWidget::Check: {
-            bool v = prefBool(page, w.label, w.on);
-            const std::string why = prefWhyNot(key);
-            if (!why.empty()) {
-                checkBox("pref:" + key, r.x, r.y, v, w.label, false, nullptr);
-                auto& h = hit({r.x - 4, r.y - 4, card.right() - r.x, 22}, "pref:" + key);
-                h.tip = w.label;
-                h.tipWhy = why;
+        case R::Reserved: {
+            const std::string key = prefKey(page, r.name);
+            label(r, true);
+            (void)valueCell("pref:" + key, cx, y + 12, reservedRam(), "GB", 1, std::max(1.0, std::floor(installedRamGB() * 0.8)), 0.05, true, [this, key](double v) {
+                m_prefs[key] = std::to_string(int(std::lround(v)));
+            });
+            break;
+        }
+        case R::Outputs: {
+            // The monitors of this computer, and on which of them the picture alone is shown.
+            text(shownText(r.name) + ":", {x, y + 2, 200, 14}, 12, C::text);
+            const Rect table{x, y + 22, std::min(480.f, right - x), 160};
+            m_c->fillRoundRect(table, 4, T(ControlInk::field));
+            m_c->strokeRoundRect(table, 4, 1, T(ControlInk::border));
+            const float middle = table.x + table.w * 0.72f;
+            text("Device name", {table.x + 16, table.y + 9, 200, 14}, 12, C::textStrong, 600);
+            text("Video stream", {middle - 70, table.y + 9, 140, 14}, 12, C::textStrong, 600, 1);
+            float ry = table.y + 32;
+            m_c->fillRect({table.x + 1, ry - 1, table.w - 2, 1}, T(ControlInk::border));
+            const bool can = prefBool(page, kTransmit, true);
+            for (const Host::Screen& s : m_host.screens()) {
+                if (ry + 26 > table.bottom()) break;
+                const std::string id = "pref:screen:" + s.id, key = prefKey(page, "Video stream " + s.id);
+                ownText(s.name, {table.x + 10, ry + 6, middle - 80 - table.x, 14}, 12, s.ours || !can ? C::textMuted : C::text);
+                bool on = !s.ours && sendsTo(s.id);
+                checkBox(id, middle - 7, ry + 6, on, "", !s.ours && can, [this, key](bool to) { m_prefs[key] = to; });
+                if (s.ours) {
+                    hit({table.x, ry, table.w, 25}, id);
+                    refuse(s.name, shownText("The program's own window is on this monitor."));
+                }
+                ry += 26;
+                m_c->fillRect({table.x + 1, ry - 1, table.w - 2, 1}, T(ControlInk::border));
+            }
+            break;
+        }
+        case R::Installed: case R::Ram: {
+            // The programs of the family share what the rest of the computer leaves: the one that is open in its colours,
+            // the others faint beside it.
+            const double total = installedRamGB(), reserved = reservedRam();
+            const bool ours = r.kind == R::Ram;
+            const std::string shown = gb(ours ? std::max(0.0, total - reserved) : total);
+            if (!ours) {
+                label(r, true);
+                ownText(shown, {cx, y + 5, 90, 14}, 12, C::textStrong);
                 break;
             }
-            checkBox("pref:" + key, r.x, r.y, v, w.label, true, [this, key](bool on) { m_prefs[key] = on; });
-            break;
-        }
-        case PrefWidget::Radio: {
-            // one radio group per page section: choosing one turns the others in the group off
-            const std::string group = prefKey(page, "radio@" + std::to_string(int(w.r.x)));
-            const std::string cur = m_prefs.contains(group) ? m_prefs.at(group).asString() : std::string();
-            const bool on = cur.empty() ? w.on : cur == w.label;
-            m_c->strokeRoundRect(on ? Rect{r.x + 2, r.y + 2, 10, 10} : Rect{r.x, r.y, 14, 14}, on ? 5.f : 7.f, on ? 4.f : 1.5f,
-                                 T(on ? C::accent : C::textFaint));
-            text(w.label, {r.x + 22, r.y, card.right() - r.x - 40, 14}, 12, C::text);
-            hit({r.x - 2, r.y - 4, card.right() - r.x - 20, 22}, "pref:" + key, Cursor::Hand).down = [this, group, label = w.label](const Mouse&) {
-                m_prefs[group] = label;
-            };
-            break;
-        }
-        case PrefWidget::Slider: {
-            text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-            const double v = m_prefs.contains(key) && m_prefs.at(key).isNumber() ? m_prefs.at(key).asNumber() : w.amount;
-            m_c->fillRoundRect(r, 2, T(C::sliderTrack));
-            m_c->fillRoundRect({r.x, r.y, float(r.w * v), 4}, 2, T(C::accent));
-            m_c->fillRoundRect({r.x + float(r.w * v) - 7, r.y - 5, 14, 14}, 7, T(C::textStrong));
-            text(std::to_string(int(std::lround(v * 100))), {r.right() + 8, r.y - 5, card.right() - 16 - r.right() - 8, 13}, 11, C::accent, 400, 2);
-            auto& slide = hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:" + key, Cursor::Hand);
-            slide.dbl = [this, key](const Mouse&) {  // back to what it starts from
-                m_prefs.asObject().erase(key);
-                rebuildColors();
-            };
-            slide.down = [this, r, key](const Mouse& m) {
-                auto set = [this, r, key](const Mouse& mm) {
-                    m_prefs[key] = std::clamp(double(mm.x - r.x) / r.w, 0.0, 1.0);
-                    rebuildColors();  // it is seen while it is looked for
-                };
-                set(m);
-                startDrag(set, nullptr, Cursor::Hand);
-            };
-            break;
-        }
-        case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the Draft Space apps may use
-            const double total = installedRamGB(), reserved = std::min(std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str()), total * 0.75);
-            const double k = total > 0 ? std::clamp((total - reserved) / total, 0.0, 1.0) : w.amount;
-            m_c->fillRect(r, T(C::sliderTrack));
-            m_c->fillRect({r.x, r.y, float(r.w * k), r.h}, T(C::accent));
-            break;
-        }
-        case PrefWidget::Swatch: m_c->fillRoundRect(r, 3, w.colour == rgb(0xF0A34A) ? T(C::accent) : w.colour); break;
-        case PrefWidget::Button: {
-            std::function<void()> act;
-            if (w.value == "Browse…") {
-                // the field on the same row takes the folder
-                std::string fieldKey;
-                for (const auto& f : *cache.widgets)
-                    if (f.kind == PrefWidget::Field && within(f.r.y, w.r.y, 1)) fieldKey = prefKey(page, f.label);
-                if (!fieldKey.empty())
-                    act = [this, fieldKey] {
-                        const std::string folder = m_host.chooseFolder("Choose a folder", m_dialog->text[fieldKey]);
-                        if (!folder.empty()) {
-                            m_dialog->text[fieldKey] = folder;
-                            m_prefs[fieldKey] = folder;
-                        }
-                    };
-            } else if (w.value == "Play test tone") {
-                act = [] { std::thread([] { (void)qd_audio_sync_measure_json(1.0, 0); }).detach(); };
+            constexpr float kIcon = 18, kApart = 8;
+            label(r, true);
+            float at = cx;
+            for (const auto& [mark, app, open] : kFamily) {
+                const Rect box{at, y + 3, kIcon, kIcon};
+                const std::string id = std::string("pref:app:") + mark, key = prefKey(page, std::string("With ") + app);
+                const bool on = open || prefBool(page, std::string("With ") + app, false);
+                const float lit = m_flow.to(id, on ? 1.f : hot(id) ? 0.65f : 0.35f);
+                m_c->pushMoved({.about = box, .opacity = lit});
+                icon(mark, box, C::textStrong);
+                m_c->popMoved();
+                if (on) m_c->fillRoundRect({box.x + 3, box.bottom() + 3, box.w - 6, 2}, 1, T(C::accent));
+                auto& h = hit({box.x - 3, box.y - 3, box.w + 6, box.h + 9}, id, open ? Cursor::Arrow : Cursor::Hand);
+                h.tip = app;
+                if (!open) h.down = [this, key, on](const Mouse&) { m_prefs[key] = !on; };
+                at += kIcon + kApart;
             }
-            if (!w.label.empty() && r.x - card.x > 220) text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-            if (act) {
-                dialogButton("pref:btn:" + key + w.value, r, w.value, false, act);
-            } else {  // what the engine cannot do yet is shown, not offered
-                m_c->fillRoundRect(r, 12, T(C::control));
-                text(w.value, r, 12, C::textOff, 400, 1);
-            }
+            ownText(": " + shown, {at, y + 5, 90, 14}, 12, C::textStrong);
+            if (const double own = ownRam(); own < total - reserved - 1e-6) ownText("FilmDraft Pro: " + gb(own), {at + 80, y + 5, 200, 14}, 12, C::textMuted);
             break;
         }
         }
+        y += height(r);
     }
     m_c->popClip();
+    clipHits(firstHit, room);
+    if (most > 0) {  // a small window: what does not fit is scrolled to
+        const float th = std::max(30.f, room.h * room.h / all), ty = room.y + (room.h - th) * scroll / most;
+        m_c->fillRoundRect({room.right() - 7, ty, 4, th}, 2, T(C::controlRaised));
+    }
 }
 
 }  // namespace fd

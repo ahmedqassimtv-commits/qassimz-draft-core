@@ -28,7 +28,11 @@ struct SeqPreset {
     int w, h, fpsNum, fpsDen;
 };
 const SeqPreset kPresets[] = {{"Documentary · 4K 25p", 3840, 2160, 25, 1},  {"Social · 9:16 1080p", 1080, 1920, 25, 1},
-                              {"Social · 1:1 1080p", 1080, 1080, 25, 1},    {"Broadcast · HD 25i", 1920, 1080, 25, 1},
+                              {"Social · 1:1 1080p", 1080, 1080, 25, 1},    {"Social · 4:5 1080p", 1080, 1350, 25, 1},
+                              {"HD · 1080p 25", 1920, 1080, 25, 1},         {"HD · 1080p 29.97", 1920, 1080, 30000, 1001},
+                              {"HD · 1080p 50", 1920, 1080, 50, 1},         {"HD · 720p 50", 1280, 720, 50, 1},
+                              {"UHD · 2160p 23.976", 3840, 2160, 24000, 1001}, {"UHD · 2160p 50", 3840, 2160, 50, 1},
+                              {"Broadcast · HD 25i", 1920, 1080, 25, 1},
                               {"Cinema · DCI 4K 24p", 4096, 2160, 24, 1},   {"Custom", 1920, 1080, 25, 1}};
 struct Rate {
     const char* label;
@@ -166,10 +170,38 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
 
 bool Editor::dialogKey(int vk, unsigned mods) {
     if (!m_dialog && (m_editId.empty() || !m_editText)) return false;
+    if (m_typing && m_editId == m_typing->id && m_typing->rate <= 0 && (vk == KeyUp || vk == KeyDown)) {  // a step up or down, seen at once
+        char* end = nullptr;
+        const double now = std::strtod(m_typing->text.c_str(), &end);
+        if (end == m_typing->text.c_str() || !std::isfinite(now)) return true;
+        const double step = mods & ModShift ? 10 : mods & ModCtrl ? 0.1 : 1;
+        const double to = std::clamp(now + (vk == KeyUp ? step : -step), m_typing->lo, m_typing->hi);
+        char s[32];
+        std::snprintf(s, sizeof s, "%.10g", std::round(to * 100) / 100);
+        m_typing->text = s;
+        const auto set = m_typing->set;
+        beginStep();
+        set(to);
+        endStep();
+        if (m_typing) typeInto(m_typing->id, m_typing->text);
+        return true;
+    }
     if (fieldKey(vk, mods)) return true;
     if (m_dialog && keyedKey(vk, mods)) return true;
     if (m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
+        const std::string from = m_typing->id;
         commitTyping();
+        if (vk == KeyTab) {  // on to the number after it, or before it with Shift, in the same panel
+            const auto kind = [](const std::string& id) { return id.substr(0, id.find(':') + 1); };
+            std::vector<const Hit*> row;
+            std::size_t here = 0;
+            for (const Hit& h : m_hits) {
+                if (h.id == from && (row.empty() || row.back()->id != from)) here = row.size();
+                if (h.id == from ? row.empty() || row.back()->id != from : h.number && kind(h.id) == kind(from)) row.push_back(&h);
+            }
+            if (row.size() > 1)
+                if (const auto type = row[(here + (mods & ModShift ? row.size() - 1 : 1)) % row.size()]->dbl) type(m_mouse);
+        }
         m_host.invalidate();
         return true;
     }
@@ -196,12 +228,27 @@ bool Editor::dialogKey(int vk, unsigned mods) {
     return true;  // a dialog takes every key while it is open
 }
 
+// Three kinds, told apart at a glance: the answer a dialog waits for is filled, the way out of it is only its outline, and
+// a button that does something on the way (Browse, Help, Reset) is a low box like the fields beside it.
 void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action) {
-    const Pressed press(*this, id, r);
-    m_c->fillRoundRect(r, 12, T(primary ? lit(id, rgb(0xF5B366), C::accent) : lit(id, ControlInk::groundOver, ControlInk::ground)));
-    text(label, r, 12, primary ? Ink(C::onAccent) : lit(id, ControlInk::inkOver, ControlInk::ink), 700, 1);
+    const bool leaves = !primary && (id.find(":cancel") != std::string::npos || id == "acct:other" || id == "cr:new");
+    const float corner = primary || leaves ? r.h / 2 : kSmall.radius;
+    const Ink ink = primary ? Ink(C::onAccent) : action ? lit(id, ControlInk::inkOver, ControlInk::ink) : Ink(C::textOff);
+    {
+        const Pressed press(*this, id, r);
+        if (primary) {
+            m_c->fillRoundRect(r, corner, T(lit(id, rgb(0xF5B366), C::accent)));
+        } else if (leaves) {
+            hoverGround(id, r, corner, C::hoverFill);
+            m_c->strokeRoundRect(r, corner, kFieldBorder, T(lit(id, ControlInk::hint, ControlInk::borderOver)));
+        } else {
+            m_c->fillRoundRect(r, corner, T(ControlInk::field));
+            m_c->strokeRoundRect(r, corner, 1, T(lit(id, ControlInk::hint, ControlInk::border)));
+        }
+        text(label, r, 12, ink, primary || leaves ? 700 : 500, 1);
+    }
     auto& target = hit(r, id);
-    target.round = r.h / 2;
+    target.round = corner;
     target.gives = true;
     target.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
 }
@@ -241,9 +288,9 @@ void Editor::openDialog(const std::string& kind) {
         d.choice["template"] = 0;
         for (std::size_t i = 0; i < std::size(kPresets); ++i)
             if (prefString("General", "Default sequence preset", "") == kPresets[i].name) d.choice["template"] = int(i);
-        d.choice["renderer"] = 0;
-        d.choice["display"] = 0;
-        d.choice["audio"] = 0;
+        d.choice["renderer"] = prefString("Graphics", "Renderer", "Automatic") == "Software only";
+        d.choice["display"] = std::min(3, std::atoi(prefString("Project", "Display format", "0").c_str()));
+        d.choice["audio"] = prefString("Project", "Audio display", "Audio samples") == "Milliseconds";
         d.choice["proxy"] = 0;
         d.flag["proxies"] = false;
     } else if (kind == "new-sequence") {
@@ -263,16 +310,19 @@ void Editor::openDialog(const std::string& kind) {
         d.choice["fields"] = 0;
         d.choice["colour"] = 0;
         d.choice["rate-display"] = 0;
-        d.choice["sample"] = 0;
+        d.choice["sample"] = 1;
+        d.text["vtracks"] = d.text["atracks"] = "3";
+        d.text["submixes"] = "0";
         d.choice["preview"] = 0;
         const int n = m_project ? 1 + int(Json::parse(qd_project_info_json(m_project)).value().at("sequences").size()) : 1;
         d.text["name"] = std::string("Sequence ") + (n < 10 ? "0" : "") + std::to_string(n);
         d.flag["bitdepth"] = false;
         d.flag["quality"] = false;
     } else if (kind == "preferences") {
-        d.w = 820;
-        d.h = 610;
-        d.page = "Appearance";
+        d.w = std::min(927.f, m_w - 40);
+        d.h = std::min(726.f, m_h - 40);
+        d.page = "General";
+        m_prefScroll = 0;
         loadPrefs();
         m_prefsBefore = m_prefs;
     }
@@ -285,28 +335,77 @@ void Editor::openDialog(const std::string& kind) {
 void Editor::paintDialog(float w, float h) {
     // The Button Editor lives in this layer, not inside the monitor that opens it: drawn after every panel, outside
     // their clips, so it is free to be its own size and to overlap whatever it needs to.
-    if (m_btnEdit.open) paintButtonEditor(w, h);
-    if (!m_dialog) return;
+    if (m_btnEdit.open) {
+        const float come = m_flow.in("be:in", 0, 1, motion::openMs);
+        if (come < 1) m_c->pushMoved({.about = m_btnEdit.anchor, .scale = 0.97f + 0.03f * come, .opacity = come});
+        paintButtonEditor(w, h);
+        if (come < 1) m_c->popMoved();
+    } else {
+        m_flow.forget("be:in");
+    }
+    if (m_work.beside) paintWorkBeside(w, h);
+    if (!m_dialog) {
+        if (m_dialogAt.w > 0 && m_dialogGoes != Flow::Clock::time_point{}) {  // the one that was just closed goes the way it came
+            const float gone = easeOut(progress(m_dialogGoes, motion::closeMs));
+            if (gone < 1) {
+                m_c->pushMoved({.about = m_dialogAt, .scale = 1 - 0.02f * gone, .opacity = 1 - gone});
+                m_c->drawKept(m_dialogAt);
+                m_c->popMoved();
+                m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
+                return;
+            }
+        }
+        m_dialogAt = {};
+        m_dialogGoes = {};
+        return;
+    }
+    if (m_dialogUnder) {  // the dialog this one was asked from stays in sight, and answers nothing until this one closes
+        std::optional<Dialog> above = std::exchange(m_dialog, std::exchange(m_dialogUnder, std::nullopt));
+        const std::size_t before = m_nextHits.size();
+        paintDialog(w, h);
+        m_nextHits.resize(before);
+        m_dialogUnder = std::exchange(m_dialog, std::move(above));
+    }
     if (m_dialog->kind == "palette") {  // the palette dims only below the header (board CommandPalette)
         paintPalette(w, h);
         return;
     }
-    // Everything behind is dimmed and takes no input.
-    const float come = easeOut(progress(m_dialog->openedAt, motion::openMs));
+    // What is behind stays as it is and takes no input: a window over the program, not a curtain in front of it.
+    // Opened long before this paint - a script, a window that was hidden - it is simply there.
+    if (!m_dialog->painted && m_dialog->openedAt == Flow::Clock::time_point{}) m_dialog->openedAt = Flow::Clock::now();
+    const bool first = !std::exchange(m_dialog->painted, true) && Flow::Clock::now() - m_dialog->openedAt < std::chrono::milliseconds(300);
+    const float come = first && !reducedMotion() ? 0.f : easeOut(progress(m_dialog->openedAt, motion::openMs));
     if (come < 1) m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
-    m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0x99 * come))));
+    struct Began {  // drawing it the first time reads its pages and its icons: the way in begins after that
+        Editor* e;
+        ~Began() { if (e && e->m_dialog) e->m_dialog->openedAt = Flow::Clock::now(); }
+    } began{first ? this : nullptr};
     hit({0, 0, w, h}, "dlg:modal").down = [](const Mouse&) {};
     if (m_dialog->kind == "shortcuts") {  // the board is 1520 x 860: smaller windows draw it smaller
         m_dialog->w = std::min(1520.f, w - 40);
         m_dialog->h = std::round(m_dialog->w * 860 / 1520);
     }
-    const Rect card{std::round((w - m_dialog->w) / 2), std::round((h - m_dialog->h) / 2), m_dialog->w, m_dialog->h};
+    // In the middle, or where it was pulled to by its title; a hand's breadth of the title always stays in the window.
+    const float midX = (w - m_dialog->w) / 2, midY = (h - m_dialog->h) / 2;
+    m_dialog->dx = std::clamp(m_dialog->dx, 90 - m_dialog->w - midX, w - 90 - midX);
+    m_dialog->dy = std::clamp(m_dialog->dy, -midY, std::max(-midY, h - 41 - midY));
+    const Rect card{std::round(midX + m_dialog->dx), std::round(midY + m_dialog->dy), m_dialog->w, m_dialog->h};
+    hit({card.x, card.y, card.w, 40}, "dlg:move").down = [this, way = m_mirrored ? -1.f : 1.f](const Mouse& m) {
+        startDrag([this, way, x = m.x, y = m.y, dx = m_dialog->dx, dy = m_dialog->dy](const Mouse& mm) {
+            if (!m_dialog) return;
+            m_dialog->dx = dx + (mm.x - x) * way, m_dialog->dy = dy + mm.y - y;
+            m_host.invalidate();
+        }, [](const Mouse&) {}, Cursor::Move);
+    };
     // It comes up into its place while what is behind it darkens.
     struct Coming {
         Canvas* c;
         ~Coming() { if (c) c->popMoved(); }
     } coming{come < 1 ? m_c : nullptr};
-    if (coming.c) m_c->pushMoved({.about = card, .dy = (1 - come) * motion::openRise, .opacity = come});
+    m_dialogAt = card;
+    if (coming.c) m_c->pushMoved({.about = card, .scale = 0.97f + 0.03f * come, .dy = (1 - come) * 8, .opacity = come});
+    for (int i = 6; i > 0; --i)  // the shade it throws, deeper towards the card
+        m_c->fillRoundRect({card.x - float(i) * 3, card.y - float(i) * 3 + 6, card.w + float(i) * 6, card.h + float(i) * 6}, kPopoverRadius + float(i) * 3, rgba(0x00000016));
     if (m_dialog->kind == "new-project") paintNewProject(card);
     else if (m_dialog->kind == "new-sequence") paintNewSequence(card);
     else if (m_dialog->kind == "preferences") paintPreferences(card);
@@ -316,6 +415,12 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "title-edit") paintTitleEdit(card);
     else if (isClipDialog(m_dialog->kind))
         paintClipDialog(card);
+    else if (m_dialog->kind == "simplify") paintSimplify(card);
+    else if (m_dialog->kind == "preset-manager") paintPresetManager(card);
+    else if (m_dialog->kind == "font-list") paintFontList(card);
+    else if (isJobDialog(m_dialog->kind)) paintJobDialog(card);
+    else if (m_dialog->kind == "effect-preset") paintEffectPresetDialog(card);
+    else if (isOptionDialog(m_dialog->kind)) paintOptionDialog(card);
     else if (m_dialog->kind == "work") paintWork(card);
     else if (m_dialog->kind == "colour") paintColourPicker(card);
     else if (m_dialog->kind == "add-tracks") {
@@ -394,8 +499,13 @@ void Editor::makeSubsequence() {
 // Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
 // ---------------------------------------------------------------- an export or a render while it runs
 // Premiere's: a card with the name, how far it is, about how long is left, and Cancel (Escape does the same).
-void Editor::beginWork(const std::string& title, const std::string& what) {
-    m_work = {title, what, std::chrono::steady_clock::now(), false, false};
+void Editor::beginWork(const std::string& title, const std::string& what, bool beside) {
+    m_work = {title, what, std::chrono::steady_clock::now(), false, false, beside};
+    if (beside) {
+        m_flow.forget("work:in");
+        m_host.invalidate();
+        return;
+    }
     Dialog d;
     d.kind = "work";
     d.w = 420;
@@ -448,6 +558,15 @@ void Editor::paintWork(const Rect& card) {
     m_c->fillRoundRect(bar, 3, T(C::sliderTrack));
     if (done > 0) m_c->fillRoundRect({bar.x, bar.y, std::max(6.f, bar.w * done), bar.h}, 3, T(C::accent));
     text(std::to_string(int(done * 100)) + " %", {bar.x, bar.bottom() + 10, 80, 14}, 12, C::text);
+    {
+        const auto clock = [](double s) {
+            char c[32];
+            std::snprintf(c, sizeof c, "%d:%02d", int(s) / 60, int(s) % 60);
+            return std::string(c);
+        };
+        if (m_work.frames > 0) text(shownText("Frame") + " " + std::to_string(std::min(m_work.frames, 1 + (long long)(double(done) * double(m_work.frames)))) + " " + shownText("of") + " " + std::to_string(m_work.frames), {bar.x, bar.bottom() + 30, 220, 14}, 12, C::textMuted);
+        text(shownText("Elapsed") + "  " + clock(std::chrono::duration<double>(std::chrono::steady_clock::now() - m_work.since).count()), {bar.right() - 220, bar.bottom() + 30, 220, 14}, 12, C::textMuted, 400, 2);
+    }
     // The time left once there is enough behind it to say something true.
     const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_work.since).count();
     std::string left;
@@ -463,6 +582,25 @@ void Editor::paintWork(const Rect& card) {
         const float bw = std::max(64.f, measure("Cancel", 12, 600) + 28);
         dialogButton("work:cancel", {card.right() - 16 - bw, card.bottom() - 37, bw, 24}, "Cancel", false, [this] { cancelWork(); });
     }
+}
+
+// A render does not hold the program up. Its card stands low on the right, over what is worked on; put down, it goes on
+// in the line at the bottom, and a press there brings it back. How it was left is how the next one begins.
+void Editor::paintWorkBeside(float w, float h) {
+    if (prefBool("Timeline", kWorkBelow, false)) return m_flow.forget("work:in");
+    const Rect card{std::round(w - 420 - 18), std::round(h - S::hintStrip - 186 - 14), 420, 186};
+    const float come = m_flow.in("work:in", 0, 1, motion::openMs);
+    if (come < 1) m_c->pushMoved({.about = card, .dy = (1 - come) * 14, .opacity = come});
+    hit(card, "work:card").down = [](const Mouse&) {};
+    for (int i = 6; i > 0; --i) m_c->fillRoundRect({card.x - float(i) * 3, card.y - float(i) * 3 + 4, card.w + float(i) * 6, card.h + float(i) * 6}, kPopoverRadius + float(i) * 3, rgba(0x00000014));
+    paintWork(card);
+    iconButton("work:below", "chevron-down", {card.right() - 36, card.y + 8, 24, 24}, 12, C::text, [this] {
+        m_prefs[prefKey("Timeline", kWorkBelow)] = true;
+        savePrefs();
+        m_host.invalidate();
+    });
+    m_nextHits.back().tip = shownText("Continue at the bottom");
+    if (come < 1) m_c->popMoved();
 }
 
 void Editor::askAddTracks() {
@@ -550,7 +688,7 @@ void Editor::paintNewProject(const Rect& card) {
     choiceField("np:renderer", {fx, y, fw, 24}, {gpu, "Software only"}, d.choice["renderer"]);
     y += 32;
     label("Display format");
-    choiceField("np:display", {fx, y, fw, 24}, {"Timecode", "Frames", "Feet + Frames"}, d.choice["display"]);
+    choiceField("np:display", {fx, y, fw, 24}, timeFormats(0), d.choice["display"]);
     y += 32;
     label("Audio display");
     choiceField("np:audio", {fx, y, fw, 24}, {"Audio samples", "Milliseconds"}, d.choice["audio"]);
@@ -580,9 +718,9 @@ void Editor::paintNewProject(const Rect& card) {
     const float by = card.bottom() - 36;
     bool newWindow = false;
     checkBox("np:window", lx, by + 5, newWindow, "Open in a new window", false);
-    dialogButton("np:cancel", {card.right() - 141, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); });
+    dialogButton("np:cancel", {card.right() - 75, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); });
     d.primary = [this] { acceptDialog(); };
-    dialogButton("np:create", {card.right() - 75, by, 59, 24}, "Create", true, [this] { acceptDialog(); });
+    dialogButton("np:create", {card.right() - 142, by, 59, 24}, "Create", true, [this] { acceptDialog(); });
 }
 
 void Editor::acceptNewProject() {
@@ -617,6 +755,13 @@ void Editor::acceptNewProject() {
     qd_history_clear(m_project);
     if (dd.flag["proxies"] && !proxyIds.empty())
         qd_proxies_configure(m_project, u8s(dir / "Proxies").c_str(), proxyIds[std::size_t(std::clamp(dd.choice["proxy"], 0, int(proxyIds.size()) - 1))].c_str(), 1);
+    m_prefs[prefKey("Project", "Display format")] = std::to_string(dd.choice["display"]);
+    m_prefs[prefKey("Project", "Audio display")] = std::string(dd.choice["audio"] == 1 ? "Milliseconds" : "Audio samples");
+    if ((dd.choice["renderer"] == 1) != (prefString("Graphics", "Renderer", "Automatic") == "Software only")) {
+        m_prefs[prefKey("Graphics", "Renderer")] = std::string(dd.choice["renderer"] == 1 ? "Software only" : "Automatic");
+        applyRenderBackend();
+    }
+    savePrefs();
     m_projectName = name;
     if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) == 1) {
@@ -643,7 +788,22 @@ void Editor::acceptNewSequence() {
     m_dialog.reset();
     m_editId.clear();
     if (!m_project && !newProject()) return;
+    const qd_id had = m_seq;
     createSequence(dd.text.at("name").empty() ? "Sequence" : dd.text.at("name"), w, h, r.num, r.den);
+    if (m_seq == had) return;
+    constexpr int kRate[] = {44100, 48000, 96000};
+    if (const int rate = kRate[std::clamp(dd.choice.at("sample"), 0, 2)]; rate != 48000) qd_sequence_set_format(m_project, m_seq, w, h, r.num, r.den, rate, 0);
+    const auto wanted = [&](const char* key, int least, int most) { return std::clamp(std::atoi(dd.text.at(key).c_str()), least, most); };
+    for (const bool video : {true, false}) {
+        const int want = wanted(video ? "vtracks" : "atracks", video ? 1 : 0, 99);
+        std::vector<qd_id> have;
+        for (const TrackView& t : m_tracks)
+            if (t.video == video) have.push_back(t.id);
+        for (int i = int(have.size()); i < want; ++i) addTrack(m_seq, video);
+        for (int i = want; i < int(have.size()); ++i) qd_track_remove(m_project, m_seq, have[std::size_t(i)]);
+    }
+    for (int i = 0; i < wanted("submixes", 0, 16); ++i) qd_submix_add(m_project, m_seq, nullptr);
+    edited();
 }
 
 void Editor::acceptDialog() {
@@ -656,6 +816,10 @@ void Editor::acceptDialog() {
     }
     if (isClipDialog(m_dialog->kind)) {
         acceptClipDialog();
+        return;
+    }
+    if (m_dialog->kind == "simplify" || m_dialog->kind == "preset-manager" || m_dialog->kind == "font-list" || isJobDialog(m_dialog->kind) || isOptionDialog(m_dialog->kind) || m_dialog->kind == "effect-preset") {
+        if (const auto go = m_dialog->primary) go();
         return;
     }
     if (m_dialog->kind == "crash") {
@@ -690,6 +854,7 @@ void Editor::acceptDialog() {
         m_soundChanged = m_soundName != prefString("Audio Hardware", "Default output", kWindowsSound);
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         applyAccent();          // and so does the accent colour
+        applyMemory();
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
@@ -727,7 +892,7 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
 }
 
 void Editor::fitToFirst(int width, int height, double fps) {
-    if (!m_project || !m_seq || width < 16 || height < 16 || !m_clips.empty()) return;
+    if (!m_project || !m_seq || width < 16 || height < 16 || !m_clips.empty() || !prefBool("Timeline", "Show clip mismatch warning dialog", true)) return;
     int w = 0, h = 0, num = 0, den = 1, rate = 0;
     if (qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate) != 1 || den <= 0) return;
     const auto [n, d] = rateOf(fps > 0 ? fps : double(num) / den);
@@ -743,13 +908,16 @@ void Editor::fitToFirst(int width, int height, double fps) {
 void Editor::paintNewSequence(const Rect& card) {
     Dialog& d = *m_dialog;
     dialogFrame(card, "New Sequence");
-    // Tabs: Presets, Settings (shown), Tracks, VR Video.
+    // The presets stand on the left; the tabs are what is set beside them.
     m_c->fillRect({card.x, card.y + 73, card.w, 1}, T(C::fieldRing));
     float tx = card.x + 22;
-    for (const char* t : {"Presets", "Settings", "Tracks", "VR Video"}) {
-        const bool on = std::string_view(t) == "Settings";
+    if (d.page.empty()) d.page = "Settings";
+    for (const char* t : {"Settings", "Tracks"}) {
+        const bool on = d.page == t;
         const float w = measure(t, 12);
-        text(t, {tx, card.y + 50, w + 2, 14}, 12, on ? C::textStrong : C::textMuted);
+        const std::string id = std::string("ns:tab:") + t;
+        text(t, {tx, card.y + 50, w + 2, 14}, 12, on ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted));
+        hit({tx - 8, card.y + 44, w + 18, 28}, id, Cursor::Hand).down = [this, t](const Mouse&) { m_dialog->page = t; m_editId.clear(); m_editText = nullptr; };
         if (on) m_c->fillRect({tx - 1, card.y + 70, w + 2, 2}, T(C::accent));
         tx += w + 22;
     }
@@ -779,6 +947,47 @@ void Editor::paintNewSequence(const Rect& card) {
         y += 24;
     };
     auto label = [&](const char* s) { text(s, {lx, y + 4, 120, 14}, 12, C::textMuted); };
+    if (!m_sequences.empty()) {  // the settings of a sequence that is there already
+        const std::string say = shownText("Load from Sequence…");
+        const float w = measure(say, 12) + 26;
+        const Rect r{card.right() - 16 - w, card.y + 44, w, 24};
+        text(say, {r.x + 6, r.y + 5, w - 20, 14}, 12, lit("ns:load", C::textStrong, C::text));
+        icon("chevron-down", {r.right() - 14, r.y + 8, 9, 9}, C::textMuted);
+        hit(r, "ns:load", Cursor::Hand).down = [this, r](const Mouse&) {
+            std::vector<MenuItem> items;
+            for (const SequenceView& s : m_sequences) {
+                MenuItem it;
+                it.label = s.name;
+                it.command = std::to_string(s.id);
+                items.push_back(it);
+            }
+            const std::string got = menu(items, r.x, r.bottom() + 2);
+            if (got.empty() || !m_dialog) return;
+            const qd_id from = std::strtoull(got.c_str(), nullptr, 10);
+            int w = 0, h = 0, num = 25, den = 1, rate = 48000, video = 0, audio = 0;
+            if (qd_sequence_format(m_project, from, &w, &h, &num, &den, &rate) != 1) return;
+            Dialog& to = *m_dialog;
+            to.choice["preset"] = int(std::size(kPresets)) - 1;
+            to.text["width"] = std::to_string(w), to.text["height"] = std::to_string(h);
+            to.choice["rate"] = rateIndex(num, den);
+            to.choice["sample"] = rate == 44100 ? 0 : rate == 96000 ? 2 : 1;
+            if (const auto tracks = Json::parse(qd_sequence_tracks_json(m_project, from)); tracks && tracks.value().isArray())
+                for (const Json& t : tracks.value().asArray()) ++(t.at("kind").asString() == "video" ? video : audio);
+            to.text["vtracks"] = std::to_string(std::max(1, video)), to.text["atracks"] = std::to_string(std::max(1, audio));
+        };
+    }
+    if (d.page == "Tracks") {
+        section("VIDEO");
+        label("Video tracks");
+        numericField("ns:vtracks", {fx, y, 70, 24}, d.text["vtracks"], 1, 1, 99, nullptr);
+        y += 40;
+        section("AUDIO");
+        label("Audio tracks");
+        numericField("ns:atracks", {fx, y, 70, 24}, d.text["atracks"], 1, 0, 99, nullptr);
+        y += 32;
+        label("Submix tracks");
+        numericField("ns:submixes", {fx, y, 70, 24}, d.text["submixes"], 1, 0, 16, nullptr);
+    } else {
     section("VIDEO");
     label("Frame size");
     textField("ns:width", {fx, y, 70, 24}, d.text["width"]);
@@ -807,7 +1016,7 @@ void Editor::paintNewSequence(const Rect& card) {
     y += 34;
     section("AUDIO");
     label("Sample rate");
-    choiceField("ns:sample", {fx, y, fw, 24}, {"48000 Hz"}, d.choice["sample"]);
+    choiceField("ns:sample", {fx, y, fw, 24}, {"44100 Hz", "48000 Hz", "96000 Hz"}, d.choice["sample"]);
     y += 32;
     label("Display format");
     choiceField("ns:adisplay", {fx, y, fw, 24}, {"Audio samples", "Milliseconds"}, d.choice["adisplay"]);
@@ -819,6 +1028,7 @@ void Editor::paintNewSequence(const Rect& card) {
     checkBox("ns:bitdepth", lx, y + 4, d.flag["bitdepth"], "Maximum bit depth", false);
     y += 30;
     checkBox("ns:quality", lx, y + 4, d.flag["quality"], "Maximum render quality", false);
+    }
     // Footer: the sequence's name, Save Preset…, Cancel, OK.
     const float by = card.bottom() - 37;
     text("Sequence name", {card.x + 16, by + 5, 110, 14}, 12, C::textMuted);
@@ -829,34 +1039,62 @@ void Editor::paintNewSequence(const Rect& card) {
 }
 
 // ---------------------------------------------------------------- Preferences (board Preferences / Prefs-*)
+// Back to how the program starts: one page of it, or everything. It takes hold at OK; Cancel brings back what was set.
+void Editor::resetPrefs() {
+    const std::string page = m_dialog ? m_dialog->page : std::string();
+    const int which = m_host.ask("Reset Preferences", "Which settings go back to how the program starts?", 3, {"This page", "All pages", "Cancel"});
+    if (which != 0 && which != 1) return;
+    std::vector<std::string> gone;
+    for (const auto& [key, value] : m_prefs.asObject())
+        for (const char* p : {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Graphics", "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"})
+            if ((which == 1 || page == p) && key.rfind(std::string(p) + "/", 0) == 0) gone.push_back(key);
+    for (const std::string& key : gone) m_prefs.asObject().erase(key);
+    m_dialog->text.clear();
+    m_editId.clear();
+    m_editText = nullptr;
+    applyLabels();
+    applyAccent();
+    rebuildColors();
+}
+
 void Editor::paintPreferences(const Rect& card) {
     Dialog& d = *m_dialog;
     dialogFrame(card, "Preferences");
-    const char* pages[] = {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Capture", "Collaboration", "Graphics",
-                           "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"};
-    m_c->fillRect({card.x + 190, card.y + 41, 1, card.h - 90}, T(C::fieldRing));
-    float y = card.y + 51;
+    const char* pages[] = {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Collaboration", "Graphics", "Labels",
+                           "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"};
+    const Rect list{card.x + 20, card.y + 51, 210, card.h - 51 - 58};
+    m_c->fillRoundRect(list, 4, T(ControlInk::field));
+    m_c->strokeRoundRect(list, 4, 1, T(ControlInk::border));
+    float y = list.y + 2;
     for (const char* p : pages) {
         // Every page stays in the list. One that cannot change the program yet is greyed, cannot be opened, and says
         // why on hover (Editor::prefPageWhy); it opens by itself once one of its settings reaches something.
         const std::string why = prefPageWhy(p);
         const bool on = d.page == p && why.empty();
         const std::string id = std::string("pref:page:") + p;
-        if (on) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::control));
-        else if (why.empty() && hot(id)) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::hoverFill));
-        text(p, {card.x + 18, y + 6, 160, 14}, 12, on ? C::textStrong : why.empty() ? C::textMuted : C::textOff);
-        auto& h = hit({card.x + 8, y, 173, 26}, id);
-        if (why.empty()) h.down = [this, page = std::string(p)](const Mouse&) { m_dialog->page = page; };
+        const Rect row{list.x + 1, y, list.w - 2, 24};
+        if (on) m_c->fillRect(row, T(ControlInk::ground));
+        else if (why.empty()) hoverGround(id, row, 0, C::hoverFill);
+        text(p, {row.x + 6, y + 5, row.w - 12, 14}, 12, !why.empty() ? Ink(C::textOff) : on ? Ink(C::textStrong) : lit(id, C::textStrong, C::text));
+        auto& h = hit(row, id);
+        if (why.empty()) h.down = [this, page = std::string(p)](const Mouse&) {
+            m_dialog->page = page;
+            m_prefScroll = 0;
+            m_editId.clear();
+            m_editText = nullptr;
+        };
         else {
             h.tip = p;
             h.tipWhy = why;
         }
-        y += 27;
+        y += 24;
     }
     paintPrefsPage(card, d.page);
 
-    const float by = card.bottom() - 36;
-    dialogButton("pref:help", {card.x + 16, by, 45, 24}, "Help", false, nullptr);
+    const float by = card.bottom() - 37;
+    const float helpW = std::ceil(measure(shownText("Help"), 12, 500)) + 20;
+    dialogButton("pref:help", {card.x + 20, by, helpW, 24}, "Help", false, [this] { m_host.openUrl("https://help.effectdraft.com/"); });
+    dialogButton("pref:reset", {card.x + 20 + helpW + 8, by, std::ceil(measure(shownText("Reset…"), 12, 500)) + 20, 24}, "Reset…", false, [this] { resetPrefs(); });
     dialogButton("pref:cancel", cancelRect(card, by), "Cancel", false, [this] {
         m_prefs = m_prefsBefore;  // what was changed on the pages is put back
         applyLabels();

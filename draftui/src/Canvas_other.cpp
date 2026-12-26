@@ -37,6 +37,8 @@ void Canvas::pushClip(const Rect&) {}
 void Canvas::popClip() {}
 void Canvas::pushMoved(const Moved&) {}
 void Canvas::popMoved() {}
+bool Canvas::keep(const Rect&) { return false; }
+void Canvas::drawKept(const Rect&) {}
 qd::Result<void> Canvas::loadFonts(const std::string&) { return qd::makeError("draftui: Windows only"); }
 bool Canvas::hasFont(std::string_view) const { return false; }
 void Canvas::begin() {}

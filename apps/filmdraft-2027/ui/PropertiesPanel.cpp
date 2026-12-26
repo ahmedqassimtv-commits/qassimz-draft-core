@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 #include "qassimz/draft.h"
 
@@ -36,11 +37,83 @@ void Editor::commitTyping() {
     m_typing.reset();
     m_editId.clear();
     m_editText = nullptr;
+    if (t.rate > 0) {
+        if (const auto at = readTime(t.text, t.rate, t.from)) t.set(std::clamp(*at, t.lo, t.hi));
+        return;  // where one looks is not an edit
+    }
     char* end = nullptr;
     const double v = std::strtod(t.text.c_str(), &end);
     if (end == t.text.c_str() || !std::isfinite(v)) return;  // not a number: the value stays what it was
     t.set(std::clamp(v, t.lo, t.hi));
-    edited();
+    if (!m_dialog || m_dialog->kind != "preferences") edited();  // a preference is not the project's
+}
+
+// Read from the right: pictures, seconds, minutes, hours, two figures each, whatever stands between them or nothing at
+// all; a sign goes on from where it is.
+std::optional<double> Editor::typedTime(const std::string& typed, double rate, double from) {
+    std::string s;
+    for (const char c : typed)
+        if (c != ' ') s += c;
+    const int way = s.empty() ? 0 : s[0] == '+' ? 1 : s[0] == '-' ? -1 : 0;
+    if (way) s.erase(0, 1);
+    if (s.empty() || rate <= 0) return std::nullopt;
+    std::vector<long long> parts{0};
+    if (s.find_first_of(":;.,") == std::string::npos) {
+        if (s.find_first_not_of("0123456789") != std::string::npos || s.size() > 12) return std::nullopt;
+        parts.clear();
+        for (std::size_t end = s.size(); end > 0;) {
+            const std::size_t begin = parts.size() == 3 || end < 2 ? 0 : end - 2;
+            parts.push_back(std::atoll(s.substr(begin, end - begin).c_str()));
+            end = begin;
+        }
+        std::ranges::reverse(parts);
+    } else {
+        for (const char c : s) {
+            if (c >= '0' && c <= '9') parts.back() = std::min(parts.back() * 10 + (c - '0'), 1000000LL);
+            else if (std::string_view(":;.,").find(c) != std::string_view::npos) parts.push_back(0);
+            else return std::nullopt;
+        }
+        if (parts.size() > 4) return std::nullopt;
+    }
+    long long at[4]{};
+    for (std::size_t i = 0; i < parts.size(); ++i) at[4 - parts.size() + i] = parts[i];
+    const double seconds = double(frameOfTimeCode(at[0], at[1], at[2], at[3], rate, !way && dropsFrames())) / rate;  // a length has no numbers left out
+    return way ? from + way * seconds : seconds;
+}
+
+float Editor::timeCell(const std::string& id, float x, float cy, float size, const std::string& shown, double seconds, double most, double rate, std::function<void(double)> set) {
+    const float w = measure(shown, size, 400, true), high = size + 7;
+    if (m_typing && m_typing->id == id && m_editId == id) {
+        const Rect f{x - 5, cy - high / 2 - 1, w + 14, high + 2};
+        m_c->fillRoundRect(f, 3, T(C::field));
+        m_c->strokeRoundRect(f, 3, 1.5f, T(C::accent));
+        fieldLine(id, m_typing->text, {x, cy - size / 2 - 1.5f, f.w - 9, size + 3}, f, size, C::text);
+        return f.right();
+    }
+    text(shown, {x, cy - size / 2 - 1.5f, w + 5, size + 3}, size, C::accent, 400, 0, true);
+    auto& h = hit({x - 3, cy - high / 2 - 1, w + 6, high + 2}, id, Cursor::Number);
+    h.tip = shownText("Drag to move, click to type a time");
+    const auto type = [this, id, shown, seconds, most, rate, set] {
+        m_typing = Typing{id, shown, 0, most, set, rate, seconds};
+        typeInto(id, m_typing->text);
+    };
+    h.dbl = [type](const Mouse&) { type(); };
+    h.down = [this, type, seconds, most, rate, set](const Mouse& m) {
+        if (m.mods & ModCtrl) return nextTimeShown();
+        struct Pull { double at; long long sent; float pressed, last; bool moved = false; };
+        const auto p = std::make_shared<Pull>(Pull{seconds * rate, std::llround(seconds * rate), m.x, m.x});
+        startDrag([p, set, most, rate](const Mouse& mm) {
+            if (!p->moved && std::fabs(mm.x - p->pressed) < 3) return;
+            p->moved = true;
+            p->at = std::clamp(p->at + (mm.x - p->last) * (mm.mods & ModShift ? 10 : mm.mods & ModCtrl ? 0.1 : 1), 0.0, most * rate);
+            p->last = mm.x;
+            if (const long long to = std::llround(p->at); to != p->sent) set(double(p->sent = to) / rate);
+        }, [p, type](const Mouse&) {
+            if (!p->moved) type();
+        }, Cursor::Number);
+        m_drag->paced = m_drag->endless = true;
+    };
+    return x + w;
 }
 
 // A number that is pulled or typed, with its unit after it. Returns where it ends.
@@ -53,7 +126,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
         number = one;
     }
     const bool typing = m_typing && m_typing->id == id && m_editId == id;
-    const float w = measure(number, 12, 400) + 1;
+    const float w = measure(number, 12, 400, true) + 1;  // figures of one width: the number does not tremble as it changes
     if (typing) {
         const Rect f{x - 6, cy - 11, std::max(56.f, measure(m_typing->text, 12) + 18), 22};
         m_c->fillRoundRect(f, 3, T(C::field));
@@ -65,25 +138,40 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
     // A number and its unit are read from the left in every language: in a mirrored panel the unit takes the first place.
     const float unitW = unit && *unit ? std::ceil(measure(unit, 12)) : 0;
     const float numberX = m_mirrored && unitW > 0 ? x + unitW + 3 : x, unitX = m_mirrored ? x : x + w + 3;
-    text(number, {numberX, cy - 7, w + 4, 14}, 12, on ? C::accent : C::textOff);
+    text(number, {numberX, cy - 7, w + 4, 14}, 12, on ? C::accent : C::textOff, 400, 0, true);
     if (over) m_c->fillRect({numberX, cy + 7, w - 1, 1}, T(C::accent));
     if (unitW > 0) text(unit, {unitX, cy - 7, unitW + 4, 14}, 12, on ? C::textMuted : C::textOff);
     const float end = x + w + (unitW > 0 ? 3 + unitW : 0);
-    auto& h = hit({x - 4, cy - 11, end - x + 8, 22}, id, on ? Cursor::SizeWE : Cursor::Arrow);
+    auto& h = hit({x - 4, cy - 11, end - x + 8, 22}, id, on ? Cursor::Number : Cursor::Arrow);
     if (!on) return end;
-    h.tip = shownText("Drag to change, double-click to type");
-    h.tipBody = shownText("Shift is faster, Ctrl is finer");
-    h.down = [this, value, lo, hi, perPx, set](const Mouse& m) {
-        startDrag([this, set, lo, hi, perPx, at = value, last = m.x](const Mouse& mm) mutable {
-            if (mm.x == last) return;
-            at = std::clamp(at + (mm.x - last) * perPx * (mm.mods & ModShift ? 10 : mm.mods & ModCtrl ? 0.1 : 1), lo, hi);
-            last = mm.x;
-            set(at);
-        }, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
-    };
-    h.dbl = [this, id, number, lo, hi, set](const Mouse&) {
+    h.number = true;
+    h.tip = shownText("Drag to change, click to type");
+    const auto type = [this, id, number, lo, hi, set] {
         m_typing = Typing{id, number, lo, hi, set};
         typeInto(id, m_typing->text);
+    };
+    h.dbl = [type](const Mouse&) { type(); };
+    h.down = [this, type, value, lo, hi, perPx, set](const Mouse& m) {
+        // It moves once the hand does, and then by whole steps from where it stood; let go in one place, it is typed in.
+        struct Pull { double from, at, sent; float pressed, last; double step; bool moved = false; };
+        const auto p = std::make_shared<Pull>(Pull{value, value, value, m.x, m.x, 0});
+        startDrag([p, set, lo, hi, perPx](const Mouse& mm) {
+            if (!p->moved && std::fabs(mm.x - p->pressed) < 3) return;
+            p->moved = true;
+            const double step = perPx * (mm.mods & ModShift ? 10 : mm.mods & ModCtrl ? 0.1 : 1);
+            if (step != p->step) p->step = step, p->from = p->at = p->sent;
+            p->at += (mm.x - p->last) * step;
+            p->last = mm.x;
+            const double to = std::clamp(p->from + std::round((p->at - p->from) / step) * step, lo, hi);
+            // Past an end the hand has not to come all the way back before the number follows it again.
+            if (p->at < lo) p->at = lo;
+            if (p->at > hi) p->at = hi;
+            if (to != p->sent) set(p->sent = to);
+        }, [this, p, type](const Mouse&) {
+            if (!p->moved) return type();
+            if (!m_dialog || m_dialog->kind != "preferences") edited();  // a preference is not the project's
+        }, Cursor::Number);
+        m_drag->endless = true;
     };
     return end;
 }
@@ -91,7 +179,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
 void Editor::paintProperties(const Rect& all) {
     // Two pages where there is a grade to show: the clip's own numbers, and its colour.
     Rect b = all;
-    const bool grade = colourMode() || (m_cm.info.isObject() && !m_selected.empty() && m_cm.clip == *m_selected.begin() && colourEffect());
+    const bool grade = colourMode() || (m_cm.info.isObject() && !m_selected.empty() && m_cm.clip == *m_selected.begin() && !m_cm.any && colourEffect());
     if (grade) {
         const float tab = std::min(110.f, (all.w - 2 * S::stripInset) / 2);
         for (int i = 0; i < 2; ++i) {
@@ -109,7 +197,7 @@ void Editor::paintProperties(const Rect& all) {
     // A text layer's properties are its text (board Captions: the Properties tab shows the caption's style).
     if (m_clipInfo.isObject() && m_clipInfo.at("generator").isArray())
         for (const auto& n : m_clipInfo.at("generator").asArray())
-            if (n.at("type").asString() == "fx.generate.text") {
+            if (n.at("type").asString() == "fx.generate.text" || n.at("type").asString() == "shape.draw") {
                 paintEssentialGraphics(b);
                 return;
             }
@@ -132,7 +220,7 @@ void Editor::paintProperties(const Rect& all) {
         return;
     }
     // A copy, not a reference: everything below may read the clip again, which replaces m_clipInfo.
-    const Json ci = m_clipInfo;
+    const Json ci = onFile() ? clipJson(*m_selected.begin()) : m_clipInfo;
     const Json& mo = ci.at("motion");
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     bool isVideo = true, isMedia = false;
@@ -169,8 +257,8 @@ void Editor::paintProperties(const Rect& all) {
     hit(body, "prop:list");
     m_c->pushClip(body);
     const float bar = 16, right = b.right() - bar, left = b.x + S::stripInset;
-    const float nameX = b.x + 35, keyX = right - 27;                               // the names; the diamonds' middle
-    const float v1 = b.x + std::round(std::clamp(b.w * 0.44f, 112.f, 157.f));      // the first value
+    const float nameX = b.x + (b.w < 230 ? 18.f : 35.f), keyX = right - 27;                               // the names; the diamonds' middle
+    const float v1 = b.x + std::round(std::clamp(b.w * 0.44f, b.w < 230 ? 84.f : 112.f, 157.f));      // the first value
     const float v2 = v1 + std::round(std::min(75.f, (keyX - 14 - v1) * 0.56f));    // the second
     constexpr float kRow = 32;
     m_propScroll = std::clamp(m_propScroll, 0.f, std::max(0.f, m_propLength - body.h));
@@ -368,7 +456,8 @@ void Editor::paintProperties(const Rect& all) {
                 name(names[i], y);
                 valueCell(std::string("prop:Crop") + names[i], v1, y, side[i], "%", 0, 100, 0.5, true, [this, clip, again, key = keys[i]](double v) {
                     qd_id fx = 0;  // looked for each time: the first change makes it
-                    for (const auto& e : m_clipInfo.at("effects").asArray())
+                    const Json now = onFile() ? clipJson(clip) : m_clipInfo;
+                    for (const auto& e : now.at("effects").asArray())
                         if (!fx && e.at("type").asString() == "fx.transform.crop") fx = std::strtoull(e.at("id").asString().c_str(), nullptr, 10);
                     if (!fx) fx = qd_effect_add(m_project, m_seq, clip, "fx.transform.crop");
                     if (fx) qd_effect_set(m_project, m_seq, clip, fx, key, &v, 1, -1);
@@ -403,6 +492,7 @@ void Editor::paintProperties(const Rect& all) {
         };
         y += 26;
     }
+    if (isVideo && ci.at("kind").asString() == "generator") y = paintLayers({b.x, b.y, b.w - bar, b.h}, y, clip);
     m_c->popClip();
     m_propLength = y - top + 8;
     clipHits(firstHit, body);

@@ -7,7 +7,10 @@
 #include <string>
 #include <vector>
 
+#include "qd/effects/Stabilize.h"
+#include "qd/graph/Remembered.h"
 #include "qd/core/JobSystem.h"
+#include "qd/core/Log.h"
 #include "qd/gpu/Gpu.h"
 #include "qd/graph/Node.h"
 #include "qd/image/FrameInterp.h"
@@ -603,6 +606,95 @@ public:
         addFloat("action_safe_margin", "Action-Safe Margin", 0.0f, 0.0f, 50.0f);
         addBool("detailed_analysis", "Detailed Analysis", false);
         addChoice("rolling_shutter", "Rolling Shutter Ripple", {"Automatic Reduction", "Enhanced Reduction"}, 0);
+        addFloat("extra_scale", "Additional Scale", 100.0f, 10.0f, 400.0f);
+        addString("analysis", "Analysis", "");  // the steps the camera made (qd/effects/Stabilize.h); empty: not looked at yet
+    }
+
+    // What takes the shake out of the frame at ctx.mediaTime, from the analysis; nothing when that frame was not analysed.
+    struct Steady {
+        std::shared_ptr<const stabilize::Solved> solved;
+        stabilize::Fix fix;
+        float keep = 1;  // of the picture, what is left when its edges are cut off
+        bool mirrored = false;
+    };
+    std::optional<Steady> steady(const RenderContext& ctx) {
+        const std::string& text = getString("analysis");
+        if (text.empty()) return std::nullopt;
+        const Time t = ctx.time;
+        const auto pick = [&](const char* key, int most) { return std::clamp(int(std::lround(getFloat(key, t))), 0, most); };
+        stabilize::Settings s;
+        s.still = pick("result", 1) == 1;
+        s.smoothness = std::max(0.0f, getFloat("smoothness", t) / 100);
+        s.method = static_cast<stabilize::Method>(pick("method", 3));
+        s.preserveScale = getFloat("preserve_scale", t) > 0.5f;
+        s.ripple = pick("rolling_shutter", 1) == 1;
+        s.framing = static_cast<stabilize::Framing>(pick("framing", 3));
+        s.maxScale = std::max(1.0f, getFloat("max_scale", t) / 100);
+        s.extraScale = std::max(0.1f, getFloat("extra_scale", t) / 100);
+        s.margin = std::clamp(getFloat("action_safe_margin", t) / 100, 0.0f, 0.4f);
+        const std::string which = std::to_string(std::hash<std::string>{}(text)) + ":" + std::to_string(text.size());
+        const auto track = m_track.get(which, [&]() -> std::shared_ptr<const stabilize::Track> {
+            auto read = stabilize::read(text);
+            if (!read) {
+                QD_WARN("Warp Stabilizer: {}", read.error().message);
+                return nullptr;
+            }
+            return std::make_shared<const stabilize::Track>(std::move(read.value()));
+        });
+        if (!track) return std::nullopt;
+        const std::string how = which + "|" + std::to_string(s.still) + std::to_string(int(s.method)) + std::to_string(s.preserveScale) + std::to_string(s.ripple) + std::to_string(int(s.framing)) + "|" +
+                                std::to_string(s.smoothness) + "|" + std::to_string(s.maxScale) + "|" + std::to_string(s.extraScale) + "|" + std::to_string(s.margin);
+        Steady out;
+        out.solved = m_solved.get(how, [&] { return std::make_shared<const stabilize::Solved>(stabilize::solve(*track, s)); });
+        if (!out.solved || !out.solved->at(ctx.mediaTime, false, out.fix)) return std::nullopt;
+        out.keep = s.framing == stabilize::Framing::Crop ? 1 / std::max(1.0f, out.solved->needed) : 10;
+        out.mirrored = s.framing == stabilize::Framing::SynthesizeEdges;
+        return out;
+    }
+
+    static Image straightened(const Image& src, const Steady& s) {
+        const int w = src.width(), h = src.height();
+        const float W = float(w), H = float(h);
+        std::array<float, 9> m{};
+        for (std::size_t i = 0; i < 9; ++i) m[i] = float(s.fix.from[i]);
+        const auto weights = [](float t) { return std::array<float, 4>{((-0.5f * t + 1) * t - 0.5f) * t, (1.5f * t - 2.5f) * t * t + 1, ((-1.5f * t + 2) * t + 0.5f) * t, (0.5f * t - 0.5f) * t * t}; };
+        Image out = Image::uninitialized(w, h);
+        float* to = out.data();
+        const float* from = src.data();
+        JobSystem::instance().parallelFor(0, std::size_t(h), 8, [&](std::size_t y0, std::size_t y1) {
+            for (std::size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    float* o = to + (y * std::size_t(w) + std::size_t(x)) * 4;
+                    o[0] = o[1] = o[2] = o[3] = 0;
+                    const float px = (float(x) + 0.5f - W * 0.5f) / W, py = (float(y) + 0.5f - H * 0.5f) / W;
+                    if (std::fabs(px) > 0.5f * s.keep || std::fabs(py) > 0.5f * H / W * s.keep) continue;
+                    const float q = m[6] * px + m[7] * py + m[8], k = 1 / (std::fabs(q) < 1e-6f ? 1e-6f : q);
+                    float sx = (m[0] * px + m[1] * py + m[2]) * k, sy = (m[3] * px + m[4] * py + m[5]) * k;
+                    if (s.fix.bent) {
+                        const auto d = stabilize::partsAt(s.fix.parts, sx + 0.5f, sy * W / H + 0.5f);
+                        sx -= d[0], sy -= d[1];
+                    }
+                    float fx = sx * W + W * 0.5f - 0.5f, fy = sy * W + H * 0.5f - 0.5f, cover = 1;
+                    if (!s.mirrored) cover = std::clamp(std::min({fx, W - 1 - fx, fy, H - 1 - fy}) + 1, 0.0f, 1.0f);
+                    if (cover <= 0) continue;
+                    if (s.mirrored) {
+                        fx = fx < 0 ? -fx : fx > W - 1 ? 2 * (W - 1) - fx : fx;
+                        fy = fy < 0 ? -fy : fy > H - 1 ? 2 * (H - 1) - fy : fy;
+                    }
+                    const int x0 = int(std::floor(fx)), yy = int(std::floor(fy));
+                    const auto kx = weights(fx - float(x0)), ky = weights(fy - float(yy));
+                    for (int j = 0; j < 4; ++j) {
+                        const float* row = from + std::size_t(std::clamp(yy - 1 + j, 0, h - 1)) * std::size_t(w) * 4;
+                        for (int i = 0; i < 4; ++i) {
+                            const float* c = row + std::size_t(std::clamp(x0 - 1 + i, 0, w - 1)) * 4;
+                            const float g = kx[std::size_t(i)] * ky[std::size_t(j)];
+                            for (int n = 0; n < 4; ++n) o[n] += c[n] * g;
+                        }
+                    }
+                    for (int n = 0; n < 4; ++n) o[n] = std::max(o[n], 0.0f) * cover;
+                }
+        });
+        return out;
     }
 
     AffineSpec buildSpec(const RenderContext& ctx, int w, int h, const Image* curImg) const {
@@ -656,6 +748,8 @@ public:
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         if (!in[0]) return nullptr;
+        if (const auto s = steady(ctx)) return std::make_shared<Image>(straightened(*in[0], *s));
+        if (!getString("analysis").empty()) return std::make_shared<Image>(*in[0]);  // outside of what was analysed
         const AffineSpec a = buildSpec(ctx, in[0]->width(), in[0]->height(), in[0].get());
         return applyAffineCpu(*in[0], a);
     }
@@ -663,6 +757,18 @@ public:
     bool supportsGpu() const override { return true; }
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         if (!in[0]) return nullptr;
+        if (const auto s = steady(ctx)) {
+            const int w = in[0]->width(), h = in[0]->height();
+            std::vector<float> numbers;
+            for (const double v : s->fix.from) numbers.push_back(float(v));
+            for (const auto& part : s->fix.parts) numbers.push_back(part[0]), numbers.push_back(part[1]);
+            const auto table = dev.uploadBytes(numbers.data(), numbers.size() * sizeof(float));
+            auto out = dev.create(w, h);
+            struct Push { int w, h, bent, edge, across, down; float keep, pad; } pc{w, h, s->fix.bent, s->mirrored, stabilize::kAcross, stabilize::kDown, s->keep, 0};
+            dev.dispatch({"stabilize", {out.get(), in[0], table.get()}, &pc, sizeof pc, {}, (w + 15) / 16, (h + 15) / 16});
+            return out;
+        }
+        if (!getString("analysis").empty()) return dev.copy(*in[0]);
         const bool hasNeighbors = ctx.externals.count("stab_prev") && ctx.externals.count("stab_next");
         Image downloaded;
         const Image* curPtr = nullptr;
@@ -673,6 +779,10 @@ public:
         const AffineSpec a = buildSpec(ctx, in[0]->width(), in[0]->height(), curPtr);
         return applyAffineGpu(dev, *in[0], a);
     }
+
+private:
+    Remembered<stabilize::Track> m_track;
+    Remembered<stabilize::Solved> m_solved;
 };
 
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }

@@ -1,5 +1,6 @@
 // Draft Core engine (EffectDraft Suite) - audio effects library.
 #include "qd/audio/AudioEffects.h"
+#include "qd/audio/FilterRun.h"
 
 #include <algorithm>
 #include <array>
@@ -408,30 +409,30 @@ class ParametricEqFx final : public AudioEffect {
 public:
     ParametricEqFx() : AudioEffect("afx.parametric_eq") {
         add("lowFreq", "Low Shelf Freq", 100, 20, 1000, "Hz"); add("lowGain", "Low Shelf Gain", 0, -24, 24, "dB");
-        for (int i = 1; i <= 3; ++i) {
+        const float freq[5] = {400, 1500, 5000, 200, 10000};
+        for (int i = 1; i <= 5; ++i) {
             std::string n = std::to_string(i);
-            const float f[3] = {400, 1500, 5000};
-            add("p" + n + "Freq", "Band " + n + " Freq", f[i - 1], 20, 20000, "Hz");
+            add("p" + n + "Freq", "Band " + n + " Freq", freq[i - 1], 20, 20000, "Hz");
             add("p" + n + "Gain", "Band " + n + " Gain", 0, -24, 24, "dB");
             add("p" + n + "Q", "Band " + n + " Q", 1, 0.1f, 20);
         }
         add("highFreq", "High Shelf Freq", 8000, 1000, 20000, "Hz"); add("highGain", "High Shelf Gain", 0, -24, 24, "dB");
         add("output", "Output Gain", 0, -24, 24, "dB");
+        add("hpFreq", "Highpass Freq", 40, 20, 20000, "Hz"); add("hpSlope", "Highpass Slope", 2, 1, 4);
+        add("lpFreq", "Lowpass Freq", 16000, 20, 20000, "Hz"); add("lpSlope", "Lowpass Slope", 2, 1, 4);
+        add("hp_on", "Highpass", 0, 0, 1); add("low_on", "Low Shelf", 1, 0, 1);
+        for (int i = 1; i <= 5; ++i) add("p" + std::to_string(i) + "_on", "Band " + std::to_string(i), 1, 0, 1);
+        add("high_on", "High Shelf", 1, 0, 1); add("lp_on", "Lowpass", 0, 0, 1);
     }
-    void reset(int, int ch) override { for (auto& f : m_f) f.reset(ch); }
+    void reset(int, int ch) override { m_run.reset(ch); }
     void process(AudioBuffer& b, int sr) override {
-        m_f[0].setup(Biquad::LowShelf, get("lowFreq"), 0.707f, get("lowGain"), sr);
-        for (int i = 1; i <= 3; ++i) {
-            std::string n = std::to_string(i);
-            m_f[i].setup(Biquad::Peak, get("p" + n + "Freq"), get("p" + n + "Q"), get("p" + n + "Gain"), sr);
-        }
-        m_f[4].setup(Biquad::HighShelf, get("highFreq"), 0.707f, get("highGain"), sr);
-        for (auto& f : m_f) f.run(b);
+        m_run.set(audio::parametricSections([this](const std::string& k) { return get(k); }, sr));
+        m_run.run(b);
         float g = db(get("output"));
         for (float& s : b.samples()) s *= g;
     }
 private:
-    Biquad m_f[5];
+    audio::SectionRun m_run;
 };
 
 class HumRemoverFx final : public AudioEffect {
@@ -777,6 +778,7 @@ AudioEffectRegistry& AudioEffectRegistry::instance() {
 
 void registerAudioEffectsBatch3(AudioEffectRegistry& reg);
 void registerAudioEffectsBatch4(AudioEffectRegistry& reg);
+void registerAudioEffectsBatch5(AudioEffectRegistry& reg);
 
 AudioEffectRegistry::AudioEffectRegistry() {
     auto A = [this](std::string t, std::string n, std::string cat, std::string adobe, std::function<AudioEffectPtr()> f) {
@@ -796,7 +798,7 @@ AudioEffectRegistry::AudioEffectRegistry() {
     A("afx.highpass", "Highpass", flt, "Highpass", [] { return std::make_shared<FilterFx>("afx.highpass", Biquad::HighPass, 80.0f, false, true); });
     A("afx.lowpass", "Lowpass", flt, "Lowpass", [] { return std::make_shared<FilterFx>("afx.lowpass", Biquad::LowPass, 8000.0f, false, true); });
     A("afx.bandpass", "Bandpass", flt, "Bandpass", [] { return std::make_shared<FilterFx>("afx.bandpass", Biquad::BandPass, 1000.0f, false, true); });
-    A("afx.notch", "Notch Filter", flt, "Notch Filter", [] { return std::make_shared<FilterFx>("afx.notch", Biquad::Notch, 1000.0f, false, true); });
+    A("afx.notch", "Simple Notch Filter", flt, "Simple Notch Filter", [] { return std::make_shared<FilterFx>("afx.notch", Biquad::Notch, 1000.0f, false, true); });
     A("afx.bass", "Bass", flt, "Bass", [] { return std::make_shared<FilterFx>("afx.bass", Biquad::LowShelf, 200.0f, true, false); });
     A("afx.treble", "Treble", flt, "Treble", [] { return std::make_shared<FilterFx>("afx.treble", Biquad::HighShelf, 4000.0f, true, false); });
     A("afx.chorus", "Chorus", mod, "Chorus/Flanger", [] { return std::make_shared<ModDelayFx>("afx.chorus", 15.0f, 6.0f, 0.8f, 0.0f, 50.0f); });
@@ -816,6 +818,7 @@ AudioEffectRegistry::AudioEffectRegistry() {
     A("afx.pitch_shifter", "Pitch Shifter", tp, "Pitch Shifter", mk<PitchShiftFx>());
     registerAudioEffectsBatch3(*this);
     registerAudioEffectsBatch4(*this);
+    registerAudioEffectsBatch5(*this);
 }
 
 AudioEffectPtr AudioEffectRegistry::create(const std::string& type) const {

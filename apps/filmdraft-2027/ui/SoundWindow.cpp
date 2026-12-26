@@ -123,6 +123,13 @@ std::optional<Editor::SoundView> Editor::soundView(qd_id owner, qd_id effect) co
     return std::nullopt;
 }
 
+Rect Editor::leastWindow(const std::string& panel) const {
+    if (!isSoundWindow(panel)) return {0, 0, 260, 180};
+    const auto [owner, effect] = partsOf(panel);
+    const auto v = soundView(owner, effect);
+    return {0, 0, v ? soundWindowRoom(v->type).first : 460.f, 240};
+}
+
 void Editor::openSoundWindow(qd_id owner, qd_id effect) {
     const auto v = soundView(owner, effect);
     if (!v) return;
@@ -131,9 +138,10 @@ void Editor::openSoundWindow(qd_id owner, qd_id effect) {
         Floating f;
         f.panel = panel;
         f.title = v->name;
-        f.w = 600;
-        f.h = v->type == "afx.multiband_compressor" ? 620 : v->type == "afx.dynamics_processing" ? 560 : v->type == "afx.analog_delay" || v->type == "afx.graphic_eq" ? 372 : v->type == "afx.hard_limiter" ? 336
-                                                    : std::clamp(120.f + float(v->order.size()) * 46, 220.f, 640.f);
+        const auto [wide, high] = soundWindowRoom(v->type);
+        const bool line = v->params.count("frequency") > 0 && v->type != "afx.deesser";  // its line stands over its sliders
+        f.w = std::max(600.f, wide);
+        f.h = high > 0 ? high + 20 : std::clamp(120.f + (line ? 186.f : 0.f) + float(v->order.size()) * 46, 220.f, 640.f);
         const float step = float(m_floating.size() % 6) * 26;  // not one exactly over another
         f.x = std::max(20.f, (m_w - f.w) / 2 + step);
         f.y = std::max(40.f, (m_h - f.h) / 2 - 40 + step);
@@ -178,16 +186,12 @@ void Editor::soundSlider(const SoundView& v, const std::string& key, const std::
     const std::string id = "sw:" + std::to_string(v.effect) + ":" + key;
     const float labelW = std::min(150.f, r.w * 0.3f), valueW = 84, x0 = r.x + labelW + 8, w = r.w - labelW - valueW - 24, cy = r.y + 10;
     text(label, {r.x, r.y + 3, labelW, 14}, 12, C::text, 400, 2);
-    m_c->fillRoundRect({x0, cy - 1.5f, w, 3}, 1.5f, T(C::sliderTrack));
-    const double t = audiofx::toSlider(p.value, l), zero = l.lo < 0 && l.hi > 0 ? audiofx::toSlider(0, l) : 0;
-    m_c->fillRoundRect({x0 + float(std::min(t, zero)) * w, cy - 1.5f, float(std::fabs(t - zero)) * w, 3}, 1.5f, T(v.on ? C::accent : C::textOff));
+    sliderMark(id, x0, x0 + w, cy, audiofx::toSlider(p.value, l), v.on);
     for (const double at : ticksOf(l, w)) {
         const float x = x0 + float(audiofx::toSlider(at, l)) * w;
         m_c->fillRect({std::round(x), cy + 8, 1, 4}, T(C::rulerMinor));
         text(figure(at), {x - 20, cy + 13, 40, 11}, 9, C::textFaint, 400, 1, true);
     }
-    const float kx = x0 + float(t) * w;
-    m_c->fillRoundRect({kx - 6, cy - 6, 12, 12}, 6, T(lit(id, C::textStrong, C::text)));
     auto& h = hit({x0 - 8, cy - 9, w + 16, 20}, id, Cursor::Hand);
     h.down = [this, v, key, l, x0, w](const Mouse& m) {
         const auto set = [this, v, key, l, x0, w](const Mouse& mm) { sendSound(v, key, audiofx::fromSlider((mm.x - x0) / w, l)); };
@@ -343,17 +347,35 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
     if (!own) m_nextHits.back().tipWhy = shownText("Only a preset you saved can be deleted.");
     m_c->fillRect({b.x, b.y + 40, b.w, 1}, T(C::barBorder));
 
-    const Rect body{b.x + 16, b.y + 52, b.w - 32, b.h - 52 - 30};
+    const Rect seen{b.x + 16, b.y + 52, b.w - 32, b.h - 52 - 30};
+    // A window lower than what it holds is scrolled; nothing is pressed into what is there.
+    const float least = soundWindowRoom(v.type).second - 82;  // without the head and the foot
+    Rect body = seen;
+    const std::size_t firstOwn = m_nextHits.size();
+    if (least > seen.h) {
+        float& down = m_soundScroll[effect];
+        down = std::clamp(down, 0.f, least - seen.h);
+        body = {seen.x, seen.y - down, seen.w - 8, least};
+        hit(seen, sid + ":list").wheel = [this, effect = effect](float notches, unsigned) { m_soundScroll[effect] -= notches * 44; };
+        const float bar = std::max(24.f, seen.h * seen.h / least);
+        m_c->fillRoundRect({b.right() - 9, seen.y + (seen.h - bar) * down / (least - seen.h), 4, bar}, 2, T(C::controlRaised));
+    }
+    m_c->pushClip({b.x, seen.y - 6, b.w, seen.h + 10});
     if (v.type == "afx.analog_delay") paintAnalogDelay(v, body);
     else if (v.type == "afx.hard_limiter") paintHardLimiter(v, body);
     else if (v.type == "afx.multiband_compressor") paintMultiband(v, body);
     else if (v.type == "afx.dynamics_processing") paintDynamicsCurve(v, body);
-    else if (v.type == "afx.graphic_eq") paintGraphicEq(v, body);
+    else if (v.type.starts_with("afx.graphic_eq")) paintGraphicEq(v, body);
+    else if (v.type == "afx.parametric_eq") paintParametricEq(v, body);
+    else if (v.type == "afx.notch_filter") paintNotches(v, body);
+    else if (v.type == "afx.scientific_filter") paintScientific(v, body);
+    else if (v.type == "afx.fft_filter") paintFftFilter(v, body);
+    else if (v.type == "afx.mastering") paintMastering(v, body);
     else {
         std::vector<std::pair<std::string, audiofx::Limits>> has;
         for (const auto& key : v.order) has.emplace_back(key, v.params.at(key).limits);
         const std::vector<audiofx::Row> rows = audiofx::rows(v.type, has);
-        float need = 0;
+        float need = m_soundLine[effect];
         for (const auto& row : rows) need += row.kind == audiofx::Kind::Value ? 44 : row.kind == audiofx::Kind::Choice ? 30 : 26;
         float& scroll = m_soundScroll[effect];
         scroll = std::clamp(scroll, 0.f, std::max(0.f, need - body.h));
@@ -361,6 +383,7 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
         hit(body, sid + ":list").wheel = [this, effect = effect](float notches, unsigned) { m_soundScroll[effect] -= notches * 44; };
         m_c->pushClip(body);
         float y = body.y - scroll;
+        y += m_soundLine[effect] = paintFilterLine(v, {body.x, y, body.w, body.h});
         const float valueX = body.x + std::min(150.f, body.w * 0.3f) + 8;
         for (const auto& row : rows) {
             if (row.kind == audiofx::Kind::Graph) continue;
@@ -380,6 +403,11 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
         m_c->popClip();
         clipHits(firstHit, body);
     }
+    m_c->popClip();
+    clipHits(firstOwn, {b.x, seen.y - 6, b.w, seen.h + 10});
+    if (least > seen.h)  // over its controls too
+        for (std::size_t i = firstOwn; i < m_nextHits.size(); ++i)
+            if (!m_nextHits[i].wheel) m_nextHits[i].wheel = [this, effect = effect](float notches, unsigned) { m_soundScroll[effect] -= notches * 44; };
 
     m_c->fillRect({b.x, b.bottom() - 25, b.w, 1}, T(C::barBorder));
     text("In: L, R  |  Out: L, R", {b.x + 14, b.bottom() - 19, 240, 13}, 11, C::textFaint);
@@ -606,12 +634,18 @@ void Editor::paintGraphicEq(const SoundView& v, const Rect& r) {
         const std::string id = "sw:" + std::to_string(v.effect) + ":" + bands[i];
         m_c->fillRoundRect({x - 1.5f, ft, 3, fh}, 1.5f, T(C::sliderTrack));
         m_c->fillRect({x - 1.5f, std::min(y, yOf(0)), 3, std::fabs(y - yOf(0))}, T(v.on ? C::accent : C::textOff));
-        m_c->fillRoundRect({x - 9, y - 6, 18, 12}, 3, T(lit(id, C::textStrong, C::text)));
-        m_c->fillRect({x - 6, y - 0.5f, 12, 1}, T(C::panel));
+        const float half = std::min(9.f, each / 2 - 3);
+        m_c->fillRoundRect({x - half, y - 6, 2 * half, 12}, 3, T(lit(id, C::textStrong, C::text)));
+        m_c->fillRect({x - half + 3, y - 0.5f, 2 * half - 6, 1}, T(C::panel));
         char gain[16];
         std::snprintf(gain, sizeof gain, "%.1f", std::fabs(p.value) < 0.05 ? 0.0 : p.value);
         text(gain, {x - each / 2, g.y + 8, each, 12}, 10, C::accent, 400, 1, true);
-        text(p.label, {x - each / 2, g.bottom() - 19, each, 12}, 9.5f, C::textMuted, 400, 1);
+        std::string named = p.label;
+        if (bands.size() > 10) {  // close together: 125, 1.6k
+            if (named.ends_with(" kHz")) named.replace(named.size() - 4, 4, "k");
+            else if (named.ends_with(" Hz")) named.resize(named.size() - 3);
+        }
+        text(named, {x - each / 2, g.bottom() - 19, each, 12}, 9.5f, C::textMuted, 400, 1);
         auto& h = hit({x - each / 2, ft - 8, each, fh + 16}, id, Cursor::SizeNS);
         h.down = [this, v, key = bands[i], l, ft, fh](const Mouse& m) {
             const auto set = [this, v, key, l, ft, fh](const Mouse& mm) {

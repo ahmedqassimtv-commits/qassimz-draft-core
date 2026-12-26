@@ -64,6 +64,7 @@ Json ProjectPanel::toJson() const {
         if (m.isSubclip()) {
             o["in"] = timeToJson(m.in);
             o["out"] = timeToJson(m.out);
+            if (m.held) o["held"] = true;
         }
         ij.push(std::move(o));
     }
@@ -110,6 +111,7 @@ Result<ProjectPanel> ProjectPanel::fromJson(const Json& j) {
             if (o.contains("out")) {
                 m.in = timeFromJson(o.at("in"));
                 m.out = timeFromJson(o.at("out"));
+                m.held = o.at("held").asBool(false);
                 if (m.in < Time{} || m.out <= m.in) return makeError("a subclip without a length");
             }
             p.items.push_back(std::move(m));
@@ -263,6 +265,14 @@ Result<void> Editor::editSubclip(ObjectId id, const std::string& name, Time in, 
                 m.out = whole ? Time{} : out;
             }
         return {};
+    });
+}
+
+Result<void> Editor::holdSubclip(ObjectId id, bool on) {
+    return editPanel("Edit Subclip", [&](ProjectPanel& p) -> Result<void> {
+        for (auto& m : p.items)
+            if (m.id == id && m.isSubclip()) return m.held = on, Result<void>{};
+        return makeError("this is not a subclip");
     });
 }
 

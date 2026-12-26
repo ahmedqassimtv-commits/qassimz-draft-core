@@ -110,6 +110,7 @@ void Editor::insertText(const std::string& s) {
     m_caret = std::min(m_caret, m_editText->size());
     m_editText->insert(m_caret, s);
     moveCaret(m_caret + s.size(), false);
+    wordsChanged();
     m_host.invalidate();
 }
 

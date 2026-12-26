@@ -107,7 +107,10 @@ std::optional<Editor::TransitionHit> Editor::transitionUnder(const Mouse& m) con
 }
 
 bool Editor::setTransition(qd_id clip, bool out, const std::string& type, double duration, double before) {
-    if (qd_clip_set_transition_at(m_project, m_seq, clip, out, type.c_str(), duration, before) != 1) return false;
+    if (mixAt(clip, out, type, duration, before) != 1) return false;
+    if (type == "transition.typewriter" || type == "transition.text_animator")  // written from the right: read from there
+        if (const auto c = std::ranges::find(m_clips, clip, &ClipView::id); c != m_clips.end() && hasArabic(c->name))
+            qd_transition_set(m_project, m_seq, clip, out ? 1 : 0, "{\"values\":{\"reading\":1}}");
     edited();
     return true;
 }
@@ -280,7 +283,10 @@ int Editor::putTransition(qd_id clip, const std::string& type) {
         if (c.id != clip || c.track >= m_tracks.size()) continue;
         const ClipView* prev = touching(c, false);
         const double length = std::min(transitionLength(soundType(type)), prev ? 2 * std::min(prev->duration, c.duration) : c.duration);
-        return qd_clip_set_transition_at(m_project, m_seq, clip, 0, type.c_str(), length, prev ? beforeCut(*prev, c, length) : 0);
+        const double before = prev ? beforeCut(*prev, c, length) : 0;
+        const int put = mixAt(clip, false, type, length, before);
+        if (put == 1 && prev && lacksFrames(clip, length, before)) say(shownText("Insufficient media. This transition will contain repeated frames."));
+        return put;
     }
     return 0;
 }
@@ -298,7 +304,7 @@ void Editor::applyTransition(bool video) {
         if (const ClipView* next = touching(c, true)) {
             if (!m_selected.count(next->id)) any = putTransition(next->id, type) == 1 || any;
         } else {
-            any = qd_clip_set_transition_at(m_project, m_seq, c.id, 1, type.c_str(), std::min(transitionLength(!video), c.duration / 2), 0) == 1 || any;
+            any = mixAt(c.id, true, type, std::min(transitionLength(!video), c.duration / 2), 0) == 1 || any;
         }
     }
     if (any) edited();
@@ -339,69 +345,6 @@ void Editor::transitionMenu(const TransitionHit& hit, float x, float y) {
     if (pick == "length") showEffectControls();
     else if (pick == "clear") removeTransition();
     else if (!pick.empty()) setTransition(t.clip, t.out, t.type, length, pick == "centre" ? length / 2 : pick == "end" ? length : 0);
-}
-
-// Effect Controls while a transition is chosen: its name, how long it is and where it stands; and beside them the two
-// clips with the transition between them.
-void Editor::paintTransitionControls(const Rect& b, const TransitionView& t) {
-    const float split = b.w >= 480 ? std::round(b.x + b.w * 0.5f) : b.right();
-    const double length = t.to - t.from, before = t.cut - t.from, frame = 1 / std::max(1.0, m_fps), close = 0.6 * frame;
-    float y = b.y + 10;
-    icon("effects/fx-transition", {b.x + 12, y + 1, 14, 14}, C::accent);
-    text(t.name, {b.x + 32, y, split - b.x - 44, 16}, 13, C::textStrong, 600);
-    y += 32;
-    const auto label = [&](const char* what) { text(what, {b.x + 14, y - 7, 90, 14}, 12, C::textMuted); };
-    label("Duration");
-    numberCell("tr:length", b.x + 112, y, length, " s", frame, 60, 0.02, [this, t, before, length, frame](double v) {
-        const double whole = std::max(frame, std::round(v / frame) * frame);
-        setTransition(t.clip, t.out, t.type, whole, t.out ? 0 : length > 0 ? before * whole / length : 0);
-    });
-    text(timecode(length, m_fps), {b.x + 190, y - 7, 90, 14}, 11, C::textFaint, 400, 0, true);
-    y += 30;
-    if (t.other) {
-        label("Alignment");
-        const char* now = std::fabs(before - length / 2) < close ? "Center at Cut" : before < close ? "Start at Cut" : before > length - close ? "End at Cut" : "Custom Start";
-        const Rect r{b.x + 108, y - 11, std::min(150.f, split - b.x - 118), 22};
-        m_c->fillRoundRect(r, 4, T(lit("tr:align", C::controlRaised, C::control)));
-        text(now, {r.x + 9, r.y + 4, r.w - 28, 14}, 12, C::text);
-        icon("chevron-down", {r.right() - 17, r.y + 7, 9, 9}, C::textMuted);
-        hit(r, "tr:align", Cursor::Hand).down = [this, t, length, r](const Mouse&) {
-            std::vector<MenuItem> items;
-            for (const auto& [name, cmd] : {std::pair{"Center at Cut", "centre"}, std::pair{"Start at Cut", "start"}, std::pair{"End at Cut", "end"}}) {
-                MenuItem it;
-                it.label = name;
-                it.command = cmd;
-                items.push_back(it);
-            }
-            const std::string pick = menu(items, r.x, r.bottom() + 2);
-            if (!pick.empty()) setTransition(t.clip, t.out, t.type, length, pick == "centre" ? length / 2 : pick == "end" ? length : 0);
-        };
-        y += 34;
-    }
-    const Rect off{b.x + 14, y - 8, 70, 24};
-    m_c->fillRoundRect(off, 12, T(lit("tr:clear", C::controlRaised, C::control)));
-    text("Remove", {off.x, off.y + 5, off.w, 14}, 12, C::text, 500, 1);
-    hit(off, "tr:clear", Cursor::Hand).down = [this](const Mouse&) { removeTransition(); };
-    if (split >= b.right()) return;
-    // A over B, and the transition where they meet.
-    const Rect side{split + 12, b.y + 12, b.right() - split - 24, 90};
-    const double span = std::max(length * 2, 2 * frame), from = t.cut - span / 2;
-    const auto xOf = [&](double at) { return std::clamp(side.x + float((at - from) / span) * side.w, side.x, side.right()); };
-    std::string goes, comes;
-    for (const ClipView& c : m_clips) {
-        if (c.id == (t.out ? t.clip : t.other)) goes = c.name;
-        if (c.id == t.clip && !t.out) comes = c.name;
-    }
-    const auto bar = [&](float top, double a, double z, const std::string& name) {
-        if (name.empty()) return;
-        const Rect r{xOf(a), top, xOf(z) - xOf(a), 24};
-        m_c->fillRoundRect(r, 3, kLabels[0].clip);
-        ownText(name, {r.x + 6, r.y + 5, r.w - 10, 14}, 11, rgb(0xFFFFFF));
-    };
-    bar(side.y, from, std::max(t.cut, t.to), goes);
-    bar(side.y + 62, std::min(t.cut, t.from), from + span, comes);
-    paintEndBox({xOf(t.from), side.y + 28, std::max(4.f, xOf(t.to) - xOf(t.from)), 30}, t.out, t.name, true, false);
-    m_c->fillRect({xOf(t.cut), side.y - 4, 1, 98}, T(C::textStrong));
 }
 
 }  // namespace fd

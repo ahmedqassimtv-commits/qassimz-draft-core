@@ -5,6 +5,7 @@
 // away, or only where both agree), and the effect's result is shown as far as the choice goes. A mask is an outline -
 // an ellipse, a rectangle, a drawn path, the edge of an object - that may move over time, or a colour or a brightness
 // of the picture itself, which follows what it found without being tracked.
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -45,10 +46,14 @@ struct Mask {
     AnimatedProperty<Shape> shape;
     AnimatedProperty<float> feather{0.f}, expansion{0.f}, opacity{100.f};  // pixels, pixels, percent
     grade::Key key;                            // Hsl and Luma
+    // The edge of a drawn mask or an object, Smooth as it is, or made harder: an S-curve (contrast, middle) or Levels.
+    enum class Edge { Smooth, SCurve, Levels } edge = Edge::Smooth;
+    float edgeContrast = 50, edgeMiddle = 50, edgeBlack = 0, edgeWhite = 100, edgeGamma = 1;
     float blur = 0, cleanBlack = 0, cleanWhite = 100;  // Hsl and Luma: the choice softened (pixels), and its ends cut off
 
     bool drawn() const { return kind != Kind::Hsl && kind != Kind::Luma; }
     void shiftKeyframes(Time by);
+    void moveKeyframes(const std::function<Time(Time)>& to);
     Json toJson() const;
     static Mask fromJson(const Json& j);
 };

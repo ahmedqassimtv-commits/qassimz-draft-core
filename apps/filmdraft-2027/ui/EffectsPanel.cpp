@@ -83,10 +83,22 @@ void Editor::paintEffects(const Rect& b) {
     std::map<std::string, std::map<std::string, std::vector<Item>>> tree;  // folder -> category -> items
     const bool wantGpu = m_fxFilter & 1u, wantYuv = m_fxFilter & 4u, wantFav = m_fxFilter & 8u;
     auto favourite = [this](const std::string& type) { return prefBool("Effects", "favourite:" + type, false); };
+    // Bins of a person's own, each with the effects they put in it.
+    const std::string binsKey = prefKey("Effects", "Custom bins");
+    Json bins = Json::object();
+    if (m_prefs.contains(binsKey))
+        if (auto j = Json::parse(m_prefs.at(binsKey).asString()); j && j.value().isObject()) bins = j.value();
+    const auto keepBins = [this, binsKey](const Json& all) {
+        m_prefs[binsKey] = all.dump(0);
+        savePrefs();
+    };
     auto add = [&](const std::string& folder, const std::string& cat, Item it) {
         if ((!matches(it.name, m_fxSearch) && !(m_arabic && matches(arabicShown(it.name), m_fxSearch))) || (wantGpu && !it.gpu) || wantYuv || (wantFav && !favourite(it.type))) return;
+        for (const auto& [bin, types] : bins.asObject())
+            if (std::ranges::any_of(types.asArray(), [&](const Json& t) { return t.asString() == it.type; })) tree["bin:" + bin][""].push_back(it);
         tree[folder][cat].push_back(std::move(it));
     };
+    for (const EffectPreset& p : effectPresets()) add("Presets", "", Item{"preset:" + p.file, p.name, p.sound ? "audio" : "video", false});
     if (catalog.at("video").isArray())
         for (const auto& e : catalog.at("video").asArray()) {
             const std::string kind = e.at("kind").isString() ? e.at("kind").asString() : "";
@@ -101,7 +113,30 @@ void Editor::paintEffects(const Rect& b) {
             const bool cross = e.at("type").asString().rfind("atrans.", 0) == 0;
             add(cross ? "Audio Transitions" : "Audio Effects", e.at("category").asString(), Item{e.at("type").asString(), e.at("name").asString(), cross ? "transition" : "audio", false});
         }
-    m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41});
+    const auto newBin = [this, bins, keepBins](const std::string& type) {
+        askText("New Custom Bin", "Custom Bin " + std::to_string(bins.size() + 1), [bins, keepBins, type](const std::string& name) {
+            if (name.empty()) return;
+            Json all = bins, list = bins.contains(name) ? bins.at(name) : Json::array();
+            if (!type.empty()) list.push(type);
+            all[name] = std::move(list);
+            keepBins(all);
+        });
+    };
+    const float foot = b.bottom() - 28;
+    m_c->fillRect({b.x, foot, b.w, 1}, T(C::barBorder));
+    iconButton("fx:bin", "folder-plus", {b.right() - 60, foot + 3, S::control, 22}, 15, C::text, [newBin] { newBin(""); });
+    m_nextHits.back().tip = shownText("New Custom Bin");
+    const bool canGo = bins.contains(m_fxBin);
+    iconButton("fx:bin:gone", "trash", {b.right() - 30, foot + 3, S::control, 22}, 15, canGo ? C::text : C::textOff, canGo ? std::function<void()>([this, bins, keepBins] {
+        Json all = Json::object();
+        for (const auto& [name, list] : bins.asObject())
+            if (name != m_fxBin) all[name] = list;
+        m_fxBin.clear();
+        keepBins(all);
+    }) : nullptr);
+    m_nextHits.back().tip = shownText("Delete Custom Bin");
+    const std::size_t firstRow = m_nextHits.size();
+    m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41 - 28});
     float y = b.y + 49 - m_fxScroll;
     const bool searching = !m_fxSearch.empty() || m_fxFilter;
     auto row = [&](float indent, const std::string& key, const std::string& label, bool folder, std::size_t) {
@@ -139,8 +174,6 @@ void Editor::paintEffects(const Rect& b) {
         if (favourite(it.type)) icon("effects/fx-star", {marks + 52, y, 13, 13}, C::accent);
         auto& h = hit({b.x, y - 3, b.w, 22}, id, Cursor::Hand);
         h.tip = it.name;
-        if (spec && !spec->at("description").asString().empty()) h.tipBody = spec->at("description").asString();
-        else if (it.kind != "audio") h.tipBody = std::string(it.gpu ? "GPU accelerated · " : "") + "32-bit";
         const Item item = it;
         h.down = [this, item, ic](const Mouse& m0) {
             m_fxSelected = item.type;
@@ -155,9 +188,14 @@ void Editor::paintEffects(const Rect& b) {
                               return inside(g.r, mm.x, mm.y) && g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))] == "effect_controls";
                           }));
                           if (controls) {
+                              if (putOnFile(item.type, item.kind)) return;
                               for (const auto& c : m_clips)
                                   if (c.id == m_effectClip && c.track < m_tracks.size()) {
-                                      applyEffect(item.type, item.kind, c.id, m_tracks[c.track].id);
+                                      // The panel shows the picture and the sound of one shot: each effect goes to its own.
+                                      const auto own = std::ranges::find_if(m_clips, [&](const ClipView& o) {
+                                          return (o.id == c.id || (c.link && o.link == c.link)) && takesEffect(item.type, o);
+                                      });
+                                      if (own != m_clips.end()) applyEffect(item.type, item.kind, qd_id(own->id), m_tracks[own->track].id);
                                       return;
                                   }
                               return;
@@ -172,21 +210,22 @@ void Editor::paintEffects(const Rect& b) {
                               const TrackView& t = m_tracks[c.track];
                               const float ty = m_tlArea.y + t.y;
                               if (mm.y < ty || mm.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
-                              applyEffect(item.type, item.kind, c.id, t.id);
+                              if (takesEffect(item.type, c)) applyEffect(item.type, item.kind, c.id, t.id);
                               return;
                           }
                       },
                       Cursor::Arrow);
         };
         h.dbl = [this, item](const Mouse&) {
-            for (qd_id c : m_selected) {
-                qd_id track = 0;
-                for (const auto& cv : m_clips)
-                    if (cv.id == c) track = m_tracks[cv.track].id;
-                applyEffect(item.type, item.kind, c, track);
-            }
+            if (item.type.starts_with("preset:")) return (void)applyEffectPreset(item.type.substr(7), {m_selected.begin(), m_selected.end()});
+            std::vector<std::pair<qd_id, qd_id>> to;  // of a picture and its sound, both chosen, the one it is for
+            for (const auto& c : m_clips)
+                if (m_selected.count(c.id) && takesEffect(item.type, c)) to.emplace_back(c.id, m_tracks[c.track].id);
+            const Step one(*this);
+            if (putOnFile(item.type, item.kind)) return;
+            for (const auto& [clip, track] : to) applyEffect(item.type, item.kind, clip, track);
         };
-        h.right = [this, item, favourite](const Mouse& m) {
+        h.right = [this, item, favourite, bins, keepBins, newBin](const Mouse& m) {
             MenuItem fav;
             fav.label = favourite(item.type) ? "Remove from Favourites" : "Add to Favourites";
             fav.command = "fav";
@@ -199,7 +238,40 @@ void Editor::paintEffects(const Rect& b) {
                 first.checked = defaultTransition(sound) == item.type;
                 items.insert(items.begin(), first);
             }
+            if (item.type.starts_with("preset:")) {
+                for (const auto& [label, what] : {std::pair{"Import Presets…", "import"}, std::pair{"Export Presets…", "export"}, std::pair{"Delete", "delete"}}) {
+                    MenuItem one;
+                    one.label = label;
+                    one.command = std::string("preset:") + what;
+                    items.push_back(one);
+                }
+            }
+            MenuItem into;
+            into.label = "Add to Custom Bin";
+            into.submenu = true;
+            for (const auto& [bin, types] : bins.asObject()) {
+                MenuItem one;
+                one.label = bin;
+                one.command = "bin:" + bin;
+                one.checked = std::ranges::any_of(types.asArray(), [&](const Json& t) { return t.asString() == item.type; });
+                into.items.push_back(one);
+            }
+            MenuItem fresh;
+            fresh.label = "New Custom Bin…";
+            fresh.command = "bin+";
+            into.items.push_back(fresh);
+            items.push_back(into);
             const std::string c = menu(items, m.x, m.y);
+            if (c == "bin+") newBin(item.type);
+            if (c.starts_with("preset:")) presetFile(c.substr(7), item.type.substr(7));
+            if (c.starts_with("bin:")) {
+                Json all = bins, list = Json::array();
+                bool had = false;
+                for (const Json& t : bins.at(c.substr(4)).asArray()) t.asString() == item.type ? (void)(had = true) : (void)list.push(t);
+                if (!had) list.push(item.type);
+                all[c.substr(4)] = std::move(list);
+                keepBins(all);
+            }
             if (c == "default") {
                 m_prefs[prefKey("Timeline", sound ? "Default audio transition" : "Default video transition")] = item.type;
                 savePrefs();
@@ -219,7 +291,9 @@ void Editor::paintEffects(const Rect& b) {
         if (f != tree.end())
             for (const auto& [c, l] : f->second) n += l.size();
         if (!row(0, folder, folder, true, 0) || f == tree.end()) continue;
-        for (const auto& [cat, list] : f->second) {
+        std::vector<std::pair<std::string, std::vector<Item>>> cats(f->second.begin(), f->second.end());
+        std::ranges::stable_partition(cats, [](const auto& c) { return c.first != "Legacy"; });  // the old ones last
+        for (const auto& [cat, list] : cats) {
             if (cat.empty()) {
                 for (const auto& it : list) effect(14, it);
                 continue;
@@ -228,11 +302,31 @@ void Editor::paintEffects(const Rect& b) {
             for (const auto& it : list) effect(28, it);
         }
     }
+    for (const auto& [bin, types] : bins.asObject()) {
+        const auto f = tree.find("bin:" + bin);
+        if (searching && f == tree.end()) continue;
+        if (bin == m_fxBin) m_c->fillRect({b.x, y - 2, b.w, 22}, T(C::control));
+        const std::size_t at = m_nextHits.size();
+        const bool open = row(0, "bin:" + bin, bin, true, 0);
+        for (std::size_t i = at; i < m_nextHits.size(); ++i)
+            if (m_nextHits[i].id == "fx:row:bin:" + bin) m_nextHits[i].down = [this, bin, down = m_nextHits[i].down](const Mouse& m) { m_fxBin = bin, down(m); };
+        if (open && f != tree.end())
+            for (const auto& it : f->second.at("")) effect(14, it);
+    }
     m_c->popClip();
-    const float content = y + m_fxScroll - (b.y + 49);
+    clipHits(firstRow, {b.x, b.y + 41, b.w, b.h - 41 - 28});
+    const float content = y + m_fxScroll - (b.y + 49) + 28;
     hit({b.x, b.y + 41, b.w, b.h - 41}, "fx:scroll").wheel = [this, content, b](float notches, unsigned) {
         m_fxScroll = std::clamp(m_fxScroll - notches * 44, 0.f, std::max(0.f, content - (b.h - 49)));
     };
+}
+
+// What is for the sound goes on sound tracks only, and what is for the picture on picture tracks only. A preset says for
+// itself what it holds.
+bool Editor::takesEffect(const std::string& type, const ClipView& c) const {
+    if (c.track >= m_tracks.size() || m_tracks[c.track].locked) return false;
+    if (type.starts_with("preset:")) return true;
+    return m_tracks[c.track].video != (type.starts_with("afx.") || type.starts_with("atrans."));
 }
 
 // A file or a sequence in the hand: its picture and its name go with the pointer, a little see-through, and how many
@@ -244,8 +338,8 @@ void Editor::paintCarriedMedia(float w, float h, bool lands) {
     if (m_carried == Carried::Sequence)
         for (const auto& s : m_sequences)
             if (s.id == m_pickedSequence) name = s.name;
-    constexpr float kWide = 128, kHigh = 72;
-    const Rect at{std::min(m_mouse.x + 12, w - kWide - 6), std::min(m_mouse.y + 12, h - kHigh - 26), kWide, kHigh};
+    constexpr float kWide = float(kCarriedWide), kHigh = 72;
+    const Rect at{std::clamp(m_mouse.x - m_heldX * kWide, 6.f, std::max(6.f, w - kWide - 6)), std::clamp(m_mouse.y - m_heldY * kHigh, 6.f, std::max(6.f, h - kHigh - 26)), kWide, kHigh};
     m_c->fillRoundRect({at.x - 2, at.y, at.w + 4, at.h + 24}, 5, rgba(0x00000055));
     m_c->fillRoundRect({at.x - 2, at.y - 2, at.w + 4, at.h + 24}, 5, T(C::controlRaised));
     m_c->fillRect(at, C::black);
@@ -274,7 +368,7 @@ bool Editor::holdPointer() {
 
 // An item in the hand (effect, media, sequence, or Source monitor range) is seen beside the pointer, highlighting when over a valid drop target.
 void Editor::paintCarriedEffect(float w, float h) {
-    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return;
+    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return m_flow.forget("carried:in");
     bool lands = false;
     const bool inTlDrop = here("timeline") && m_mouse.x >= m_tlArea.x && m_mouse.x < m_tlArea.right() &&
                           m_mouse.y >= m_tlArea.y - 18.f && m_mouse.y < m_tlArea.bottom();
@@ -292,7 +386,7 @@ void Editor::paintCarriedEffect(float w, float h) {
             for (const auto& c : m_clips) {
                 const TrackView& t = m_tracks[c.track];
                 const float ty = m_tlArea.y + t.y;
-                if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
+                if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration || !takesEffect(m_carriedType, c)) continue;
                 const float x0 = std::max(m_tlArea.x, float(timeToX(c.start))), x1 = std::min(m_tlArea.right(), float(timeToX(c.start + c.duration)));
                 const Rect r{x0, std::max(m_tlArea.y, ty + 1), std::max(2.f, x1 - x0), t.h - 2};
                 const Color a = T(C::accent);
@@ -316,6 +410,15 @@ void Editor::paintCarriedEffect(float w, float h) {
     }
     if (std::exchange(m_carriedLands, lands) != lands) holdPointer();
     if (m_carried == Carried::Effect) return;  // the closed hand and the clip that lights up say it all
+    // Over the timeline the clip itself is seen where it would lie, so the hand holds nothing more: two pictures of one
+    // thing under the pointer only hide the place.
+    const float seen = m_flow.to("carried", lands && here("timeline") ? 0.f : 0.92f, 120);
+    if (seen <= 0.01f) return;
+    m_c->pushMoved({.about = {m_mouse.x, m_mouse.y, 1, 1}, .scale = m_flow.in("carried:in", 0.8f, 1, 160), .opacity = seen});
+    struct Held {
+        Canvas* c;
+        ~Held() { c->popMoved(); }
+    } held{m_c};
     if (m_carried == Carried::Media || m_carried == Carried::Sequence) return paintCarriedMedia(w, h, lands);
     const float wide = std::min(w - 16, measure(m_carriedName, 12, 600) + 40);
     const Rect tag{std::clamp(m_mouse.x + 14, 6.f, std::max(6.f, w - wide - 6)), std::clamp(m_mouse.y + 16, 6.f, std::max(6.f, h - 32)), wide, 26};
@@ -325,9 +428,25 @@ void Editor::paintCarriedEffect(float w, float h) {
     ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
 }
 
+// While Effect Controls shows the file of the clip, an effect of the picture goes on the file.
+bool Editor::putOnFile(const std::string& type, const std::string& kind) {
+    if (!onFile() || !m_project || kind == "audio" || kind == "transition" || type.starts_with("preset:")) return false;
+    const qd_id fx = qd_effect_add(m_project, m_seq, std::strtoull(m_clipInfo.at("id").asString().c_str(), nullptr, 10), type.c_str());
+    if (fx) m_effectChosen = "fx" + std::to_string(fx);
+    else m_host.ask("Effects", std::string("The effect was not applied:\n") + qd_last_error(), 1);
+    edited();
+    return true;
+}
+
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
     if (!m_project || !clip) return;
     int ok = 0;
+    if (type.starts_with("preset:")) {
+        std::vector<qd_id> to{clip};
+        if (m_selected.count(clip)) to.assign(m_selected.begin(), m_selected.end());
+        (void)applyEffectPreset(type.substr(7), to);
+        return;
+    }
     if (kind == "audio") {
         const qd_id fx = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str());
         if ((ok = fx != 0)) m_effectChosen = "afx" + std::to_string(fx);
@@ -336,6 +455,7 @@ void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id
     else {
         const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
         if ((ok = fx != 0)) m_effectChosen = "fx" + std::to_string(fx);  // the one to be set next; its places are on the picture
+        if (ok && type == "fx.distort.warp_stabilizer" && std::ranges::any_of(m_clips, [&](const ClipView& c) { return c.id == clip && c.kind == "media"; })) m_host.post([this, clip, fx] { analyzeShake(clip, fx); });  // it begins by itself
     }
     if (!ok) m_host.ask("Effects", std::string("The effect was not applied:\n") + qd_last_error(), 1);
     m_selected = {clip};

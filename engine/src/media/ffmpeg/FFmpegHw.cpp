@@ -193,6 +193,13 @@ std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s) {
 
 AVPixelFormat encoderInputFormat(const AVCodec* codec, const EncodeSettings& s) {
     const std::string name = codec->name;
+    if (name == "gif") return AV_PIX_FMT_PAL8;  // 255 colours of each picture's own (Palette.h), not the same 256 for every one
+    if (s.alpha) {
+        if (name == "prores_ks" && (s.profile == "4444" || s.profile == "4444xq")) return AV_PIX_FMT_YUVA444P10LE;
+        const auto fmts = supportedPixFmts(codec);
+        for (const auto& [codecName, f] : {std::pair{"apng", AV_PIX_FMT_RGBA}, std::pair{"cfhd", AV_PIX_FMT_GBRAP12LE}, std::pair{"libvpx-vp9", AV_PIX_FMT_YUVA420P}})
+            if (name == codecName && std::find(fmts.begin(), fmts.end(), f) != fmts.end()) return f;
+    }
     if (name == "prores_ks" || name == "prores_aw")
         return s.profile == "4444" || s.profile == "4444xq" ? AV_PIX_FMT_YUV444P10LE : AV_PIX_FMT_YUV422P10LE;
     if (name == "dnxhd") {
@@ -392,6 +399,7 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         const double base = double(s.videoBitrate > 0 ? s.videoBitrate : 8'000'000);
         enc->bit_rate = static_cast<int64_t>(std::clamp(base * scale, 200'000.0, 100'000'000.0));
     } else if (name == "libvpx-vp9") {
+        if (enc->pix_fmt == AV_PIX_FMT_YUVA420P) av_opt_set_int(p, "auto-alt-ref", 0, 0);  // it refuses see-through pictures otherwise
         // libvpx's own quality scale runs 0..63 where 0 is lossless; the program's CRF scale is 0..51.
         av_opt_set_int(p, "crf", int(std::lround(double(q) * 63.0 / 51.0)), 0);
         av_opt_set(p, "b", "0", 0);  // constant quality, no target rate

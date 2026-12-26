@@ -12,6 +12,7 @@
 namespace fd {
 std::string timecode(double seconds, double fps);
 using namespace draftui;
+using qd::Json;
 using E = pointer::Edit;
 
 // ---------------------------------------------------------------- clipboard
@@ -75,6 +76,19 @@ void Editor::withGroups(std::set<qd_id>& ids) const {
         if (c.group && ids.count(c.id)) groups.insert(c.group);
     for (const auto& c : m_clips)
         if (c.group && groups.count(c.group)) ids.insert(c.id);
+}
+
+bool Editor::anyLinked() const {
+    return std::ranges::any_of(m_clips, [this](const ClipView& c) {
+        return c.link && m_selected.count(c.id) && std::ranges::any_of(m_clips, [&](const ClipView& o) { return o.id != c.id && o.link == c.link; });
+    });
+}
+
+// Whether a clip is seen or heard: it is on, its track is not hidden or muted, and no other sound track plays alone.
+bool Editor::plays(const ClipView& c) const {
+    if (!c.enabled || c.track >= m_tracks.size()) return c.enabled;
+    const TrackView& t = m_tracks[c.track];
+    return !t.muted && (t.video || t.solo || std::ranges::none_of(m_tracks, [](const TrackView& o) { return !o.video && o.solo; }));
 }
 
 void Editor::groupSelected(bool on) {
@@ -153,8 +167,9 @@ void Editor::timelineView(float x, float y) {
         items[i].enabled = shows("Show Video Thumbnails");
         if (!items[i].enabled) items[i].reason = "Turn on Show Video Thumbnails first.";
     }
-    row("Show Video Names");
     row("Show Opacity Line", false);
+    row("Show Video Names");
+    row("Show Video Fade Handles");
     line();
     row("Show Audio Waveforms");
     row("Rectified Audio Waveforms");
@@ -162,21 +177,44 @@ void Editor::timelineView(float x, float y) {
     row("Dynamic Audio Waveforms");
     row("Show Volume Line");
     row("Show Audio Names", false);
+    row("Show Audio Fade Handles");
+    row("Show Audio Type Badges");
+    row("Show Audio Channel Labels");
+    line();
+    row("Show Through Edits");
+    row("Show FX Badges");
+    row("Show Proxy Badges");
+    row("Show Clip Durations", false);
     line();
     row("Clips Take the Track's Colour");
     row("Fill Tracks", false);
     line();
-    row("Show Clip Durations", false);
-    row("Show Through Edits");
-    row("Show FX Badges");
-    line();
-    for (const char* label : {"Expand All Tracks", "Minimize All Tracks"}) {
+    for (const char* label : {"Minimize All Tracks", "Expand All Tracks"}) {
         MenuItem m;
         m.label = m.command = label;
         items.push_back(m);
     }
+    for (MenuItem& m : timelineHeightRows()) items.push_back(std::move(m));
+    {
+        MenuItem m;
+        m.label = "Customize Headers";
+        m.submenu = true;
+        for (const char* what : {"Source Patch", "Toggle Track Lock", "Toggle Sync Lock", "Toggle Track Output", "Solo Track", "Voice-Over Record", "Keyframe Navigator"}) {
+            MenuItem b;
+            b.label = what;
+            b.command = std::string("header:") + what;
+            b.checked = headerShows(what);
+            m.items.push_back(b);
+        }
+        items.push_back(m);
+    }
     const std::string c = menu(items, x, y);
-    if (c.rfind("view:", 0) == 0) {
+    if (c.starts_with("heights:")) {
+        timelineHeights(c.substr(8));
+    } else if (c.starts_with("header:")) {
+        m_prefs[prefKey("Track header", c.substr(7))] = !headerShows(c.c_str() + 7);
+        savePrefs();
+    } else if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
         static const std::set<std::string> off{"Logarithmic Waveform Scaling", "Show Audio Names", "Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
         const bool on = !shows(what.c_str(), !off.count(what));
@@ -187,6 +225,71 @@ void Editor::timelineView(float x, float y) {
     } else if (!c.empty()) {
         runShortcut(c);
     }
+    m_host.invalidate();
+}
+
+// Expand and minimize, and the heights and what the timeline shows, kept under a name.
+float& Editor::trackHeight(const TrackView& t) { return m_trackHeights.try_emplace(t.id, t.video ? m_videoHeight : m_audioHeight).first->second; }
+
+std::vector<MenuItem> Editor::timelineHeightRows() const {
+    std::vector<MenuItem> rows;
+    const auto row = [](std::string label, std::string command) {
+        MenuItem m;
+        m.label = std::move(label);
+        m.command = std::move(command);
+        return m;
+    };
+    const Json& kept = m_prefs.at(prefKey("Timeline view", "Presets"));
+    MenuItem gone = row("Delete Preset", "");
+    gone.submenu = true;
+    if (kept.isObject())
+        for (const auto& [name, how] : kept.asObject()) rows.push_back(row(name, "heights:use:" + name)), gone.items.push_back(row(name, "heights:gone:" + name));
+    if (!rows.empty()) rows.insert(rows.begin(), MenuItem{}), rows.front().separator = true;
+    MenuItem line;
+    line.separator = true;
+    const bool any = !gone.items.empty();
+    rows.push_back(line);
+    rows.push_back(row("Save Preset…", "heights:save"));
+    if (any) rows.push_back(gone);
+    return rows;
+}
+
+void Editor::timelineHeights(const std::string& how) {
+    const std::string key = prefKey("Timeline view", "Presets");
+    Json kept = m_prefs.at(key).isObject() ? m_prefs.at(key) : Json::object();
+    const std::string group = prefKey("Timeline view", "");
+    if (how == "save") {
+        askText("Save Preset", "Timeline " + std::to_string(kept.size() + 1), [this, key, kept, group](const std::string& name) {
+            if (name.empty()) return;
+            Json one = Json::object(), heights = Json::array(), shown = Json::object();
+            for (const TrackView& t : m_tracks) heights.push(double(t.h / S::trackHeight));
+            for (const auto& [k, v] : m_prefs.asObject())
+                if (k.starts_with(group) && v.isBool()) shown[k] = v;
+            one["video"] = double(m_videoHeight), one["audio"] = double(m_audioHeight);
+            one["tracks"] = std::move(heights), one["shown"] = std::move(shown);
+            Json all = kept;
+            all[name] = std::move(one);
+            m_prefs[key] = std::move(all);
+            savePrefs();
+        });
+        return;
+    }
+    if (how.starts_with("gone:")) {
+        Json all = Json::object();
+        for (const auto& [name, one] : kept.asObject())
+            if (name != how.substr(5)) all[name] = one;
+        m_prefs[key] = std::move(all);
+    } else if (const Json one = kept.at(how.substr(4)); one.isObject()) {
+        m_videoHeight = std::clamp(float(one.at("video").asNumber(kOpenTrack)), 0.6f, 6.f);
+        m_audioHeight = std::clamp(float(one.at("audio").asNumber(kOpenTrack)), 0.6f, 6.f);
+        for (std::size_t i = 0; i < m_tracks.size(); ++i) {
+            m_trackHeights.erase(m_tracks[i].id);
+            if (i < one.at("tracks").size()) trackHeight(m_tracks[i]) = std::clamp(float(one.at("tracks").asArray()[i].asNumber(1)), 0.6f, 6.f);
+        }
+        for (const auto& [k, v] : one.at("shown").asObject()) m_prefs[k] = v;
+        keepTrackHeights();
+    }
+    savePrefs();
     m_host.invalidate();
 }
 
@@ -229,7 +332,7 @@ std::string Editor::hintText() const {
     if (m_hover != "tl:clips")
         return m_tool == "select" ? "Click to choose, or drag over empty space to choose several. Shift, Alt and Ctrl do more."
              : m_tool == "blade"  ? "Click a clip to cut it. Shift cuts every track."
-             : m_tool == "pen"    ? "The pen is for the lines on clips."
+             : m_tool == "pen"    ? "The pen draws on the picture in Program, and points on the lines of clips."
              : m_tool == "hand"   ? "Drag the timeline to move along it."
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";
@@ -238,6 +341,9 @@ std::string Editor::hintText() const {
         return m_tracks[end->clip->track].video && (end->out ? end->clip->fadeOut : end->clip->fadeIn) <= 0
                    ? "Drag into the clip for the default transition, as long as you pull it; double-click puts it in."
                    : "Drag into the clip to fade it; double-click takes the fade away.";
+    if (const auto fast = speedAt(m_mouse))
+        return fast->joint >= 0 ? "Drag half of the keyframe for a ramp; Shift moves both halves, Alt holds the frame, Delete removes it."
+                                : "Drag the line for the speed of this part. Ctrl-click adds a speed keyframe.";
     if (const auto line = lineAt(m_mouse)) {
         if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";
         if (m_tool == "pen") return "Click to add a point, then drag it. Straight or bent: right-click the point.";
@@ -248,6 +354,7 @@ std::string Editor::hintText() const {
     case E::TrimIn: case E::TrimOut: return "Drag to trim. Ctrl moves everything after it too.";
     case E::RippleIn: case E::RippleOut: return "Drag to trim; everything after it follows.";
     case E::Roll: return "Drag to move the cut; nothing else moves.";
+    case E::RemixIn: case E::RemixOut: return "Drag to the length the music should have.";
     case E::StretchIn: case E::StretchOut: return "Drag to change the clip's speed to fit.";
     case E::Slip: return "Drag to show another part of the file in the same place.";
     case E::Slide: return "Drag to move the clip; its neighbours take up the difference.";
@@ -293,6 +400,15 @@ void Editor::paintHints(const Rect& r) {
         const float w = std::min(measure(work, 11) + 2, r.w / 2);
         text(work, {bar.x - 10 - w, r.y, w, r.h}, 11, C::textMuted);
         right = bar.x - 20 - w;
+        if (m_work.beside && prefBool("Timeline", kWorkBelow, false)) {
+            auto& back = hit({right, r.y, r.right() - right, r.h}, "work:back", Cursor::Hand);
+            back.tip = shownText("Show the progress window");
+            back.down = [this](const Mouse&) {
+                m_prefs[prefKey("Timeline", kWorkBelow)] = false;
+                savePrefs();
+                m_host.invalidate();
+            };
+        }
         lookAgain();
     }
     const std::string s = m_said.empty() ? shownText(hintText()) : m_said;

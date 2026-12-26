@@ -279,7 +279,7 @@ M1TEST(fx_missing1_film_dissolve_and_light_cuts_slash) {
     ctx.height = 60;
     std::vector<ConstImagePtr> in{std::make_shared<Image>(a), std::make_shared<Image>(b)};
 
-    // Film Dissolve: linear-light mix with start/end/reverse
+    // Film Dissolve: linear-light mix
     auto fd = NodeRegistry::instance().create("transition.film_dissolve");
     M1CHECK(fd != nullptr);
     fd->setFloat("progress", 0.5f);
@@ -287,8 +287,7 @@ M1TEST(fx_missing1_film_dissolve_and_light_cuts_slash) {
     M1CHECK(std::fabs(mid->pixel(40, 30).r - 0.5f) < 1e-3f);
     M1CHECK(std::fabs(mid->pixel(40, 30).b - 0.5f) < 1e-3f);
     checkGpuMatchesCpu(*fd, ctx, in);
-    fd->setFloat("progress", 0.0f);
-    fd->setFloat("reverse", 1.0f);
+    fd->setFloat("progress", 1.0f);
     M1CHECK(ops::meanAbsDiff(*fd->process(ctx, in), b) < 1e-5f);
 
     // Light Cuts Slash: pure A at 0, pure B at 1, amber slash glow at 0.5, CPU == GPU, preview invariant

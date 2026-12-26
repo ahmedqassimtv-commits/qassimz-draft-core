@@ -156,9 +156,9 @@ void Editor::paintColourPicker(const Rect& card) {
     }
     text("#", {cx, field.bottom() - 19, 12, 14}, 12, C::textMuted);
     textField("colour:hex", {cx + 14, field.bottom() - 24, cw - 14, 24}, d.text["hex"]);
-    const float by = card.bottom() - 37, ow = buttonWidth("OK", 38, 600), aw = buttonWidth("Cancel", 52, 400);
-    dialogButton("dlg:cancel", {card.right() - 23 - ow - aw, by, aw, 24}, "Cancel", false, [this] { closeColourPicker(false); });
-    dialogButton("dlg:ok", {card.right() - 16 - ow, by, ow, 24}, "OK", true, [this] { closeColourPicker(true); });
+    const float by = card.bottom() - 37;
+    dialogButton("dlg:cancel", cancelRect(card, by), "Cancel", false, [this] { closeColourPicker(false); });
+    dialogButton("dlg:ok", okRect(card, by), "OK", true, [this] { closeColourPicker(true); });
 }
 
 void Editor::closeColourPicker(bool keep) {

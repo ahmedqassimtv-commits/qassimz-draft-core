@@ -201,14 +201,16 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
                 i1[k] = std::min(i0[k] + 1, n - 1);
                 f[k] = xs[k] - i0[k];
             }
+            // Tetrahedral: of the six pyramids of the cell the one the colour lies in. Greys stay grey (see pixel_ops.comp).
+            const int most = f[0] >= f[1] ? (f[1] >= f[2] || f[0] >= f[2] ? 0 : 2) : (f[2] > f[1] ? 2 : 1);
+            const int least = f[0] >= f[1] ? (f[1] >= f[2] ? 2 : 1) : (f[0] >= f[2] ? 2 : 0);
+            int one[3] = {i0[0], i0[1], i0[2]}, two[3] = {i1[0], i1[1], i1[2]};
+            one[most] = i1[most];
+            two[least] = i0[least];
+            const float hi = f[most], lo = f[least], mid = f[0] + f[1] + f[2] - hi - lo;
             float out[3];
-            for (int c = 0; c < 3; ++c) {
-                float c00 = mixf(at(i0[0], i0[1], i0[2], c), at(i1[0], i0[1], i0[2], c), f[0]);
-                float c10 = mixf(at(i0[0], i1[1], i0[2], c), at(i1[0], i1[1], i0[2], c), f[0]);
-                float c01v = mixf(at(i0[0], i0[1], i1[2], c), at(i1[0], i0[1], i1[2], c), f[0]);
-                float c11 = mixf(at(i0[0], i1[1], i1[2], c), at(i1[0], i1[1], i1[2], c), f[0]);
-                out[c] = mixf(mixf(c00, c10, f[1]), mixf(c01v, c11, f[1]), f[2]);
-            }
+            for (int c = 0; c < 3; ++c)
+                out[c] = at(i0[0], i0[1], i0[2], c) * (1 - hi) + at(one[0], one[1], one[2], c) * (hi - mid) + at(two[0], two[1], two[2], c) * (mid - lo) + at(i1[0], i1[1], i1[2], c) * lo;
             e = {mixf(e.r, out[0], p[1]), mixf(e.g, out[1], p[1]), mixf(e.b, out[2], p[1])};
             break;
         }

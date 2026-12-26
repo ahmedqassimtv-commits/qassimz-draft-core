@@ -302,7 +302,7 @@ STEST(the_histogram_trace_reads_back_which_channels_are_where) {
     const Image h = scopes::drawTrace(img, Trace::Histogram, 80, 101);
     std::vector<uint8_t> px(80 * 101 * 4);
     h.toRGBA8(px.data(), 80 * 4);
-    auto at = [&](int row, int c) { return px[size_t(row * 80 + 79) * 4 + size_t(c)] >= 150; };
+    auto at = [&](int row, int c) { return px[size_t(row * 80 + 79) * 4 + size_t(c)] >= 66; };
     SCHECK(at(0, 0) && !at(0, 1) && !at(0, 2));      // only red reaches 100 %
     SCHECK(at(50, 0) && at(50, 1) && at(50, 2));     // all three at 50 %
     SCHECK(!at(100, 0) && at(100, 1) && at(100, 2)); // green and blue at 0

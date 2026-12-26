@@ -55,6 +55,9 @@ void report(const std::string& screen, const draftui::TextLog& log) {
 }
 
 struct PictureHost final : fd::Host {
+    std::vector<Screen> screens() override {
+        return {{"one", "Monitor 1: 1920 x 1200", 1920, 1200, true}, {"two", "Monitor 2: 1920 x 1080", 1920, 1080, false}};
+    }
     fs::path folder, home;
     int w = 0, h = 0;
     draftui::Scale scale;

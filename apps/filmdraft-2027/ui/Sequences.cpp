@@ -23,6 +23,7 @@ void Editor::sequenceHits(Hit& h, qd_id seq) {
         m_picked.clear();
         m_pickedSequence = seq;
         m_focus = "project";
+        takeHold("seq:" + std::to_string(seq), m0);
         startDrag(
             [this, m0, seq](const Mouse& mm) {
                 if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4 && m_carried != Carried::Sequence) {
@@ -85,7 +86,7 @@ std::optional<Editor::Drop> Editor::sequenceDrop(const Mouse& mm) {
     }
     if (!s->picture) d.video = 0;
     if (!s->sound) d.audio = 0;
-    d.at = std::max(0.0, xToTime(mm.x));
+    d.at = std::max(0.0, xToTime(mm.x) - heldBefore(s->duration));
     d.length = s->duration;
     double at = 0;
     if (m_snap && qd_snap(m_project, m_seq, d.at, 8 / m_pxPerSec, m_position, 0, &at) == 1) m_snapLine = d.at = at;

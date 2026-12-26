@@ -117,6 +117,7 @@ struct Canvas::Impl {
         if (!b) target->CreateSolidColorBrush(toD2D(c), &b);
         return b;
     }
+    ComPtr<ID2D1Bitmap> piece;  // keep()
     struct Before { D2D1_MATRIX_3X2_F transform{}; bool layer = false; };
     std::vector<Before> moved;  // pushMoved
     bool mirror = false;  // right-to-left layout: setMirror
@@ -623,6 +624,21 @@ void Canvas::popMoved() {
     if (m->moved.back().layer) m->target->PopLayer();
     m->target->SetTransform(m->moved.back().transform);
     m->moved.pop_back();
+}
+
+bool Canvas::keep(const Rect& r) {
+    m->piece.Reset();
+    const D2D1_RECT_F at = m->pixelRect(r);
+    const D2D1_RECT_U from{UINT32(std::max(0.0f, at.left)), UINT32(std::max(0.0f, at.top)), UINT32(std::clamp(at.right, 0.0f, float(m->width))), UINT32(std::clamp(at.bottom, 0.0f, float(m->height)))};
+    if (from.right <= from.left || from.bottom <= from.top) return false;
+    const auto props = D2D1::BitmapProperties(m->target->GetPixelFormat(), 96.0f, 96.0f);
+    if (FAILED(m->target->CreateBitmap(D2D1::SizeU(from.right - from.left, from.bottom - from.top), nullptr, 0, props, &m->piece))) return false;
+    if (SUCCEEDED(m->piece->CopyFromRenderTarget(nullptr, m->target.Get(), &from))) return true;
+    m->piece.Reset();
+    return false;
+}
+void Canvas::drawKept(const Rect& r) {
+    if (m->piece) m->target->DrawBitmap(m->piece.Get(), m->pixelRect(r));
 }
 
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {

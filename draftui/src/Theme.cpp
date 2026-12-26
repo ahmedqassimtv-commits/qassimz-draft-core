@@ -173,11 +173,11 @@ std::function<Color(Color)> adjusted(std::function<Color(Color)> colors, const A
             float to = v;
             if (light) to = b < 0 ? v + b / Adjust::kBrightness * 40 : v + (255 - v) * b / (1 - Adjust::kBrightness);
             else to = b < 0 ? v * (1 + b / Adjust::kBrightness * 0.45f * (1 - v / 160)) : v + b / (1 - Adjust::kBrightness) * 46;
-            if (how.contrast && !light && top >= 0x34) to += 26;  // the lines round things
+            if (how.contrast && !light && top >= 0x34) to += 44;  // the lines round things
             return each([d = to - v](float x) { return x + d; });
         }
         if (!how.contrast) return as;
-        return light ? each([](float x) { return x * 0.55f; }) : each([](float x) { return x + (255 - x) * 0.45f; });
+        return light ? each([](float x) { return x * 0.4f; }) : each([](float x) { return x + (255 - x) * 0.65f; });
     };
 }
 

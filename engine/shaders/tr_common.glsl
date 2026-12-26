@@ -71,3 +71,17 @@ vec2 fromBall(vec3 d) { return vec2(turnOf(d.x, d.z) / 6.2831853f + 0.5f, 0.5f -
 float ballCloud(vec3 d, float k) {  // smooth chance over the ball, without a seam
     return (cloud(vec2(d.x * k + 9.0f, d.y * k + 4.0f)) + cloud(vec2(d.y * k + 31.0f, d.z * k + 13.0f)) + cloud(vec2(d.z * k + 57.0f, d.x * k + 23.0f))) / 3.0f;
 }
+// Seen from a point in front of the middle of the screen: where the line through `s` (centred) meets a flat picture whose
+// middle is c and whose half sides are a and b. How far away it is comes back (below 0: not at all); q is the place on it.
+float meets(vec2 s, vec3 c, vec3 a, vec3 b, OUT2(q)) {
+    vec3 eye = vec3(0.0f, 0.0f, -1.7f), ray = vec3(s.x, s.y, 1.7f), n = cross(a, b);
+    float d = dot(ray, n);
+    q = vec2(-1.0f, -1.0f);
+    if (abs(d) < 0.000001f) return -1.0f;
+    float far_ = dot(c - eye, n) / d;
+    if (far_ <= 0.0f) return -1.0f;
+    vec3 p = eye + ray * far_ - c;
+    q = vec2(dot(p, a) / dot(a, a) * 0.5f + 0.5f, dot(p, b) / dot(b, b) * 0.5f + 0.5f);
+    if (q.x < 0.0f || q.x > 1.0f || q.y < 0.0f || q.y > 1.0f) return -1.0f;
+    return far_;
+}

@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Warp Stabilizer: each pixel from the place its steady picture takes it. The mirror of WarpStabilizerFx::process.
+// 0 the result, 1 the frame, 2 numbers: nine of the way back, then for each part of the picture what is taken off, x and y.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P { int w, h, bent, edge, across, down; float keep, pad; } pc;
+vec4 at(int x, int y) { return load1(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1)); }
+vec4 weights(float t) {
+    return vec4(((-0.5 * t + 1.0) * t - 0.5) * t, (1.5 * t - 2.5) * t * t + 1.0, ((-1.5 * t + 2.0) * t + 0.5) * t, (0.5 * t - 0.5) * t * t);
+}
+vec2 part(int x, int y) { int i = 9 + (y * pc.across + x) * 2; return vec2(d2[i], d2[i + 1]); }
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    int o = pos.y * pc.w + pos.x;
+    float W = float(pc.w), H = float(pc.h);
+    vec2 p = vec2((float(pos.x) + 0.5 - W * 0.5) / W, (float(pos.y) + 0.5 - H * 0.5) / W);
+    if (abs(p.x) > 0.5 * pc.keep || abs(p.y) > 0.5 * H / W * pc.keep) { store0(o, vec4(0.0)); return; }
+    float q = d2[6] * p.x + d2[7] * p.y + d2[8];
+    vec2 s = vec2(d2[0] * p.x + d2[1] * p.y + d2[2], d2[3] * p.x + d2[4] * p.y + d2[5]) / (abs(q) < 1e-6 ? 1e-6 : q);
+    if (pc.bent == 1) {
+        float fx = clamp((s.x + 0.5) * float(pc.across) - 0.5, 0.0, float(pc.across - 1)), fy = clamp((s.y * W / H + 0.5) * float(pc.down) - 0.5, 0.0, float(pc.down - 1));
+        int x = min(int(fx), pc.across - 2), y = min(int(fy), pc.down - 2);
+        float ax = fx - float(x), ay = fy - float(y);
+        s -= mix(mix(part(x, y), part(x + 1, y), ax), mix(part(x, y + 1), part(x + 1, y + 1), ax), ay);
+    }
+    vec2 f = s * W + vec2(W, H) * 0.5 - 0.5;
+    float cover = 1.0;
+    if (pc.edge == 0) cover = clamp(min(min(f.x, W - 1.0 - f.x), min(f.y, H - 1.0 - f.y)) + 1.0, 0.0, 1.0);
+    if (cover <= 0.0) { store0(o, vec4(0.0)); return; }
+    if (pc.edge == 1) {  // the edges go on, mirrored
+        f.x = f.x < 0.0 ? -f.x : f.x > W - 1.0 ? 2.0 * (W - 1.0) - f.x : f.x;
+        f.y = f.y < 0.0 ? -f.y : f.y > H - 1.0 ? 2.0 * (H - 1.0) - f.y : f.y;
+    }
+    int x0 = int(floor(f.x)), y0 = int(floor(f.y));
+    vec4 kx = weights(f.x - float(x0)), ky = weights(f.y - float(y0)), sum = vec4(0.0);
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 4; ++i) sum += at(x0 - 1 + i, y0 - 1 + j) * (kx[i] * ky[j]);
+    store0(o, max(sum, vec4(0.0)) * cover);
+}

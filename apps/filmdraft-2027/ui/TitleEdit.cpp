@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
@@ -111,14 +112,7 @@ Json animatedColor(double r, double g, double b, double a) {
 }
 
 // hh:mm:ss:ff, as the monitor's footer prints it.
-std::string tcOf(double seconds, double fps) {
-    const int f = std::max(1, int(std::lround(fps > 0 ? fps : 25)));
-    const long long frames = std::llround(std::max(0.0, seconds) * (fps > 0 ? fps : 25));
-    char b[64];
-    std::snprintf(b, sizeof b, "%02lld:%02lld:%02lld:%02lld", frames / (3600LL * f), frames / (60LL * f) % 60, frames / f % 60,
-                  frames % f);
-    return b;
-}
+std::string tcOf(double seconds, double fps) { return timeCode(seconds, fps > 0 ? fps : 25); }
 }  // namespace
 
 // The board's sample lower third as one graphic: plate, bar, role and name, chained bottom to top. Everything is

@@ -76,6 +76,17 @@ Result<void> applyPageSettings(const ExportJobRequest& req, const ExportFormat& 
         if (v != "baseline" && v != "main" && v != "high") return makeError("H.264 profile: baseline, main or high");
         e.profile = v;
     }
+    const Json& x = req.extras;
+    if (x.isObject()) {
+        e.level = static_cast<int>(std::clamp<int64_t>(x.at("level").asInt(0), 0, 62));
+        if (const int64_t depth = x.at("depth").asInt(8); depth == 10 || depth == 12) e.bitDepth = static_cast<int>(depth);
+        e.alpha = x.at("alpha").asBool(false);
+        e.ditherAlpha = x.at("alphaDither").asBool(false);
+        e.separateChannels = x.at("separateChannels").asBool(false);
+        if (x.at("metadata").isObject())
+            for (const auto& [key, v] : x.at("metadata").asObject())
+                if (v.isString() && !v.asString().empty()) e.metadata[key] = v.asString();
+    }
     return {};
 }
 
@@ -365,7 +376,11 @@ void ExportQueue::runJob(size_t /*index*/, const Entry& snap) {
         } else {
             ProjectPtr jobProj = projR.value();
             jobProj->renderCache = snap.renderCache;
-            auto seq = jobProj->findSequence(snap.req.sequenceId);
+            bool whole = false;
+            const auto dressed = dressForExport(*jobProj, snap.req, &whole);
+            auto seq = dressed ? jobProj->findSequence(dressed.value()) : nullptr;
+            if (!dressed) result = dressed.error();
+            else
             if (!seq) {
                 result = makeError("sequence not found in snapshot");
             } else {
@@ -373,8 +388,11 @@ void ExportQueue::runJob(size_t /*index*/, const Entry& snap) {
                 renderer.setUseProxies(false);
 
                 Renderer::ExportOptions eo;
-                eo.rangeStart = timeFromSeconds(snap.req.from);
-                if (snap.req.to > snap.req.from) eo.rangeEnd = timeFromSeconds(snap.req.to);
+                if (!whole) {
+                    eo.rangeStart = timeFromSeconds(snap.req.from);
+                    if (snap.req.to > snap.req.from) eo.rangeEnd = timeFromSeconds(snap.req.to);
+                }
+                eo.useProxies = snap.req.extras.at("useProxies").asBool(false);
                 eo.cancel = snap.cancelFlag.get();
                 eo.usePreviews = snap.req.usePreviews;
                 eo.smartRender = snap.req.smartRender;

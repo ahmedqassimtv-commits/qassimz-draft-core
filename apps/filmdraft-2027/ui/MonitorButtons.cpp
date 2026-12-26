@@ -30,7 +30,8 @@ const std::vector<Editor::MonitorButton>& Editor::monitorButtons() {
         {"camera", "export-frame"}, {"record", "Multi-Camera Record On/Off"}, {"multicam", "Multi-Camera View"}, {"undo", "Undo"},
         {"proxy", "Toggle Proxies"},
         {"fx-mute", "Global FX Mute"}, {"rulers", "Show Rulers"}, {"guides", "Show Guides"}, {"vr", "Toggle VR Video Display"},
-        {"trim-view", "Trim Edit"}, {"snap-mon", "Snap in Program Monitor"}, {"compare", "compare"}};
+        {"trim-view", "Trim Edit"}, {"snap-mon", "Snap in Program Monitor"}, {"compare", "compare"},
+        {"link", "opt:Gang Source and Program"}, {"speaker-off", "Mute Monitors"}, {"reset", "Revert Trim Session"}};
     return all;
 }
 
@@ -46,6 +47,7 @@ std::string Editor::monitorButtonTip(const std::string& cmd) {
     if (cmd == "step:1") return "Step Forward 1 Frame";
     if (cmd == "export-frame") return "Export Frame";
     if (cmd == "compare") return "Comparison View";
+    if (cmd.starts_with("opt:")) return cmd.substr(4);
     if (cmd == "Media…") return "Export Media";
     return cmd;
 }

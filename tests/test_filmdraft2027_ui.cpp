@@ -1258,8 +1258,8 @@ FTEST(filmdraft2027_home_has_no_menu_bar) {
 FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     // The user found the whole Text section of Preferences > Graphics inert: five controls that stored a value nothing
     // read. This is the rule that keeps it from coming back, applied to the page he found: every control there is
-    // either read by the program or drawn disabled with the reason, and no control is both. The other pages are
-    // listed by the same test so the ones still undecided are named rather than assumed.
+    // either read by the program or drawn disabled with the reason, and no control is both. The other pages have
+    // kept it since the owner found Brightness doing nothing as well.
     FakeHost host(freshDir("fd2027_prefs_wired"));
     fd::Editor ed(host, paths());
     std::string err;
@@ -1281,8 +1281,11 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
             const std::string key = std::string(page) + "/" + label;
             const std::string why = fd::prefWhyNot(key);
             FCHECK(why.empty() || !fd::prefReadByCode(key));  // never both: a wired control has no excuse
-            if (std::string(page) != "Graphics") continue;
-            ++graphics;
+            if (std::getenv("QD_DUMP_PREFS") && why.empty() && !fd::prefReadByCode(key)) std::printf("undecided %s | %s\n", page, row.c_str());
+            // Capture and Collaboration are greyed as a whole (prefPageWhy), and Labels is drawn by its own code.
+            const std::string on = page;
+            if (kind == "swatch" || on == "Capture" || on == "Collaboration" || on == "Labels") continue;
+            graphics += on == "Graphics";
             FCHECK(!why.empty() || fd::prefReadByCode(key));
         }
     }
@@ -1293,7 +1296,7 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     FCHECK(fd::prefReadByCode("Graphics/Default size"));
     FCHECK(fd::prefReadByCode("Graphics/Paragraph direction"));
     FCHECK(std::string(fd::prefWhyNot("Graphics/Text engine")).size() > 0);
-    FCHECK(std::string(fd::prefWhyNot("Graphics/Show safe margins when a text layer is selected")).size() > 0);
+    FCHECK(fd::prefReadByCode("Graphics/Show safe margins when a text layer is selected"));  // they are drawn now
 }
 
 FTEST(filmdraft2027_theme_changes_the_colours) {
@@ -1813,6 +1816,24 @@ FTEST(filmdraft2027_paste_attributes_carries_the_copied_clip_attributes) {
     FCHECK(std::fabs(afterTo.at("start").asNumber() - 4.0) < 1e-6);
     FCHECK(std::fabs(afterTo.at("duration").asNumber() - 4.0) < 1e-6);
     FCHECK(afterTo.at("name").asString() == "Target");
+    // One effect without the other: told apart by its own box, pasted alone, and taken off alone.
+    FCHECK(qd_effect_add(p, seq, from, "filter.vignette") != 0);
+    ed.refreshForTests();
+    ed.selectForTests({from});
+    ed.command("Copy");
+    ed.selectForTests({to});
+    ed.command("Paste Attributes…");
+    const qd::Json two = clipGet(from).at("effects");
+    auto* flags = ed.dialogFlagsForTests();
+    for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) (*flags)[k] = false;
+    (*flags)["fx:" + two.asArray()[1].at("id").asString()] = true;
+    FCHECK(ed.acceptClipDialogForTests());
+    FCHECK(clipGet(to).at("effects").asArray().size() == 2 && clipGet(to).at("effects").asArray()[1].at("type").asString() == "filter.vignette");
+    ed.selectForTests({to});
+    ed.command("Remove Attributes…");
+    (*ed.dialogFlagsForTests())["rx:" + afterTo.at("effects").asArray()[0].at("type").asString()] = true;
+    FCHECK(ed.acceptClipDialogForTests());
+    FCHECK(clipGet(to).at("effects").asArray().size() == 1 && clipGet(to).at("effects").asArray()[0].at("type").asString() == "filter.vignette");
 }
 
 // First run (board FirstRun): its drawn Workspace step is shown once per computer, and Continue records the choice.

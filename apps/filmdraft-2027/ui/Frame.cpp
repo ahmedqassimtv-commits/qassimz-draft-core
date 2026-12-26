@@ -37,11 +37,11 @@ bool Editor::paintMoving(float width, float height) {
     const auto works = [this] {  // held on a control whose panel is painted here
         for (const std::string_view own : {"tl:", "pgm:", "src:"})
             if (m_pressed.starts_with(own)) return true;
-        return m_pressed.empty() && !m_drag;
+        return m_drag ? m_drag->paced : m_pressed.empty();  // a value changes what it is shown in and the picture, nothing else
     };
     if (width != m_w || height != m_h || m_groupHits.size() != m_groups.size() || m_groupMoves.size() != m_groups.size() || m_groups.empty() || m_restStale ||
         m_restMoves != Flow::Clock::time_point{} || !m_maximized.empty() || m_home || m_firstRun ||
-        m_fullScreen || m_dialog || m_tipShown || m_openBar >= 0 || !m_mode.empty() && m_mode != "edit" || signInShown() || m_carried != Carried::None ||
+        m_fullScreen || m_dialog || m_btnEdit.open || (m_work.beside && !prefBool("Timeline", kWorkBelow, false)) || m_tipShown || m_openBar >= 0 || !m_mode.empty() && m_mode != "edit" || signInShown() || m_carried != Carried::None ||
         m_layoutFollow || !works() || m_glide.moving(docking::Clock::now()) || m_rtl != m_mirroredBefore)
         return false;
     m_c->setMirror(m_mirrored = m_rtl);
@@ -83,6 +83,7 @@ bool Editor::paintMoving(float width, float height) {
 }
 
 void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
+    dragNow();
     struct Took {
         double& ms;
         std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
@@ -95,6 +96,16 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
     m_paintedOn = &c, m_paintedScale = c.scale().factor();
     m_flow.begin();
+    if (m_dialogAt.w > 0 && !m_dialog && !m_dialogUnder && m_dialogGoes == Flow::Clock::time_point{} && !reducedMotion()) {
+        c.setMirror(m_rtl);
+        if (c.keep(m_dialogAt)) m_dialogGoes = Flow::Clock::now();  // what the last paint shows of it
+        else m_dialogAt = {};
+    }
+    if (m_dragging && m_carried == Carried::Panel && m_carriedFrom.w <= 0)
+        if (const Group* g = groupOf(m_dragPanel)) {  // the panel as it looks now goes with the hand
+            c.setMirror(m_rtl);
+            m_carriedFrom = c.keep(g->r) ? g->r : Rect{0, 0, 0, 0};
+        }
     m_paintedWhole = !(movingOnly && m_wholePaints >= 3 && paintMoving(width, height));
     if (!m_paintedWhole) {
         m_c = nullptr;
@@ -160,40 +171,14 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
             paintHints({0, height - S::hintStrip, width, S::hintStrip});
         }
     }
-    // The pressed state, in one place for every control: a button goes down and darkens while it is held. Only buttons
-    // do (pressMark): a panel, a picture, a list or a track is a place to work in and stays as it is.
-    //
-    // It is washed in two halves, split by the dialog layer, and that split is the point: a popup is above everything,
-    // so a control held down UNDER a popup must not paint its wash over the popup. The Button Editor opens on the
-    // button-down of the plus that summons it, which leaves that button pressed while the card is open, and a wash
-    // drawn after the card put a 30 % block of the plus button on top of the card's own buttons - a mark nobody could
-    // name from the picture, and the reason this line moved. Controls the dialog draws itself are washed after it, so
-    // a pressed OK or Cancel still acknowledges the press.
-    const std::size_t washedBeforeDialog = m_nextHits.size();
-    const auto wash = [this](const Hit& h) {
-        auto r = pressMark(h);
-        if (r && h.mirrored != m_mirrored) r->x = m_w - r->x - r->w;
-        if (r && !h.gives) m_c->fillRoundRect(*r, h.round, rgba(0x13131340));
-    };
-    if (!m_pressed.empty())
-        for (std::size_t i = 0; i < washedBeforeDialog; ++i)
-            if (m_nextHits[i].id == m_pressed) {
-                wash(m_nextHits[i]);
-                break;
-            }
     m_dialogHits = m_nextHits.size();
+    if (m_dialog) m_dialogGoes = {};
     if (!m_dialog && m_dialogUnder) {
         m_dialog = std::move(m_dialogUnder);
         m_dialogUnder.reset();
     }
     paintDialog(width, height);
     paintKeyed();
-    if (!m_pressed.empty())
-        for (std::size_t i = washedBeforeDialog; i < m_nextHits.size(); ++i)
-            if (m_nextHits[i].id == m_pressed) {
-                wash(m_nextHits[i]);
-                break;
-            }
     paintCarriedEffect(width, height);
     paintTooltip(width, height);
     m_hits.swap(m_nextHits);
@@ -201,18 +186,11 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
 }
 
 // ---------------------------------------------------------------- menu bar
-// A press is marked on what is the size of a button and answers a click. Fields being typed in, sliders and edges that
-// are dragged show the press by what they do.
+// What answers a press by itself: a control goes back under the finger, in its own shape (Pressed). Nothing is laid over
+// the rest: the place that takes a press is often larger than what is drawn in it, and a block of that size is a shape
+// nothing on the screen has.
 std::optional<Rect> Editor::pressMark(const Hit& h) const {
-    if (!h.down || h.r.h > 36 || h.r.w > 280 || h.id == m_editId) return std::nullopt;
-    if (h.cursor != Cursor::Arrow && h.cursor != Cursor::Hand) return std::nullopt;
-    // A tab, a menu's name, a heading that folds, a row of a list: words, not buttons. A dark block over them is a shape
-    // nothing on the screen has.
-    for (const std::string_view words : {"tab:", "tabmenu:", "overflow:", "bar:", "mode:", "ws:", "nav:", "fx:", "imp:", "lum:open:", "lum:sub:", "lum:tab:", "lum:clip", "ec:tab:", "ec:open", "ec:row",
-                                         "eg:tab:", "prop:tab:", "prop:open", "prj:item", "prj:bin", "home:recent", "trk:head"})
-        if (std::string_view(h.id).starts_with(words)) return std::nullopt;
-    if (h.id.find(":tab:") != std::string::npos) return std::nullopt;
-    if (h.id.find("scroll") != std::string::npos || h.id.rfind("tl:", 0) == 0 || h.id.rfind("gap:", 0) == 0) return std::nullopt;
+    if (!h.down || !h.gives || h.id == m_editId) return std::nullopt;
     return h.r;
 }
 
@@ -364,7 +342,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
     }
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
-    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T")};
+    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T"), row("Vertical Text", "newlayer:Vertical Text"), row("Rectangle", "newlayer:Rectangle", "Ctrl+Alt+R"), row("Ellipse", "newlayer:Ellipse", "Ctrl+Alt+E"), row("Polygon", "newlayer:Polygon"), row("Star", "newlayer:Star"), row("From File…", "newlayer:From File")};
     // Help: the Draft Space account (sign-in; the boards' Help menu has no row for it)
     if (index == int(m_menus.menuBar.size()) - 1) {
         draftui::MenuItem sep;
@@ -431,7 +409,8 @@ void Editor::bind(std::vector<MenuItem>& items) {
                     it.items.push_back(sep);
                 }
                 for (std::size_t i = 0; i < angles.size(); ++i) it.items.push_back(row("Select Camera " + std::to_string(i + 1)));
-            }
+            } else
+                it.items = submenuRows(it.label);
         }
         if (it.submenu) {
             bind(it.items);
@@ -442,6 +421,7 @@ void Editor::bind(std::vector<MenuItem>& items) {
         }
         it.enabled = enabled(it.command);
         it.checked = checked(it.command);
+        if (it.command == "Unlink" && it.enabled && !anyLinked()) it.label = "Link";  // the same command joins what is apart
         // A row the menus disable says why: the engine has no way, the program does not call it yet, or the project
         // is in a state that rules it out.
         it.reason = it.enabled ? std::string() : disabledReason(it.command);
@@ -476,14 +456,24 @@ void Editor::paintHeader(float w) {
         };
         x += tw + 20;
     }
-    // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
-    const char* icons[] = {"bell", "review", "export", "search"};
+    // Right: the whole screen, what is heard, notifications, export, search (36 apart), a divider, the workspaces and their menu.
+    const char* icons[] = {"fullscreen", "speaker", "bell", "progress", "export", "search"};
     float ix = w - 30;
     for (const char* ic : icons) {
         const std::string id = std::string("hdr:") + ic;
         std::function<void()> act;
-        if (std::string_view(ic) == "export") act = [this] { m_mode = "export"; };
-        iconButton(id, ic, {ix - 6, y0 + 6, 28, 28}, 16, C::text, act);
+        const std::string_view what = ic;
+        if (what == "bell" && !prefBool("General", "Show events indicator", true)) continue;
+        const bool busy = what == "progress" && (m_exporting || m_rendering || m_sandboxBusy);
+        if (what == "progress") act = [this] { m_mode = "edit"; command("Progress"); };
+        if (what == "export") act = [this] { m_mode = "export"; };
+        else if (what == "bell") act = [this] { m_mode = "edit"; command("Events"); };
+        else if (what == "search" && m_project) act = [this] { m_mode = "edit"; command("Find…"); };
+        else if (what == "speaker") act = [this] { m_quiet = !m_quiet; m_host.invalidate(); };
+        else if (what == "fullscreen" && m_seq) act = [this] { command("Toggle Full Screen"); };
+        iconButton(id, what == "speaker" && m_quiet ? "speaker-off" : ic, {ix - 6, y0 + 6, 28, 28}, 16, !act ? C::textOff : busy || (what == "speaker" && m_quiet) ? C::accent : C::text, act);
+        m_nextHits.back().tip = shownText(what == "progress" ? "Progress" : what == "bell" ? "Events" : what == "search" ? "Find…" : what == "export" ? "Export" : what == "speaker" ? m_quiet ? "Sound is off: click to hear again" : "Turn the sound off" : "Full Screen");
+        if (!act) m_nextHits.back().tipWhy = shownText(what == "fullscreen" ? "open a sequence first" : "open or make a project first");
         ix -= 36;
     }
     m_c->fillRect({ix + 15, y0 + 12, 1, 16}, T(C::divider));
@@ -492,11 +482,22 @@ void Editor::paintHeader(float w) {
         std::vector<MenuItem> items = barItems(7);
         for (auto& it : items)
             if (it.label == "Workspaces") {
+                MenuItem line, tabs = optionRow("Show Workspace Label");
+                line.separator = true;
+                tabs.enabled = !shows("Workspaces Bar");
+                if (!tabs.enabled) tabs.reason = "the workspaces stand side by side already";
+                it.items.insert(it.items.begin(), {tabs, MenuItem{}, line});
+                it.items[1].label = "Show Workspace Tabs", it.items[1].command = "Workspaces Bar", it.items[1].checked = shows("Workspaces Bar");
                 command(menu(it.items, wx - 120, y0 + 34));
                 return;
             }
     });
     wx -= 30;
+    if (!shows("Workspaces Bar") && option("Show Workspace Label")) {
+        const float tw = measure(m_workspaceName, 12);
+        text(m_workspaceName, {wx - tw, y0 + 13, tw + 2, 14}, 12, C::textStrong);
+        wx -= tw + 18;
+    }
     const char* spaces[] = {"Captions and Graphics", "Audio", "Color", "Editing"};
     if (shows("Workspaces Bar")) {  // the ground behind the one that is open, under all the names it passes on its way
         float end = wx;
@@ -703,6 +704,7 @@ std::string Editor::panelTitle(const std::string& id) const {
     if (id == "program")
         return m_seq ? shownText("Program: ") + m_seqName : shownText("Program: ") + shownText("(no sequences)");
     if (id == "project") return shownText("Project: ") + (m_projectName == "Untitled" ? shownText("Untitled") : m_projectName);
+    if (const qd_id bin = binPanel(id)) return shownText("Bin: ") + (binOf(bin) ? binOf(bin)->name : std::string());
     if (id == "timeline") return m_seq ? m_seqName : shownText("Timeline: ") + shownText("(no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
@@ -771,7 +773,26 @@ void Editor::paintGroup(const Group& g) {
     if (tools) {
         m_c->fillRoundRect(r, S::panelRadius, T(C::panel));
         m_c->pushClip(r);
-        paintPanel(g.panels[0], r);
+        const std::string strip = g.panels[0];
+        const auto carry = [this, strip](const Mouse& m) {
+            m_focus = strip;
+            carryPanels({strip}, m);
+        };
+        const auto offer = [this, strip](const Mouse& m) { panelMenu(strip, m.x, m.y); };
+        auto& ground = hit(r, "strip:" + strip);  // whatever has nothing on it carries the strip
+        ground.container = true;
+        ground.down = carry;
+        ground.right = offer;
+        paintPanel(strip, r);
+        // The grip at its top: two rows of dots, which is where a hand looks for it.
+        const std::string id = "grip:" + strip;
+        const Rect top{r.x, r.y, r.w, S::stripTop - 1};
+        const float dots = std::round(r.x + r.w / 2) - 8;
+        for (int i = 0; i < 10; ++i) m_c->fillRect({dots + float(i % 5) * 4, r.y + 3 + float(i / 5) * 3, 1, 1}, T(lit(id, C::textStrong, C::textFaint)));
+        auto& grip = hit(top, id, Cursor::Hand);
+        grip.down = carry;
+        grip.right = offer;
+        grip.dbl = [this](const Mouse&) { command("Maximize Frame"); };
         m_c->popClip();
         return;
     }
@@ -824,6 +845,7 @@ void Editor::paintGroup(const Group& g) {
         return out;
     };
     std::vector<std::pair<qd_id, std::string>> hiddenSeqs;
+    std::function<void()> overRow;  // the tab in the hand, drawn after the rest of them
     const auto tabNeed = [&](int i) {
         const std::string& p = g.panels[std::size_t(i)];
         return (p == "timeline" && m_seq ? kSeqLead : 0.f) + std::min(measure(panelTitle(p), 12), r.w - 60) + (i == std::clamp(g.active, 0, int(g.panels.size()) - 1) ? 6 + S::tabMenuIcon : 0.f);
@@ -877,23 +899,42 @@ void Editor::paintGroup(const Group& g) {
             continue;
         }
         const std::string id = "tab:" + p;
-        const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
-        const Ink ink = active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted);
-        if (lead > 0) seqTab(m_seq, x, title, ink);
-        else text(title, tabLabel, 12, ink);
-        if (active) {
-            if (!isTimeline) m_c->fillRect(chosenPlace("tabline:" + g.stack, r, {x, r.y + S::tabUnderlineY, need, 1}), T(C::accent));
-            const Rect mr{x + lead + tw + 6, r.y + S::tabTextY, S::tabMenuIcon, S::tabMenuIcon};
-            iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, lit("tabmenu:" + p, C::textStrong, C::textMuted));
-            auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
-            mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
-        }
+        // A tab carried along its own row is where the hand holds it, over the others; they step aside, each to its place.
+        const bool carried = m_dragging && m_carried == Carried::Panel && m_dragGroup.size() == 1 && m_dragPanel == p && m_dropZone == "tabs" && m_dropStack == g.stack;
+        const float hand = std::clamp(mouseIn(m_mirrored).x - m_dragGrab, r.x + S::tabX - 4, std::max(r.x + S::tabX, r.right() - need - 8));
+        const std::string place = "tabat:" + g.stack + ":" + p;
+        const float shown = m_flow.to(place, (carried ? hand : x) - r.x, carried ? 0.f : motion::slideMs, design::easeOut) + r.x;
+        // The line goes to the place the tab is on its way to, over the same time: aimed at the tab itself, which moves, it
+        // set out again with every frame and jumped back at the end.
+        const Rect rests{(carried ? hand : x) - r.x, S::tabUnderlineY, need, 1};
+        const Rect flows = active ? m_flow.to("tabline:" + g.stack, rests, carried ? 0.f : motion::slideMs, design::easeOut) : Rect{};
+        if (active) m_tabLine[g.stack] = flows.x;
+        const auto paintTab = [this, &g, &r, &seqTab, p, title, id, tw, lead, active, isTimeline, flows](float x) {
+            const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
+            const Ink ink = active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted);
+            if (lead > 0) seqTab(m_seq, x, title, ink);
+            else text(title, tabLabel, 12, ink);
+            if (active) {
+                if (!isTimeline) m_c->fillRect({r.x + flows.x, r.y + flows.y, flows.w, flows.h}, T(C::accent));
+                const Rect mr{x + lead + tw + 6, r.y + S::tabTextY, S::tabMenuIcon, S::tabMenuIcon};
+                iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, lit("tabmenu:" + p, C::textStrong, C::textMuted));
+                auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
+                mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
+            }
+        };
+        if (carried) overRow = [this, &r, paintTab, shown, need] {
+            const Rect box{shown - 8, r.y + 3, need + 16, S::tabRow - 5};
+            m_c->fillRoundRect(box, 5, T(C::controlRaised));
+            paintTab(shown);
+        };
+        else paintTab(shown);
         m_tabs.push_back({g.stack, p, i, {x - 4, r.y, lead + tw + 8, S::tabRow}});
         auto& ht = hit({x - 4, r.y, lead + tw + 8, S::tabRow}, id);
-        ht.down = [this, p](const Mouse& m) {
+        ht.down = [this, p, x](const Mouse& m) {
             m_focus = p;
             workspaceCall("workspace.activate", "\"panel\":\"" + p + "\"");
             carryPanels({p}, m);
+            m_dragGrab = m.x - x;
         };
         ht.dbl = [this](const Mouse&) { command("Maximize Frame"); };
         ht.right = [this, p](const Mouse& m) { panelMenu(p, m.x, m.y); };
@@ -901,6 +942,7 @@ void Editor::paintGroup(const Group& g) {
         x += need + S::tabGap;
         if (isTimeline) paintOthers(false);
     }
+    if (overRow) overRow();
     if (overflow || !hiddenSeqs.empty()) {
         const Rect o{r.right() - 28, r.y + 7, 24, 12};
         m_c->fillRect({r.right() - 36, r.y + 5, 1, 16}, T(C::divider));
@@ -954,18 +996,52 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
     if (!m) return;
     std::vector<MenuItem> items = m->items;
     for (auto& it : items) {
-        if (it.label == "Thumbnails" || it.label == "List" || it.label == "Font Size") it.enabled = panel == "project";
+        if (it.label == "Thumbnails" || it.label == "List" || it.label == "Font Size") it.enabled = panel == "project" || binPanel(panel);
     }
     bind(items);
     for (auto& it : items) {
-        if (it.label == "Thumbnails") { it.enabled = panel == "project"; it.checked = panel == "project" && !m_listView; }
-        if (it.label == "List") { it.enabled = panel == "project"; it.checked = panel == "project" && m_listView; }
+        if (it.label == "Thumbnails") { it.enabled = panel == "project" || binPanel(panel); it.checked = it.enabled && !m_listView && !m_freeView; }
+        if (it.label == "List") { it.enabled = panel == "project" || binPanel(panel); it.checked = it.enabled && m_listView; }
         if (it.label == "Close Panel" || it.label == "Close Other Panels in Group" || it.label == "Maximize Panel") it.enabled = true;
         if (it.label == "Undock Panel") {
             it.enabled = true;
             if (floats(panel)) it.label = it.command = "Dock Panel";
         }
     }
+    if (panel == "project" || binPanel(panel))
+        for (MenuItem& it : projectPanelRows()) items.push_back(std::move(it));
+    if (panel == "effects") {
+        MenuItem line, take;
+        line.separator = true;
+        take.label = "Import Presets…";
+        take.command = "opt:preset-import";
+        items.push_back(line);
+        items.push_back(take);
+    }
+    if (panel == "effect_controls") {
+        MenuItem line, all, none, timed;
+        line.separator = true;
+        all.label = "Save All as Preset…", all.command = "opt:preset-all";
+        none.label = none.command = "Remove Attributes…";
+        all.enabled = none.enabled = m_selected.size() == 1;
+        if (!all.enabled) all.reason = none.reason = "select one clip first";
+        timed.label = "Show Timeline View", timed.command = "opt:ec-timeline";
+        timed.checked = prefBool("Effect Controls", "Show Timeline View", true);
+        MenuItem pin;
+        pin.label = "Pin to Clip", pin.command = "opt:Pin to Clip";
+        pin.checked = option("Pin to Clip");
+        // The effect whose bar is chosen.
+        const auto chosen = std::ranges::find(m_effectRows, m_effectChosen, [](const auto& r) { return r.id; });
+        MenuItem plays, gone;
+        plays.label = "Effect Enabled", plays.command = "opt:fx-enabled";
+        gone.label = "Remove Selected Effect", gone.command = "opt:fx-remove";
+        plays.enabled = gone.enabled = chosen != m_effectRows.end() && chosen->fx != 0;
+        if (!plays.enabled) plays.reason = gone.reason = "choose an effect first";
+        else plays.checked = effectPlays(chosen->fx);
+        for (const MenuItem& it : {line, all, plays, gone, none, line, timed, pin}) items.push_back(it);
+    }
+    if (panel == "program" || panel == "source")
+        for (MenuItem& it : monitorRows(panel == "program")) items.push_back(std::move(it));
     if (panel == "lumetri_color") {
         MenuItem line, one;
         line.separator = true;

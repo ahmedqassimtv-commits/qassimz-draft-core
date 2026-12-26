@@ -22,13 +22,14 @@
 
 namespace qd {
 
-// Shared, thread-safe cache of open media readers (one per file).
+// Shared, thread-safe cache of open media readers (one per file). Whoever asks for one holds it: an undo, a changed file
+// or clear() may let go of it here while playback still reads from it.
 class MediaPool {
 public:
     // Reader for `path`, or for its proxy when proxies are switched on and one exists.
-    Result<MediaReader*> reader(const std::string& path);
+    Result<std::shared_ptr<MediaReader>> reader(const std::string& path);
     // Always the original file (export, probing real duration/format).
-    Result<MediaReader*> originalReader(const std::string& path);
+    Result<std::shared_ptr<MediaReader>> originalReader(const std::string& path);
     Result<MediaInfo> probe(const std::string& path);
     // A reader of its own for work beside the project (a scan, a measurement), giving the file as the project reads it.
     Result<std::unique_ptr<MediaReader>> openOwn(const std::string& path) const;
@@ -52,10 +53,10 @@ public:
     bool useProxies() const { return m_useProxies; }
 
 private:
-    Result<MediaReader*> open(const std::string& path, const std::string& standsFor = {});  // standsFor: a proxy's original
+    Result<std::shared_ptr<MediaReader>> open(const std::string& path, const std::string& standsFor = {});  // standsFor: a proxy's original
     mutable std::mutex m_mutex;
     struct Open {
-        std::unique_ptr<MediaReader> reader;
+        std::shared_ptr<MediaReader> reader;
         std::filesystem::file_time_type changed;
         std::uintmax_t bytes = 0;
         std::string path;
@@ -129,6 +130,7 @@ class Sequence;
 struct SnapOptions {
     std::optional<Time> playhead;  // snap to the playhead too
     ObjectId exclude = 0;          // the clip being dragged (its own edges do not count)
+    std::set<ObjectId> moving{};   // or all of them, when several go together
     bool clipEdges = true;
     bool markers = true;           // sequence markers (start and end of ranged ones)
 };
@@ -185,6 +187,9 @@ public:
     // The sequence the person was last working in, saved with the file so it opens where they left it. 0 means
     // nothing was recorded: a file written before this was saved, or a project nobody has switched in yet.
     ObjectId activeSequence = 0;
+    // Effects that belong to a file and are seen wherever it is used (Sequence::sources).
+    TrackPtr sources = std::make_shared<Track>();
+    ClipPtr sourceClip(const std::string& path);  // the one that holds them for a file, made when there is none
     // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
     // null = off. Usually one RenderCache shared by every open project.
     std::shared_ptr<RenderCache> renderCache;
@@ -303,6 +308,8 @@ public:
     // Nested sequence: place another sequence of this project on a track (refuses cycles).
     Result<ClipPtr> addNestedClip(Sequence& seq, ObjectId trackId, ObjectId nestedSequence, Time start,
                                   std::optional<Time> duration = std::nullopt);
+    // A second sequence with everything the first holds and ids of its own; undo takes it out again.
+    Result<SequencePtr> duplicateSequence(const Sequence& seq, const std::string& name = {});
     // Premiere's "Nest": move the clips into a new sequence (same format, transparent background)
     // and put one nested clip in their place, on the lowest of their tracks. One undo step.
     Result<ClipPtr> nestClips(Sequence& seq, const std::vector<ObjectId>& clipIds, const std::string& name = {});
@@ -311,6 +318,9 @@ public:
     Result<void> setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed, bool reverse = false,
                               bool maintainPitch = true, bool ripple = false);
     // Time remapping (keyframed speed); an empty curve removes it. The clip's duration is unchanged.
+    // The same with the length the clip then has, for it and the sound that came with it: up to the next clip, or moving
+    // everything after it along (ripple).
+    Result<void> setSpeedKeys(Sequence& seq, ObjectId clip, TimeRemapCurve curve, Time duration, bool ripple);
     Result<void> setTimeRemap(Sequence& seq, ObjectId clipId, TimeRemapCurve curve);
     // Premiere's "Insert Frame Hold Segment": freeze the frame at `at` for `length`; the clip gets longer.
     Result<void> insertFrameHold(Sequence& seq, ObjectId clipId, Time at, Time length, bool ripple = false);
@@ -355,6 +365,8 @@ public:
     // nothing before 0) and refused whole if anything breaks. Ripple edits also shift sync-locked tracks.
     // Ripple Sequence Markers: with it on, an edit that moves what comes after it moves the sequence markers too. A
     // marker inside a stretch that is taken out stands at the cut.
+    // What a picture put on the timeline starts at: fitted to the frame, or in its own size.
+    void setNativeSize(bool on) { m_nativeSize = on; }
     void setRippleMarkers(bool on) { m_rippleMarkers = on; }
     bool rippleMarkers() const { return m_rippleMarkers; }
     // Linked selection (Premiere's toggle, on by default): linked clips move, trim, split and delete together.
@@ -465,7 +477,11 @@ public:
         AttrVolume = 16,       // volume and pan
         AttrAudioEffects = 32,
         AttrAll = 63,
+        AttrScaleTimes = 64,   // with the others, when pasting: the keyframes fill the clip as they filled the first one
     };
+    // From a clip that was written down (Clip::toJson): an effect preset, kept in a file.
+    enum : unsigned { AttrFromEnd = 128 };  // the keyframes stand as far from the clip's end as they stood from the first one's
+    Result<void> applyLook(Sequence& seq, const Json& from, const std::vector<ObjectId>& toClips, unsigned what);
     Result<void> pasteAttributes(Sequence& seq, ObjectId fromClip, const std::vector<ObjectId>& toClips, unsigned what);
     Result<void> removeAttributes(Sequence& seq, const std::vector<ObjectId>& clips, unsigned what);
 
@@ -484,6 +500,7 @@ public:
     Result<ObjectId> addSubclip(const std::string& path, const std::string& name, Time in, Time out);
     // Its ends and its name. `whole`: it is the whole file again.
     Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
+    Result<void> holdSubclip(ObjectId id, bool on);  // Restrict Trims to Subclip
     // Make Offline, and back: the clips stay with everything done to them and show "Media Offline".
     Result<void> setMediaOffline(const std::vector<std::string>& paths, bool offline);
     // Interpret Footage. Clips keep their place and length and begin on the same frame of the file; subclips keep their
@@ -520,6 +537,8 @@ private:
     UndoStack m_history;
     bool m_linkedSelection = true;
     bool m_rippleMarkers = false;
+    bool m_nativeSize = false;
+    void sizeNew(const Sequence& seq, Clip& clip);
 };
 
 } // namespace qd

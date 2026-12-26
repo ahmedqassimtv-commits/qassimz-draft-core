@@ -119,6 +119,10 @@ public:
     };
     void pushMoved(const Moved& how);
     void popMoved();
+    // What the canvas shows in `r` now, taken before anything is drawn over it, and drawn again later: what is closed can go
+    // the way it came without being painted any more. One piece at a time; false when it cannot be taken.
+    bool keep(const Rect& r);
+    void drawKept(const Rect& r);
     // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).
     float measureText(std::string_view utf8, const TextStyle& style);
     // Where each letter of one line stands, for a caret and a selection: its bytes [at, next) and the places of its first

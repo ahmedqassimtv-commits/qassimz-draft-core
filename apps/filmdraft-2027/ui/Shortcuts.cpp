@@ -521,7 +521,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd.rfind("Trim Backward", 0) == 0 || cmd.rfind("Trim Forward", 0) == 0) {
         if (!m_trim.active) logEvent(cmd, "open Trim Edit first");
-        else trimBy((cmd.rfind("Trim Forward", 0) == 0 ? 1 : -1) * (cmd.find("Many") != std::string::npos ? 5 : 1), m_trim.side);
+        else trimBy((cmd.rfind("Trim Forward", 0) == 0 ? 1 : -1) * (cmd.find("Many") != std::string::npos ? manyFrames("Trim", "Large trim offset") : 1), m_trim.side);
         return true;
     }
     if (cmd == "Select Next Clip" || cmd == "Select Previous Clip") {
@@ -594,13 +594,17 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd == "Expand All Tracks" || cmd == "Minimize All Tracks") {
         m_videoHeight = m_audioHeight = cmd == "Expand All Tracks" ? 2.f : 0.6f;
+        m_trackHeights.clear();
         keepTrackHeights();
         m_host.invalidate();
         return true;
     }
     if (cmd.find(" Tracks Height") != std::string::npos) {
         float& h = cmd.find("Video") != std::string::npos ? m_videoHeight : m_audioHeight;
-        h = std::clamp(h * (cmd.rfind("Increase", 0) == 0 ? 1.25f : 0.8f), 0.6f, 6.f);
+        const float by = cmd.rfind("Increase", 0) == 0 ? 1.25f : 0.8f;
+        h = std::clamp(h * by, 0.6f, 6.f);
+        for (const TrackView& t : m_tracks)
+            if (const auto own = m_trackHeights.find(t.id); own != m_trackHeights.end() && t.video == (cmd.find("Video") != std::string::npos)) own->second = std::clamp(own->second * by, 0.6f, 6.f);
         keepTrackHeights();
         m_host.invalidate();
         return true;
@@ -665,8 +669,8 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Shuttle Left") { shuttle(-1.0); return true; }
     if (cmd == "Step Back 1 Frame") { step(-1); return true; }
     if (cmd == "Step Forward 1 Frame") { step(1); return true; }
-    if (cmd == "Step Back Five Frames") { step(-5); return true; }
-    if (cmd == "Step Forward Five Frames") { step(5); return true; }
+    if (cmd == "Step Back Five Frames") { step(-manyFrames("Playback", "Step forward / back many frames")); return true; }
+    if (cmd == "Step Forward Five Frames") { step(manyFrames("Playback", "Step forward / back many frames")); return true; }
     if (cmd == "Go to Sequence Start") { if (m_sourceActive) sourceSeek(0); else seek(0); return true; }
     if (cmd == "Go to Sequence End") { if (m_sourceActive) sourceSeek(m_src.duration); else seek(m_duration); return true; }
     if (cmd.rfind("Go to Previous Edit", 0) == 0 || cmd.rfind("Go to Next Edit", 0) == 0) {
@@ -688,14 +692,16 @@ bool Editor::runShortcut(const std::string& cmd) {
         return true;
     }
     if (cmd == "Ripple Delete") { removeSelected(true); return true; }
-    if (cmd == "Clear" && m_focus == "effect_controls" && removeChosenEffect()) return true;
-    if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return true; }
+    if (cmd == "Clear" && m_focus == "effect_controls" && (deleteKeyframe() || removeChosenEffect())) return true;
+    if (cmd == "Clear" && (m_focus == "timeline" || m_focus == "effect_controls") && !m_chosenKeys.empty() && deleteKeyframe()) return true;
+    if (cmd == "Clear") { if (!deleteSpeedKey() && !deletePoints()) removeSelected(false); return true; }
     if (cmd == "Razor Tool") return tool("blade");
     if (cmd == "Selection Tool") return tool("select");
     if (cmd == "Track Select Forward Tool") return tool("track");
     if (cmd == "Track Select Backward Tool") return tool("track-back");
     if (cmd == "Rolling Edit Tool") return tool("roll");
     if (cmd == "Rate Stretch Tool") return tool("stretch");
+    if (cmd == "Remix Tool") return tool("remix");
     if (cmd == "Zoom Tool") return tool("zoom");
     if (cmd == "Ripple Edit Tool") return tool("ripple");
     if (cmd == "Slip Tool") return tool("slip");
@@ -703,6 +709,10 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Pen Tool") return tool("pen");
     if (cmd == "Hand Tool") return tool("hand");
     if (cmd == "Type Tool") return tool("type");
+    if (cmd == "Vertical Type Tool") return tool("type-vertical");
+    if (cmd == "Rectangle Tool") return tool("shape-rect");
+    if (cmd == "Ellipse Tool") return tool("shape-ellipse");
+    if (cmd == "Polygon Tool") return tool("shape-polygon");
     if (cmd == "Zoom to Sequence") { zoomToSequence(); return true; }
     if (cmd == "FilmDraft Pro Help…") { m_host.about(); return true; }
     if (cmd == "New Project…") { openDialog("new-project"); return true; }
@@ -725,7 +735,7 @@ bool Editor::runShortcut(const std::string& cmd) {
         return true;
     }
     if (cmd.rfind("Decrease Clip Volume", 0) == 0 || cmd.rfind("Increase Clip Volume", 0) == 0) {
-        const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? 6 : 1);
+        const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? std::clamp(std::atof(prefString("Audio", "Large volume adjustment", "6").c_str()), 0.1, 60.0) : 1);
         for (qd_id c : m_selected) addVolume(c, d);
         if (!m_selected.empty()) edited();
         return true;

@@ -17,7 +17,7 @@ using E = pointer::Edit;
 
 namespace {
 bool same(double a, double b) { return std::fabs(a - b) < 1e-6; }
-bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::StretchIn; }
+bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::StretchIn || e == E::RemixIn; }
 }  // namespace
 
 // ---------------------------------------------------------------- the view
@@ -71,15 +71,12 @@ const Editor::ClipView* Editor::clipAt(float x, float y, const Rect& tracks) con
     return nullptr;
 }
 
-// The picture and the sound of one take lie at the same time with the same source: while linked selection is on they
-// are picked up, and drawn moving, together. The engine keeps the real links and edits both.
+// What is linked to a clip: while linked selection is on it is picked up, and drawn moving, with it.
 std::vector<qd_id> Editor::partnersOf(const ClipView& c) const {
     std::vector<qd_id> out;
-    if (!m_linked || c.media.empty() || c.track >= m_tracks.size()) return out;
+    if (!m_linked || !c.link) return out;
     for (const auto& o : m_clips)
-        if (o.id != c.id && o.track < m_tracks.size() && o.media == c.media && m_tracks[o.track].video != m_tracks[c.track].video &&
-            same(o.start, c.start) && same(o.duration, c.duration) && same(o.sourceIn, c.sourceIn))
-            out.push_back(o.id);
+        if (o.id != c.id && o.link == c.link) out.push_back(o.id);
     return out;
 }
 
@@ -107,7 +104,13 @@ E Editor::editAt(const Mouse& m) const {
     if (m.mods & ModShift) mods |= pointer::Shift;
     if (m.mods & ModCtrl) mods |= pointer::Ctrl;
     if (m.mods & ModAlt) mods |= pointer::Alt;
-    return pointer::pointerAt(m_tool, mods, p);
+    const ClipView* under = m_tool == "remix" ? clipAt(m.x, m.y, m_tlTracks) : nullptr;
+    const E edit = pointer::pointerAt(under && !canRemix(*under) ? std::string("select") : m_tool, mods, p);
+    // Preferences > Trim: the selection tool ripples and rolls by itself, and Ctrl gives the plain trim.
+    const bool edge = edit == E::TrimIn || edit == E::TrimOut || edit == E::RippleIn || edit == E::RippleOut || edit == E::Roll;
+    if (edge && m_tool == "select" && prefBool("Trim", "Allow selection tool to choose Roll and Ripple trims without modifier key", false))
+        return pointer::pointerAt(m_tool, mods ^ unsigned(pointer::Ctrl), p);
+    return edit;
 }
 
 void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
@@ -199,6 +202,15 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         }
         return;
     }
+    if (const auto key = (m.mods & ModAlt) ? std::nullopt : keyLineAt(m)) {
+        if (!dbl) pressKeyLine(m, *key);
+        return;
+    }
+    m_chosenKeys.clear();
+    if (const auto fast = speedAt(m); fast && (fast->joint >= 0 || !(m.mods & ModAlt))) {
+        if (!dbl) pressSpeed(m, *fast);
+        return;
+    }
     if (const auto line = (m.mods & ModAlt) ? std::nullopt : lineAt(m); line && (line->point >= 0 || m_tool == "pen" || !(m.mods & ModShift))) {
         if (!dbl) pressLine(m, *line);
         return;
@@ -252,6 +264,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     // whose track is gone is treated as locked, which is what it is in effect.
     if (c.track >= m_tracks.size() || m_tracks[c.track].locked || m_exporting) return;
     if (edit != E::None && edit != E::Pen && edit != E::Text) beginGesture(m, tracks, c, edit);
+    m_gesture.only = edit == E::Move && !(m.mods & (ModShift | ModCtrl | ModAlt));
 }
 
 void Editor::beginGesture(const Mouse& m, const Rect&, const ClipView& c, E edit) {
@@ -299,7 +312,9 @@ double Editor::gestureLimit(double d) const {
     double material = -1;
     if (c.kind != "generator")
         for (const auto& md : m_media)
-            if (md.path == c.media && !md.still && md.duration > 0) material = md.duration;
+            if (md.path == c.media && !md.still && md.duration > 0 && (!md.sub || material < 0)) material = md.sub ? md.in + md.duration : md.duration;
+    double least = 0;
+    if (c.keepOut > 0) least = c.keepIn, material = material > 0 ? std::min(material, c.keepOut) : c.keepOut;  // Restrict Trims to Subclip
     double before = 0, after = -1;  // the neighbours' edges
     for (const auto& o : m_clips) {
         if (o.track != c.track || o.id == c.id) continue;
@@ -315,14 +330,14 @@ double Editor::gestureLimit(double d) const {
     }
     case E::TrimIn: d = std::max(d, before - c.start); [[fallthrough]];
     case E::RippleIn:
-        if (material > 0 && !c.reverse && !c.remapped) d = std::max(d, -c.sourceIn / speed);
+        if (material > 0 && !c.reverse && !c.remapped) d = std::max(d, (least - c.sourceIn) / speed);
         return std::min(d, c.duration - frame);
     case E::TrimOut: if (after >= 0) d = std::min(d, after - c.start - c.duration); [[fallthrough]];
     case E::RippleOut:
         if (material > 0 && !c.reverse && !c.remapped) d = std::min(d, (material - c.sourceIn) / speed - c.duration);
         return std::max(d, frame - c.duration);
-    case E::StretchIn: return std::clamp(d, before - c.start, c.duration - frame);
-    case E::StretchOut:
+    case E::StretchIn: case E::RemixIn: return std::clamp(d, before - c.start, c.duration - frame);
+    case E::StretchOut: case E::RemixOut:
         if (after >= 0) d = std::min(d, after - c.start - c.duration);
         return std::max(d, frame - c.duration);
     default: return d;
@@ -353,8 +368,15 @@ void Editor::moveGesture(const Mouse& m) {
         const bool in = startEdge(g.edit) || g.edit == E::Roll;
         const double a = c.start + d, b = c.start + c.duration + d;
         const bool whole = g.edit == E::Move || g.edit == E::Slide;
-        if ((whole || in) && qd_snap(m_project, m_seq, a, tol, m_position, c.id, &s) == 1) { d = s - c.start; m_snapLine = s; }
-        else if ((whole || !in) && qd_snap(m_project, m_seq, b, tol, m_position, c.id, &s) == 1) { d = s - c.start - c.duration; m_snapLine = s; }
+        // Nothing that is moving holds what is moving, or a take would be caught by the place its own sound still has.
+        std::vector<qd_id> ours{c.id};
+        if (g.edit == E::Move) ours.assign(g.clips.begin(), g.clips.end());
+        ours.insert(ours.end(), g.partners.begin(), g.partners.end());
+        double best = d, off = tol * 2;
+        for (const auto& [at, edge] : {std::pair{a, whole || in}, std::pair{b, whole || !in}})  // the nearer end wins
+            if (edge && qd_snap_moving(m_project, m_seq, at, tol, m_position, ours.data(), int(ours.size()), &s) == 1 && std::fabs(s - at) < off)
+                off = std::fabs(s - at), best = d + s - at, m_snapLine = s;
+        d = best;
     }
     if (const double held = gestureLimit(d); held != d) {
         d = held;
@@ -409,8 +431,8 @@ Editor::Placed Editor::placed(const ClipView& c) const {
     for (const auto& o : m_clips)
         if (g.partners.count(o.id) && o.track == c.track) ours = true;
     switch (g.edit) {
-    case E::TrimIn: case E::StretchIn: if (held) { p.start += d; p.duration -= d; } break;
-    case E::TrimOut: case E::StretchOut: if (held) p.duration += d; break;
+    case E::TrimIn: case E::StretchIn: case E::RemixIn: if (held) { p.start += d; p.duration -= d; } break;
+    case E::TrimOut: case E::StretchOut: case E::RemixOut: if (held) p.duration += d; break;
     case E::RippleIn:
         if (held) p.duration -= d;
         else if (ours && c.start > g.clip.start) p.start -= d;
@@ -438,6 +460,16 @@ void Editor::endGesture() {
     const Gesture g = m_gesture;
     m_gesture = {};
     m_snapLine.reset();
+    if (!g.moved && g.only) {  // one of several was pressed and let go where it was: now it is the one that is selected
+        std::set<qd_id> one{g.partners.begin(), g.partners.end()};
+        one.insert(g.clip.id);
+        withGroups(one);
+        if (one != m_selected) {
+            m_selected = std::move(one);
+            refresh();
+        }
+        return;
+    }
     if (!g.moved || (std::fabs(g.delta) < 1e-9 && g.trackShift == 0 && g.newTrack == 0)) return;
     const qd_id id = g.clip.id;
     const double d = g.delta;
@@ -481,6 +513,12 @@ void Editor::endGesture() {
     case E::Roll: what = "Roll"; ok = qd_clip_roll(m_project, m_seq, id, 0, d); break;
     case E::Slide: what = "Slide"; ok = qd_clip_slide(m_project, m_seq, id, d); break;
     case E::Slip: what = "Slip"; ok = qd_clip_slip(m_project, m_seq, id, -d); break;
+    case E::RemixIn: case E::RemixOut: {
+        const qd::Json was = clipJson(id).at("remix");
+        const bool back = g.edit == E::RemixIn;
+        remixClip(id, g.clip.duration + (back ? -d : d), was.at("segments").asNumber(0.5), was.at("variations").asNumber(0.5), back ? g.clip.start + d : -1);
+        return;
+    }
     case E::StretchIn: case E::StretchOut: {
         what = "Speed";
         const double length = g.clip.duration + (g.edit == E::StretchOut ? d : -d);
@@ -492,6 +530,55 @@ void Editor::endGesture() {
     default: return;
     }
     if (ok != 1) m_host.ask(what, qd_last_error(), 1);
+    edited();
+    const bool trimmed = ok == 1 && g.edit != E::Move && g.edit != E::Slip && g.edit != E::Slide && g.edit != E::StretchIn && g.edit != E::StretchOut;
+    if (trimmed && prefBool("Trim", "Play around edit after trim", false)) {
+        const bool in = g.edit == E::TrimIn || g.edit == E::RippleIn || g.edit == E::Roll;
+        seek(in ? g.clip.start + (g.edit == E::RippleIn ? 0 : d) : g.clip.start + g.clip.duration + d);
+        command("Play Around");
+    }
+}
+
+// A picture and the sound that came with it that no longer stand as they did: each says by how much. Those that are
+// linked always do; others that only share their file when Preferences > Timeline asks for it.
+void Editor::markSync() {
+    m_outOfSync.clear();
+    const bool loose = prefBool("Timeline", "Display out of sync indicators for unlinked clips", false);
+    const auto zero = [](const ClipView& c) { return c.start - c.sourceIn / (std::fabs(c.speed) > 1e-9 ? std::fabs(c.speed) : 1.0); };
+    std::unordered_map<std::string_view, std::vector<const ClipView*>> pictures;
+    const auto plain = [this](const ClipView& c) { return !c.media.empty() && !c.reverse && !c.remapped && c.track < m_tracks.size(); };
+    for (const ClipView& c : m_clips)
+        if (plain(c) && m_tracks[c.track].video && (c.link || loose)) pictures[c.media].push_back(&c);
+    if (pictures.empty()) return;
+    for (const ClipView& s : m_clips) {
+        if (!plain(s) || m_tracks[s.track].video) continue;
+        const auto same = pictures.find(s.media);
+        if (same == pictures.end()) continue;
+        const ClipView* with = nullptr;
+        for (const ClipView* v : same->second) {
+            if (std::fabs(v->speed - s.speed) > 1e-9) continue;
+            if (s.link && v->link == s.link) { with = v; break; }
+            const double both = std::min(v->start + v->duration, s.start + s.duration) - std::max(v->start, s.start);
+            if (loose && !s.link && !v->link && !with && both > 0.5 * std::min(v->duration, s.duration)) with = v;
+        }
+        if (!with) continue;
+        const double late = zero(s) - zero(*with);
+        if (std::fabs(late) < 0.5 / std::max(1.0, m_fps)) continue;
+        m_outOfSync[s.id] = late;
+        m_outOfSync[with->id] = -late;
+    }
+}
+
+void Editor::bringIntoSync(qd_id clip, bool slip) {
+    const auto it = m_outOfSync.find(clip);
+    const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+    if (it == m_outOfSync.end() || c == m_clips.end()) return;
+    const double late = it->second;
+    qd_set_linked_selection(m_project, 0);  // the other one stays where it is
+    // Moved, it lies where it belongs; slipped, it stays there and shows what belongs there.
+    const int ok = slip ? qd_clip_slip(m_project, m_seq, clip, late) : qd_clip_move(m_project, m_seq, clip, c->start - late, 0);
+    qd_set_linked_selection(m_project, m_linked);
+    if (ok != 1) m_host.ask(slip ? "Slip into Sync" : "Move into Sync", qd_last_error(), 1);
     edited();
 }
 
@@ -658,6 +745,19 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
         text(s, tip, 11, rgb(0xF2F2F2), 600, 1, true);
     }
+    if (!m_keyLineNow.empty()) {
+        Rect tip{m_mouse.x + 14, m_mouse.y - 28, measure(m_keyLineNow, 11, 600, true) + 16, 20};
+        tip.x = std::min(tip.x, m_tlArea.right() - tip.w - 4);
+        m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
+        ownText(m_keyLineNow, tip, 11, rgb(0xF2F2F2), 600, 1, true);
+    }
+    if (m_speedNow) {
+        const std::string s = speedSaid();
+        Rect tip{m_mouse.x + 14, m_mouse.y - 28, measure(s, 11, 600, true) + 16, 20};
+        tip.x = std::min(tip.x, m_tlArea.right() - tip.w - 4);
+        m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
+        text(s, tip, 11, rgb(0xF2F2F2), 600, 1, true);
+    }
     if (m_lineNow) {
         char n[48];
         if (m_lineNow->opacity) std::snprintf(n, sizeof n, "%.1f %%", m_lineNow->value * 100);
@@ -752,7 +852,7 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
     } else if (shows("Thumbnails at Both Ends", false) && area.w >= wide * 2 && !c.remapped) {
         draw(-1, last, 0, area.right(), true);
     }
-    if (!c.enabled) m_c->fillRect(area, rgba(0x1E1E1E99));  // switched off: as faint as the rest of the clip
+    if (!plays(c)) m_c->fillRect(area, rgba(0x1E1E1E99));  // switched off: as faint as the rest of the clip
     m_c->popClip();
     if (waiting) lookAgain();
 }
@@ -761,8 +861,23 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
 // pixels on screen, one lane for each channel.
 void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     if (c.media.empty() || c.remapped || wave.h < 6) return;
+    if (!c.pieces.empty()) {  // each piece of a remix is a part of the file by itself
+        const double speed = std::max(1e-6, std::fabs(c.speed)), until = c.sourceIn + c.duration * speed;
+        for (std::size_t i = 0; i < c.pieces.size(); ++i) {
+            const double a = std::max(c.sourceIn, c.pieces[i].first), z = i + 1 < c.pieces.size() ? std::min(until, c.pieces[i + 1].first) : until;
+            if (z <= a) continue;
+            ClipView one = c;
+            one.pieces.clear();
+            one.id = c.id ^ (qd_id(i + 1) << 44);
+            one.pictureLate = (c.reverse ? until - z : a - c.sourceIn) / speed;
+            one.start += one.pictureLate, one.duration = (z - a) / speed;
+            one.sourceIn = c.pieces[i].second + a - c.pieces[i].first;
+            paintWaveform(one, {wave.x + float(one.pictureLate * m_pxPerSec), wave.y, float(one.duration * m_pxPerSec), wave.h}, colour);
+        }
+        return;
+    }
     auto& held = m_waves[c.media];
-    if (!held) held.reset(qd_waveform_open(c.media.c_str(), (m_host.settingsDir() + "/Waveforms").c_str()));
+    if (!held) held.reset(qd_waveform_open(c.media.c_str(), (cacheDir() + "/Waveforms").c_str()));
     if (!held) return;
     int channels = 0;
     double ready = 0;
@@ -809,7 +924,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
         if (!c.volumeCurve.empty()) mix(std::uint64_t(std::llround((x0 - wave.x) * 10)));
     }
     const auto gainAt = [&](int column) {
-        const double db = c.volumeCurve.empty() ? c.volumeDb : curve::valueAt(c.volumeCurve, (x0 - wave.x + double(column) / k) / m_pxPerSec, c.volumeDb);
+        const double db = c.volumeCurve.empty() ? c.volumeDb : curve::valueAt(c.volumeCurve, c.pictureLate + (x0 - wave.x + double(column) / k) / m_pxPerSec, c.volumeDb);
         return float(std::pow(10.0, db / 20));
     };
     for (int ch = 0; ch < lanes; ++ch) {
@@ -835,7 +950,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
             waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
         m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, at, slot, stamp);
         }
-        if (lane > 22 && wave.w > 40) {  // which side it is, at the lane's foot
+        if (lane > 22 && c.pictureLate == 0 && wave.w > 40 && shows("Show Audio Channel Labels")) {  // which side it is, at the lane's foot
             const char* side = lanes < 2 ? "Ch. 1" : heard ? "R" : "L";
             const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, lanes < 2 ? 28.f : 11.f, 13};
             m_c->fillRoundRect(chip, 1, rgba(0x00000080));

@@ -19,6 +19,7 @@ using qd::Json;
 
 namespace {
 constexpr const char* kMode = "fx.color.mode";
+constexpr const char* kOpacityMask = "fx.opacity.mask";
 qd_id idOf(const Json& j) { return j.isString() ? std::strtoull(j.asString().c_str(), nullptr, 10) : qd_id(j.asNumber()); }
 
 struct V { double x = 0, y = 0; };
@@ -190,7 +191,7 @@ void Editor::addMask(const std::string& kind, const std::string& shape, const Js
     if (!made) return;
     if (const Json* now = colourEffect(); now && now->contains("masks")) m_cm.mask = idOf(now->at("masks").asArray().back().at("id"));
     m_cm.direct = true;
-    m_cm.colourTab = true;
+    if (!m_cm.any) m_cm.colourTab = true;
     m_focus = "program";  // Delete is for the mask now
     edited();
 }
@@ -245,6 +246,11 @@ void Editor::pickedForMask(const std::string& what, float x, float y) {
         return;
     }
     maskColour(what, r, g, b);
+}
+
+std::array<double, 6> Editor::placeOnPicture(const Json& info) const {
+    const Place p = placeOf(info, m_picture, m_seqW, m_seqH);
+    return {p.a, p.b, p.c, p.d, p.e, p.f};
 }
 
 bool Editor::clipPoint(float x, float y, double& px, double& py) const {
@@ -407,7 +413,8 @@ void Editor::colourTick() {
 
 // ---------------------------------------------------------------- on the picture
 void Editor::paintMasksOnPicture() {
-    if (!colourMode() || !m_cm.info.isObject() || m_picture.w < 40 || playing()) return;
+    if (m_cm.any && !colourMode()) readColour();
+    if ((!colourMode() && !m_cm.any) || !m_cm.info.isObject() || m_picture.w < 40 || playing()) return;
     const Rect pic = m_picture;
     const Place place = placeOf(m_cm.info, pic, m_seqW, m_seqH);
     if (!(std::fabs(place.scale()) > 1e-6)) return;
@@ -417,9 +424,10 @@ void Editor::paintMasksOnPicture() {
     const bool shown = m && m_cm.direct && m_cm.knob.empty();
 
     // What it chooses
-    if (shown && (!drawnKind || kind == "object")) {
+    const std::string over = prefString("Masks", "Overlay", "None");
+    if (shown && (!drawnKind || kind == "object" || over != "None")) {
         const int w = std::clamp(int(pic.w), 32, 720), h = std::max(1, int(std::lround(double(w) * m_seqH / std::max(1, m_seqW))));
-        const std::string key = std::to_string(m_cm.mask) + "@" + std::to_string(m_position) + "x" + std::to_string(w) + (drawnKind ? m->at("shapeNow").asString() : m->at("key").dump(0)) + m->dump(0).substr(0, 0) + (m->at("inverted").asBool(false) ? "i" : "");
+        const std::string key = std::to_string(m_cm.mask) + "@" + std::to_string(m_position) + "x" + std::to_string(w) + (drawnKind ? m->at("shapeNow").asString() : m->at("key").dump(0)) + m->dump(0).substr(0, 0) + (m->at("inverted").asBool(false) ? "i" : "") + over;
         if (m_cm.viewKey != key) {
             m_cm.viewKey = key;
             std::vector<unsigned char> k(std::size_t(w) * std::size_t(h));
@@ -429,7 +437,7 @@ void Editor::paintMasksOnPicture() {
                 m_cm.viewW = w, m_cm.viewH = h;
                 for (std::size_t i = 0; i < k.size(); ++i) {
                     unsigned char* o = &m_cm.view[i * 4];
-                    if (drawnKind) o[0] = 232, o[1] = 64, o[2] = 84, o[3] = static_cast<unsigned char>(k[i] * 2 / 5);
+                    if (drawnKind) o[0] = over == "Green" || over == "Blue" ? 64 : 232, o[1] = over == "Green" ? 200 : 64, o[2] = over == "Blue" ? 232 : 84, o[3] = static_cast<unsigned char>(k[i] * 2 / 5);
                     else o[0] = o[1] = o[2] = 184, o[3] = static_cast<unsigned char>(255 - k[i]);
                 }
             }
@@ -601,7 +609,6 @@ void Editor::paintMasksOnPicture() {
                 const std::string id = "cm:mask:point" + std::to_string(i);
                 auto& h = hit({p.x - 8, p.y - 8, 16, 16}, id, Cursor::Move);
                 if (kind == "pen") {
-                    h.tipBody = shownText("Ctrl-click takes the point away; double-click makes it a curve or a corner");
                     const auto plain = drag([shape, i](V from, V now, const Mouse&) { auto s = shape; s[0][i].at = s[0][i].at + (now - from); return s; }, Cursor::Move);
                     h.down = [this, shape, i, plain](const Mouse& mm) {
                         if (!(mm.mods & ModCtrl)) return plain(mm);
@@ -709,7 +716,7 @@ bool Editor::colourKey(int vk) {
         if (m_cm.tool != "select") { m_cm.tool = "select"; m_host.invalidate(); return true; }
     }
     if (vk == KeyEnter && m_cm.tool == "pen" && m_cm.path.size() > 2) { closePath(); return true; }
-    if (vk == KeyDelete && colourMode() && m_cm.mask && m_cm.direct && (m_focus == "program" || m_focus == "color_controls" || m_focus == "properties")) { removeMask(m_cm.mask); return true; }
+    if (vk == KeyDelete && (colourMode() || m_cm.any) && m_cm.mask && m_cm.direct && (m_focus == "program" || m_focus == "color_controls" || m_focus == "properties")) { removeMask(m_cm.mask); return true; }
     return false;
 }
 
@@ -718,7 +725,267 @@ void Editor::removeMask(qd_id id) {
     putMasks([&](Json::Array& list) { std::erase_if(list, [&](const Json& m) { return idOf(m.at("id")) == id; }); });
     endStep();
     if (m_cm.mask == id) m_cm.mask = 0;
+    if (const Json* e = colourEffect(); e && e->at("type").asString() == kOpacityMask && !e->contains("masks")) {  // the last of the opacity's: what held them goes too
+        qd_clip_effect_edit(m_project, m_seq, m_cm.clip, m_cm.effect, "remove", 0);
+        m_cm.effect = 0;
+    }
     edited();
+}
+
+// The masks of an effect, one under the other: the open one with its numbers. In Color they stand under an adjustment,
+// in Effect Controls under any effect. Returns where the next row goes.
+float Editor::paintMaskList(const Json& effect, qd_id fx, float labelX, float right, float y) {
+    const std::size_t first = m_nextHits.size();
+    const auto tool = [&](const std::string& id, const char* glyph, float x, float cy, const char* tip, bool can, bool lit, const std::function<void()>& act) {
+        const Rect r{x, cy - 11, 22, 22};
+        if (lit || (can && hot(id))) m_c->fillRoundRect(r, 4, T(lit ? C::accentSoft : C::control));
+        icon(glyph, {r.x + 4, r.y + 4, 14, 14}, lit ? C::accent : can ? C::textMuted : C::textOff);
+        auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
+        h.tip = shownText(tip);
+        if (can) h.down = [act](const Mouse&) { act(); };
+    };
+    if (effect.contains("masks"))
+        for (const auto& mk : effect.at("masks").asArray()) {
+            const qd_id mid = idOf(mk.at("id"));
+            const std::string kind = mk.at("kind").asString(), mn = std::to_string(mid);
+            const bool open = mid == m_cm.mask && fx == m_cm.effect, lit = mk.at("enabled").asBool(true);
+            const float boxTop = y;
+            chevron("cp:mask" + mn, open, {labelX, y + 8, 10, 10}, C::textMuted);
+            icon(kindIcon(kind), {labelX + 15, y + 6, 14, 14}, lit ? C::textMuted : C::textOff);
+            text(mk.at("name").asString(), {labelX + 35, y + 6, right - labelX - 90, 14}, 12, lit ? C::text : C::textOff, open ? 600 : 400);
+            auto& oh = hit({labelX - 4, y, right - labelX - 46, 26}, "cp:m" + mn, Cursor::Hand);
+            oh.down = [this, mid, open](const Mouse&) { m_cm.mask = open ? 0 : mid; m_cm.direct = true; m_focus = "properties"; };
+            oh.right = [this, mid](const Mouse& m) { maskMenu(mid, m.x, m.y); };
+            oh.dbl = [this, mid, old = mk.at("name").asString()](const Mouse&) {
+                m_cm.mask = mid;
+                askText("Rename", old, [this](const std::string& t) { changeMask("name", t); edited(); });
+            };
+            tool("cp:meye" + mn, lit ? "eye" : "eye-off", right - 48, y + 13, "Use this mask", true, false, [this, mid, lit] { m_cm.mask = mid; changeMask("enabled", !lit); edited(); });
+            tool("cp:mbin" + mn, "trash", right - 24, y + 13, "Delete the mask", true, false, [this, mid] { removeMask(mid); });
+            y += 28;
+            if (!open) continue;
+            const float valX = labelX + 104;
+            const auto plain = [&](const char* label, const char* what, const char* now, double lo, double hi, double per, const char* unit) {
+                const double v = mk.at(now).asNumber(0);
+                text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                valueCell(std::string("cp:mv:") + what, valX, y + 12, v, unit, lo, hi, per, true, [this, what](double x) { setMaskValue(what, x); });
+                const bool keyed = mk.at(what).contains("keys");
+                diamondAt(std::string("cp:mk:") + what, right - 7, y + 12, keyed, keyed, [this, what, v, keyed] {
+                    qd_mask_set_value(m_project, m_seq, m_cm.clip, m_cm.effect, m_cm.mask, what, v, keyed ? -1 : maskClock());
+                    colourChanged();
+                    edited();
+                });
+                y += 25;
+            };
+            if (mk.contains("shapeNow")) {
+                const bool busy = m_colourWork && m_colourWork->tracking && !m_colourWork->done;
+                text("Tracker", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                if (busy) {
+                    const float w = std::max(30.f, right - valX - 30);
+                    m_c->fillRoundRect({valX, y + 10, w, 4}, 2, T(C::sliderTrack));
+                    m_c->fillRoundRect({valX, y + 10, std::max(4.f, w * float(m_colourWork->progress.load())), 4}, 2, T(C::accent));
+                    tool("cp:trk:stop", "close", right - 24, y + 12, "Stop here", true, false, [this] { m_colourWork->stop = true; });
+                } else {
+                    float tx = valX - 4;
+                    for (const auto& [glyph, way, tip] : {std::tuple{"go-in", -2, "Track back to the clip's start"}, std::tuple{"step-back", -1, "Track one frame back"}, std::tuple{"play-around", 0, "Track both ways"},
+                                                          std::tuple{"step-fwd", 1, "Track one frame on"}, std::tuple{"go-out", 2, "Track on to the clip's end"}}) {
+                        tool(std::string("cp:trk:") + glyph, glyph, tx, y + 12, tip, true, false, [this, way = way] { trackMask(way); });
+                        tx += 23;
+                    }
+                    tool("cp:trk:how", "wrench2", tx + 2, y + 12, "How it is tracked", true, false, [this, tx, my = y + 24] {
+                        const bool better = prefBool("Mask Tracking", "Better Quality", true), only = prefBool("Mask Tracking", "Position Only", false);
+                        std::vector<MenuItem> items(5);
+                        items[0].label = "Faster", items[0].checked = !better;
+                        items[1].label = "Better Quality", items[1].checked = better;
+                        items[2].separator = true;
+                        items[3].label = "Position", items[3].checked = only;
+                        items[4].label = "Position, Scale and Rotation", items[4].checked = !only;
+                        const std::string got = menu(items, tx, my);
+                        if (got == items[0].label || got == items[1].label) m_prefs[prefKey("Mask Tracking", "Better Quality")] = got == items[1].label;
+                        if (got == items[3].label || got == items[4].label) m_prefs[prefKey("Mask Tracking", "Position Only")] = got == items[3].label;
+                        savePrefs();
+                    });
+                }
+                y += 27;
+                const auto& keys = mk.at("shape");
+                const std::size_t count = keys.contains("keys") ? keys.at("keys").asArray().size() : 0;
+                text("Path", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                text(count ? std::to_string(count) + " " + shownText("keyframes") : shownText("Still"), {valX, y + 5, right - valX - 20, 14}, 12, C::textMuted);
+                diamondAt("cp:path", right - 7, y + 12, count > 0, count > 0, [this, count, now = mk.at("shapeNow").asString()] {
+                    qd_mask_set_shape(m_project, m_seq, m_cm.clip, m_cm.effect, m_cm.mask, now.c_str(), count ? -1 : maskClock());
+                    colourChanged();
+                    edited();
+                });
+                y += 25;
+                plain("Feather", "feather", "featherNow", 0, 2000, 0.5, "px");
+                plain("Opacity", "opacity", "opacityNow", 0, 100, 0.4, "%");
+                plain("Expansion", "expansion", "expansionNow", -1000, 1000, 0.5, "px");
+                if (kind == "object") {  // the edge of what was found: as it is, or made harder
+                    const Json edge = mk.at("edge");
+                    const std::string method = edge.isObject() ? edge.at("method").asString() : "";
+                    int now = method == "scurve" ? 1 : method == "levels" ? 2 : 0;
+                    const auto set = [this, edge](const char* what, const Json& to) {
+                        Json e = edge.isObject() ? edge : Json::object();
+                        e[what] = to;
+                        changeMask("edge", e);
+                    };
+                    text("Sharpness", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                    choiceField("cp:edge", {valX - 4, y, std::max(60.f, right - valX - 16), 24}, {"Smooth", "S-Curve", "Levels"}, now, [this, set](int i) {
+                        set("method", Json(std::string(i == 1 ? "scurve" : i == 2 ? "levels" : "smooth")));
+                        edited();
+                    });
+                    y += 28;
+                    const auto row = [&](const char* label, const char* what, double rest, double lo, double hi, double per, const char* unit) {
+                        text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                        m_fineValue = hi - lo < 12;
+                        valueCell(std::string("cp:edge:") + what, valX, y + 12, edge.at(what).asNumber(rest), unit, lo, hi, per, true, [set, what](double x) { set(what, Json(x)); });
+                        m_fineValue = false;
+                        y += 25;
+                    };
+                    if (now == 1) row("Contrast", "contrast", 50, 0, 100, 0.4, "%"), row("Midpoint", "middle", 50, 1, 99, 0.4, "%");
+                    if (now == 2) row("Input Black", "black", 0, 0, 100, 0.4, "%"), row("Input White", "white", 100, 0, 100, 0.4, "%"), row("Gamma", "gamma", 1, 0.1, 10, 0.02, "");
+                }
+            } else {
+                const Json k = mk.at("key");
+                const auto num = [&](const char* q) { return k.at(q).asNumber(0); };
+                if (kind == "hsl") {
+                    for (const auto& [label, what] : {std::pair{"Set Color", "cm-key-set"}, std::pair{"Add Color", "cm-key-add"}, std::pair{"Remove Color", "cm-key-remove"}}) {
+                        text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                        tool(std::string("cp:pick:") + what, "dropper", valX - 4, y + 12, label, true, m_pick == what, [this, what = what] { pickColour(what); });
+                        y += 24;
+                    }
+                    const float sw = std::min(24.f, (right - labelX - 15) / 7);
+                    for (int i = 0; i < 7; ++i) {
+                        const Rect r{labelX + 15 + float(i) * sw, y + 2, sw, 22};
+                        m_c->fillRoundRect({r.x + sw / 2 - 5, r.y + 6, 10, 10}, 5, i < 6 ? hueColour(i / 6.0, 0.75, 0.9) : rgb(0xD8D8D8));
+                        hit(r, "cp:hue" + std::to_string(i), Cursor::Hand).down = [this, i](const Mouse&) {
+                            beginStep();
+                            if (i < 6) setMaskKey({{"hue", i * 60.0}, {"hueRange", 22}, {"hueSoft", 12}, {"satLow", 14}, {"satHigh", 100}, {"lumaLow", 4}, {"lumaHigh", 100}});
+                            else setMaskKey({{"hueRange", 180}, {"satLow", 0}, {"satHigh", 14}, {"lumaLow", 4}, {"lumaHigh", 100}});
+                            endStep();
+                            edited();
+                        };
+                    }
+                    y += 30;
+                    const double hue = num("hue") / 360, half = num("hueRange") / 360;
+                    const bool every = half >= 0.499;
+                    const double shift = every ? 0 : hue - 0.5;
+                    rangeStrip("cp:h", "H", {labelX + 15, y, right - labelX - 15, 30}, every ? 0 : 0.5 - half, every ? 1 : 0.5 + half, num("hueSoft") / 360, [shift](double t) { return hueColour(t + shift, 0.85, 0.9); }, [this, shift](double lo, double hi, double soft) {
+                        const double h = (lo + hi) / 2 + shift;
+                        setMaskKey({{"hue", (h - std::floor(h)) * 360}, {"hueRange", (hi - lo) * 180}, {"hueSoft", std::min(soft, 0.25) * 360}});
+                    });
+                    y += 32;
+                    rangeStrip("cp:s", "S", {labelX + 15, y, right - labelX - 15, 30}, num("satLow") / 100, num("satHigh") / 100, num("satSoft") / 100, [hue, every](double t) { return hueColour(every ? 0.5 : hue, t, 0.85); },
+                               [this](double lo, double hi, double soft) { setMaskKey({{"satLow", lo * 100}, {"satHigh", hi * 100}, {"satSoft", soft * 100}}); });
+                    y += 32;
+                }
+                rangeStrip("cp:l", "L", {labelX + 15, y, right - labelX - 15, 30}, num("lumaLow") / 100, num("lumaHigh") / 100, num("lumaSoft") / 100, [](double t) { return hueColour(0, 0, t); },
+                           [this](double lo, double hi, double soft) { setMaskKey({{"lumaLow", lo * 100}, {"lumaHigh", hi * 100}, {"lumaSoft", soft * 100}}); });
+                y += 36;
+                plain("Opacity", "opacity", "opacityNow", 0, 100, 0.4, "%");
+                for (const auto& [label, key, hi, per, unit] : {std::tuple{"Soften", "blur", 200.0, 0.2, "px"}, std::tuple{"Clean Black", "cleanBlack", 100.0, 0.3, "%"}, std::tuple{"Clean White", "cleanWhite", 100.0, 0.3, "%"}}) {
+                    text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                    valueCell(std::string("cp:key:") + key, valX, y + 12, num(key), unit, 0, hi, per, true, [this, key = key](double v) { setMaskKey({{key, v}}); });
+                    y += 25;
+                }
+            }
+            text("Blend Mode", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+            static const std::array<const char*, 3> blends{"add", "subtract", "intersect"};
+            const std::string blend = mk.at("blend").asString();
+            int which = int(std::find_if(blends.begin(), blends.end(), [&](const char* s) { return blend == s; }) - blends.begin()) % 3;
+            choiceField("cp:blend", {valX, y, std::min(110.f, right - valX), S::control}, {"Add", "Subtract", "Intersect"}, which, [this](int i) { changeMask("blend", blends[std::size_t(i)]); edited(); });
+            y += 30;
+            bool inverted = mk.at("inverted").asBool(false);
+            checkBox("cp:invert", labelX + 15, y + 4, inverted, "Inverted", true, [this](bool v) { changeMask("inverted", v); edited(); });
+            y += 28;
+            m_c->strokeRoundRect({labelX - 5, boxTop - 1, right - labelX + 9, y - boxTop}, 4, 1, T(C::fieldRing));
+            y += 8;
+        }
+    if (fx != m_cm.effect)  // what is pressed among them makes this the effect that is worked on
+        for (std::size_t i = first; i < m_nextHits.size(); ++i)
+            for (auto* act : {&m_nextHits[i].down, &m_nextHits[i].dbl, &m_nextHits[i].right})
+                if (*act) *act = [this, fx, run = std::move(*act)](const Mouse& m) { workOnMasks(fx); run(m); };
+    return y;
+}
+
+// The masks of any effect of the chosen clip, not a grade's alone.
+void Editor::workOnMasks(qd_id fx) {
+    m_cm.sequence = false;
+    m_cm.any = true;
+    if (const qd_id clip = colourClip(); clip != m_cm.clip) m_cm.clip = clip, m_cm.suggested.clear();
+    m_cm.effect = fx;
+    m_cm.mask = 0;
+    m_cm.direct = true;
+    readColour(true);
+}
+
+// The buttons that make one, for a row of Effect Controls.
+void Editor::paintMaskTools(qd_id fx, float x, float cy) {
+    for (const char* k : {"ellipse", "rectangle", "pen", "object", "hsl", "luma"}) {
+        const std::string id = "ec:mask:" + std::to_string(fx) + ":" + k;
+        const Rect r{x, cy - 11, 22, 22};
+        const bool on = m_cm.any && m_cm.effect == fx && m_cm.tool == k;
+        if (on) m_c->fillRoundRect(r, 4, T(C::accentSoft));
+        else hoverGround(id, r, 4, C::hoverFill);
+        icon(kindIcon(k), {r.x + 4, r.y + 4, 14, 14}, on ? C::accent : C::textMuted);
+        auto& h = hit(r, id, Cursor::Hand);
+        h.tip = shownText(std::string("Create ") + kindName(k));
+        h.down = [this, fx, k, on](const Mouse&) {
+            qd_id of = fx;
+            if (!of) {  // the clip's own opacity: what holds its masks is made with the first
+                for (const auto& e : m_clipInfo.at("effects").asArray())
+                    if (e.at("type").asString() == kOpacityMask) of = idOf(e.at("id"));
+                if (!of) of = qd_effect_add(m_project, m_seq, idOf(m_clipInfo.at("id")), kOpacityMask), edited();
+                if (!of) return say(std::string(qd_last_error()));
+            }
+            workOnMasks(of);
+            m_cm.tool = on ? "select" : k;
+            if (!on) m_cm.maskTool = k;
+        };
+        x += 24;
+    }
+}
+
+void Editor::maskMenu(qd_id id, float x, float y) {
+    m_cm.mask = id;
+    const Json* m = colourMask();
+    if (!m) return;
+    const Json now = *m;
+    const auto item = [](const char* label, bool can = true, bool on = false) {
+        MenuItem it;
+        it.label = label, it.enabled = can, it.checked = on;
+        return it;
+    };
+    MenuItem line, over = item("Mask Overlay");
+    line.separator = true;
+    over.submenu = true;
+    const std::string shownAs = prefString("Masks", "Overlay", "None");
+    for (const char* c : {"None", "Red", "Green", "Blue"}) over.items.push_back(item(c, true, shownAs == c)), over.items.back().command = std::string("over:") + c;
+    const std::string got = menu({item("Rename"), item("Duplicate"), line, item("Cut"), item("Copy"), item("Paste", !m_maskKept.empty()), item("Clear"), line, item("Inverted", true, now.at("inverted").asBool(false)), over}, x, y);
+    const auto put = [this](const Json& like) {
+        Json one = Json::object();
+        for (const auto& [k, v] : like.asObject())
+            if (k != "id") one[k] = v;  // it gets one of its own
+        beginStep();
+        putMasks([&](Json::Array& list) { list.push_back(one); });
+        endStep();
+        edited();
+    };
+    if (got == "Rename") askText("Rename", now.at("name").asString(), [this](const std::string& t) { changeMask("name", t); edited(); });
+    else if (got == "Duplicate") put(now);
+    else if (got == "Copy" || got == "Cut") {
+        m_maskKept = now.dump(0);
+        if (got == "Cut") removeMask(id);
+    } else if (got == "Paste") {
+        if (auto j = Json::parse(m_maskKept)) put(j.value());
+    } else if (got == "Clear") removeMask(id);
+    else if (got == "Inverted") changeMask("inverted", !now.at("inverted").asBool(false)), edited();
+    else if (got.starts_with("over:")) {
+        m_prefs[prefKey("Masks", "Overlay")] = got.substr(5);
+        savePrefs();
+        m_cm.viewKey.clear();
+    }
+    m_host.invalidate();
 }
 
 // ---------------------------------------------------------------- the grade's numbers
@@ -753,13 +1020,10 @@ void Editor::paintColourProperties(const Rect& b) {
     // A row of an effect's number: its name, a line with a ring, the number, and a diamond.
     const auto number = [&](const char* label, const std::string& key, double lo, double hi, double rest, double shownAs, const char* unit) {
         const double v = colourValue(key, rest), k = std::clamp((v - lo) / (hi - lo), 0.0, 1.0);
-        const float cy = y + 12, x1 = valueX - 14, kx = trackX + float(k) * (x1 - trackX), rx = trackX + float((rest - lo) / (hi - lo)) * (x1 - trackX);
+        const float cy = y + 12, x1 = valueX - 14, kx = trackX + float(k) * (x1 - trackX);
         const std::string id = "cp:" + key;
         text(label, {labelX, cy - 7, trackX - labelX - 6, 14}, 12, v != rest ? C::text : C::textMuted);
-        m_c->fillRect({trackX, cy - 1, x1 - trackX, 2}, T(C::sliderTrack));
-        if (std::fabs(kx - rx) > 1) m_c->fillRect({std::min(kx, rx), cy - 1, std::fabs(kx - rx), 2}, T(C::accent));
-        m_c->fillRoundRect({kx - 5, cy - 5, 10, 10}, 5, T(C::panel));
-        m_c->strokeRoundRect({kx - 4, cy - 4, 8, 8}, 4, 2, T(lit(id, C::textStrong, C::text)));
+        sliderMark(id, trackX, x1, cy, k);
         auto& h = hit({trackX - 8, cy - 11, x1 - trackX + 16, 22}, id, Cursor::SizeWE);
         h.down = [this, key, lo, hi, trackX, x1, kx](const Mouse& m) {
             const auto at = [=](float x) { return lo + std::clamp(double(x - trackX) / double(x1 - trackX), 0.0, 1.0) * (hi - lo); };
@@ -843,138 +1107,7 @@ void Editor::paintColourProperties(const Rect& b) {
         y += 34;
         if (!here) continue;
 
-        // ---- its masks
-        if (e->contains("masks"))
-            for (const auto& mk : e->at("masks").asArray()) {
-                const qd_id mid = idOf(mk.at("id"));
-                const std::string kind = mk.at("kind").asString(), mn = std::to_string(mid);
-                const bool open = mid == m_cm.mask, lit = mk.at("enabled").asBool(true);
-                const float boxTop = y;
-                chevron("cp:mask" + mn, open, {labelX, y + 8, 10, 10}, C::textMuted);
-                icon(kindIcon(kind), {labelX + 15, y + 6, 14, 14}, lit ? C::textMuted : C::textOff);
-                text(mk.at("name").asString(), {labelX + 35, y + 6, right - labelX - 90, 14}, 12, lit ? C::text : C::textOff, open ? 600 : 400);
-                auto& oh = hit({labelX - 4, y, right - labelX - 46, 26}, "cp:m" + mn, Cursor::Hand);
-                oh.down = [this, mid, open](const Mouse&) { m_cm.mask = open ? 0 : mid; m_cm.direct = true; m_focus = "properties"; };
-                oh.dbl = [this, mid, old = mk.at("name").asString()](const Mouse&) {
-                    m_cm.mask = mid;
-                    askText("Rename", old, [this](const std::string& t) { changeMask("name", t); edited(); });
-                };
-                tool("cp:meye" + mn, lit ? "eye" : "eye-off", right - 48, y + 13, "Use this mask", true, false, [this, mid, lit] { m_cm.mask = mid; changeMask("enabled", !lit); edited(); });
-                tool("cp:mbin" + mn, "trash", right - 24, y + 13, "Delete the mask", true, false, [this, mid] { removeMask(mid); });
-                y += 28;
-                if (!open) continue;
-                const float valX = labelX + 104;
-                const auto plain = [&](const char* label, const char* what, const char* now, double lo, double hi, double per, const char* unit) {
-                    const double v = mk.at(now).asNumber(0);
-                    text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
-                    valueCell(std::string("cp:mv:") + what, valX, y + 12, v, unit, lo, hi, per, true, [this, what](double x) { setMaskValue(what, x); });
-                    const bool keyed = mk.at(what).contains("keys");
-                    diamondAt(std::string("cp:mk:") + what, right - 7, y + 12, keyed, keyed, [this, what, v, keyed] {
-                        qd_mask_set_value(m_project, m_seq, m_cm.clip, m_cm.effect, m_cm.mask, what, v, keyed ? -1 : maskClock());
-                        colourChanged();
-                        edited();
-                    });
-                    y += 25;
-                };
-                if (mk.contains("shapeNow")) {
-                    const bool busy = m_colourWork && m_colourWork->tracking && !m_colourWork->done;
-                    text("Tracker", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
-                    if (busy) {
-                        const float w = std::max(30.f, right - valX - 30);
-                        m_c->fillRoundRect({valX, y + 10, w, 4}, 2, T(C::sliderTrack));
-                        m_c->fillRoundRect({valX, y + 10, std::max(4.f, w * float(m_colourWork->progress.load())), 4}, 2, T(C::accent));
-                        tool("cp:trk:stop", "close", right - 24, y + 12, "Stop here", true, false, [this] { m_colourWork->stop = true; });
-                    } else {
-                        float tx = valX - 4;
-                        for (const auto& [glyph, way, tip] : {std::tuple{"go-in", -2, "Track back to the clip's start"}, std::tuple{"step-back", -1, "Track one frame back"}, std::tuple{"play-around", 0, "Track both ways"},
-                                                              std::tuple{"step-fwd", 1, "Track one frame on"}, std::tuple{"go-out", 2, "Track on to the clip's end"}}) {
-                            tool(std::string("cp:trk:") + glyph, glyph, tx, y + 12, tip, true, false, [this, way = way] { trackMask(way); });
-                            tx += 23;
-                        }
-                        tool("cp:trk:how", "wrench2", tx + 2, y + 12, "How it is tracked", true, false, [this, tx, my = y + 24] {
-                            const bool better = prefBool("Mask Tracking", "Better Quality", true), only = prefBool("Mask Tracking", "Position Only", false);
-                            std::vector<MenuItem> items(5);
-                            items[0].label = "Faster", items[0].checked = !better;
-                            items[1].label = "Better Quality", items[1].checked = better;
-                            items[2].separator = true;
-                            items[3].label = "Position", items[3].checked = only;
-                            items[4].label = "Position, Scale and Rotation", items[4].checked = !only;
-                            const std::string got = menu(items, tx, my);
-                            if (got == items[0].label || got == items[1].label) m_prefs[prefKey("Mask Tracking", "Better Quality")] = got == items[1].label;
-                            if (got == items[3].label || got == items[4].label) m_prefs[prefKey("Mask Tracking", "Position Only")] = got == items[3].label;
-                            savePrefs();
-                        });
-                    }
-                    y += 27;
-                    const auto& keys = mk.at("shape");
-                    const std::size_t count = keys.contains("keys") ? keys.at("keys").asArray().size() : 0;
-                    text("Path", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
-                    text(count ? std::to_string(count) + " " + shownText("keyframes") : shownText("Still"), {valX, y + 5, right - valX - 20, 14}, 12, C::textMuted);
-                    diamondAt("cp:path", right - 7, y + 12, count > 0, count > 0, [this, count, now = mk.at("shapeNow").asString()] {
-                        qd_mask_set_shape(m_project, m_seq, m_cm.clip, m_cm.effect, m_cm.mask, now.c_str(), count ? -1 : maskClock());
-                        colourChanged();
-                        edited();
-                    });
-                    y += 25;
-                    plain("Feather", "feather", "featherNow", 0, 2000, 0.5, "px");
-                    plain("Opacity", "opacity", "opacityNow", 0, 100, 0.4, "%");
-                    plain("Expansion", "expansion", "expansionNow", -1000, 1000, 0.5, "px");
-                } else {
-                    const Json k = mk.at("key");
-                    const auto num = [&](const char* q) { return k.at(q).asNumber(0); };
-                    if (kind == "hsl") {
-                        for (const auto& [label, what] : {std::pair{"Set Color", "cm-key-set"}, std::pair{"Add Color", "cm-key-add"}, std::pair{"Remove Color", "cm-key-remove"}}) {
-                            text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
-                            tool(std::string("cp:pick:") + what, "dropper", valX - 4, y + 12, label, true, m_pick == what, [this, what = what] { pickColour(what); });
-                            y += 24;
-                        }
-                        const float sw = std::min(24.f, (right - labelX - 15) / 7);
-                        for (int i = 0; i < 7; ++i) {
-                            const Rect r{labelX + 15 + float(i) * sw, y + 2, sw, 22};
-                            m_c->fillRoundRect({r.x + sw / 2 - 5, r.y + 6, 10, 10}, 5, i < 6 ? hueColour(i / 6.0, 0.75, 0.9) : rgb(0xD8D8D8));
-                            hit(r, "cp:hue" + std::to_string(i), Cursor::Hand).down = [this, i](const Mouse&) {
-                                beginStep();
-                                if (i < 6) setMaskKey({{"hue", i * 60.0}, {"hueRange", 22}, {"hueSoft", 12}, {"satLow", 14}, {"satHigh", 100}, {"lumaLow", 4}, {"lumaHigh", 100}});
-                                else setMaskKey({{"hueRange", 180}, {"satLow", 0}, {"satHigh", 14}, {"lumaLow", 4}, {"lumaHigh", 100}});
-                                endStep();
-                                edited();
-                            };
-                        }
-                        y += 30;
-                        const double hue = num("hue") / 360, half = num("hueRange") / 360;
-                        const bool every = half >= 0.499;
-                        const double shift = every ? 0 : hue - 0.5;
-                        rangeStrip("cp:h", "H", {labelX + 15, y, right - labelX - 15, 30}, every ? 0 : 0.5 - half, every ? 1 : 0.5 + half, num("hueSoft") / 360, [shift](double t) { return hueColour(t + shift, 0.85, 0.9); }, [this, shift](double lo, double hi, double soft) {
-                            const double h = (lo + hi) / 2 + shift;
-                            setMaskKey({{"hue", (h - std::floor(h)) * 360}, {"hueRange", (hi - lo) * 180}, {"hueSoft", std::min(soft, 0.25) * 360}});
-                        });
-                        y += 32;
-                        rangeStrip("cp:s", "S", {labelX + 15, y, right - labelX - 15, 30}, num("satLow") / 100, num("satHigh") / 100, num("satSoft") / 100, [hue, every](double t) { return hueColour(every ? 0.5 : hue, t, 0.85); },
-                                   [this](double lo, double hi, double soft) { setMaskKey({{"satLow", lo * 100}, {"satHigh", hi * 100}, {"satSoft", soft * 100}}); });
-                        y += 32;
-                    }
-                    rangeStrip("cp:l", "L", {labelX + 15, y, right - labelX - 15, 30}, num("lumaLow") / 100, num("lumaHigh") / 100, num("lumaSoft") / 100, [](double t) { return hueColour(0, 0, t); },
-                               [this](double lo, double hi, double soft) { setMaskKey({{"lumaLow", lo * 100}, {"lumaHigh", hi * 100}, {"lumaSoft", soft * 100}}); });
-                    y += 36;
-                    plain("Opacity", "opacity", "opacityNow", 0, 100, 0.4, "%");
-                    for (const auto& [label, key, hi, per, unit] : {std::tuple{"Soften", "blur", 200.0, 0.2, "px"}, std::tuple{"Clean Black", "cleanBlack", 100.0, 0.3, "%"}, std::tuple{"Clean White", "cleanWhite", 100.0, 0.3, "%"}}) {
-                        text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
-                        valueCell(std::string("cp:key:") + key, valX, y + 12, num(key), unit, 0, hi, per, true, [this, key = key](double v) { setMaskKey({{key, v}}); });
-                        y += 25;
-                    }
-                }
-                text("Blend Mode", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
-                static const std::array<const char*, 3> blends{"add", "subtract", "intersect"};
-                const std::string blend = mk.at("blend").asString();
-                int which = int(std::find_if(blends.begin(), blends.end(), [&](const char* s) { return blend == s; }) - blends.begin()) % 3;
-                choiceField("cp:blend", {valX, y, std::min(110.f, right - valX), S::control}, {"Add", "Subtract", "Intersect"}, which, [this](int i) { changeMask("blend", blends[std::size_t(i)]); edited(); });
-                y += 30;
-                bool inverted = mk.at("inverted").asBool(false);
-                checkBox("cp:invert", labelX + 15, y + 4, inverted, "Inverted", true, [this](bool v) { changeMask("inverted", v); edited(); });
-                y += 28;
-                m_c->strokeRoundRect({labelX - 5, boxTop - 1, right - labelX + 9, y - boxTop}, 4, 1, T(C::fieldRing));
-                y += 8;
-            }
+        y = paintMaskList(*e, id, labelX, right, y);
 
         // ---- its numbers
         title("Luminance", "tone");

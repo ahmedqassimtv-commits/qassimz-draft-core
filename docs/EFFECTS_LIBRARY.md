@@ -2,11 +2,11 @@
 
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
-- مؤثرات فيديو: **120**
-- انتقالات: **104**
-- مولّدات وعُقد تركيب: **7**
-- مؤثرات صوت: **43**
-- تعمل على كرت الشاشة (GPU): **225**، والباقي على المعالج (CPU) بنتائج مطابقة
+- مؤثرات فيديو: **123**
+- انتقالات: **107**
+- مولّدات وعُقد تركيب: **8**
+- مؤثرات صوت: **51**
+- تعمل على كرت الشاشة (GPU): **228**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
 
@@ -39,6 +39,8 @@
 | Color Mode | `fx.color.mode` | — | ✅ |
 | Draft Color Curves | `fx.color.lumetri_curves` | Lumetri Color (Curves) | ✅ |
 | HSL Secondary | `fx.color.hsl_secondary` | Lumetri Color (HSL Secondary) | ✅ |
+| Draft Color Creative | `fx.color.lumetri_creative` | Lumetri Color (Creative) | ✅ |
+| Draft Color Vignette | `fx.color.lumetri_vignette` | Lumetri Color (Vignette) | ✅ |
 | Apply LUT (.cube) | `fx.color.lut` | Lumetri Color (Input LUT) | ✅ |
 | Brightness & Contrast | `fx.color.brightness_contrast` | Brightness & Contrast | ✅ |
 | Color Balance | `fx.color.color_balance` | Color Balance | ✅ |
@@ -48,6 +50,7 @@
 | Colour Pass | `fx.color.color_pass` | Colour Pass | ✅ |
 | Change to Colour | `fx.color.change_to_color` | Change to Colour | ✅ |
 | ASC CDL | `fx.color.asc_cdl` | ASC CDL | ✅ |
+| Video Limiter | `fx.color.video_limiter` | Video Limiter | ✅ |
 | Color Space Transform | `fx.color.cst` | Color Space Transform | CPU |
 
 ### Distort
@@ -234,56 +237,60 @@
 
 ## الانتقالات
 
-### Dissolve
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Cross Dissolve | `transition.dissolve` | Cross Dissolve | ✅ |
-| Morph Cut | `transition.morph_cut` | Morph Cut | ✅ |
-| Dip to Black | `transition.dip_black` | Dip to Black | ✅ |
-| Dip to White | `transition.dip_white` | Dip to White | ✅ |
-| Additive Dissolve | `transition.additive_dissolve` | Additive Dissolve | ✅ |
-| Cross Dissolve (Display) | `transition.cross_dissolve_gamma` | — | ✅ |
-| Film Dissolve | `transition.film_dissolve` | Film Dissolve | ✅ |
-| Non-Additive Dissolve | `transition.non_additive_dissolve` | Non-Additive Dissolve | ✅ |
-| Blur Dissolve | `transition.blur_dissolve` | Blur Dissolve | ✅ |
-| Burn Alpha | `transition.burn_alpha` | Burn Alpha | ✅ |
-| Dip to Color | `transition.dip_color` | Dip to Color | ✅ |
-| Luma Fade | `transition.luma_fade` | Gradient Wipe | ✅ |
-| Mosaic | `transition.mosaic` | Mosaic | ✅ |
-
 ### Wipe
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Wipe | `transition.wipe` | Wipe | ✅ |
-| Barn Doors | `transition.barn_doors` | Barn Doors | ✅ |
-| Band Wipe | `transition.band_wipe` | Band Wipe | ✅ |
-| Checker Wipe | `transition.checker_wipe` | Checker Wipe | ✅ |
-| Checkerboard | `transition.checkerboard` | CheckerBoard | ✅ |
 | Clock Wipe | `transition.clock_wipe` | Clock Wipe | ✅ |
-| Inset | `transition.inset` | Inset | ✅ |
 | Linear Wipe | `transition.linear_wipe` | Linear Wipe | ✅ |
 | Neon Wipe | `transition.neon_wipe` | Neon Wipe | ✅ |
-| Paint Splatter | `transition.paint_splatter` | Paint Splatter | ✅ |
 | Panel Wipe | `transition.panel_wipe` | Panel Wipe | ✅ |
-| Pinwheel | `transition.pinwheel` | Pinwheel | ✅ |
 | Plateau Wipe | `transition.plateau_wipe` | Plateau Wipe | ✅ |
 | Radial Wipe | `transition.radial_wipe` | Radial Wipe | ✅ |
-| Random Blocks | `transition.random_blocks` | Random Blocks | ✅ |
-| Random Wipe | `transition.random_wipe` | Random Wipe | ✅ |
 | Soft Wipe | `transition.soft_wipe` | Soft Wipe | ✅ |
-| Spiral Boxes | `transition.spiral_boxes` | Spiral Boxes | ✅ |
 | Star Wipe | `transition.star_wipe` | Star Wipe | ✅ |
 | Stretch Wipe | `transition.stretch_wipe` | Stretch Wipe | ✅ |
-| Wedge Wipe | `transition.wedge_wipe` | Wedge Wipe | ✅ |
-| Zig-Zag Blocks | `transition.zigzag_blocks` | Zig-Zag Blocks | ✅ |
 
-### Light Cuts
+### Dissolve
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Morph Cut | `transition.morph_cut` | Morph Cut | ✅ |
+| Cross Dissolve (Display) | `transition.cross_dissolve_gamma` | — | ✅ |
+| Cross Dissolve | `transition.dissolve` | Cross Dissolve | ✅ |
+| Film Dissolve | `transition.film_dissolve` | Film Dissolve | ✅ |
+| Additive Dissolve | `transition.additive_dissolve` | Additive Dissolve | ✅ |
+| Dip to Black | `transition.dip_black` | Dip to Black | ✅ |
+| Dip to White | `transition.dip_white` | Dip to White | ✅ |
+| Dip to Color | `transition.dip_color` | Dip to Color | ✅ |
+| Non-Additive Dissolve | `transition.non_additive_dissolve` | Non-Additive Dissolve | ✅ |
+| Blur Dissolve | `transition.blur_dissolve` | Blur Dissolve | ✅ |
+| Burn Alpha | `transition.burn_alpha` | Burn Alpha | ✅ |
+| Luma Fade | `transition.luma_fade` | Gradient Wipe | ✅ |
+| Mosaic | `transition.mosaic` | Mosaic | ✅ |
+
+### Lights & Blurs
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Light Cuts Slash | `transition.light_cuts_slash` | Light Cuts Slash | ✅ |
+| Cross Zoom | `transition.cross_zoom` | Cross Zoom | ✅ |
+| Flare | `transition.flare` | Flare | ✅ |
+| Light Leak | `transition.light_leak` | Light Leak | ✅ |
+| Burn Chroma | `transition.burn_chroma` | Burn Chroma | ✅ |
+| Chroma Leaks | `transition.chroma_leaks` | Chroma Leaks | ✅ |
+| Directional Blur | `transition.directional_blur` | Directional Blur | ✅ |
+| Flash | `transition.flash` | Flash | ✅ |
+| Glow | `transition.glow` | Glow | ✅ |
+| Lens Blur | `transition.lens_blur` | Lens Blur | ✅ |
+| Light Sweep | `transition.light_sweep` | Light Sweep | ✅ |
+| Phosphor | `transition.phosphor` | Phosphor | ✅ |
+| Radial Blur | `transition.radial_blur` | Radial Blur | ✅ |
+| Ray | `transition.ray` | Ray | ✅ |
+| Solarize | `transition.solarize` | Solarize | ✅ |
+| Stripe | `transition.stripe` | Stripe | ✅ |
+| Zoom Blur | `transition.zoom_blur` | Zoom Blur | ✅ |
 
 ### Slide
 
@@ -291,42 +298,62 @@
 |---|---|---|---|
 | Push | `transition.push` | Push | ✅ |
 | Slide | `transition.slide` | Slide | ✅ |
+| Split | `transition.split` | Split | ✅ |
 | 3D Roll | `transition.roll_3d` | 3D Roll | ✅ |
-| Band Slide | `transition.band_slide` | Band Slide | ✅ |
-| Center Split | `transition.center_split` | Center Split | ✅ |
 | Film Roll | `transition.film_roll` | Film Roll | ✅ |
 | Roll | `transition.roll` | Roll | ✅ |
-| Split | `transition.split` | Split | ✅ |
 | Stretch | `transition.stretch` | Stretch | ✅ |
 | Whip | `transition.whip` | Whip | ✅ |
 
-### Iris
+### Transformers
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
-| Iris Round | `transition.iris_round` | Iris Round | ✅ |
-| Iris Box | `transition.iris_box` | Iris Box | ✅ |
-| Iris Cross | `transition.iris_cross` | Iris Cross | ✅ |
-| Iris Diamond | `transition.iris_diamond` | Iris Diamond | ✅ |
-
-### Zoom
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Cross Zoom | `transition.cross_zoom` | Cross Zoom | ✅ |
+| Page Peel | `transition.page_peel` | Page Peel | ✅ |
+| 3D Spin | `transition.spin_3d` | 3D Spin | ✅ |
+| 3D Spinback | `transition.spinback_3d` | 3D Spinback | ✅ |
+| Frame | `transition.frame` | Frame | ✅ |
+| Louver | `transition.louver` | Venetian Blinds | ✅ |
+| Mirror | `transition.mirror` | Mirror | ✅ |
+| Slice | `transition.slice` | Slice | ✅ |
+| Wave | `transition.wave` | Wave | ✅ |
 
 ### Animation
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
-| Block Motion | `transition.block_motion` | Cube Spin | ✅ |
 | Flip Motion | `transition.flip_motion` | Flip Over | ✅ |
+| Block Motion | `transition.block_motion` | Cube Spin | ✅ |
 | Fold Motion | `transition.fold_motion` | Fold Up | ✅ |
 | Pop Motion | `transition.pop_motion` | Pop Motion | ✅ |
 | Pull Motion | `transition.pull_motion` | Pull Motion | ✅ |
 | Spin Motion | `transition.spin_motion` | Spin Motion | ✅ |
 | Spring Motion | `transition.spring_motion` | Spring Motion | ✅ |
 | Travel Motion | `transition.travel_motion` | Travel Motion | ✅ |
+
+### Legacy
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Iris Round | `transition.iris_round` | Iris Round | ✅ |
+| Barn Doors | `transition.barn_doors` | Barn Doors | ✅ |
+| Iris Box | `transition.iris_box` | Iris Box | ✅ |
+| Iris Cross | `transition.iris_cross` | Iris Cross | ✅ |
+| Iris Diamond | `transition.iris_diamond` | Iris Diamond | ✅ |
+| Band Slide | `transition.band_slide` | Band Slide | ✅ |
+| Center Split | `transition.center_split` | Center Split | ✅ |
+| Page Turn | `transition.page_turn` | Page Turn | ✅ |
+| Band Wipe | `transition.band_wipe` | Band Wipe | ✅ |
+| Checker Wipe | `transition.checker_wipe` | Checker Wipe | ✅ |
+| Checkerboard | `transition.checkerboard` | CheckerBoard | ✅ |
+| Inset | `transition.inset` | Inset | ✅ |
+| Paint Splatter | `transition.paint_splatter` | Paint Splatter | ✅ |
+| Pinwheel | `transition.pinwheel` | Pinwheel | ✅ |
+| Random Blocks | `transition.random_blocks` | Random Blocks | ✅ |
+| Random Wipe | `transition.random_wipe` | Random Wipe | ✅ |
+| Spiral Boxes | `transition.spiral_boxes` | Spiral Boxes | ✅ |
+| Wedge Wipe | `transition.wedge_wipe` | Wedge Wipe | ✅ |
+| Zig-Zag Blocks | `transition.zigzag_blocks` | Zig-Zag Blocks | ✅ |
 
 ### Grunge & Distort
 
@@ -356,26 +383,6 @@
 | VR Random Blocks | `transition.vr_random_blocks` | VR Random Blocks | ✅ |
 | VR Spherical Blur | `transition.vr_spherical_blur` | VR Spherical Blur | ✅ |
 
-### Lights & Blurs
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Burn Chroma | `transition.burn_chroma` | Burn Chroma | ✅ |
-| Chroma Leaks | `transition.chroma_leaks` | Chroma Leaks | ✅ |
-| Directional Blur | `transition.directional_blur` | Directional Blur | ✅ |
-| Flare | `transition.flare` | Flare | ✅ |
-| Flash | `transition.flash` | Flash | ✅ |
-| Glow | `transition.glow` | Glow | ✅ |
-| Lens Blur | `transition.lens_blur` | Lens Blur | ✅ |
-| Light Leak | `transition.light_leak` | Light Leak | ✅ |
-| Light Sweep | `transition.light_sweep` | Light Sweep | ✅ |
-| Phosphor | `transition.phosphor` | Phosphor | ✅ |
-| Radial Blur | `transition.radial_blur` | Radial Blur | ✅ |
-| Ray | `transition.ray` | Ray | ✅ |
-| Solarize | `transition.solarize` | Solarize | ✅ |
-| Stripe | `transition.stripe` | Stripe | ✅ |
-| Zoom Blur | `transition.zoom_blur` | Zoom Blur | ✅ |
-
 ### Smart Tools
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
@@ -383,20 +390,14 @@
 | Motion Camera | `transition.motion_camera` | Motion Camera | ✅ |
 | Shape Dissolve | `transition.shape_dissolve` | Shape Dissolve | ✅ |
 | Shape Flow | `transition.shape_flow` | Shape Flow | ✅ |
+| Motion Tween | `transition.motion_tween` | Motion Tween | CPU |
 
-### Transformers
+### Text
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
-| 3D Spin | `transition.spin_3d` | 3D Spin | ✅ |
-| 3D Spinback | `transition.spinback_3d` | 3D Spinback | ✅ |
-| Frame | `transition.frame` | Frame | ✅ |
-| Louver | `transition.louver` | Venetian Blinds | ✅ |
-| Mirror | `transition.mirror` | Mirror | ✅ |
-| Page Peel | `transition.page_peel` | Page Peel | ✅ |
-| Page Turn | `transition.page_turn` | Page Turn | ✅ |
-| Slice | `transition.slice` | Slice | ✅ |
-| Wave | `transition.wave` | Wave | ✅ |
+| Text Animator | `transition.text_animator` | Text Animator | CPU |
+| Typewriter | `transition.typewriter` | Typewriter | CPU |
 
 ## المولّدات والتركيب
 
@@ -415,6 +416,7 @@
 |---|---|---|---|
 | Circle | `shape.circle` | Circle | ✅ |
 | Rectangle | `shape.rect` | — | ✅ |
+| Shape | `shape.draw` | — | CPU |
 
 ### Composite
 
@@ -456,10 +458,15 @@
 | Highpass | `afx.highpass` | Highpass |
 | Lowpass | `afx.lowpass` | Lowpass |
 | Bandpass | `afx.bandpass` | Bandpass |
-| Notch Filter | `afx.notch` | Notch Filter |
+| Simple Notch Filter | `afx.notch` | Simple Notch Filter |
 | Bass | `afx.bass` | Bass |
 | Treble | `afx.treble` | Treble |
 | Graphic Equalizer (10 Bands) | `afx.graphic_eq` | Graphic Equalizer (10 Bands) |
+| Graphic Equalizer (20 Bands) | `afx.graphic_eq20` | Graphic Equalizer (20 Bands) |
+| Graphic Equalizer (30 Bands) | `afx.graphic_eq30` | Graphic Equalizer (30 Bands) |
+| Notch Filter | `afx.notch_filter` | Notch Filter |
+| Scientific Filter | `afx.scientific_filter` | Scientific Filter |
+| FFT Filter | `afx.fft_filter` | FFT Filter |
 
 ### Modulation
 
@@ -485,6 +492,7 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي |
 |---|---|---|
 | Studio Reverb | `afx.studio_reverb` | Studio Reverb |
+| Convolution Reverb | `afx.convolution_reverb` | Convolution Reverb |
 
 ### Special
 
@@ -493,6 +501,8 @@
 | Distortion | `afx.distortion` | Distortion |
 | Invert | `afx.invert` | Invert |
 | Vocal Enhancer | `afx.vocal_enhancer` | Vocal Enhancer |
+| Mastering | `afx.mastering` | Mastering |
+| Guitar Suite | `afx.guitar_suite` | Guitar Suite |
 
 ### Stereo Imagery
 

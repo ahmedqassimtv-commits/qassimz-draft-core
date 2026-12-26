@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "draftui/Controls.h"
 #include "draftui/Theme.h"
 #include "qd/core/Json.h"
 
@@ -90,12 +91,6 @@ MenuLayout layoutMenu(Canvas& canvas, const std::vector<MenuItem>& items, float 
         y += l.row + l.gap;
         float w = MenuStyle::textX + canvas.measureText(it.label, labelStyle(MenuStyle::text)) + MenuStyle::shortcutRight;
         if (!it.shortcut.empty()) w += 24 + canvas.measureText(it.shortcut, shortcutStyle(MenuStyle::shortcut));
-        // A disabled row says why: the reason sits where the shortcut goes, in the disabled colour, up to a cap so a
-        // long sentence cannot make the menu wider than the window.
-        if (!it.enabled && !it.reason.empty()) {
-            const float rw = std::min(canvas.measureText(it.reason, shortcutStyle(MenuStyle::disabled)), MenuStyle::reasonMaxWidth);
-            w = std::max(w, MenuStyle::textX + canvas.measureText(it.label, labelStyle(MenuStyle::text)) + 24 + rw + MenuStyle::shortcutRight);
-        }
         if (it.submenu) w += 24;
         if (it.swatch.a()) w += 18;
         widest = std::max(widest, w);
@@ -136,22 +131,14 @@ void drawMenu(Canvas& canvas, float x, float y, const std::vector<MenuItem>& ite
         if (it.checked) canvas.drawSvg(iconsDir + "/check.svg", {x + MenuStyle::checkX, markCentre - 5.0f, kChevron, kChevron}, it.enabled ? T(MenuStyle::check) : text);
         float labelX = x + MenuStyle::textX;
         if (it.swatch.a()) {
-            canvas.fillRoundRect({x + MenuStyle::textX, markCentre - 5.0f, 10, 10}, 2, it.swatch);
+            drawColourSquare(canvas, x + MenuStyle::textX, markCentre, 12, it.swatch);
             labelX += 18;
         }
         (void)canvas.text(it.label, {labelX, top, l.width - (labelX - x) - MenuStyle::shortcutRight, l.row},
                           labelStyle(text));
         if (it.submenu)
             canvas.drawSvg(iconsDir + "/chevron-right.svg", {x + l.width - MenuStyle::shortcutRight - kChevron, markCentre - 5.0f, 10, 10}, dim);
-        else if (!it.enabled && !it.reason.empty()) {
-            // Why it cannot run, right-aligned where the shortcut would be (board rule: a disabled row says why).
-            std::string why = it.reason;
-            while (!why.empty() && canvas.measureText(why, shortcutStyle(dim)) > MenuStyle::reasonMaxWidth)
-                why.erase(why.size() - 2);
-            if (why.size() != it.reason.size()) why += "…";
-            const float rw = canvas.measureText(why, shortcutStyle(dim));
-            (void)canvas.text(why, {x + l.width - MenuStyle::shortcutRight - rw, top, rw + 2, l.row}, shortcutStyle(dim));
-        } else if (!it.shortcut.empty())
+        else if (!it.shortcut.empty())
             (void)canvas.text(it.shortcut, {x + MenuStyle::textX, top, l.width - MenuStyle::textX - MenuStyle::shortcutRight, l.row},
                               shortcutStyle(dim));
     }
