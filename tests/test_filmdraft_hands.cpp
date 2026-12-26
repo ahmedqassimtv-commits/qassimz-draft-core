@@ -3781,6 +3781,94 @@ FTEST(filmdraft_layers_and_captions_have_their_keys) {
     FCHECK(d.ed.key(fd::KeyUp, kCtrl | kAlt) && near(d.ed.positionForTests(), 31));  // the first stays
 }
 
+// The same key does another thing in another panel.
+FTEST(filmdraft_a_panel_has_keys_of_its_own) {
+    Desk d("fd_hand_panelKeys");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    // The Program monitor: rulers on Ctrl+R there, Speed / Duration everywhere else.
+    d.ed.selectForTests({d.a});
+    d.ed.command("Nest…");  // Speed / Duration takes a file or a sequence, not a generated picture
+    FCHECK(d.ed.acceptClipDialogForTests());
+    const std::string ask = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\"}}";
+    const auto line = qd::Json::parse(qd_bridge_call(p, ask.c_str(), "project.read")).value();
+    for (const auto& t : line.at("result").at("videoTracks").asArray())
+        for (const auto& c : t.at("clips").asArray())
+            if (c.at("kind").asString() == "nested") d.ed.selectForTests({c.at("id").asU64(0) ? c.at("id").asU64(0) : qd_id(std::stoull(c.at("id").asString()))});
+    d.paint();
+    const bool rulers = d.ed.checkedForTests("Show Rulers");
+    d.ed.focusForTests("program");
+    FCHECK(d.ed.key('R', kCtrl) && d.ed.checkedForTests("Show Rulers") != rulers && d.ed.dialogOpen().empty());
+    d.ed.focusForTests("timeline");
+    FCHECK(d.ed.key('R', kCtrl) && d.ed.dialogOpen() == "speed");
+    d.ed.key(fd::KeyEscape, 0);
+    FCHECK(d.ed.dialogOpen().empty());
+
+    // A layer on the picture goes by a pixel, or five with Shift, each press one step.
+    d.ed.seekForTests(0.5);
+    FCHECK(d.ed.key('R', kCtrl | kAlt));
+    d.paint();
+    (void)d.spot("pgm:hand");
+    const auto place = [&] {
+        const qd_id clip = d.ed.selectionForTests().empty() ? 0 : *d.ed.selectionForTests().begin();
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":0}}";
+        const auto got = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value();
+        std::pair<double, double> at{-1e9, -1e9};
+        if (got.at("result").at("generator").isArray())
+            for (const auto& n : got.at("result").at("generator").asArray())
+                for (const auto& v : n.at("params").asArray())
+                    if (v.at("key").asString() == "position") at = {v.at("value").asArray()[0].asNumber(), v.at("value").asArray()[1].asNumber()};
+        return at;
+    };
+    const auto was = place();
+    FCHECK(was.first > -1e8);
+    d.ed.focusForTests("program");
+    FCHECK(d.ed.key(fd::KeyRight, kCtrl));
+    d.paint();
+    FCHECK(std::fabs(place().first - was.first - 1) < 0.01 && std::fabs(place().second - was.second) < 0.01);
+    FCHECK(d.ed.key(fd::KeyUp, kCtrl | kShift));
+    d.paint();
+    FCHECK(std::fabs(place().first - was.first - 1) < 0.01 && std::fabs(place().second - was.second + 5) < 0.01);
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK(std::fabs(place().first - was.first - 1) < 0.01 && std::fabs(place().second - was.second) < 0.01);
+
+    // The Project panel: from item to item, several with Shift, and the size of the pictures.
+    const std::string photos = std::string(QD_SOURCE_DIR) + "/draftui/boards/photos/";
+    std::vector<std::string> files;
+    for (const auto& e : fs::directory_iterator(photos))
+        if (e.path().extension() == ".jpg" && files.size() < 3) files.push_back(e.path().generic_string());
+    FCHECK(files.size() == 3);
+    d.ed.importFilesForTests(files);
+    d.paint();
+    d.ed.pickMediaForTests(0, 0);
+    d.ed.focusForTests("project");
+    const double head = d.ed.positionForTests();
+    FCHECK(d.ed.key(fd::KeyHome, 0));
+    const std::string first = d.ed.pickedNameForTests();
+    FCHECK(!first.empty() && d.ed.key(fd::KeyRight, 0));
+    const std::string second = d.ed.pickedNameForTests();
+    FCHECK(!second.empty() && second != first && near(d.ed.positionForTests(), head));  // the playhead stays
+    FCHECK(d.ed.key(fd::KeyLeft, 0) && d.ed.pickedNameForTests() == first);
+    FCHECK(d.ed.key(fd::KeyLeft, 0) && d.ed.pickedNameForTests() == first);  // the first stays
+    d.ed.pickMediaForTests(0, 0);
+    std::size_t most = d.ed.pickedCountForTests();
+    for (int i = 0; i < 4; ++i) d.ed.key(fd::KeyRight, kShift), most = std::max(most, d.ed.pickedCountForTests());
+    for (int i = 0; i < 4; ++i) d.ed.key(fd::KeyLeft, kShift), most = std::max(most, d.ed.pickedCountForTests());
+    FCHECK(most > 1);
+    const float zoom = d.ed.tileZoomForTests();
+    FCHECK(d.ed.key(fd::KeyBracketR, kShift) && d.ed.tileZoomForTests() > zoom);
+    FCHECK(d.ed.key(fd::KeyBracketL, kShift) && std::fabs(d.ed.tileZoomForTests() - zoom) < 0.001f);
+
+    d.ed.focusForTests("audio_track_mixer");
+    const bool loop = d.ed.checkedForTests("Loop");
+    FCHECK(d.ed.key('L', kCtrl) && d.ed.checkedForTests("Loop") != loop);
+    // A key the person gave to something else is theirs in every panel.
+    d.ed.keyForTests("Show Guides", "Ctrl+L");
+    const bool guides = d.ed.checkedForTests("Show Guides");
+    FCHECK(d.ed.key('L', kCtrl) && d.ed.checkedForTests("Loop") != loop && d.ed.checkedForTests("Show Guides") != guides);
+}
+
 // Track Output Channel Assignments, from the menu of a track's header: which side of the mix each side is heard on.
 FTEST(filmdraft_a_track_is_given_its_output_channels) {
     Desk d("fd_hand_outs");

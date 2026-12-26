@@ -340,6 +340,13 @@ public:
     bool sandboxBusyForTests() const { return m_sandboxBusy; }
     void pickMediaForTests(int item, unsigned mods) { pickMedia(item, mods); }
     std::size_t pickedCountForTests() const { return m_picked.size(); }
+    std::string pickedNameForTests() const {  // the item of the Project panel that is chosen last
+        if (const auto s = std::ranges::find(m_sequences, m_pickedSequence, &SequenceView::id); m_pickedSequence && s != m_sequences.end()) return s->name;
+        return m_selectedMedia >= 0 ? m_media[std::size_t(m_selectedMedia)].name : std::string();
+    }
+    float tileZoomForTests() const { return m_tileZoom; }
+    void focusForTests(const std::string& panel) { m_focus = panel; }
+    void keyForTests(const std::string& command, const std::string& key) { m_keys.insert(m_keys.begin(), {command, key}); }
     std::pair<int, int> rowsForTests() {  // the Project panel's rows: files, and sequences
         int files = 0, sequences = 0;
         for (const auto& r : projectRows()) files += r.item >= 0, sequences += r.sequence;
@@ -1323,6 +1330,7 @@ private:
     std::optional<PictureHold> pictureHold() const;
     void putHeld(const PictureHold& h, const char* key, double x, double y);
     void heldChanged();
+    void moveHeldLayer(const PictureHold& held, double right, double down);
     std::array<double, 2> snapHeld(const std::array<std::array<double, 2>, 4>& corner, std::array<double, 2> by, unsigned mods);
     void pressPicture(const Mouse& m);
     void pullPictureSide(int which, const Mouse& m);
@@ -1626,6 +1634,10 @@ private:
     std::string commandOfKey(const std::string& keyCombo) const;
     bool runShortcut(const std::string& cmd);
     bool shortcutKey(int vk, unsigned mods);
+    // PanelKeys.cpp: what a key does while a panel has the focus
+    bool panelKey(const std::string& key);
+    bool nudgeLayer(int right, int down);
+    bool stepProjectItem(const std::string& way, bool more);
     void openShortcuts();
     bool shortcutsDialogKey(int vk, unsigned mods);
     void paintShortcuts(const Rect& card);
@@ -2462,6 +2474,7 @@ private:
     bool isPicked(int item) const;
     std::vector<std::string> pickedFiles() const;
     std::vector<qd_id> m_picked;
+    qd_id m_pickFrom = 0;  // where Shift with the arrows began
     void findNext(const std::string& words, bool timeline);
     std::string m_foundWords;
     qd_id m_foundLast = 0;

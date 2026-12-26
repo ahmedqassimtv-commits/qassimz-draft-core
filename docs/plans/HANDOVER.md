@@ -26,6 +26,7 @@
 | نوافذ مؤثرات الصوت ورسوماتها | `ui/SoundWindow.cpp` و`ui/SoundGraphs.cpp` |
 | الفلاتر وتصميمها | `engine/include/qd/audio/FilterDesign.h` و`FilterRun.h`، والمؤثرات في `engine/src/audio/AudioEffectsBatch5.cpp` |
 | الميكسرين | `ui/TrackMixer.cpp` |
+| مفاتيح كل لوحة لوحدها | `ui/PanelKeys.cpp` (الجدول `kPanelKeys`) |
 | توزيع قنوات خرج التراك | `Track::Outs` في `Timeline.h`، والخلط في `Renderer::renderAudio` (`deliver`)، والشاشة `Editor::askTrackOuts` في `ui/PanelOptions.cpp` |
 | الانتقالات الأساسية بإعداداتها الكاملة | `engine/shaders/tr_main.glsl` (نفس السطور على المعالج والكارت)، والجدول في `engine/src/effects/SceneTransitions.cpp` |
 | Warp Stabilizer | التحليل `engine/src/effects/Stabilize.cpp`، والمؤثر في `VideoEffectsBatch2.cpp`، والزر `Editor::analyzeShake` في `ui/EffectControls.cpp` |

@@ -777,6 +777,7 @@ bool Editor::runShortcut(const std::string& cmd) {
 bool Editor::shortcutKey(int vk, unsigned mods) {
     const std::string k = keyName(vk);
     if (k.empty()) return false;
+    if (panelKey(combo(k, mods))) return true;
     const std::string cmd = commandOfKey(combo(k, mods));
     if (cmd.empty()) return false;
     if (m_home && !(mods & ModCtrl)) return false;  // Home takes only the application's Ctrl keys
