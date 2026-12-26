@@ -110,11 +110,15 @@ Result<ObjectId> dressForExport(Project& project, const ExportJobRequest& req, b
 
     const SequencePtr dress = project.addSequence(base->name, width, height, rate);
     dress->audioFormat = base->audioFormat;
+    dress->multichannel = base->multichannel;
     dress->background = Color{0, 0, 0, 1};
     const auto nested = [&](bool picture) {
         auto t = std::make_shared<Track>();
         t->type = picture ? TrackType::Video : TrackType::Audio;
         t->name = picture ? "V1" : "A1";
+        // Every channel of the sequence inside goes through as it is.
+        if (const auto kind = base->mixFormat(); kind == audio::MixFormat::Surround) t->sound = audio::TrackSound::Surround;
+        else if (kind == audio::MixFormat::Multichannel) t->sound = audio::TrackSound::Adaptive;
         auto c = std::make_shared<Clip>();
         c->kind = Clip::Kind::Nested;
         c->nestedSequence = base->id;

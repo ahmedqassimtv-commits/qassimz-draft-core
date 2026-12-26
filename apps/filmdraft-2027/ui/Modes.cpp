@@ -422,7 +422,7 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
                 r.qualityControl = f.at("qualityControl").asBool();
                 r.qualityReason = f.at("qualityReason").asString();
                 r.gpuQuality = f.at("gpuQuality").asBool();
-                for (const auto& a : f.at("audioOptions").asArray()) r.audioOptions.push_back({a.at("codec").asString(), a.at("label").asString()});
+                for (const auto& a : f.at("audioOptions").asArray()) r.audioOptions.push_back({a.at("codec").asString(), a.at("label").asString(), a.at("surround").asBool(), a.at("multichannel").asBool()});
                 rows.push_back(std::move(r));
             }
         }
@@ -1014,7 +1014,7 @@ void Editor::paintExportPage(const Rect& a) {
     m_exportChoice["abitrate"] = std::clamp(m_exportChoice["abitrate"], 0, int(std::size(kAudioKbps)) - 1);
     // A lossless coding carries the samples themselves: a bit rate means nothing to it, so it is not offered.
     const std::string audioCodec = hasSound ? audioCodecs[std::size_t(m_exportChoice["aformat"])] : std::string();
-    const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" || audioCodec == "libvorbis";
+    const bool lossy = audioCodec == "aac" || audioCodec == "ac3" || audioCodec == "libmp3lame" || audioCodec == "libopus" || audioCodec == "libvorbis";
     const double kbps = !hasSound || (moving && !m_exportFlags["sound"]) ? 0 : lossy ? kAudioKbps[std::size_t(m_exportChoice["abitrate"])] : 1536;
     const bool opened = section("AUDIO", "audio", hasSound, moving && hasSound ? &m_exportFlags["sound"] : nullptr, "This format carries no sound.");
     if (opened) {
@@ -1022,10 +1022,19 @@ void Editor::paintExportPage(const Rect& a) {
         choiceRow("Audio Codec", "exp:aformat", audioLabels, "aformat");
         if (audioCodec == "libopus") fixedRow("Sample Rate", "48000 Hz", "Opus is always written at 48000 Hz.", false);
         else choiceRow("Sample Rate", "exp:arate", {"48000 Hz", "44100 Hz", "32000 Hz"}, "arate");
-        std::vector<std::string> ways{"Stereo", "Mono"};
-        if (row->group == "audio") ways.push_back("Separate Files (L, R)");
-        m_exportChoice["channels"] = std::clamp(m_exportChoice["channels"], 0, int(ways.size()) - 1);
-        choiceRow("Channels", "exp:channels", ways, "channels");
+        // What the coding chosen here can hold of this sequence, and nothing else.
+        const auto can = exportChannels(*row);
+        if (m_exportMixOf != m_seq) {  // another sequence: as it is mixed, where this can hold it
+            m_exportMixOf = m_seq;
+            if (m_mixFormat != "stereo") m_exportChoice["channels"] = can.back().first == 3 ? 3 : m_mixFormat == "mono" ? 1 : 0;
+        }
+        std::vector<std::string> ways;
+        for (const auto& [way, name] : can) ways.push_back(name);
+        const auto now = std::ranges::find(can, m_exportChoice["channels"], &std::pair<int, std::string>::first);
+        if (now == can.end()) m_exportChoice["channels"] = 0;
+        m_exportChoice["channelsAt"] = now == can.end() ? 0 : int(now - can.begin());
+        choiceRow("Channels", "exp:channels", ways, "channelsAt");
+        m_exportChoice["channels"] = can[std::size_t(std::clamp(m_exportChoice["channelsAt"], 0, int(can.size()) - 1))].first;
         heading("Bitrate Settings");
         if (lossy) {
             std::vector<std::string> rates;
@@ -1295,7 +1304,7 @@ void Editor::paintExportPage(const Rect& a) {
             if (hasSound && !(moving && !m_exportFlags["sound"])) {
                 static constexpr const char* kRates[] = {"48 kHz", "44.1 kHz", "32 kHz"};
                 facts(half, oy, rightW, "Audio:", {audioLabels[std::size_t(m_exportChoice["aformat"])], lossy ? std::to_string(kAudioKbps[std::size_t(m_exportChoice["abitrate"])]) + " kbps" : std::string("Uncompressed"),
-                                                   audioCodec == "libopus" ? "48 kHz" : kRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))], m_exportChoice["channels"] == 1 ? "Mono" : m_exportChoice["channels"] == 2 ? "L + R" : "Stereo"});
+                                                   audioCodec == "libopus" ? "48 kHz" : kRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))], m_exportChoice["channels"] == 1 ? "Mono" : m_exportChoice["channels"] == 2 ? (m_mixChannels > 2 ? std::to_string(m_mixChannels) + " " + shownText("files") : std::string("L + R")) : m_exportChoice["channels"] == 3 ? (m_mixFormat == "5.1" ? std::string("5.1") : std::to_string(m_mixChannels) + " " + shownText("channels")) : std::string("Stereo")});
             }
             text("Estimated File Size:", {half + 10, oy, 130, 15}, 12, C::text);
             text(m_duration > 0 ? bytes((mbps + kbps / 1000) * 1e6 / 8 * range) : "—", {half + 10 + measure("Estimated File Size:", 12) + 12, oy, 110, 15}, 12, C::text);
@@ -1387,6 +1396,17 @@ std::pair<int, int> Editor::exportFrame() {
 }
 
 // What the page puts on for this file alone, as qd_export_options.extras takes it; "" for nothing.
+std::vector<std::pair<int, std::string>> Editor::exportChannels(const ExportRow& row) const {
+    std::vector<std::pair<int, std::string>> out{{0, "Stereo"}, {1, "Mono"}};
+    const bool surround = m_mixFormat == "5.1", numbered = m_mixFormat == "multichannel" && m_mixChannels > 2;
+    if (row.group == "audio" && m_mixChannels > 1) out.push_back({2, surround ? "Separate Files (L, R, C, LFE, Ls, Rs)" : numbered ? "Separate Files" : "Separate Files (L, R)"});
+    const auto at = m_exportChoice.find("aformat");
+    const std::size_t i = std::size_t(std::max(0, at == m_exportChoice.end() ? 0 : at->second));
+    if (i < row.audioOptions.size() && ((surround && row.audioOptions[i].surround) || (numbered && row.audioOptions[i].multichannel)))
+        out.push_back({3, surround ? std::string("5.1") : std::to_string(m_mixChannels) + " " + shownText("channels")});
+    return out;
+}
+
 std::string Editor::exportExtras(const std::string& group) {
     Json x = Json::object();
     if (group == "video") {
@@ -1597,13 +1617,16 @@ void Editor::exportFromPage(bool queued) {
         rest.silent = !m_exportFlags.count("sound") || m_exportFlags["sound"] ? 0 : 1;
     }
     if (audioCodec != "libopus") rest.sampleRate = kSampleRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))];
-    rest.channels = m_exportChoice["channels"] == 1 ? 1 : 2;
+    rest.channels = m_exportChoice["channels"] == 1 ? 1 : m_exportChoice["channels"] == 3 ? m_mixChannels : 2;
     const bool addToProject = m_exportFlags["import"] && !sequence;
     // What there is to show and to import afterwards: the file, or one for each channel.
     std::vector<std::string> landed{path};
     if (f.group == "audio" && m_exportChoice["channels"] == 2) {
         const std::size_t dot = path.size() - f.extension.size() - 1;
-        landed = {path.substr(0, dot) + "_L" + path.substr(dot), path.substr(0, dot) + "_R" + path.substr(dot)};
+        landed.clear();
+        static constexpr const char* kPlaces[] = {"L", "R", "C", "LFE", "Ls", "Rs"};  // as the engine names them (channelPath)
+        const bool places = m_mixFormat == "stereo" || m_mixFormat == "5.1";
+        for (int c = 0; c < m_mixChannels; ++c) landed.push_back(path.substr(0, dot) + "_" + (places ? kPlaces[c] : std::to_string(c + 1)) + path.substr(dot));
     }
     rest.extras = exportExtras(f.group);
     const auto [rangeIn, rangeOut] = exportSpan();

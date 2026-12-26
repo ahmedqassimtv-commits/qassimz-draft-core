@@ -16,6 +16,7 @@ namespace qd {
 void AudioEffect::run(AudioBuffer& buf, int sampleRate, int64_t startSample, Time localTime) {
     if (!m_enabled || buf.frames() == 0) return;
     for (auto& [k, p] : m_params) m_now[k] = p.value.valueAt(localTime);
+    m_start = startSample;
     if (startSample != m_expectedNext || sampleRate != m_sr || buf.channels() != m_ch) {
         m_sr = sampleRate;
         m_ch = buf.channels();
@@ -779,6 +780,7 @@ AudioEffectRegistry& AudioEffectRegistry::instance() {
 void registerAudioEffectsBatch3(AudioEffectRegistry& reg);
 void registerAudioEffectsBatch4(AudioEffectRegistry& reg);
 void registerAudioEffectsBatch5(AudioEffectRegistry& reg);
+void registerAudioEffectsBatch6(AudioEffectRegistry& reg);
 
 AudioEffectRegistry::AudioEffectRegistry() {
     auto A = [this](std::string t, std::string n, std::string cat, std::string adobe, std::function<AudioEffectPtr()> f) {
@@ -819,6 +821,7 @@ AudioEffectRegistry::AudioEffectRegistry() {
     registerAudioEffectsBatch3(*this);
     registerAudioEffectsBatch4(*this);
     registerAudioEffectsBatch5(*this);
+    registerAudioEffectsBatch6(*this);
 }
 
 AudioEffectPtr AudioEffectRegistry::create(const std::string& type) const {

@@ -37,7 +37,8 @@ struct RenderSettings {
     bool transparencyGrid = false;  // a chequered floor where nothing covers the frame, instead of the background; the same
 };
 
-// Where EncodeSettings::separateChannels puts one channel: name_L.wav, name_R.wav; _L _R _C _LFE _Ls _Rs for 5.1.
+// Where EncodeSettings::separateChannels puts one channel: name_L.wav, name_R.wav; _L _R _C _LFE _Ls _Rs for 5.1, and numbers for channels
+// without places (their count is given below nothing).
 std::string channelPath(const std::string& path, int channel, int channels);
 
 // Rendered frames kept for the next time they are asked for. Every render thread has a cache of its own, and all of them
@@ -159,6 +160,7 @@ public:
     gpu::DevicePtr gpuDevice();
 
 private:
+    int clipChannels(const Track& track, const Clip& clip);
     Result<ConstImagePtr> renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs);
     Result<ConstImagePtr> renderFrameGpu(gpu::Device& dev, const Sequence& seq, Time t, const RenderSettings& rs);
     // Two clips under a transition, each with its own opacity.

@@ -98,35 +98,52 @@ void Editor::paintKnob(const std::string& id, float cx, float cy, float radius, 
 
 // ---------------------------------------------------------------- automation
 
+namespace {
+// Where a level is told in a strip's JSON.
+std::string told(const std::string& level) { return level == "volume" ? "volumeDb" : level; }
+std::string still(const std::string& level) {
+    std::string name = told(level);
+    name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
+    return "still" + name;
+}
+}  // namespace
+
+std::vector<std::string> Editor::levelsOf(const Json& strip) {
+    const std::string panner = strip.at("panner").asString();
+    if (panner == "surround") return {"volume", "pan", "depth", "center", "lfe"};
+    if (panner == "none") return {"volume"};
+    return {"volume", "pan"};
+}
+
 // A level moved by the hand, to `v`. Playing in a mode that writes, it is heard now and written when it is over.
-void Editor::moveLevel(const Json& strip, bool pan, double v) {
+void Editor::moveLevel(const Json& strip, const std::string& level, double v) {
     if (!m_project) return;
     const qd_id id = idOf(strip.at("id"));
     const int mode = int(strip.at("automation").asNumber(Read));
-    const char* prop = pan ? "pan" : "volume";
-    const bool keyed = strip.at(pan ? "panAnimated" : "volumeAnimated").asBool() && mode != Off;
+    const bool keyed = strip.at(level + "Animated").asBool() && mode != Off;
     if (playing() && (mode >= Latch || keyed)) {
-        auto at = std::ranges::find_if(m_riding, [&](const Riding& r) { return r.strip == id && r.pan == pan; });
+        auto at = std::ranges::find_if(m_riding, [&](const Riding& r) { return r.strip == id && r.level == level; });
         if (at == m_riding.end()) {
-            m_riding.push_back({id, pan, mode, m_position, m_position, v, {}, true});
+            m_riding.push_back({id, level, mode, m_position, m_position, v, {}, true});
             at = m_riding.end() - 1;
         }
         at->byHand = true;
         at->value = v;
         at->points.insert(at->points.end(), {m_position, v});
         at->last = std::max(at->last, m_position);
-        qd_track_hold_level(m_project, m_seq, id, prop, v, 1);
+        qd_track_hold_level(m_project, m_seq, id, level.c_str(), v, 1);
         return;
     }
     // With keyframes, all of them move by as much as the one under the playhead did.
-    const double now = strip.at(pan ? "pan" : "volumeDb").asNumber(), still = strip.at(pan ? "stillPan" : "stillVolumeDb").asNumber();
-    qd_track_set_level(m_project, m_seq, id, prop, keyed ? still + (v - now) : v);
+    const double now = strip.at(told(level)).asNumber(), rest = strip.at(still(level)).asNumber();
+    qd_track_set_level(m_project, m_seq, id, level.c_str(), keyed ? rest + (v - now) : v);
 }
 
 // The hand has let go.
-void Editor::releaseLevel(qd_id strip, bool pan) {
-    const auto at = std::ranges::find_if(m_riding, [&](const Riding& r) { return r.strip == strip && r.pan == pan; });
-    if (at != m_riding.end()) {
+void Editor::releaseLevel(qd_id strip, std::initializer_list<const char*> levels) {
+    for (const char* level : levels) {
+        const auto at = std::ranges::find_if(m_riding, [&](const Riding& r) { return r.strip == strip && r.level == level; });
+        if (at == m_riding.end()) continue;
         at->byHand = false;
         if (at->mode == Touch || at->mode == Read || at->mode == Off) endRide(std::size_t(at - m_riding.begin()));
     }
@@ -138,7 +155,7 @@ void Editor::endRide(std::size_t i) {
     Riding r = std::move(m_riding[i]);
     m_riding.erase(m_riding.begin() + std::ptrdiff_t(i));
     if (!m_project) return;
-    const char* prop = r.pan ? "pan" : "volume";
+    const char* prop = r.level.c_str();
     if (r.mode >= Latch) {
         double to = std::max(r.last, m_position);
         r.points.insert(r.points.end(), {to, r.value});
@@ -159,21 +176,21 @@ bool Editor::mixerTick(bool playing) {
         const Json all = Json::parse(qd_mixer_json(m_project, m_seq, m_position)).value();
         for (const Json& s : all.asArray())
             if (int(s.at("automation").asNumber()) == Write)
-                for (const bool pan : {false, true}) {
-                    const double v = s.at(pan ? "pan" : "volumeDb").asNumber();
-                    m_riding.push_back({idOf(s.at("id")), pan, Write, m_position, m_position, v, {m_position, v}, false});
-                    qd_track_hold_level(m_project, m_seq, idOf(s.at("id")), pan ? "pan" : "volume", v, 1);
+                for (const std::string& level : levelsOf(s)) {
+                    const double v = s.at(told(level)).asNumber();
+                    m_riding.push_back({idOf(s.at("id")), level, Write, m_position, m_position, v, {m_position, v}, false});
+                    qd_track_hold_level(m_project, m_seq, idOf(s.at("id")), level.c_str(), v, 1);
                 }
     }
     for (std::size_t i = m_riding.size(); i-- > 0;) {
         Riding& r = m_riding[i];
         if (m_position + 0.2 < r.last) {  // a loop, or a jump back: what was written until there stands, and it goes on from here
-            const Riding again{r.strip, r.pan, r.mode, m_position, m_position, r.value, {m_position, r.value}, r.byHand};
+            const Riding again{r.strip, r.level, r.mode, m_position, m_position, r.value, {m_position, r.value}, r.byHand};
             const double here = std::exchange(m_position, r.last);
             endRide(i);
             m_position = here;
             if (!playing) continue;
-            qd_track_hold_level(m_project, m_seq, again.strip, again.pan ? "pan" : "volume", again.value, 1);
+            qd_track_hold_level(m_project, m_seq, again.strip, again.level.c_str(), again.value, 1);
             m_riding.push_back(again);
         } else if (m_position > r.last + 0.04) {
             r.points.insert(r.points.end(), {m_position, r.value});
@@ -197,10 +214,12 @@ bool Editor::mixerTick(bool playing) {
         if (const auto told = Json::parse(qd_playback_strips_json(m_pb)); told && told.value().isObject())
             for (const auto& [id, peak] : told.value().asObject()) {
                 StripLevel& l = m_stripLevels[qd_id(std::strtoull(id.c_str(), nullptr, 10))];
-                for (std::size_t c = 0; c < 2; ++c) l.heard[c] = float(peak.asArray()[c].asNumber());
+                const std::size_t n = std::max<std::size_t>(2, peak.size());
+                if (l.now.size() != n) l = {std::vector<float>(n), std::vector<float>(n), std::vector<float>(n)};
+                for (std::size_t c = 0; c < peak.size(); ++c) l.heard[c] = float(peak.asArray()[c].asNumber());
             }
     for (auto& [id, l] : m_stripLevels)
-        for (std::size_t c = 0; c < 2; ++c) {
+        for (std::size_t c = 0; c < l.now.size(); ++c) {
             const float before = l.now[c], held = l.held[c];
             l.now[c] = std::max(l.heard[c], l.now[c] * 0.86f);
             l.held[c] = std::max(l.heard[c], l.held[c] - 0.004f);
@@ -232,7 +251,10 @@ void Editor::paintFader(const std::string& grip, float left, float ft, float fb,
     }
     const auto themed = [this](Color c) { return T(c); };
     draftui::drawFaderLine(*m_c, fx0, ft, h, themed);
-    for (std::size_t c = 0; c < 2; ++c) draftui::drawLevel(*m_c, {.x = mx + float(c) * 11.5f, .top = ft, .width = 10.5f, .height = h, .now = l.now[c], .held = l.held[c]}, meterAt, themed);
+    // Two channels, or as many as there are, in the same room.
+    const float each = 23.f / float(l.now.size());
+    for (std::size_t c = 0; c < l.now.size(); ++c)
+        draftui::drawLevel(*m_c, {.x = mx + float(c) * each, .top = ft, .width = std::max(0.6f, each - (l.now.size() > 8 ? 0.2f : 1.f)), .height = h, .now = l.now[c], .held = l.held[c]}, meterAt, themed);
     if (!put) return;
     const float gy = yOf(db);
     draftui::drawFaderGrip(*m_c, fx0, gy, hot(grip), themed);
@@ -557,7 +579,7 @@ void Editor::paintAudioMixer(const Rect& b) {
                 };
                 const double db = now.at("volumeDb").asNumber(), pan = now.at("pan").asNumber();
                 settings.push_back(dbSetting("Volume", db, [put, pan](double v) { put(v, pan); }));
-                settings.push_back({"Balance", "", std::to_string(int(std::lround(pan * 100))), (pan + 1) / 2, -1, 1, true, [put, db](double t) { put(db, t * 2 - 1); }});
+                if (s.at("mixFormat").asString() == "stereo") settings.push_back({"Balance", "", std::to_string(int(std::lround(pan * 100))), (pan + 1) / 2, -1, 1, true, [put, db](double t) { put(db, t * 2 - 1); }});
             }
             y += 4;
             if (!settings.empty()) {
@@ -597,14 +619,16 @@ void Editor::paintAudioMixer(const Rect& b) {
         y += inputH;
         // Where its sound goes.
         if (!master)
-            dropdown("mix:out:" + sid, {left, y, w, 19}, idOf(s.at("output")) ? name(idOf(s.at("output"))) : shownText("Mix"),
-                     [this, id, now = idOf(s.at("output")), subs = submixItems(id, idOf(s.at("output"))), x0 = left, y0 = y + 19, chosenSubmix] {
+            dropdown("mix:out:" + sid, {left, y, w, 19}, idOf(s.at("output")) ? name(idOf(s.at("output"))) : shownText("Mix") + (s.at("routes").isArray() ? "  " + routesName(s) : ""),
+                     [this, id, routed = s.at("routes").isArray(), now = idOf(s.at("output")), subs = submixItems(id, idOf(s.at("output"))), x0 = left, y0 = y + 19, chosenSubmix] {
                          std::vector<MenuItem> items{item("Mix", "to:0", now == 0)};
                          items.insert(items.end(), subs.begin(), subs.end());
                          items.push_back(line());
                          items.push_back(item("Create Submix", "new"));
+                         if (routed) items.push_back(item("Track Output Channel Assignments…", "routes"));
                          const std::string pick = menu(items, x0, y0);
                          if (pick.empty()) return;
+                         if (pick == "routes") return void(openRoutes(id));
                          const Step one(*this);
                          const qd_id to = pick == "new" ? qd_submix_add(m_project, m_seq, nullptr) : chosenSubmix(pick);
                          if (!qd_track_set_output(m_project, m_seq, id, to)) say(shownText(qd_last_error()));
@@ -613,20 +637,21 @@ void Editor::paintAudioMixer(const Rect& b) {
         y += 24;
         // Balance.
         const double pan = s.at("pan").asNumber();
-        if (!master) {
-        paintKnob("mix:pan:" + sid, cx, y + knobR + 3, knobR, (pan + 1) / 2, true, true, [this, s](double t) { moveLevel(s, true, std::fabs(t - 0.5) < 0.012 ? 0 : t * 2 - 1); },
-                  [this, id] { releaseLevel(id, true); }, [this, s, id] { moveLevel(s, true, 0); releaseLevel(id, true); }, true);
-        text("L", {cx - 36, y + knobR + 14, 12, 12}, 11, C::accent, 400, 1);
-        text("R", {cx + 24, y + knobR + 14, 12, 12}, 11, C::accent, 400, 1);
-        {
+        const std::string panner = s.at("panner").asString();
+        const bool turns = panner == "balance";
+        if (!master && panner == "surround") paintSurroundTray(s, {left, y, w, panH}, tight);
+        else if (!master) {
+            paintKnob("mix:pan:" + sid, cx, y + knobR + 3, knobR, (pan + 1) / 2, true, turns, [this, s](double t) { moveLevel(s, "pan", std::fabs(t - 0.5) < 0.012 ? 0 : t * 2 - 1); },
+                      [this, id] { releaseLevel(id, {"pan"}); }, [this, s, id] { moveLevel(s, "pan", 0); releaseLevel(id, {"pan"}); }, true);
+            text("L", {cx - 36, y + knobR + 14, 12, 12}, 11, turns ? C::accent : C::textOff, 400, 1);
+            text("R", {cx + 24, y + knobR + 14, 12, 12}, 11, turns ? C::accent : C::textOff, 400, 1);
             const double shown = std::round(pan * 1000) / 10;
             char figure[16];
             std::snprintf(figure, sizeof figure, "%g", shown);
-            valueCell("mix:panv:" + sid, cx - measure(figure, 12) / 2, y + panH - 16, shown, "", -100, 100, 0.5, true, [this, s, id](double v) {
-                moveLevel(s, true, v / 100);
-                releaseLevel(id, true);
+            if (turns) valueCell("mix:panv:" + sid, cx - measure(figure, 12) / 2, y + panH - 16, shown, "", -100, 100, 0.5, true, [this, s, id](double v) {
+                moveLevel(s, "pan", v / 100);
+                releaseLevel(id, {"pan"});
             });
-        }
         }
         y += panH;
         const int mode = int(s.at("automation").asNumber(Read));
@@ -634,12 +659,12 @@ void Editor::paintAudioMixer(const Rect& b) {
             std::vector<MenuItem> items;
             for (int i = 0; i < 5; ++i) items.push_back(item(kModes[i], std::to_string(i), i == mode));
             items.push_back(line());
-            items.push_back(item("Clear Keyframes", "clear", false, s.at("volumeAnimated").asBool() || s.at("panAnimated").asBool()));
+            items.push_back(item("Clear Keyframes", "clear", false, std::ranges::any_of(levelsOf(s), [&](const std::string& l) { return s.at(l + "Animated").asBool(); })));
             const std::string pick = menu(items, x0, y0);
             if (pick.empty()) return;
             const Step one(*this);
             if (pick == "clear") {
-                for (const char* prop : {"volume", "pan"}) qd_track_write_levels(m_project, m_seq, id, prop, 0, 1e7, nullptr, 0);
+                for (const std::string& level : levelsOf(s)) qd_track_write_levels(m_project, m_seq, id, level.c_str(), 0, 1e7, nullptr, 0);
             } else qd_track_set(m_project, m_seq, id, "automation", std::atoi(pick.c_str()));
             edited();
         });
@@ -672,7 +697,7 @@ void Editor::paintAudioMixer(const Rect& b) {
         const double db = s.at("volumeDb").asNumber();
         const float fx0 = left + 26;
         paintFader("mix:fader:" + sid, left, y + 8, r.bottom() - below - 6, db, m_stripLevels.count(id) ? m_stripLevels[id] : StripLevel{},
-                   [this, s](double v) { moveLevel(s, false, v); }, [this, id] { releaseLevel(id, false); });
+                   [this, s](double v) { moveLevel(s, "volume", v); }, [this, id] { releaseLevel(id, {"volume"}); });
         m_c->popClip();
         clipHits(firstHit, upper);
         const std::size_t firstLow = m_nextHits.size();
@@ -688,8 +713,8 @@ void Editor::paintAudioMixer(const Rect& b) {
             char figure[16];
             std::snprintf(figure, sizeof figure, "%g", shown);
             valueCell("mix:db:" + sid, fx0 - measure(figure, 12) / 2, vy, shown, "", kSilence, kTop, 0.1, true, [this, s, id](double v) {
-                moveLevel(s, false, v);
-                releaseLevel(id, false);
+                moveLevel(s, "volume", v);
+                releaseLevel(id, {"volume"});
             });
         }
         const int label = int(s.at("label").asNumber(0));

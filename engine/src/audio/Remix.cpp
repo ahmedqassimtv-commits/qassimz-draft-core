@@ -99,6 +99,68 @@ double fit(const Beats& b, double from, double to) {
     return double(by) / b.rate;
 }
 
+// How many beats a bar has and where each beat stands in it. The first beat of a bar is where the harmony moves and the low
+// drum falls: for every length of a bar the row of first beats that has most of both is found, and the length whose row
+// stands out most from the rest is taken. A bar may begin anew, which costs little where the music has stopped.
+void countBars(Beats& b) {
+    const int n = int(b.at.size());
+    const auto even = [n](std::vector<double>& v) {
+        const double mean = std::accumulate(v.begin(), v.end(), 0.0) / n;
+        double var = 0;
+        for (double& x : v) x -= mean, var += x * x;
+        if (const double dev = std::sqrt(var / n); dev > 1e-9)
+            for (double& x : v) x = std::min(3.0, x / dev);
+        else std::ranges::fill(v, 0.0);
+    };
+    constexpr int kLow = 5;
+    std::vector<double> moves(std::size_t(n), 0.0), low(std::size_t(n), 0.0), loud(std::size_t(n), 0.0);
+    for (int i = 0; i < n; ++i) {
+        const std::size_t at = std::size_t(i);
+        loud[at] = std::accumulate(b.tone[at].begin(), b.tone[at].end(), 0.0) / kBands;
+        low[at] = std::accumulate(b.tone[at].begin(), b.tone[at].begin() + kLow, 0.0) / kLow;
+        if (i > 0) moves[at] = apart(b.notes[at], b.notes[at - 1]);
+        if (i > 1 && i + 1 < n) moves[at] += apart(b.notes[at + 1], b.notes[at - 2]) - 0.5 * (apart(b.notes[at], b.notes[at + 1]) + apart(b.notes[at - 1], b.notes[at - 2]));
+    }
+    const double quiet = *std::ranges::max_element(loud) - 3;  // a thousandth of the loudest
+    std::vector<bool> still(std::size_t(n), false);
+    for (std::size_t i = 0; i < still.size(); ++i) still[i] = loud[i] < quiet;
+    for (int i = n - 1; i > 0; --i) low[std::size_t(i)] -= still[std::size_t(i - 1)] ? low[std::size_t(i)] : low[std::size_t(i - 1)];  // what the beat adds to the one before
+    low[0] = 0;
+    even(moves), even(low);
+    b.bar = 4;
+    b.place.resize(std::size_t(n));
+    for (int i = 0; i < n; ++i) b.place[std::size_t(i)] = i % 4;
+    double best = 3.5;  // under this no length stands out, and four is what most music has
+    for (int bar = 2; bar <= 8; ++bar) {
+        std::vector<double> now(std::size_t(bar), 0.0), next(std::size_t(bar), 0.0);
+        std::vector<std::int8_t> from(std::size_t(n) * std::size_t(bar), 0);
+        for (int i = 0; i < n; ++i) {
+            const std::size_t at = std::size_t(i);
+            const double here = still[at] ? 0 : moves[at] + low[at];
+            const int most = int(std::ranges::max_element(now) - now.begin());
+            for (int p = 0; p < bar; ++p) {
+                const int before = (p + bar - 1) % bar;
+                double v = now[std::size_t(before)];
+                int was = before;
+                if (const double anew = now[std::size_t(most)] - (i > 0 && still[at - 1] ? 1.0 : 12.0); i > 0 && p == 0 && anew > v) v = anew, was = most;
+                next[std::size_t(p)] = v + (p == 0 ? here : 0);
+                from[at * std::size_t(bar) + std::size_t(p)] = std::int8_t(was);
+            }
+            now.swap(next);
+        }
+        int p = int(std::ranges::max_element(now) - now.begin());
+        const double sum = now[std::size_t(p)];
+        std::vector<int> place(std::size_t(n), 0);
+        int firsts = 0;
+        for (int i = n - 1; i >= 0; --i) {
+            place[std::size_t(i)] = p;
+            firsts += p == 0 && !still[std::size_t(i)];
+            p = from[std::size_t(i) * std::size_t(bar) + std::size_t(p)];
+        }
+        if (const double stands = sum / std::sqrt(std::max(1, firsts)); stands > best) best = stands, b.bar = bar, b.place = std::move(place);
+    }
+}
+
 }  // namespace
 
 Result<Beats> beatsOf(std::vector<float> mono, const std::function<bool(double)>& tell) {
@@ -152,6 +214,7 @@ Result<Beats> beatsOf(std::vector<float> mono, const std::function<bool(double)>
         out.tone.push_back(std::move(tone));
         out.notes.push_back(std::move(notes));
     }
+    countBars(out);
     return out;
 }
 
@@ -193,7 +256,7 @@ Result<Remixed> remix(const Beats& beats, const RemixWish& wish) {
     for (int to = 0; to < n; ++to) {
         auto& all = ways[std::size_t(to)];
         for (int from = 1; from < n; ++from)
-            if (std::abs(from - to) >= kShortest) all.push_back({from, cut + 4 * alike[cell(from, to)] + ((from - to) % 4 ? 1.2f : 0.f)});
+            if (std::abs(from - to) >= kShortest) all.push_back({from, cut + 4 * alike[cell(from, to)] + (beats.place[std::size_t(from)] != beats.place[std::size_t(to)] ? 1.2f : 0.f)});
         const std::size_t keep = std::min<std::size_t>(kWays, all.size());
         std::partial_sort(all.begin(), all.begin() + std::ptrdiff_t(keep), all.end(), [](const Way& a, const Way& b) { return a.cost < b.cost; });
         all.resize(keep);
@@ -202,7 +265,7 @@ Result<Remixed> remix(const Beats& beats, const RemixWish& wish) {
     // The cheapest way to stand before beat p after k beats, with the last c of them in a row (c stops at kShortest).
     constexpr float kNo = std::numeric_limits<float>::infinity();
     constexpr int C = kShortest;
-    const int last = wanted + 8;
+    const int slack = std::clamp(int(4.8 / each), kShortest, 8), last = wanted + slack;  // about five seconds either way
     const std::size_t wideOf = std::size_t(n) * C;
     std::vector<float> now(wideOf, kNo), next(wideOf, kNo);
     std::vector<std::int16_t> came(wideOf * std::size_t(last + 1), -1);  // the beat that was jumped from; -1: straight on
@@ -235,7 +298,7 @@ Result<Remixed> remix(const Beats& beats, const RemixWish& wish) {
             }
         }
         now.swap(next);
-        if (std::abs(k - wanted) <= 8) ends(k);
+        if (std::abs(k - wanted) <= slack) ends(k);
     }
     if (bestK < 0) return makeError("the music has no way of that length");
 

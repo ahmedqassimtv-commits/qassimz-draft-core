@@ -274,7 +274,7 @@ public:
     UndoStack& history() { return m_history; }
 
     // Tracks
-    Result<TrackPtr> addTrack(Sequence& seq, TrackType type, const std::string& name = {});
+    Result<TrackPtr> addTrack(Sequence& seq, TrackType type, const std::string& name = {}, audio::TrackSound sound = audio::TrackSound::Standard);
     Result<void> removeTrack(Sequence& seq, ObjectId trackId);  // refuses a track that still holds clips
     // Audio Track Mixer: `apply` changes what the strips are set to (levels, effects, outputs, sends, the submixes
     // themselves), never a clip. One undo step.

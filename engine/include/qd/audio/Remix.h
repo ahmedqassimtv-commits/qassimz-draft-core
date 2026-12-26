@@ -31,6 +31,8 @@ struct Beats {
     std::vector<double> at;                 // seconds, in order
     std::vector<std::vector<float>> notes;  // of each beat: the twelve notes, of length 1
     std::vector<std::vector<float>> tone;   // and how its power is spread from low to high, about its mean
+    std::vector<int> place;                 // where each beat stands in its bar, from 0
+    int bar = 4;                            // beats to a bar, as far as the music tells
     std::vector<float> sound;               // one channel, for the exact place of a cut
     int rate = 22050;
     double seconds = 0;

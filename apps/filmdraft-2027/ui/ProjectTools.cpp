@@ -589,7 +589,7 @@ bool Editor::openToolDialog(const std::string& kind) {
         int w = 0, h = 0, num = 0, den = 0, rate = 0;
         if (!m_seq || !qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate)) return false;
         d.w = 420;
-        d.h = 274;
+        d.h = 308;
         d.text["w"] = std::to_string(w);
         d.text["h"] = std::to_string(h);
         d.choice["rate"] = -1;
@@ -718,8 +718,14 @@ void Editor::paintToolDialog(const Rect& card) {
         std::vector<std::string> sounds;
         for (const int s : kSound) sounds.push_back(std::to_string(s) + " Hz");
         choiceField("dlg:sound", field(2), sounds, d.choice["sound"]);
-        checkBox("dlg:scale", x, row(3) + 4, d.flag["scale"], "Scale motion effects proportionally");
-        text("Clips keep their times.", {x, row(4) + 2, card.w - 32, 14}, 11, C::textFaint);
+        label("Mix", 3);  // as it was made: it cannot be another
+        {
+            std::string mix = shownText(m_mixFormat == "5.1" ? "5.1" : m_mixFormat == "mono" ? "Mono" : m_mixFormat == "multichannel" ? "Multichannel" : "Stereo");
+            if (m_mixFormat == "multichannel") mix += ", " + std::to_string(m_mixChannels) + " " + shownText("channels");
+            text(mix, {wide.x + 8, row(3) + 5, wide.w - 8, 14}, 12, C::textOff);
+        }
+        checkBox("dlg:scale", x, row(4) + 4, d.flag["scale"], "Scale motion effects proportionally");
+        text("Clips keep their times.", {x, row(5) + 2, card.w - 32, 14}, 11, C::textFaint);
     } else if (d.kind == "find") {
         dialogFrame(card, "Find");
         const float cw = 128, full = card.w - 32 - 2 * (cw + 8);

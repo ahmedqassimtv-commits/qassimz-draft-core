@@ -57,7 +57,8 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const int w = int(nump(prm, "width", 1920)), h = int(nump(prm, "height", 1080));
         const int fps = int(nump(prm, "fps", 25));
         if (w <= 0 || h <= 0 || fps <= 0) return "sequence.create: width, height and fps must be positive";
-        createSequence(seqName, w, h, fps, 1);
+        const std::string mix = strp(prm, "mix").empty() ? "stereo" : strp(prm, "mix"), sound = strp(prm, "sound").empty() ? "standard" : strp(prm, "sound");
+        createSequence(seqName, w, h, fps, 1, mix.c_str(), int(nump(prm, "channels", 2)), sound.c_str());
         if (!m_seq) return "sequence.create: the sequence was not made: " + std::string(qd_last_error());
     } else if (name == "ui.press") {
         // The controls are those of the last paint, and the steps before this one changed the screen without one: a press
@@ -135,6 +136,9 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (const std::string fx = strp(prm, "effect"); ok && !fx.empty()) ok = qd_audio_effect_add(m_project, m_seq, strip, 0, fx.c_str()) != 0;
         if (prm.contains("volume")) ok = ok && qd_track_set_level(m_project, m_seq, strip, "volume", nump(prm, "volume", 0));
         if (prm.contains("pan")) ok = ok && qd_track_set_level(m_project, m_seq, strip, "pan", nump(prm, "pan", 0));
+        for (const char* level : {"depth", "center", "lfe"})
+            if (prm.contains(level)) ok = ok && qd_track_set_level(m_project, m_seq, strip, level, nump(prm, level, 0));
+        if (prm.contains("routes")) ok = ok && openRoutes(strip);
         if (prm.contains("automation")) ok = ok && qd_track_set(m_project, m_seq, strip, "automation", int(nump(prm, "automation", 1)));
         if (!ok) return std::string("mixer.set: ") + qd_last_error();
         edited();

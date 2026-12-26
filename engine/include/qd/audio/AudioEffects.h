@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,12 @@ struct AudioParam {
     float minValue = 0, maxValue = 1;
     AnimatedProperty<float> value;
     int order = 0; // its place among the effect's settings, as they were declared (from 1)
+};
+
+// What a loudness meter in a chain has measured up to a moment (EBU R128): LUFS, LU and dBTP; minus infinity where there
+// was not enough sound yet.
+struct LoudnessReading {
+    double momentary, shortTerm, integrated, range, truePeak, maxMomentary, maxShortTerm, seconds;
 };
 
 class AudioEffect {
@@ -39,6 +46,11 @@ public:
     // Tail length in seconds (reverb/delay ring-out) - used by the mixer to extend clips.
     virtual double tailSeconds() const { return 0.0; }
 
+    // A meter only: what it read at `seconds` of what it runs on (a clip's own time, or the sequence's), else the last it
+    // told; and starting over.
+    virtual std::optional<LoudnessReading> loudnessAt(double) const { return std::nullopt; }
+    virtual void startOver() {}
+
     AudioParam& param(const std::string& key) { return m_params[key]; }
     const std::map<std::string, AudioParam>& params() const { return m_params; }
     float get(const std::string& key) const;
@@ -53,7 +65,10 @@ protected:
     virtual void process(AudioBuffer& buf, int sampleRate) = 0;
     AudioParam& add(const std::string& key, std::string label, float def, float mn, float mx, std::string unit = "");
 
+    int64_t startSample() const { return m_start; }  // of the block being processed
+
 private:
+    int64_t m_start = 0;
     ObjectId m_id = generateId();
     std::string m_type;
     bool m_enabled = true;

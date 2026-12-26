@@ -208,6 +208,11 @@ double Editor::ownRam() const {
     return std::max(0.5, installedRamGB() - reservedRam()) / share;
 }
 
+void Editor::applyMixdown() {
+    const std::string how = prefString("Audio", "5.1 mixdown type", "Front + Rear + LFE");
+    qd_mixdown_set(how == "Front Only" ? 0 : how == "Front + Rear" ? 1 : how == "Front + LFE" ? 2 : 3);
+}
+
 void Editor::applyMemory() {
     const bool asked = !prefString("Memory", "RAM reserved for other apps", "").empty(), sparing = prefString("Memory", "Optimise rendering for", "Performance") == "Memory";
     const bool alone = ownRam() >= installedRamGB() - reservedRam() - 1e-6;
@@ -325,6 +330,7 @@ const std::set<std::string, std::less<>> kReadByCode{
     "General/+ Alt",
     "General/When opening a project",
     "Audio/Automatch time",
+    "Audio/5.1 mixdown type",
     "Audio/Large volume adjustment",
     "Playback/Preroll",
     "Playback/Postroll",
@@ -387,7 +393,6 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
     {"Appearance/Interactive controls", "The theme and Accessible colour contrast decide it."},
     {"Appearance/Focus indicators", "The theme and Accessible colour contrast decide it."},
     {"General/Display colour management settings", "The colour settings of a sequence are always shown in Sequence Settings."},
-    {"Audio/5.1 mixdown type", "The engine mixes in stereo, so there is no 5.1 sound to fold down."},
     {"Audio/Mute input during timeline recording", "The microphone is never played back while it records, so there is nothing to mute."},
     {"Audio/Maintain pitch while shuttling", "At other speeds than its own the sound goes up and down with the speed."},
     {"Audio/Audio editor", "Sound is edited here, in Essential Sound and the mixer. No other program is started."},

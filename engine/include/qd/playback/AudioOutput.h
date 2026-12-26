@@ -3,8 +3,8 @@
 //
 // An AudioOutput owns one device stream and pulls interleaved float samples from a source (normally a
 // PlaybackEngine) on the device's own schedule, so the device drives the playback clock. Windows: WASAPI shared
-// mode, event-driven; the stream is opened in the source's format and Windows converts to the device's mix
-// format (AUTOCONVERTPCM). The device's latency is reported back so the picture follows what is heard. A lost
+// mode, event-driven; the stream is opened at the source's rate with as many channels as the device has, the mix is
+// folded into them here, and Windows converts the rate (AUTOCONVERTPCM). The device's latency is reported back so the picture follows what is heard. A lost
 // device (unplugged, default changed) is reopened. Elsewhere, or with no device at all, the output is a null
 // output: nothing is pulled and the playback engine keeps its wall clock.
 #include <optional>
@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "qd/audio/AudioBuffer.h"
+#include "qd/audio/Channels.h"
 #include "qd/core/Result.h"
 
 namespace qd {
@@ -33,6 +34,7 @@ struct AudioOutputStats {
     bool nullDevice = true;     // no device stream: the clock is the wall clock
     std::string device;         // name of the device being played to
     AudioFormat format;         // the stream's format (the source's)
+    int deviceChannels = 0;     // how many outputs the device has; the mix is folded into them (audio::DeviceFold)
     double latencySec = 0;      // how long a sample handed over now waits before it is played (from the device position)
     uint64_t callbacks = 0;     // device periods served
     uint64_t framesWritten = 0; // sample frames handed to the device
@@ -61,7 +63,7 @@ public:
     // Opens `deviceId` (empty: the default device, followed when the default changes). Never fails: without a
     // usable device the result is a null output whose stats say why.
     static std::unique_ptr<AudioOutput> open(AudioFormat format, Pull pull, LatencyChanged latency,
-                                             const std::string& deviceId = {});
+                                             const std::string& deviceId = {}, audio::MixFormat kind = audio::MixFormat::Stereo);
     // The usual case: a playback engine's audio, in its format, latency fed back to its clock.
     static std::unique_ptr<AudioOutput> forPlayback(PlaybackEngine& engine, const std::string& deviceId = {});
 

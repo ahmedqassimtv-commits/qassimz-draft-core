@@ -86,6 +86,12 @@ inline std::vector<Row> layout(std::string_view type) {
     if (type == "afx.convolution_reverb")
         return lead({{Kind::Choice, "impulse", {"Room", "Hall", "Cathedral", "Plate", "Chamber", "Spring", "Small Speaker", "Tunnel"}}},
                     values({"mix", "size", "dampLow", "dampHigh", "predelay", "width", "output"}));
+    if (type == "afx.surround_reverb")
+        return {{Kind::Heading, "Input", {}}, {Kind::Value, "inCenter", {}}, {Kind::Value, "inLfe", {}},
+                {Kind::Heading, "Reverb Settings", {}}, {Kind::Choice, "impulse", {"Room", "Hall", "Cathedral", "Plate", "Chamber", "Spring", "Small Speaker", "Tunnel"}},
+                {Kind::Value, "size", {}}, {Kind::Value, "dampLow", {}}, {Kind::Value, "dampHigh", {}}, {Kind::Value, "predelay", {}},
+                {Kind::Heading, "Output", {}}, {Kind::Value, "frontWidth", {}}, {Kind::Value, "rearWidth", {}}, {Kind::Value, "centerWet", {}},
+                {Kind::Value, "leftRight", {}}, {Kind::Value, "frontBack", {}}, {Kind::Value, "mix", {}}, {Kind::Value, "output", {}}};
     if (type == "afx.guitar_suite")
         return {{Kind::Heading, "Compressor", {}}, {Kind::Value, "comp_on", {}}, {Kind::Value, "comp", {}},
                 {Kind::Heading, "Filter", {}}, {Kind::Value, "filter_on", {}}, {Kind::Choice, "filter", {"Low Pass", "High Pass", "Band Pass"}}, {Kind::Value, "filterFreq", {}}, {Kind::Value, "resonance", {}},

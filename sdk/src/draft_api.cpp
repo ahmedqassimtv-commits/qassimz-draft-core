@@ -792,6 +792,90 @@ qd_id qd_sequence_add(qd_project* p, const char* name, int w, int h, int num, in
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
 }
 
+} // extern "C": C++ helpers
+
+namespace {
+constexpr const char* kMixNames[] = {"stereo", "5.1", "mono", "multichannel"};           // audio::MixFormat
+constexpr const char* kTrackSoundNames[] = {"standard", "mono", "5.1", "adaptive"};      // audio::TrackSound
+int indexOf(std::span<const char* const> names, const char* name) {
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (name && std::string_view(names[i]) == name) return int(i);
+    return -1;
+}
+// What the balance of a strip does in this mix: nothing, left and right, or a place among the speakers of 5.1.
+const char* pannerOf(const Sequence& s, const Track& t, bool track) {
+    const bool two = track && (t.sound == audio::TrackSound::Standard || t.sound == audio::TrackSound::Mono);
+    switch (s.mixFormat()) {
+    case audio::MixFormat::Stereo: return !track || t.sound != audio::TrackSound::Surround ? "balance" : "none";
+    case audio::MixFormat::Surround: return two ? "surround" : "none";
+    case audio::MixFormat::Multichannel: return two ? "balance" : "none";
+    case audio::MixFormat::Mono: break;
+    }
+    return "none";
+}
+} // namespace
+
+extern "C" {
+
+qd_id qd_sequence_add_mixed(qd_project* p, const char* name, int w, int h, int num, int den, const char* mix, int channels) {
+    try {
+    const int kind = indexOf(kMixNames, mix);
+    if (kind < 0) return fail("a mix is stereo, 5.1, mono or multichannel");
+    const auto format = static_cast<audio::MixFormat>(kind);
+    if (format == audio::MixFormat::Multichannel && (channels < 1 || channels > audio::kMostChannels)) return fail("a multichannel mix has 1 to 32 channels");
+    const qd_id made = qd_sequence_add(p, name, w, h, num, den);
+    if (const SequencePtr s = made ? p->project->findSequence(made) : nullptr) {
+        std::unique_lock guard(p->project->lock);
+        s->multichannel = format == audio::MixFormat::Multichannel;
+        s->audioFormat.channels = s->multichannel ? channels : format == audio::MixFormat::Surround ? 6 : format == audio::MixFormat::Mono ? 1 : 2;
+        s->touch();
+    }
+    return made;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_sequence_mix(qd_project* p, qd_id seq, int* channels) {
+    try {
+    auto s = seqOf(p, seq);
+    if (channels) *channels = s ? s->audioFormat.channels : 0;
+    return s ? kMixNames[static_cast<int>(s->mixFormat())] : "";
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+qd_id qd_track_add_sound(qd_project* p, qd_id seq, const char* sound) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const int kind = indexOf(kTrackSoundNames, sound);
+    if (kind < 0) return fail("an audio track is standard, mono, 5.1 or adaptive");
+    auto r = p->editor->addTrack(*s, TrackType::Audio, {}, static_cast<audio::TrackSound>(kind));
+    return r ? r.value()->id : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_set_routes(qd_project* p, qd_id seq, qd_id track, const unsigned* channels, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const TrackPtr t = s->findTrack(track);
+    if (!t || t->type != TrackType::Audio) return fail("not an audio track");
+    if (s->mixFormat() != audio::MixFormat::Multichannel) return fail("only a multichannel mix has output channels to choose");
+    if (count < 0 || count > audio::kMostChannels || (count && !channels)) return fail("no channels given");
+    auto r = p->editor->editMixer(*s, "Track Output Channels", [&]() -> Result<void> {
+        t->routes.assign(channels, channels + count);
+        return {};
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_mixdown(void) { return static_cast<int>(audio::mixdown()); }
+int qd_mixdown_set(int how) {
+    if (how < 0 || how > 3) return fail("no such mixdown");
+    audio::setMixdown(static_cast<audio::Mixdown>(how));
+    return 1;
+}
+
 qd_id qd_sequence_at(qd_project* p, int index) {
     try {
     if (!p || index < 0 || index >= static_cast<int>(p->project->sequences.size())) return fail("no such sequence");
@@ -853,6 +937,7 @@ const char* qd_sequence_tracks_json(qd_project* p, qd_id seq) {
                 j["name"] = t->name;
                 j["muted"] = t->muted;
                 j["locked"] = t->locked;
+                if (t->type == TrackType::Audio) j["sound"] = kTrackSoundNames[static_cast<int>(t->sound)];
                 arr.push(std::move(j));
             }
     }
@@ -2292,7 +2377,7 @@ void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->set
 void qd_playback_set_paused_quality(qd_playback* pb, float q) { if (pb) pb->engine->setPausedQuality(q); }
 void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setAlphaKept(on == 2), pb->engine->setTransparencyGrid(on == 1); }
 void qd_playback_hear(qd_playback* pb, int what) {
-    if (pb && what >= 0 && what <= 3) pb->engine->setHeard(static_cast<PlaybackEngine::Heard>(what));
+    if (pb && what >= 0) pb->engine->setHeard(static_cast<PlaybackEngine::Heard>(what == 3 ? -1 : what < 3 ? what : what - 1));
 }
 void qd_playback_mute_effects(qd_playback* pb, int on) { if (pb) pb->engine->setMuteEffects(on != 0); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
@@ -2377,6 +2462,7 @@ const char* qd_audio_output_stats_json(qd_audio_output* out) {
     j["device"] = st.device;
     j["rate"] = st.format.sampleRate;
     j["channels"] = st.format.channels;
+    j["device_channels"] = st.deviceChannels;
     j["latency_sec"] = st.latencySec;
     j["callbacks"] = double(st.callbacks);
     j["frames_written"] = double(st.framesWritten);
@@ -2425,7 +2511,11 @@ const char* qd_playback_strips_json(qd_playback* pb) {
     thread_local std::string text;
     Json out = Json::object();
     if (pb)
-        for (const auto& [id, peak] : pb->engine->stripLevels()) out[std::to_string(id)] = Json(Json::Array{double(peak[0]), double(peak[1])});
+        for (const auto& [id, peak] : pb->engine->stripLevels()) {
+            Json each = Json::array();
+            for (std::size_t c = 0; c < std::size_t(peak.channels); ++c) each.push(double(peak[c]));
+            out[std::to_string(id)] = std::move(each);
+        }
     text = out.dump(0);
     return text.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return "{}"; } catch (...) { g_error = "unhandled exception"; return "{}"; }
@@ -3309,6 +3399,7 @@ int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, fl
         angle.height = s->height;
         angle.frameRate = s->frameRate;
         angle.audioFormat = s->audioFormat;
+        angle.multichannel = s->multichannel;
         angle.background = s->background;
         auto copy = std::make_shared<Track>(*t);
         copy->muted = false;
@@ -4251,6 +4342,29 @@ int qd_sound_spectrum(qd_project* p, qd_id seq, qd_id owner, qd_id effect, doubl
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+const char* qd_loudness_meter_json(qd_project* p, qd_id seq, qd_id owner, qd_id effect, double time, int start_over) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return "{}";
+    std::shared_lock guard(p->project->lock);
+    const TrackPtr strip = s->findStrip(owner);
+    const ClipPtr clip = strip ? nullptr : s->findClip(owner).second;
+    if (!strip && !clip) return "{}";
+    Json j = Json::object();
+    for (const auto& e : strip ? strip->audioEffects : clip->audioEffects) {
+        if (e->id() != effect) continue;
+        if (start_over) e->startOver();
+        const auto r = e->loudnessAt(time);
+        if (!r) break;
+        const auto put = [&](const char* key, double v) { if (std::isfinite(v) && v > -1e200) j[key] = v; };
+        put("momentary", r->momentary), put("shortTerm", r->shortTerm), put("integrated", r->integrated), put("range", r->range), put("truePeak", r->truePeak);
+        put("maxMomentary", r->maxMomentary), put("maxShortTerm", r->maxShortTerm), put("seconds", r->seconds);
+    }
+    p->scratch = j.dump(0);
+    return p->scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return "{}"; } catch (...) { g_error = "unhandled exception"; return "{}"; }
+}
+
 int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect, const char* param, double v, double time) {
     try {
     auto s = seqOf(p, seq);
@@ -4536,6 +4650,7 @@ Json timelineJson(const Sequence& s) {
             Json tj = Json::object();
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
             tj["syncLocked"] = t->syncLocked;
+            if (t->sound != audio::TrackSound::Standard) tj["sound"] = kTrackSoundNames[static_cast<int>(t->sound)];
             if (t->label) tj["label"] = t->label;
             tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb.valueAt(Time{})); tj["pan"] = double(t->pan.valueAt(Time{}));
             Json cs = Json::array();
@@ -5141,9 +5256,9 @@ int qd_track_hold_level(qd_project* p, qd_id seq, qd_id track, const char* prop,
     TrackPtr t = s->findStrip(track);
     if (!t) return fail("track not found");
     const std::string k = prop;
-    if (k != "volume" && k != "pan") return fail("unknown track level: " + k);
-    std::optional<float>& held = k == "pan" ? t->heldPan : t->heldVolumeDb;
-    held = hold ? std::optional<float>(levelIn(k == "pan", value)) : std::nullopt;
+    const Track::Level level = t->level(k);
+    if (!level) return fail("unknown track level: " + k);
+    *level.held = hold ? std::optional<float>(level.in(value)) : std::nullopt;
     s->touch();
     return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
@@ -5156,15 +5271,16 @@ int qd_track_write_levels(qd_project* p, qd_id seq, qd_id track, const char* pro
     TrackPtr t = s->findStrip(track);
     if (!t) return fail("track not found");
     const std::string k = prop;
-    if (k != "volume" && k != "pan") return fail("unknown track level: " + k);
+    const Track::Level what = t->level(k);
+    if (!what) return fail("unknown track level: " + k);
     if (count < 0 || (count > 0 && !points) || !(to >= from)) return fail("no levels to write");
     std::vector<std::pair<double, double>> line;
     for (int i = 0; i < count; ++i)
         if (const double at = points[i * 2]; std::isfinite(at) && at >= from && at <= to && (line.empty() || at > line.back().first))
-            line.push_back({at, levelIn(k == "pan", points[i * 2 + 1])});
-    const auto kept = audio::thinned(line, k == "pan" ? 0.01 : 0.1);
+            line.push_back({at, what.in(points[i * 2 + 1])});
+    const auto kept = audio::thinned(line, double(what.fine) * (1 + 1e-9));
     auto r = p->editor->editMixer(*s, count ? "Write Automation" : "Clear Keyframes", [&]() -> Result<void> {
-        AnimatedProperty<float>& level = k == "pan" ? t->pan : t->volumeDb;
+        AnimatedProperty<float>& level = *what.line;
         // What was playing at the two ends stays what it was outside of them.
         const bool was = level.isAnimated();
         const Time a = secs(from), b = secs(to);
@@ -5244,6 +5360,25 @@ const char* qd_mixer_json(qd_project* p, qd_id seq, double time) {
         j["stillPan"] = double(t.pan.staticValue());
         j["volumeAnimated"] = t.volumeDb.isAnimated();
         j["panAnimated"] = t.pan.isAnimated();
+        const bool track = kind[0] == 't';
+        const std::string panner = pannerOf(*s, t, track);
+        j["panner"] = panner;
+        j["sound"] = kTrackSoundNames[static_cast<int>(track ? t.sound : audio::TrackSound::Adaptive)];
+        j["channels"] = track ? audio::trackChannels(t.sound, s->audioFormat.channels) : s->audioFormat.channels;
+        j["mixChannels"] = s->audioFormat.channels;
+        j["mixFormat"] = kMixNames[static_cast<int>(s->mixFormat())];
+        if (panner == "surround") {
+            j["depth"] = double(t.depthAt(at)), j["center"] = double(t.centerAt(at)), j["lfe"] = double(t.lfeAt(at));
+            j["stillDepth"] = double(t.panDepth.staticValue()), j["stillCenter"] = double(t.panCenter.staticValue()), j["stillLfe"] = double(t.panLfe.staticValue());
+            j["depthAnimated"] = t.panDepth.isAnimated(), j["centerAnimated"] = t.panCenter.isAnimated(), j["lfeAnimated"] = t.panLfe.isAnimated();
+        }
+        if (track && s->mixFormat() == audio::MixFormat::Multichannel) {
+            Json routes = Json::array();
+            const bool two = t.sound == audio::TrackSound::Standard || t.sound == audio::TrackSound::Mono;
+            for (int c = 0; c < (two ? 2 : audio::trackChannels(t.sound, s->audioFormat.channels)); ++c)
+                routes.push(double(std::size_t(c) < t.routes.size() ? t.routes[std::size_t(c)] : c < s->audioFormat.channels ? std::uint32_t(1) << c : 0u));
+            j["routes"] = std::move(routes);
+        }
         j["automation"] = int64_t(t.automation);
         j["output"] = Json(t.output);
         Json sends = Json::array();
@@ -5277,12 +5412,13 @@ int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, 
     TrackPtr t = s->findStrip(track);
     if (!t) return fail("track not found");
     const std::string k = prop;
-    if (k != "volume" && k != "pan") return fail("unknown track level: " + k);
-    const float v = levelIn(k == "pan", value);
-    auto r = p->editor->editMixer(*s, k == "pan" ? "Track Balance" : "Track Volume", [&]() -> Result<void> {
-        AnimatedProperty<float>& level = k == "pan" ? t->pan : t->volumeDb;
+    const Track::Level what = t->level(k);
+    if (!what) return fail("unknown track level: " + k);
+    const float v = what.in(value);
+    auto r = p->editor->editMixer(*s, k == "volume" ? "Track Volume" : "Track Balance", [&]() -> Result<void> {
+        AnimatedProperty<float>& level = *what.line;
         // The still value moves with the keyframes: Off plays it, and it is what remains when they are cleared.
-        if (level.isAnimated() && t->automation != Automation::Off) level.mapValues([by = v - level.staticValue(), pan = k == "pan"](float at) { return levelIn(pan, at + by); });
+        if (level.isAnimated() && t->automation != Automation::Off) level.mapValues([by = v - level.staticValue(), what](float at) { return what.in(at + by); });
         else level.set(v);
         return {};
     });

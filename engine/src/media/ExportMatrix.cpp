@@ -245,7 +245,7 @@ const std::vector<ExportFormat>& videoExportFormats() {
             if (c == "gif" || c == "apng") {
                 f.audioOptions = {};  // neither container has a sound stream at all
             } else if (c == "matroska") {
-                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
+                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}, {"ac3", "AC-3"}};
             } else if (c == "webm") {
                 f.audioOptions = {{"libopus", "Opus 192 kbit/s"}};
             } else if (c == "mxf") {
@@ -254,11 +254,13 @@ const std::vector<ExportFormat>& videoExportFormats() {
                 // which writes every sound a row offers - the row had been claiming AAC since the matrix was built.
                 f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}};
             } else if (c == "mov" || c == "avi") {
-                f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}, {"aac", "AAC 192 kbit/s"}};
+                f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}, {"aac", "AAC 192 kbit/s"}, {"ac3", "AC-3"}};
             } else if (c == "mp4") {
                 // MP4 takes Opus as well as AAC (FFmpeg's muxer accepts it; the QuickTime muxer does not - "opus
                 // only supported in MP4" - which is why MOV keeps AAC and PCM and gains nothing here).
-                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
+                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}, {"ac3", "AC-3"}};
+            } else if (c == "mpegts") {
+                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"ac3", "AC-3"}};
             } else {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}};
             }
@@ -375,6 +377,8 @@ std::string exportFormatsJson() {
                 Json ao = Json::object();
                 ao["codec"] = a.codec;
                 ao["label"] = a.label;
+                ao["surround"] = carriesChannels(a.codec, f.container, 6, false);
+                ao["multichannel"] = carriesChannels(a.codec, f.container, 32, true);
                 audioOptions.push(std::move(ao));
             }
             o["audioOptions"] = std::move(audioOptions);

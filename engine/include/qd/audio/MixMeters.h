@@ -9,13 +9,21 @@
 #include <vector>
 
 #include "qd/audio/AudioBuffer.h"
+#include "qd/audio/Channels.h"
 #include "qd/core/Id.h"
 
 namespace qd {
 
 class MixMeters {
 public:
-    using Levels = std::vector<std::pair<ObjectId, std::array<float, 2>>>;  // strip, and the peak of its left and right
+    // How loud each channel of a strip was; at least two, so that one channel is read as both sides.
+    struct Peaks {
+        std::array<float, audio::kMostChannels> of{};
+        int channels = 2;
+        float operator[](std::size_t c) const { return of[c]; }
+        float& operator[](std::size_t c) { return of[c]; }
+    };
+    using Levels = std::vector<std::pair<ObjectId, Peaks>>;
 
     // The peaks of one mixed piece, `first` samples into the sequence.
     void add(int64_t first, int64_t frames, int rate, Levels levels) {
@@ -38,7 +46,7 @@ public:
                 while (it != out.end() && it->first != id) ++it;
                 if (it == out.end()) out.push_back({id, peak});
                 else
-                    for (std::size_t c = 0; c < 2; ++c) it->second[c] = it->second[c] < peak[c] ? peak[c] : it->second[c];
+                    for (std::size_t c = 0; c < std::size_t(peak.channels); ++c) it->second[c] = it->second[c] < peak[c] ? peak[c] : it->second[c];
             }
         }
         return out;
@@ -49,12 +57,13 @@ public:
         m_pieces.clear();
     }
 
-    static std::array<float, 2> peaksOf(const AudioBuffer& b) {
-        std::array<float, 2> top{};
+    static Peaks peaksOf(const AudioBuffer& b) {
+        Peaks top;
         const int ch = b.channels();
+        top.channels = ch < 2 ? 2 : ch > audio::kMostChannels ? audio::kMostChannels : ch;
         const float* s = b.data();
         for (std::size_t i = 0; i < b.frames(); ++i, s += ch)
-            for (std::size_t c = 0; c < 2; ++c) {
+            for (std::size_t c = 0; c < std::size_t(top.channels); ++c) {
                 const float v = s[ch > 1 ? c : 0], a = v < 0 ? -v : v;
                 if (a > top[c]) top[c] = a;
             }

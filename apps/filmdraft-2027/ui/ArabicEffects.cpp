@@ -5,6 +5,16 @@
 namespace fd {
 namespace {
 constexpr ArabicPair kPairs[] = {
+    {"Surround Reverb", "صدى محيطي"},
+    {"Loudness Meter", "مقياس الجهارة"},
+    {"Center Input", "دخل الوسط"},
+    {"LFE Input", "دخل LFE"},
+    {"Front Width", "اتساع الأمام"},
+    {"Surround Width", "اتساع المحيط"},
+    {"Center Wet Level", "مستوى الصدى في الوسط"},
+    {"L/R Balance", "توازن يسار/يمين"},
+    {"F/B Balance", "توازن أمام/خلف"},
+    {"Maximum True Peak", "أقصى ذروة حقيقية"},
     {"Shape", "الشكل"},
     {"Time", "الزمن"},
     {"Lights & Glows", "الأضواء والتوهج"},

@@ -719,6 +719,7 @@ Json Track::toJson() const {
 
 namespace {
 constexpr const char* kAutomation[] = {"off", "read", "latch", "touch", "write"};
+constexpr const char* kTrackSounds[] = {"standard", "mono", "surround", "adaptive"};
 
 // A level that has no keyframes is a plain number, as it always was in the file.
 Json levelToJson(const AnimatedProperty<float>& level) { return level.isAnimated() ? level.toJson() : Json(double(level.staticValue())); }
@@ -730,12 +731,31 @@ AnimatedProperty<float> levelFromJson(const Json& j) {
 }
 }  // namespace
 
+Track::Level Track::level(std::string_view name) {
+    if (name == "volume") return {&volumeDb, &heldVolumeDb, -96, 15, 0.1f};
+    if (name == "pan") return {&pan, &heldPan};
+    if (name == "depth") return {&panDepth, &heldDepth};
+    if (name == "center") return {&panCenter, &heldCenter, 0, 1};
+    if (name == "lfe") return {&panLfe, &heldLfe, kNoLfe, 15, 0.1f};
+    return {};
+}
+
 void Track::mixerToJson(Json& j) const {
     j["muted"] = muted;
     j["solo"] = solo;
     j["volumeDb"] = levelToJson(volumeDb);
     j["pan"] = levelToJson(pan);
     if (automation != Automation::Read) j["automation"] = kAutomation[static_cast<int>(automation)];
+    if (sound != audio::TrackSound::Standard) j["sound"] = kTrackSounds[static_cast<int>(sound)];
+    if (!routes.empty()) {
+        Json list = Json::array();
+        for (const std::uint32_t bits : routes) list.push(Json(static_cast<uint64_t>(bits)));
+        j["routes"] = std::move(list);
+    }
+    const auto away = [](const AnimatedProperty<float>& level, float home) { return level.isAnimated() || level.staticValue() != home; };
+    if (away(panDepth, 0)) j["panDepth"] = levelToJson(panDepth);
+    if (away(panCenter, 0)) j["panCenter"] = levelToJson(panCenter);
+    if (away(panLfe, kNoLfe)) j["panLfe"] = levelToJson(panLfe);
     if (output) j["output"] = Json(output);
     if (!sends.empty()) {
         Json list = Json::array();
@@ -765,6 +785,15 @@ void Track::mixerFromJson(const Json& j) {
     automation = Automation::Read;
     for (int i = 0; i < int(std::size(kAutomation)); ++i)
         if (j.at("automation").isString() && j.at("automation").asString() == kAutomation[i]) automation = static_cast<Automation>(i);
+    sound = audio::TrackSound::Standard;
+    for (int i = 0; i < int(std::size(kTrackSounds)); ++i)
+        if (j.at("sound").isString() && j.at("sound").asString() == kTrackSounds[i]) sound = static_cast<audio::TrackSound>(i);
+    routes.clear();
+    for (const Json& bits : j.at("routes").asArray())
+        if (routes.size() < std::size_t(audio::kMostChannels)) routes.push_back(static_cast<std::uint32_t>(bits.asU64(0)));
+    panDepth = levelFromJson(j.at("panDepth"));
+    panCenter = levelFromJson(j.at("panCenter"));
+    panLfe = j.contains("panLfe") ? levelFromJson(j.at("panLfe")) : AnimatedProperty<float>(kNoLfe);
     output = j.at("output").asU64(0);
     sends.clear();
     for (const Json& one : j.at("sends").asArray()) {
@@ -920,6 +949,7 @@ Json Sequence::toJson() const {
     j["fps"] = timeToJson(frameRate.fps);
     j["sampleRate"] = audioFormat.sampleRate;
     j["channels"] = audioFormat.channels;
+    if (multichannel) j["multichannel"] = true;
     j["background"] = valueToJson(background);
     Json v = Json::array(), a = Json::array();
     for (const auto& t : videoTracks) v.push(t->toJson());
@@ -961,6 +991,8 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
     if (s->frameRate.fps.num <= 0) s->frameRate.fps = Rational(30);
     s->audioFormat.sampleRate = static_cast<int>(j.at("sampleRate").asInt(48000));
     s->audioFormat.channels = static_cast<int>(j.at("channels").asInt(2));
+    if (s->audioFormat.channels < 1 || s->audioFormat.channels > audio::kMostChannels) s->audioFormat.channels = 2;
+    s->multichannel = j.at("multichannel").asBool(false);
     valueFromJson(j.at("background"), s->background);
     for (const auto& tj : j.at("videoTracks").asArray()) {
         auto t = Track::fromJson(tj);

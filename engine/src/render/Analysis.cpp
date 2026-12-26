@@ -91,7 +91,7 @@ Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, 
     const Time stop = end.value_or(seq.duration());
     if (stop <= start) return makeError("empty range");
     const AudioFormat fmt = seq.audioFormat;
-    audio::LoudnessMeter meter(fmt.sampleRate, fmt.channels);
+    audio::LoudnessMeter meter(fmt.sampleRate, fmt.channels, seq.mixFormat() == audio::MixFormat::Surround);
     const int64_t total = static_cast<int64_t>(((stop - start) * Rational(fmt.sampleRate)).toDouble());
     const int64_t chunk = fmt.sampleRate; // 1 s
     for (int64_t done = 0; done < total; done += chunk) {
@@ -118,7 +118,7 @@ Result<LoudnessEnvelope> measureEnvelope(Renderer& renderer, const Sequence& seq
     if (end <= start) return makeError("empty range");
     if (hop <= Time{}) return makeError("empty hop");
     const AudioFormat fmt = seq.audioFormat;
-    audio::LoudnessMeter meter(fmt.sampleRate, fmt.channels);
+    audio::LoudnessMeter meter(fmt.sampleRate, fmt.channels, seq.mixFormat() == audio::MixFormat::Surround);
     // The momentary window is 400 ms: feed it the half second before the range first, so its first reading is a
     // reading of what is playing rather than "not enough audio yet".
     const Time warm = Time(Rational(1, 2));

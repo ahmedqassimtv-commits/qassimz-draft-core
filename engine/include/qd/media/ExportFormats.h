@@ -53,6 +53,9 @@ struct ExportFormat {
 
 // The audio-only formats: MP3, WAV, M4A, FLAC, Opus, AIFF - in the order the program lists them.
 const std::vector<ExportFormat>& audioExportFormats();
+// Whether a file of this container and sound coding holds so many channels and says rightly which is which. withoutPlaces:
+// they are the numbered channels of a multichannel mix, which only plain samples can hold without naming speakers.
+bool carriesChannels(const std::string& codec, const std::string& container, int channels, bool withoutPlaces);
 const ExportFormat* findAudioExportFormat(const std::string& id);
 
 // The video formats: container and coding pairs (MP4/MOV/MKV/TS/M4V/AVI/MXF/WebM with H.264/H.265/AV1/VP9/ProRes/

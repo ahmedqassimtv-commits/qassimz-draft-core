@@ -49,6 +49,15 @@ std::string audioUnavailable(const char* codec, const char* container) {
 
 } // namespace
 
+bool carriesChannels(const std::string& codec, const std::string& container, int channels, bool withoutPlaces) {
+    if (channels <= 2) return channels >= 1;
+    const bool plain = codec.rfind("pcm_", 0) == 0;
+    if (withoutPlaces) return plain && channels <= 32 && (container == "wav" || container == "mov" || container == "aiff");
+    if (channels != 6) return false;
+    if (plain) return container == "wav" || container == "mov";  // AIFF, AVI and MXF as written here do not name them
+    return codec == "aac" || codec == "ac3" || codec == "flac" || codec == "libopus";
+}
+
 const std::vector<ExportFormat>& audioExportFormats() {
     static const std::vector<ExportFormat> formats = [] {
         std::vector<ExportFormat> out = {
@@ -58,6 +67,7 @@ const std::vector<ExportFormat>& audioExportFormats() {
             audioFormat("flac", "FLAC · lossless", "flac", "flac", "flac"),
             audioFormat("opus", "Opus · 192 kbit/s", "libopus", "opus", "opus"),
             audioFormat("aiff", "AIFF · 16-bit PCM", "pcm_s16be", "aiff", "aiff"),
+            audioFormat("ac3", "AC-3", "ac3", "ac3", "ac3"),
         };
         // How fine each sample is kept.
         for (auto& f : out) {

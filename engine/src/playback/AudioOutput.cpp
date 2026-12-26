@@ -55,6 +55,7 @@ public:
     T* get() const { return m_p; }
     explicit operator bool() const { return m_p != nullptr; }
     void reset() { if (m_p) { m_p->Release(); m_p = nullptr; } }
+    void swap(Com& other) noexcept { std::swap(m_p, other.m_p); }
 
 private:
     T* m_p = nullptr;
@@ -117,7 +118,20 @@ std::string endpointName(IMMDevice* d) {
 // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, spelled out so no extra import library is needed for it.
 constexpr GUID kFloatSubtype = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
 
-WAVEFORMATEXTENSIBLE floatFormat(AudioFormat f) {
+// The speakers of so many channels, in the order the mix has them.
+DWORD speakersOf(int channels) {
+    constexpr DWORD kTwo = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT, kRear = SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT;
+    switch (channels) {
+    case 1: return SPEAKER_FRONT_CENTER;
+    case 2: return kTwo;
+    case 4: return kTwo | kRear;
+    case 6: return kTwo | SPEAKER_FRONT_CENTER | SPEAKER_LOW_FREQUENCY | kRear;
+    case 8: return kTwo | SPEAKER_FRONT_CENTER | SPEAKER_LOW_FREQUENCY | kRear | SPEAKER_SIDE_LEFT | SPEAKER_SIDE_RIGHT;
+    default: return 0;
+    }
+}
+
+WAVEFORMATEXTENSIBLE floatFormat(AudioFormat f, DWORD speakers) {
     WAVEFORMATEXTENSIBLE w{};
     w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
     w.Format.nChannels = WORD(f.channels);
@@ -127,7 +141,7 @@ WAVEFORMATEXTENSIBLE floatFormat(AudioFormat f) {
     w.Format.nAvgBytesPerSec = w.Format.nSamplesPerSec * w.Format.nBlockAlign;
     w.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
     w.Samples.wValidBitsPerSample = 32;
-    w.dwChannelMask = f.channels == 1 ? SPEAKER_FRONT_CENTER : (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
+    w.dwChannelMask = speakers;
     w.SubFormat = kFloatSubtype;
     return w;
 }
@@ -136,9 +150,11 @@ WAVEFORMATEXTENSIBLE floatFormat(AudioFormat f) {
 // the stats under the mutex.
 class WasapiOutput final : public AudioOutput {
 public:
-    WasapiOutput(AudioFormat format, Pull pull, LatencyChanged latency, std::string deviceId)
-        : m_format(format), m_pull(std::move(pull)), m_latency(std::move(latency)), m_deviceId(std::move(deviceId)) {
+    WasapiOutput(AudioFormat format, audio::MixFormat kind, Pull pull, LatencyChanged latency, std::string deviceId)
+        : m_format(format), m_kind(kind), m_pull(std::move(pull)), m_latency(std::move(latency)), m_deviceId(std::move(deviceId)) {
         m_stats.format = format;
+        m_stats.peak.assign(size_t(std::max(1, format.channels)), 0.0f);
+        m_peaks = m_stats.peak;
         m_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         m_thread = std::thread([this] { run(); });
     }
@@ -180,13 +196,39 @@ private:
             note(hr("IAudioClient", h));
             return false;
         }
-        WAVEFORMATEXTENSIBLE wf = floatFormat(m_format);
+        // The stream has as many channels as the device has outputs, and what goes to each of them is worked out here
+        // (audio::DeviceFold): asked again each time a stream is opened, so another device in the middle of playing gets its own.
+        AudioFormat out = m_format;
+        DWORD speakers = speakersOf(out.channels);
+        {
+            WAVEFORMATEX* mix = nullptr;
+            if (SUCCEEDED(client->GetMixFormat(&mix)) && mix) {
+                if (mix->nChannels >= 1 && mix->nChannels <= audio::kMostChannels && mix->nChannels != out.channels) {
+                    out.channels = mix->nChannels;
+                    speakers = speakersOf(out.channels);
+                    if (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mix->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))
+                        speakers = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(mix)->dwChannelMask;
+                }
+                CoTaskMemFree(mix);
+            }
+        }
+        WAVEFORMATEXTENSIBLE wf = floatFormat(out, speakers);
         const DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                             AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         // 60 ms asked; Windows may give more. It is filled up at every period, so what is played is never later for it
         // (the clock measures what is waiting), and a computer whose every core is making pictures does not break the sound.
         const REFERENCE_TIME bufferHns = 600000;
-        if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferHns, 0, &wf.Format, nullptr))) {
+        h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferHns, 0, &wf.Format, nullptr);
+        if (FAILED(h) && h != AUDCLNT_E_DEVICE_INVALIDATED && out.channels != 2) {  // a driver that takes two channels only
+            Com<IAudioClient> again;
+            if (SUCCEEDED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, again.putVoid()))) {
+                out.channels = 2;
+                wf = floatFormat(out, speakersOf(2));
+                client.swap(again);
+                h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferHns, 0, &wf.Format, nullptr);
+            }
+        }
+        if (FAILED(h)) {
             note(hr("IAudioClient::Initialize", h));
             return false;
         }
@@ -207,29 +249,30 @@ private:
         {
             std::lock_guard lock(m_mutex);
             m_stats.nullDevice = false;
+            m_stats.deviceChannels = out.channels;
             m_stats.device = endpointName(device.get());
             m_stats.latencySec = latency;
             m_stats.lastError.clear();
         }
         if (m_latency) m_latency(latency);
 
+        audio::DeviceFold fold(m_kind, m_format.channels, out.channels);
+        // Neither this nor what it calls here allocates; the figures for the meters are left out of a period in which
+        // somebody is reading them.
         auto fill = [&](UINT32 frames) -> HRESULT {
             if (frames == 0) return S_OK;
             BYTE* data = nullptr;
             HRESULT r = render->GetBuffer(frames, &data);
             if (FAILED(r)) return r;
-            auto* out = reinterpret_cast<float*>(data);
-            const size_t got = m_pull ? m_pull(out, frames) : 0;
-            if (got < frames) std::memset(out + got * size_t(m_format.channels), 0, (frames - got) * size_t(m_format.channels) * 4);
-            // The meters: each channel's peak in this period.
-            const int ch = std::max(1, m_format.channels);
-            std::vector<float> peak(size_t(ch), 0.0f);
-            for (size_t i = 0; i < got * size_t(ch); ++i) peak[i % size_t(ch)] = std::max(peak[i % size_t(ch)], std::fabs(out[i]));
+            fold.pull(reinterpret_cast<float*>(data), frames, m_pull, m_peaks);
             r = render->ReleaseBuffer(frames, 0);
-            std::lock_guard lock(m_mutex);
-            ++m_stats.callbacks;
-            m_stats.framesWritten += frames;
-            m_stats.peak = std::move(peak);
+            ++m_callbacks;
+            m_framesWritten += frames;
+            if (std::unique_lock lock(m_mutex, std::try_to_lock); lock) {
+                m_stats.callbacks = m_callbacks;
+                m_stats.framesWritten = m_framesWritten;
+                std::copy(m_peaks.begin(), m_peaks.end(), m_stats.peak.begin());
+            }
             return r;
         };
         // Where the device really is: the latency reported to the clock is how long the last sample handed over
@@ -364,6 +407,9 @@ private:
     }
 
     AudioFormat m_format;
+    audio::MixFormat m_kind;
+    std::vector<float> m_peaks;  // of the last period: the stream's thread only
+    uint64_t m_callbacks = 0, m_framesWritten = 0;
     Pull m_pull;
     LatencyChanged m_latency;
     std::string m_deviceId;
@@ -409,10 +455,11 @@ std::vector<AudioDeviceInfo> listAudioDevices() {
 }
 
 std::unique_ptr<AudioOutput> AudioOutput::open(AudioFormat format, Pull pull, LatencyChanged latency,
-                                               const std::string& deviceId) {
+                                               const std::string& deviceId, audio::MixFormat kind) {
 #if defined(_WIN32)
-    return std::make_unique<WasapiOutput>(format, std::move(pull), std::move(latency), deviceId);
+    return std::make_unique<WasapiOutput>(format, kind, std::move(pull), std::move(latency), deviceId);
 #else
+    (void)kind;
     (void)pull;
     (void)latency;
     (void)deviceId;
@@ -423,7 +470,7 @@ std::unique_ptr<AudioOutput> AudioOutput::open(AudioFormat format, Pull pull, La
 std::unique_ptr<AudioOutput> AudioOutput::forPlayback(PlaybackEngine& engine, const std::string& deviceId) {
     return open(
         engine.options().audio, [&engine](float* out, size_t frames) { return engine.pullAudio(out, frames); },
-        [&engine](double seconds) { engine.setOutputLatency(seconds); }, deviceId);
+        [&engine](double seconds) { engine.setOutputLatency(seconds); }, deviceId, engine.mixFormat());
 }
 
 Result<std::vector<float>> captureDefaultOutput(double seconds, AudioFormat* format) {

@@ -1,4 +1,5 @@
 // Music made longer and shorter: the beats that are found, the cuts between beats that are alike, and the clip that plays it.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -42,7 +43,91 @@ std::vector<float> song(int rate) {
     }
     return out;
 }
+
+// Harder music: any number of beats to a bar, phrases of odd lengths, a beat that swings or drifts, a melody that never comes
+// back the same, with or without drums, and a hole in the middle.
+struct Tune {
+    const char* name;
+    int bar = 4;
+    double perMinute = 100, swing = 0.5, drift = 0;
+    bool drums = true;
+    double hole = 0;
+    int rate = 22050;
+    std::vector<double> at;  // the beats, seconds
+    std::vector<float> sound;
+
+    void play() {
+        constexpr int A = 45, F = 41, C = 48, G = 43, D = 38, E = 40;
+        const std::vector<int> chords = {A, D, E, A, F, C, G, E, F, G, A, A, F, C, G, E, F, G, A, D, A, E, A, F, C, G, E, F, G, A, F, G, A};
+        const int n = int(chords.size()) * bar;
+        const double beat = 60 / perMinute;
+        double t = 0.1;
+        for (int b = 0; b <= n; ++b) {
+            at.push_back(t);
+            t += beat * (1 + drift * std::sin(9.4 * b / n)) + (hole > 0 && b == n / 2 - 1 ? hole : 0);
+        }
+        sound.assign(std::size_t((at.back() + 0.3) * rate), 0.f);
+        std::minstd_rand any(7);
+        const auto roll = [&any] { return double(any() - 1) / double(std::minstd_rand::max()) * 2 - 1; };
+        const auto add = [&](double when, double seconds, const std::function<double(double)>& wave) {
+            for (std::size_t i = 0, first = std::size_t(when * rate); i < std::size_t(seconds * rate) && first + i < sound.size(); ++i) sound[first + i] += float(wave(double(i) / rate));
+        };
+        const auto pitch = [](double note) { return 2 * 3.14159265358979 * 440 * std::pow(2.0, (note - 69) / 12); };
+        for (int b = 0; b < n; ++b) {
+            const int chord = chords[std::size_t(b / bar)], third = chord == A || chord == D || chord == E ? 15 : 16;
+            const double when = at[std::size_t(b)];
+            if (b % bar == 0)
+                for (const int up : {12, third, 19, 24})
+                    add(when, bar * beat, [&, w = pitch(chord + up)](double q) { return 0.05 * std::min({1.0, q * 40, std::max(0.0, bar * beat - q) * 30}) * std::exp(-q * 0.4) * std::sin(w * q); });
+            constexpr int kScale[] = {0, 2, 3, 5, 7, 8, 10};
+            const double loud = 0.06 + 0.04 * roll();
+            add(when, 0.4, [&, w = pitch(81 + kScale[int((roll() + 1) * 3.49)])](double q) { return loud * std::min(1.0, q * 100) * std::exp(-q * 5) * std::sin(w * q); });
+            if (!drums) {
+                add(when, 0.5, [&, w = pitch(chord + 24 + b % bar * 3)](double q) { return 0.12 * std::min(1.0, q * 200) * std::exp(-q * 6) * std::sin(w * q); });
+                continue;
+            }
+            if (b % bar == 0) add(when, 0.15, [](double q) { return 0.7 * std::exp(-q * 25) * std::sin(377 * q); });
+            else add(when, 0.1, [&](double q) { return 0.35 * std::exp(-q * 35) * roll(); });
+            add(when + beat * swing, 0.06, [&](double q) { return 0.12 * std::exp(-q * 80) * roll(); });
+        }
+    }
+    double beatAt(double t) const {
+        const auto next = std::upper_bound(at.begin(), at.end(), t);
+        if (next == at.begin()) return 0;
+        if (next == at.end()) return double(at.size() - 1);
+        return double(next - at.begin() - 1) + (t - *(next - 1)) / (*next - *(next - 1));
+    }
+};
 }  // namespace
+
+RTEST(a_remix_keeps_the_bar_of_harder_music) {
+    for (Tune tune : {Tune{"swing", 4, 132, 0.667}, Tune{"drift", 4, 96, 0.5, 0.06}, Tune{"waltz", 3, 140}, Tune{"slow waltz", 3, 84}, Tune{"five", 5, 120}, Tune{"no drums", 4, 96, 0.5, 0, false},
+                      Tune{"waltz without drums", 3, 120, 0.5, 0, false}, Tune{"silence", 4, 110, 0.5, 0, true, 5}}) {
+        tune.play();
+        const auto found = audio::beatsOf(tune.sound);
+        RCHECK(found.ok());
+        if (!found) continue;
+        const audio::Beats& b = found.value();
+        int on = 0;
+        for (const double t : b.at) on += std::fabs(tune.beatAt(t) - std::round(tune.beatAt(t))) < 0.12;
+        RCHECK(on >= int(b.at.size()) * 9 / 10);
+        RCHECK(b.bar % tune.bar == 0 && b.place.size() == b.at.size());
+        int joints = 0, right = 0;
+        for (const double times : {0.4, 0.7, 1.5, 2.4})
+            for (const float many : {0.f, 1.f}) {
+                const auto made = audio::remix(b, {b.seconds * times, many, 0.5f});
+                RCHECK(made.ok() && std::fabs(made.value().seconds - b.seconds * times) < 5.5);
+                if (!made) continue;
+                const auto& p = made.value().pieces;
+                for (std::size_t i = 1; i < p.size(); ++i, ++joints) {
+                    const double beats = tune.beatAt(p[i].from) - tune.beatAt(p[i - 1].from + p[i].at - p[i - 1].at);
+                    right += std::fabs(beats - std::round(beats)) < 0.12 && int(std::lround(beats)) % tune.bar == 0;
+                }
+            }
+        if (right != joints) std::printf("  %s: bar %d, %d of %d joints at the same place\n", tune.name, b.bar, right, joints);
+        RCHECK(joints >= 8 && right == joints);
+    }
+}
 
 RTEST(a_remix_cuts_on_the_beat_and_keeps_both_ends) {
     const auto found = audio::beatsOf(song(22050));
@@ -94,6 +179,36 @@ RTEST(a_remix_is_the_same_in_any_pieces) {
     }
     RCHECK(most < 1e-6f && level < 1e-5f);  // no joint is louder or quieter than what lies about it
     RCHECK(std::fabs(whole.value().data()[36000 * 2] - std::sin((36000 + 36000) * 0.01)) < 1e-3);
+}
+
+// As music comes: 44.1 kHz, two channels that are not the same, through the program's own door and out of the mix again.
+RTEST(a_stereo_waltz_at_44100_is_remixed_whole) {
+    if (!mediaBackendAvailable()) return;
+    Tune tune{"waltz", 3, 126};
+    tune.rate = 44100;
+    tune.play();
+    const std::string file = (fs::temp_directory_path() / "qd_remix_waltz.wav").string();
+    {
+        EncodeSettings es;
+        es.audioOnly = true;
+        es.audioCodec = "pcm_s16le";
+        es.audioFormat = AudioFormat{44100, 2};
+        auto w = createMediaWriter(file, es);
+        RCHECK(w.ok());
+        if (!w) return;
+        AudioBuffer a(tune.sound.size(), 2);
+        for (std::size_t i = 0; i < tune.sound.size(); ++i) a.data()[i * 2] = tune.sound[i], a.data()[i * 2 + 1] = i >= 200 ? 0.6f * tune.sound[i - 200] : 0.f;
+        RCHECK(w.value()->writeAudio(a).ok() && w.value()->finish().ok());
+    }
+    qd_project* p = qd_project_new("waltz");
+    const qd_id seq = qd_sequence_add(p, "S", 320, 180, 25, 1), track = qd_track_add(p, seq, 1);
+    const qd_id clip = qd_clip_add_media(p, seq, track, file.c_str(), 0, 0, 0);
+    RCHECK(clip != 0 && qd_remix_listen(p, seq, clip, 1, nullptr, nullptr) == 0 && qd_clip_remix(p, seq, clip, 25, 0.5, 0.5) == 1);
+    const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":0}}";
+    const Json c = Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    const auto& pieces = c.at("remix").at("pieces").asArray();
+    RCHECK(pieces.size() > 1 && std::fabs(c.at("duration").asNumber() - 25) < 5);
+    qd_project_free(p);
 }
 
 RTEST(a_clip_of_music_is_remixed_and_given_back) {

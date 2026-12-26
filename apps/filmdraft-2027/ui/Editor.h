@@ -766,6 +766,7 @@ private:
         int colour = 0;  // its colour, 1..16; label is its short name
         bool video = true, muted = false, locked = false, solo = false, target = false, synced = true;
         double volumeDb = 0, pan = 0;  // Audio Track Mixer
+        std::string sound = "standard";  // what a sound track holds: "mono", "5.1", "adaptive"
         float y = 0, h = 0;  // in the timeline's track area
     };
     struct ClipView {
@@ -1163,14 +1164,14 @@ private:
     static const qd::Json& soundEffects();  // every sound effect: type, name, category
     void paintKnob(const std::string& id, float cx, float cy, float radius, double t, bool fromMiddle, bool live, std::function<void(double)> set,
                    std::function<void()> let, std::function<void()> home, bool ring = false);
-    struct StripLevel { std::array<float, 2> heard{}, now{}, held{}; };
+    struct StripLevel { std::vector<float> heard{0, 0}, now{0, 0}, held{0, 0}; };  // of every channel
     std::map<qd_id, StripLevel> m_stripLevels;
     void paintFader(const std::string& grip, float left, float ft, float fb, double db, const StripLevel& l, std::function<void(double)> put, std::function<void()> let);
     float m_clipMixerX = 0, m_clipMixerY = 0;
     std::set<qd_id> m_clipWrites;  // the tracks whose clips keep what the Clip Mixer's fader does as keyframes
     struct Riding {  // a level that is being written while the sequence plays
         qd_id strip = 0;
-        bool pan = false;
+        std::string level;  // "volume", "pan", and in a 5.1 mix "depth", "center", "lfe"
         int mode = 0;
         double from = 0, last = 0, value = 0;
         std::vector<double> points;  // time, value, time, value...
@@ -1178,8 +1179,15 @@ private:
     };
     std::vector<Riding> m_riding;
     bool m_mixerPlaying = false;
-    void moveLevel(const qd::Json& strip, bool pan, double v);
-    void releaseLevel(qd_id strip, bool pan);
+    void moveLevel(const qd::Json& strip, const std::string& level, double v);
+    void releaseLevel(qd_id strip, std::initializer_list<const char*> levels);
+    static std::vector<std::string> levelsOf(const qd::Json& strip);  // the ones that do something on it
+    // Surround.cpp: where a track stands in a 5.1 mix, which channels it plays into, and how loud what runs through is
+    void paintSurroundTray(const qd::Json& strip, const Rect& r, bool tight);
+    bool openRoutes(qd_id track);
+    void paintRoutes(const Rect& card);
+    void acceptRoutes();
+    static std::string routesName(const qd::Json& strip);
     void endRide(std::size_t i);
     bool mixerTick(bool playing);
     std::chrono::steady_clock::time_point m_mixerSeen{};
@@ -1201,6 +1209,7 @@ private:
         double local = 0;     // the playhead, in the owner's own time
         std::vector<std::string> order;
         std::map<std::string, SoundParam> params;
+        int channels = 2;
     };
     std::optional<SoundView> soundView(qd_id owner, qd_id effect) const;
     void openSoundWindow(qd_id owner, qd_id effect);
@@ -1227,6 +1236,7 @@ private:
     void paintScientific(const SoundView& v, const Rect& r);
     void paintFftFilter(const SoundView& v, const Rect& r);
     void paintMastering(const SoundView& v, const Rect& r);
+    void paintLoudnessMeter(const SoundView& v, const Rect& r);
     float paintFilterLine(const SoundView& v, const Rect& r);
     static std::pair<float, float> soundWindowRoom(const std::string& type);
     void paintDynamicsCurve(const SoundView& v, const Rect& r);
@@ -1974,6 +1984,7 @@ private:
     double reservedRam() const;
     double ownRam() const;  // this program's part of what is left, beside the ones it shares it with  // GB, for the rest of the computer
     void applyMemory();
+    void applyMixdown();  // Preferences > Audio > 5.1 mixdown type
     bool sendsTo(const std::string& screen) const;
     std::vector<Host::Screen> outputs() const;  // the monitors the picture is on now, besides the program's own
     bool m_front = true;
@@ -1994,7 +2005,7 @@ private:
     std::string prefDefault(const std::string& page, const std::string& label, const std::string& boardValue);
     std::map<std::string, PrefPage> m_prefBoards;
     qd::Json m_prefs, m_prefsBefore;
-    void createSequence(const std::string& name, int w, int h, int fpsNum, int fpsDen);
+    void createSequence(const std::string& name, int w, int h, int fpsNum, int fpsDen, const char* mix = "stereo", int channels = 2, const char* sound = "standard");
 
     // ---- the Import and Export pages (Modes.cpp)
     void paintImportPage(const Rect& area);
@@ -2070,7 +2081,7 @@ private:
     void followPlayhead();
     double cutTime(float x) const;
     int labelPref(const std::string& what) const;
-    qd_id addTrack(qd_id sequence, bool video);
+    qd_id addTrack(qd_id sequence, bool video, const char* sound = "standard");
     void paintLabelsPage(const Rect& card);
     Color clipLabel(const ClipView& c) const;  // the colour a clip is drawn in
     std::vector<draftui::MenuItem> labelItems(const std::string& command, int now, const char* none) const;
@@ -2472,7 +2483,10 @@ private:
     bool hasPicture(bool program) const;
     bool drawPicture(bool program, const Rect& r);      // the one takePicture took
     const std::vector<std::uint8_t>& pictureBytes(bool program);  // its pixels, fetched when they are not here yet
-    int m_hear = 0;         // a channel heard alone: 1 left, 2 right
+    int m_hear = 0;         // a channel heard alone: 1 the first, 2 the second... of the mix
+    std::string m_mixFormat = "stereo";  // what the open sequence is mixed to, and into how many channels
+    int m_mixChannels = 2;
+    std::string channelName(int channel) const;  // "L", "LFE", "7"
     bool m_quiet = false;   // nothing is heard, whatever plays
     qd_id m_patchTo[2] = {0, 0};  // the track the Source clip's picture (sound) goes to; 0: the first that is targeted
     std::size_t patchTrack(bool video) const;
@@ -2895,7 +2909,7 @@ private:
     struct ExportRow {
         std::string id, label, group, extension, reason, codec;
         // The sound codings this container takes, as the engine lists them (codec, label), the default first.
-        struct Sound { std::string codec, label; };
+        struct Sound { std::string codec, label; bool surround = false, multichannel = false; };  // whether it holds 5.1, and numbered channels
         std::vector<Sound> audioOptions;
         bool available = false;
         bool hardware = false;
@@ -2905,6 +2919,9 @@ private:
         bool gpuQuality = false;  // the quality counts while the GPU may encode, even when the software encoder has none
     };
     const std::vector<ExportRow>& exportRows();
+    // Channels on the export page: 0 stereo, 1 mono, 2 one file each, 3 as the sequence is mixed; and those this format can be.
+    std::vector<std::pair<int, std::string>> exportChannels(const ExportRow& row) const;
+    qd_id m_exportMixOf = 0;
     std::vector<qd::Json>& exportPresets();  // the person's own, read once
     void writeExportPresets();
     void saveExportPreset(const std::string& name);

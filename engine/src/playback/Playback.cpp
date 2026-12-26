@@ -28,7 +28,6 @@ PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options
     : m_project(std::move(project)), m_seq(std::move(sequence)), m_opt(options),
       m_audioRenderer(*m_project) {
     m_audioRenderer.setMeters(&m_strips);
-    m_meter = audio::LoudnessMeter(m_opt.audio.sampleRate, m_opt.audio.channels);
     {
         std::shared_lock pl(m_project->lock);
         m_fps = m_seq->frameRate.fps;
@@ -36,11 +35,15 @@ PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options
         m_duration = m_seq->duration().toDouble();
         m_revision = m_seq->revision;
         m_opt.audio = m_seq->audioFormat;  // pullAudio delivers the sequence's format
+        m_mixFormat = m_seq->mixFormat();
     }
     if (m_opt.audio.sampleRate <= 0) m_opt.audio.sampleRate = 48000;
     if (m_opt.audio.channels <= 0) m_opt.audio.channels = 2;
     const size_t capFrames = size_t(std::ceil(m_opt.audio.sampleRate * (m_opt.audioAheadSec * 2 + 0.25)));
     m_ring.assign(capFrames * size_t(m_opt.audio.channels), 0.0f);
+    m_scrub.reserve(size_t(m_opt.audio.sampleRate / 20) * size_t(m_opt.audio.channels));
+    m_meter = audio::LoudnessMeter(m_opt.audio.sampleRate, m_opt.audio.channels, m_mixFormat == audio::MixFormat::Surround);
+    m_meter.reserve(4 * 3600);
     m_anchorWall = Clock::now();
     int workers = m_opt.renderWorkers > 0 ? m_opt.renderWorkers : perf::currentProfile().renderWorkers;
     workers = std::clamp(workers, 1, 8);
@@ -431,13 +434,11 @@ size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
     }
     if (heard > 0) { // meter what is actually played, outside the transport lock
         const int ch = m_opt.audio.channels;
-        AudioBuffer b(heard, ch);
-        std::memcpy(b.data(), out, heard * size_t(ch) * sizeof(float));
         std::lock_guard ml(m_meterMutex);
-        m_meter.add(b);
+        m_meter.add(out, heard, ch);
     }
     if (const Heard what = m_ears.load(std::memory_order_relaxed); what != Heard::All) {
-        const std::size_t ch = std::size_t(m_opt.audio.channels), kept = what == Heard::Left ? 0 : what == Heard::Right ? 1 : ch;
+        const std::size_t ch = std::size_t(m_opt.audio.channels), kept = what == Heard::Nothing ? ch : std::size_t(what) - 1;
         for (std::size_t i = 0; i < frames; ++i)
             for (std::size_t c = 0; c < ch; ++c)
                 if (c != kept) out[i * ch + c] = 0;

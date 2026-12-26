@@ -19,6 +19,7 @@
 
 #include "qd/anim/Keyframes.h"
 #include "qd/audio/AudioEffects.h"
+#include "qd/audio/Channels.h"
 #include "qd/audio/Remix.h"
 #include "qd/core/Id.h"
 #include "qd/graph/NodeGraph.h"
@@ -280,6 +281,27 @@ public:
     std::optional<float> heldVolumeDb, heldPan;  // while a hand is on it as it plays; not part of the project
     float volumeAt(Time t) const { return levelAt(volumeDb, heldVolumeDb, t); }
     float panAt(Time t) const { return levelAt(pan, heldPan, t); }
+    // Audio tracks: what the track holds, set when it is made. In a 5.1 mix it also stands between front and rear, sends a
+    // share of its middle to the centre speaker, and feeds the low-frequency channel; in a multichannel mix `routes` says
+    // which channels each of its own goes to (audio::Place).
+    audio::TrackSound sound = audio::TrackSound::Standard;
+    std::vector<std::uint32_t> routes;
+    static constexpr float kNoLfe = -96.0f;
+    AnimatedProperty<float> panDepth = 0.0f, panCenter = 0.0f, panLfe = kNoLfe;  // -1 front .. 1 rear; 0..1; dB
+    std::optional<float> heldDepth, heldCenter, heldLfe;
+    float depthAt(Time t) const { return levelAt(panDepth, heldDepth, t); }
+    float centerAt(Time t) const { return levelAt(panCenter, heldCenter, t); }
+    float lfeAt(Time t) const { return levelAt(panLfe, heldLfe, t); }
+    // A level by its name; null for a name that is none.
+    struct Level {
+        AnimatedProperty<float>* line = nullptr;
+        std::optional<float>* held = nullptr;
+        float least = -1, most = 1, fine = 0.01f;  // what it can be, and how far a thinned line of it may be off
+        explicit operator bool() const { return line != nullptr; }
+        float in(double v) const { return static_cast<float>(std::clamp(v, double(least), double(most))); }
+    };
+    static constexpr std::array<const char*, 5> kLevels{"volume", "pan", "depth", "center", "lfe"};
+    Level level(std::string_view name);
     ObjectId output = 0;      // the submix it plays into; 0: the mix
     std::vector<Send> sends;
     bool solo = false;
@@ -328,6 +350,14 @@ public:
     int width = 1920, height = 1080;
     FrameRate frameRate{Rational(30, 1)};
     AudioFormat audioFormat;
+    // What it is mixed to, chosen when it is made: one channel is mono, two are stereo and six are 5.1, unless they were
+    // asked for as channels without places.
+    bool multichannel = false;
+    audio::MixFormat mixFormat() const {
+        using enum audio::MixFormat;
+        const int n = audioFormat.channels;
+        return multichannel ? Multichannel : n == 1 ? Mono : n == 2 ? Stereo : n == 6 ? Surround : Multichannel;
+    }
     Color background{0, 0, 0, 1};
     std::vector<TrackPtr> videoTracks; // index 0 = bottom (V1)
     std::vector<TrackPtr> audioTracks; // A1, A2...

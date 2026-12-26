@@ -176,6 +176,10 @@ QD_API const char* qd_effects_json(void);   /* {"effects":[{id,name,version,cate
 
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
+/* The same with what its sound is mixed to, which stays as it was made: "stereo", "5.1" (L R C LFE Ls Rs), "mono" or
+ * "multichannel" with 1 to 32 numbered `channels`. qd_sequence_mix tells it back. */
+QD_API qd_id qd_sequence_add_mixed(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den, const char* mix, int channels);
+QD_API const char* qd_sequence_mix(qd_project* p, qd_id seq, int* channels /* may be NULL */);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
 /* Sequence Settings: the frame, its rate and the sound's rate of a sequence, read and changed. Clips keep their times.
  * scale_motion 1: positions keep their place in the frame in proportion. One undo step. Any pointer may be NULL. */
@@ -192,6 +196,16 @@ QD_API double qd_sequence_duration(qd_project* p, qd_id seq);
 /* The sequence's tracks, top to bottom per kind: [{"id","kind":"video"|"audio","name","muted","locked"}] */
 QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
 QD_API qd_id qd_track_add(qd_project* p, qd_id seq, int track_type);
+/* An audio track that holds "standard" sound (one or two channels), "mono", "5.1", or "adaptive": every channel of a clip
+ * kept apart. It cannot be made another kind later. */
+QD_API qd_id qd_track_add_sound(qd_project* p, qd_id seq, const char* sound);
+/* Track Output Channel Assignments, in a multichannel mix: for each channel of the track (two of a standard or a mono
+ * one, its balance between them) the channels of the mix it plays into, bit 0 the first. count 0: each into its own number. */
+QD_API int qd_track_set_routes(qd_project* p, qd_id seq, qd_id track, const unsigned* channels, int count);
+/* 5.1 heard, nested or written in two channels or one: 0 front, 1 front and rear, 2 front and LFE, 3 front, rear and LFE.
+ * One setting for the whole program. */
+QD_API int qd_mixdown(void);
+QD_API int qd_mixdown_set(int how);
 /* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked"; and "automation" of a strip of
  * the mixer (see qd_mixer_json). Returns 1 or 0. */
 QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value);
@@ -200,7 +214,8 @@ QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop,
 QD_API int qd_track_remove(qd_project* p, qd_id seq, qd_id track);
 /* ---- Audio Track Mixer. A strip is an audio track, a submix (tracks and other submixes play into it) or the mix, in
  * which everything ends; `track` below is the id of any of them. Every change is one undo step. */
-/* "volume" (dB, -96..15) or "pan" (-1 left .. 1 right). Of a level with keyframes, all of them move by the same amount. */
+/* "volume" (dB, -96..15) or "pan" (-1 left .. 1 right); in a 5.1 mix also "depth" (-1 front .. 1 rear), "center" (0..1, the
+ * share of the middle that the centre speaker plays) and "lfe" (dB, -96 none .. 15). Of a level with keyframes, all of them move by the same amount. */
 QD_API int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value);
 /* A hand on a level while it plays: heard at once, over its keyframes, and not part of the project. hold 0 lets go. */
 QD_API int qd_track_hold_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value, int hold);
@@ -217,6 +232,8 @@ QD_API int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, q
                              int muted, int pre_fader);
 /* The strips from left to right, with their levels at `time`: [{"id","kind":"track"|"submix"|"mix","name","label","muted",
  * "solo","volumeDb","pan","stillVolumeDb","stillPan" (without keyframes),"volumeAnimated","panAnimated","automation":0 off,1 read,2 latch,3 touch,4 write,"output",
+ * "panner":"balance"|"surround"|"none" (what its balance does here),"sound","channels" (of the strip),"mixFormat","mixChannels",
+ * with "surround" also "depth","center","lfe" and their "still..." and "...Animated"; tracks of a multichannel mix: "routes":[bits],
  * "sends":[{"to","volumeDb","pan","muted","preFader"}],"effects":[as clip.get's audioEffects]}] */
 QD_API const char* qd_mixer_json(qd_project* p, qd_id seq, double time);
 
@@ -491,7 +508,7 @@ QD_API void qd_playback_set_paused_quality(qd_playback* pb, float quality); /* s
 QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
 QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* 1: a chequered floor where nothing covers the frame; 2: nothing there, so that the picture's alpha can be read */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
-/* What reaches the ears: 0 everything, 1 the left channel alone, 2 the right, 3 nothing. The meters and exports are as they were. */
+/* What reaches the ears: 0 everything, 1 the first channel alone, 2 the second, 3 nothing, 4 the third, 5 the fourth and on. The meters and exports are as they were. */
 QD_API void qd_playback_hear(qd_playback* pb, int what);
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
 /* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
@@ -890,7 +907,7 @@ typedef struct qd_export_options {
     const char* video_profile; /* H.264: "baseline", "main" or "high" ("" = the encoder's choice) */
     int width;           /* the file's width when smaller than the sequence's (the height follows); 0 = the sequence's */
     int audio_sample_rate; /* Hz; 0 = the sequence's */
-    int audio_channels;  /* 1 or 2; 0 = the sequence's */
+    int audio_channels;  /* 1, 2, or as many as the sequence is mixed to; 0 = the sequence's. What a coding cannot hold is written in two */
     int use_previews;    /* 1 = take the rendered previews where there are any */
     int no_audio;        /* 1 = a video file with its picture and no sound */
     const char* extras;  /* JSON: what is put on for this file alone (engine/include/qd/media/ExportQueue.h lists it) */
@@ -1010,6 +1027,10 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
  * `bins` levels in dBFS, evenly spaced by ratio from 20 Hz to 20 kHz. owner: the clip or the audio track the effect is on.
  * Returns bins, or 0 when nothing can be told there (a submix, the mix, a moment without sound). */
 QD_API int qd_sound_spectrum(qd_project* p, qd_id seq, qd_id owner, qd_id effect, double time, int after, float* db, int bins);
+/* What a Loudness Meter in the chain of a clip or a strip has read at `time` (seconds into the clip, or of the sequence) of
+ * the sound that runs through it as it plays: {"momentary","shortTerm","integrated" (LUFS),"range" (LU),"truePeak" (dBTP),
+ * "maxMomentary","maxShortTerm","seconds"}; what cannot be told yet is left out. start_over 1: it begins anew. */
+QD_API const char* qd_loudness_meter_json(qd_project* p, qd_id seq, qd_id owner, qd_id effect, double time, int start_over);
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 

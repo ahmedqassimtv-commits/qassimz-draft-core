@@ -107,6 +107,7 @@ std::optional<Editor::SoundView> Editor::soundView(qd_id owner, qd_id effect) co
             const auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
             if (!r || !take(r.value().at("result").at("audioEffects"))) return std::nullopt;
             v.local = std::clamp(m_position - c.start, 0.0, c.duration);
+            if (c.track < m_tracks.size() && m_tracks[c.track].sound == "5.1") v.channels = 6;
             v.place = (c.track < m_tracks.size() ? m_tracks[c.track].label + ", " : std::string()) + c.name;
             return v;
         }
@@ -117,6 +118,7 @@ std::optional<Editor::SoundView> Editor::soundView(qd_id owner, qd_id effect) co
         if (s.at("id").asU64(0) == owner) {
             if (!take(s.at("effects"))) return std::nullopt;
             v.local = m_position;
+            v.channels = int(s.at("channels").asNumber(2));
             v.place = s.at("name").asString();
             return v;
         }
@@ -371,6 +373,7 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
     else if (v.type == "afx.scientific_filter") paintScientific(v, body);
     else if (v.type == "afx.fft_filter") paintFftFilter(v, body);
     else if (v.type == "afx.mastering") paintMastering(v, body);
+    else if (v.type == "afx.loudness_meter") paintLoudnessMeter(v, body);
     else {
         std::vector<std::pair<std::string, audiofx::Limits>> has;
         for (const auto& key : v.order) has.emplace_back(key, v.params.at(key).limits);
@@ -410,7 +413,12 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
             if (!m_nextHits[i].wheel) m_nextHits[i].wheel = [this, effect = effect](float notches, unsigned) { m_soundScroll[effect] -= notches * 44; };
 
     m_c->fillRect({b.x, b.bottom() - 25, b.w, 1}, T(C::barBorder));
-    text("In: L, R  |  Out: L, R", {b.x + 14, b.bottom() - 19, 240, 13}, 11, C::textFaint);
+    {   // the channels that run through it
+        std::string which = v.channels == 1 ? "1" : "L, R";
+        if (v.channels == 6 && m_mixFormat != "multichannel") which = "L, R, C, LFE, Ls, Rs";
+        else if (v.channels > 2) which = "1\u2013" + std::to_string(v.channels);
+        text("In: " + which + "  |  Out: " + which, {b.x + 14, b.bottom() - 19, b.w - 160, 13}, 11, C::textFaint);
+    }
     text(timecode(v.local, m_fps), {b.right() - 134, b.bottom() - 19, 120, 13}, 11, C::textFaint, 400, 2, true);
 }
 

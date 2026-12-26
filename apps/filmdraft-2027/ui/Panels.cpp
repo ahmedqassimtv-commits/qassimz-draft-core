@@ -86,10 +86,10 @@ int Editor::labelPref(const std::string& what) const {
 }
 
 // A new track, in the colour Preferences > Labels gives new tracks. Adding and colouring are one step to undo.
-qd_id Editor::addTrack(qd_id sequence, bool video) {
+qd_id Editor::addTrack(qd_id sequence, bool video, const char* sound) {
     const int colour = labelPref(video ? "New video tracks" : "New audio tracks");
     if (colour) qd_history_group(m_project, 1, nullptr);
-    const qd_id track = qd_track_add(m_project, sequence, video ? QD_TRACK_VIDEO : QD_TRACK_AUDIO);
+    const qd_id track = video ? qd_track_add(m_project, sequence, QD_TRACK_VIDEO) : qd_track_add_sound(m_project, sequence, sound);
     if (track && colour) qd_track_set_label(m_project, sequence, track, colour);
     if (colour) qd_history_group(m_project, 0, nullptr);
     return track;
@@ -2554,12 +2554,14 @@ void Editor::paintTools(const Rect& b) {
 
 // ---------------------------------------------------------------- Audio Meters (Main): 0 to -60 dB, held peaks
 void Editor::paintMeters(const Rect& b) {
-    // Two bars and their scale beside them; over each a lamp that is lit once the sound has gone past full scale, and
-    // under it the channel's letter. A strip too narrow for both keeps the bars and drops the scale's marks.
+    // A bar for each channel and their scale beside them; over each a lamp that is lit once the sound has gone past full
+    // scale, and under it the channel's letter. A strip too narrow for both keeps the bars and drops the scale's marks.
+    const int channels = int(m_peaks.size());
+    const float gap = channels > 8 ? 0.5f : 1.f;
     const float lamp = b.y + S::stripTop, top = lamp + 9, bottom = b.bottom() - 52, h = bottom - top;
-    const bool scale = b.w >= 46;
-    const float scaleW = scale ? 34.f : 12.f, barW = std::clamp((b.w - scaleW - S::stripInset) / 2 - 1, 5.f, 18.f);
-    const float x0 = std::round(b.x + std::max(4.f, (b.w - scaleW - 2 * barW - 1) / 2)), sx = x0 + 2 * barW + 4;
+    const bool scale = b.w >= 46 && (b.w - 34 - S::stripInset) / float(channels) - gap >= 5;
+    const float scaleW = scale ? 34.f : 12.f, barW = std::clamp((b.w - scaleW - S::stripInset) / float(channels) - gap, channels > 2 ? 0.8f : 5.f, 18.f), all = float(channels) * (barW + gap) - gap;
+    const float x0 = std::round(b.x + std::max(4.f, (b.w - scaleW - all) / 2)), sx = x0 + all + 3;
     const auto yOf = [&](double db) { return top + float(std::clamp(-db / 60.0, 0.0, 1.0)) * h; };
     for (int db = 0; db > -60; db -= h > 330 ? 1 : 2) {
         const bool named = db % 6 == 0;
@@ -2567,8 +2569,9 @@ void Editor::paintMeters(const Rect& b) {
         if (named && scale) text(std::to_string(db), {sx + 7, yOf(db) - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
     }
     if (scale) text("dB", {sx + 7, bottom - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
-    for (int ch = 0; ch < 2; ++ch) {
-        const float x = x0 + float(ch) * (barW + 1), held = m_peakHold[std::size_t(ch)], v = m_peaks[std::size_t(ch)];
+    float named = -100;
+    for (int ch = 0; ch < channels; ++ch) {
+        const float x = x0 + float(ch) * (barW + gap), held = m_peakHold[std::size_t(ch)], v = m_peaks[std::size_t(ch)];
         m_c->fillRect({x, lamp, barW, 7}, T(held >= 0.9999f ? C::meterRed : C::meterBack));
         m_c->fillRect({x, top, barW, h}, T(C::meterBack));
         if (v > 1e-5f) {
@@ -2578,16 +2581,22 @@ void Editor::paintMeters(const Rect& b) {
             if (y < yr) m_c->fillRect({x, y, barW, yr - y}, T(C::meterRed));
         }
         if (held > 1e-5f) m_c->fillRect({x, yOf(20 * std::log10(held)) - 1, barW, 2}, T(C::peak));
-        text(ch ? "R" : "L", {x - 5, bottom + 9, barW + 10, 12}, 9.5f, C::textMuted, 600, 1);
+        const std::string name = channelName(ch);
+        const float size = channels > 2 ? 8.f : 9.5f, wide = measure(name, size, 600), at = x + barW / 2 - wide / 2;
+        const bool own = at - named >= 2;  // letters that would touch take turns on two lines
+        text(name, {at - 6, bottom + (own ? 4 : 13) + (channels > 2 ? 0 : 5), wide + 12, 11}, size, C::textMuted, 600, 1);
+        if (own) named = at + wide;
         // Heard alone, one channel at a time: the ears only, the mix stays as it is.
-        const Rect solo{x + barW / 2 - 7, bottom + 25, 14, 14};
-        const std::string id = ch ? "meters:solo:R" : "meters:solo:L";
+        const float key = std::min(14.f, barW + gap);
+        const Rect solo{x + barW / 2 - key / 2, bottom + 25, key, 14};
+        const std::string id = channels > 2 ? "meters:solo:" + std::to_string(ch + 1) : ch ? "meters:solo:R" : "meters:solo:L";
         const bool on = m_hear == ch + 1;
         if (on) m_c->fillRoundRect(solo, 3, T(C::peak));
         else hoverGround(id, solo, 3, C::hoverFill);
-        text("S", {solo.x, solo.y + 1, 14, 12}, 9.5f, on ? C::onAccent : C::textMuted, 600, 1);
+        if (key >= 8) text("S", {solo.x, solo.y + 1, key, 12}, 9.5f, on ? C::onAccent : C::textMuted, 600, 1);
+        else if (key >= 3) m_c->fillRect({solo.x + 0.5f, solo.y + 5, key - 1, 4}, T(on ? C::onAccent : C::controlRaised));
         auto& sh = hit(solo, id);
-        sh.tip = shownText(ch ? "Hear the right channel alone" : "Hear the left channel alone");
+        sh.tip = channels > 2 ? shownText("Solo") + " " + name : shownText(ch ? "Hear the right channel alone" : "Hear the left channel alone");
         sh.down = [this, ch](const Mouse&) { m_hear = m_hear == ch + 1 ? 0 : ch + 1; };
     }
 }

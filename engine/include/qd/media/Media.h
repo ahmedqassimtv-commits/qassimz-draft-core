@@ -172,6 +172,7 @@ struct EncodeSettings {
     int64_t audioBitrate = 192'000;
     int audioSampleRate = 0;  // the file's own rate and channels; 0 = the sound as it comes (audioFormat)
     int audioChannels = 0;
+    bool withoutPlaces = false;  // the channels are numbered ones, and the file names no speakers for them
     std::map<std::string, std::string> metadata;  // written into the file: title, artist, copyright, comment ...
     int level = 0;  // H.264 and HEVC, times ten (41 = 4.1); 0 = as the size and the rate need
     int gop = 0;  // keyframe interval in frames; 0 = 2 seconds. Proxies use short GOPs for fast seeking.

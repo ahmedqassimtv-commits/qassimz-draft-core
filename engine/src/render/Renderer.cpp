@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "qd/audio/Remix.h"
+#include "qd/media/ExportFormats.h"
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/BitmapFont.h"
 #include "qd/image/FrameInterp.h"
@@ -1123,12 +1124,44 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
 }
 
 Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_t frames) {
-    if (m_project.audioPreview && m_useAudioPreview)
+    // A meter in the chain has to hear the sound, so what was mixed ahead of time is not played past it.
+    const auto measured = [](const Sequence& s) {
+        const auto meter = [](const std::vector<AudioEffectPtr>& chain) { return std::ranges::any_of(chain, [](const AudioEffectPtr& e) { return e->enabled() && e->type() == "afx.loudness_meter"; }); };
+        for (const auto* list : {&s.videoTracks, &s.audioTracks, &s.submixes})
+            for (const auto& t : *list)
+                if (meter(t->audioEffects) || std::ranges::any_of(t->clips, [&](const ClipPtr& c) { return meter(c->audioEffects); })) return true;
+        return meter(s.mix->audioEffects);
+    };
+    if (m_project.audioPreview && m_useAudioPreview && !measured(seq))
         if (auto ready = m_project.audioPreview->read(m_project, seq, start, frames)) return std::move(*ready);
     return renderAudio(seq, start, frames, seq.audioFormat, true);
 }
 
+// How many channels of a clip are read before anything is done to them: two on a standard track, whatever the file has;
+// all of them on a track that keeps them apart.
+int Renderer::clipChannels(const Track& track, const Clip& clip) {
+    using audio::TrackSound;
+    if (track.sound == TrackSound::Standard || track.sound == TrackSound::Mono) return 2;
+    int has = 2;
+    if (clip.kind == Clip::Kind::Media) {
+        if (auto reader = mediaReader(clip.mediaPath)) has = std::max(1, reader.value()->info().channels);
+    } else if (clip.kind == Clip::Kind::Nested) {
+        if (const SequencePtr inside = m_project.findSequence(clip.nestedSequence)) has = inside->audioFormat.channels;
+    }
+    if (track.sound == TrackSound::Surround) return has <= 2 ? has : 6;
+    return std::clamp(has, 1, audio::kMostChannels);
+}
+
 Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_t frames, const AudioFormat& fmt, bool master) {
+    // A sequence is always mixed to its own channels, and what was made of them is what another number of channels is made of.
+    const int own = std::clamp(seq.audioFormat.channels, 1, audio::kMostChannels);
+    const audio::MixFormat format = seq.mixFormat();
+    if (fmt.channels != own) {
+        auto mixed = renderAudio(seq, start, frames, {fmt.sampleRate, own}, master);
+        return mixed ? Result<AudioBuffer>(audio::folded(mixed.value(), format, fmt.channels)) : mixed;
+    }
+    const bool stereo = format == audio::MixFormat::Stereo;
+    const audio::Mixdown how = audio::mixdown();
     AudioBuffer mix(frames, fmt.channels);
     const Time end = start + Rational(static_cast<int64_t>(frames), fmt.sampleRate);
     const int64_t seqStartSample = static_cast<int64_t>(std::llround(start.toDouble() * fmt.sampleRate));
@@ -1161,14 +1194,50 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
     };
     const bool metered = m_meters && master && t_nestDepth == 0;
     MixMeters::Levels levels;
+    // Through a level and a place that may both be moving: worked out at every kStep samples of the sequence and straight in
+    // between, so it comes out the same however the sequence is cut into blocks.
+    const auto along = [&](AudioBuffer& out, const AudioBuffer& sound, const auto& sharesAt) {
+        constexpr int64_t kStep = 256;
+        const auto at = [&](int64_t sample) { return sharesAt(Rational(sample, fmt.sampleRate)); };
+        int64_t cell = seqStartSample / kStep - (seqStartSample < 0 && seqStartSample % kStep ? 1 : 0);
+        audio::Shares a = at(cell * kStep);
+        for (std::size_t done = 0; done < frames; ++cell) {
+            const audio::Shares b = at((cell + 1) * kStep);
+            const int64_t in = seqStartSample + static_cast<int64_t>(done) - cell * kStep;
+            const std::size_t n = std::min(frames - done, static_cast<std::size_t>(kStep - in));
+            a.add(out.data() + done * std::size_t(out.channels()), sound.data() + done * std::size_t(sound.channels()), n, &b,
+                  static_cast<float>(in) / float(kStep), static_cast<float>(in + static_cast<int64_t>(n)) / float(kStep));
+            a = b;
+            done += n;
+        }
+    };
+    const auto scaled = [](audio::Shares s, float g) {
+        for (float& v : s.share) v *= g;
+        return s;
+    };
     // A strip's sound, with its effects done, through its volume and pan to where it goes.
-    const auto deliver = [&](const Track& strip, const AudioBuffer& sound) {
+    const auto deliver = [&](const Track& strip, const AudioBuffer& sound, bool track) {
         AudioBuffer out(frames, fmt.channels);
-        audio::mixInto(out, sound, audio::dbToGain(strip.volumeAt(start)), audio::dbToGain(strip.volumeAt(end)), strip.panAt(start));
+        const audio::TrackSound kind = track ? strip.sound : audio::TrackSound::Adaptive;  // a submix has the channels of the mix
+        const bool plain = stereo && (kind == audio::TrackSound::Standard || kind == audio::TrackSound::Adaptive);
+        const auto place = [&](Time t) {
+            const float low = strip.lfeAt(t);
+            return audio::placeShares(kind, format, fmt.channels,
+                                      {strip.panAt(t), strip.depthAt(t), strip.centerAt(t), low <= Track::kNoLfe ? 0.0f : audio::dbToGain(low), track ? std::span<const std::uint32_t>(strip.routes) : std::span<const std::uint32_t>()}, how);
+        };
+        if (plain) audio::mixInto(out, sound, audio::dbToGain(strip.volumeAt(start)), audio::dbToGain(strip.volumeAt(end)), strip.panAt(start));
+        else along(out, sound, [&](Time t) { return scaled(place(t), audio::dbToGain(strip.volumeAt(t))); });
         for (const Send& s : strip.sends)
             if (AudioBuffer* to = s.muted ? nullptr : entry(s.to)) {
                 const float g = audio::dbToGain(s.volumeDb);
-                audio::mixInto(*to, s.preFader ? sound : out, g, g, s.pan);
+                if (plain || (stereo && !s.preFader)) {
+                    audio::mixInto(*to, s.preFader ? sound : out, g, g, s.pan);
+                } else if (!s.preFader) {
+                    audio::mixInto(*to, out, g, g);
+                } else {  // before the volume, and at its own balance in front of the middle
+                    const audio::Shares shares = scaled(audio::placeShares(kind, format, fmt.channels, {.pan = s.pan, .depth = -1, .routes = strip.routes}, how), g);
+                    shares.add(to->data(), sound.data(), frames);
+                }
             }
         if (metered) levels.push_back({strip.id, MixMeters::peaksOf(out)});
         AudioBuffer* submix = strip.output ? entry(strip.output) : nullptr;
@@ -1178,7 +1247,8 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
 
     auto mixTrack = [&](const Track& track) -> Result<void> {
         if (track.muted || (anySolo && !alone(track))) return {};
-        AudioBuffer bus(frames, fmt.channels);
+        const int wide = audio::trackChannels(track.sound, fmt.channels);
+        AudioBuffer bus(frames, wide);
         bool hasSignal = false;
         for (const auto& clip : track.clips) {
             if (!clip->enabled || !clip->useAudio || clip->kind == Clip::Kind::Generator) continue;
@@ -1221,18 +1291,20 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                 }
                 if (!reader.value()->info().hasAudio) continue;
             }
+            const int ch = clipChannels(track, *clip);
+            const AudioFormat asked{fmt.sampleRate, ch};
             // Where the clip itself stops, inside this stretch.
             const int64_t own = std::clamp(static_cast<int64_t>(std::llround(((ownEnd - start) * Rational(fmt.sampleRate)).toDouble())), i0, i1);
-            auto buf = own > i0 ? clipAudio(*clip, os, static_cast<size_t>(own - i0), fmt) : Result<AudioBuffer>(AudioBuffer(0, fmt.channels));
+            auto buf = own > i0 ? clipAudio(*clip, os, static_cast<size_t>(own - i0), asked) : Result<AudioBuffer>(AudioBuffer(0, ch));
             if (!buf) return buf.error();
             if (own < i1) {
-                AudioBuffer rung(static_cast<size_t>(i1 - i0), fmt.channels);
+                AudioBuffer rung(static_cast<size_t>(i1 - i0), ch);
                 std::copy(buf.value().samples().begin(), buf.value().samples().end(), rung.data());
                 buf = std::move(rung);
             }
-            if (clip->channels != Clip::Channels::AsRecorded && fmt.channels >= 2) {
+            if (clip->channels != Clip::Channels::AsRecorded && ch == 2) {
                 float* s = buf.value().data();
-                for (size_t k = 0; k < buf.value().frames(); ++k, s += fmt.channels) {
+                for (size_t k = 0; k < buf.value().frames(); ++k, s += 2) {
                     const float l = s[0], r = s[1];
                     using C = Clip::Channels;
                     s[0] = clip->channels == C::LeftOnBoth ? l : clip->channels == C::Mono ? (l + r) * 0.5f : r;
@@ -1245,7 +1317,7 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             }
             float g0 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(os)));
             float g1 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(oe)));
-            AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
+            AudioBuffer slice(static_cast<size_t>(i1 - i0), ch);
             audio::mixInto(slice, buf.value(), g0, g1, clip->pan);
             if (clip->fadeIn > Time{} || clip->fadeOut > Time{}) {  // a sine keeps the loudness of a fade even
                 float* sd = slice.data();
@@ -1257,7 +1329,7 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                     if (t >= in && t <= length - out) continue;
                     const double v = std::clamp(std::min(in > 0 ? t / in : 1.0, out > 0 ? (length - t) / out : 1.0), 0.0, 1.0);
                     const float g = static_cast<float>(std::sin(v * 1.5707963267948966));
-                    for (int c = 0; c < fmt.channels; ++c) sd[k * static_cast<size_t>(fmt.channels) + static_cast<size_t>(c)] *= g;
+                    for (int c = 0; c < ch; ++c) sd[k * static_cast<size_t>(ch) + static_cast<size_t>(c)] *= g;
                 }
             }
             // The crossfades it is in (Constant Gain, Constant Power, Exponential Fade).
@@ -1269,11 +1341,18 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                     if (x.in ? at >= 1 : at <= 0) continue;
                     float outG = 1.0f, inG = 1.0f;
                     audioTransitionGains(x.how->type, static_cast<float>(at), outG, inG);
-                    for (int c = 0; c < fmt.channels; ++c) sd[k * static_cast<size_t>(fmt.channels) + static_cast<size_t>(c)] *= x.in ? inG : outG;
+                    for (int c = 0; c < ch; ++c) sd[k * static_cast<size_t>(ch) + static_cast<size_t>(c)] *= x.in ? inG : outG;
                 }
             }
-            float* d = bus.data() + i0 * fmt.channels;
-            for (size_t k = 0; k < slice.samples().size(); ++k) d[k] += slice.samples()[k];
+            float* d = bus.data() + i0 * wide;
+            if (ch == wide) {
+                for (size_t k = 0; k < slice.samples().size(); ++k) d[k] += slice.samples()[k];
+            } else {  // a file with other channels than the track: 5.1 as such, any others without places
+                const bool places = track.sound == audio::TrackSound::Surround || (ch == 6 && wide <= 2);
+                audio::Shares shares = audio::foldShares(places ? audio::MixFormat::Surround : audio::MixFormat::Multichannel, ch, wide, how);
+                if (ch == 1 && format == audio::MixFormat::Multichannel) shares.at(1, 0) = 0;  // one channel stays one: its routes say where it goes
+                shares.add(d, slice.data(), slice.frames());
+            }
             hasSignal = true;
         }
         // Track inserts run even on silence so reverb/delay tails ring out naturally.
@@ -1282,7 +1361,7 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             hasSignal = true;
         }
         if (!hasSignal) return {};
-        deliver(track, bus);
+        deliver(track, bus, true);
         return {};
     };
 
@@ -1297,15 +1376,24 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
         runAudioChain(strip.audioEffects, into[i], fmt.sampleRate, seqStartSample, start);
         const AudioBuffer sound = std::move(into[i]);
         into[i] = AudioBuffer();
-        deliver(strip, sound);
+        deliver(strip, sound, false);
     }
     const Track& last = *seq.mix;
     if (last.muted) mix.clear();
     if (!last.audioEffects.empty()) runAudioChain(last.audioEffects, mix, fmt.sampleRate, seqStartSample, start);
     const float v0 = last.volumeAt(start), v1 = last.volumeAt(end), turn = last.panAt(start);
-    if (v0 != 0 || v1 != 0 || turn != 0) {
+    if (v0 != 0 || v1 != 0 || turn != 0 || (!stereo && last.volumeDb.isAnimated())) {
         AudioBuffer out(frames, fmt.channels);
-        audio::mixInto(out, mix, audio::dbToGain(v0), audio::dbToGain(v1), turn);
+        if (stereo) {
+            audio::mixInto(out, mix, audio::dbToGain(v0), audio::dbToGain(v1), turn);
+        } else {
+            along(out, mix, [&](Time t) {
+                audio::Shares same;
+                same.from = same.to = fmt.channels;
+                for (int c = 0; c < fmt.channels; ++c) same.at(c, c) = audio::dbToGain(last.volumeAt(t));
+                return same;
+            });
+        }
         mix = std::move(out);
     }
     if (master) audio::softClip(mix);
@@ -1324,19 +1412,41 @@ std::string channelPath(const std::string& path, int channel, int channels) {
     return path.substr(0, at) + "_" + name + path.substr(at);
 }
 
+namespace {
+// Puts what the sequence is mixed to, and what the file is to have of it, into the settings. A stereo sequence is written as
+// it always was. Returns how many channels the mix is folded into before the writer gets it.
+int soundOfFile(const Sequence& seq, EncodeSettings& es, const std::string& path) {
+    es.audioFormat = seq.audioFormat;
+    const int own = seq.audioFormat.channels;
+    if (seq.mixFormat() == audio::MixFormat::Stereo) {
+        es.audioChannels = std::min(es.audioChannels, 2);
+        return own;
+    }
+    const bool numbered = seq.mixFormat() == audio::MixFormat::Multichannel;
+    int wanted = es.audioChannels > 0 ? std::min(es.audioChannels, std::max(2, own)) : own;
+    std::string box = es.container;
+    if (const std::size_t dot = path.find_last_of('.'); box.empty() && dot != std::string::npos) box = path.substr(dot + 1);
+    if (wanted > 2 && (wanted != own || !carriesChannels(es.audioCodec.empty() ? "aac" : es.audioCodec, box, wanted, numbered))) wanted = 2;
+    es.withoutPlaces = numbered && wanted > 2;
+    es.audioFormat.channels = wanted;
+    es.audioChannels = 0;
+    return wanted;
+}
+}  // namespace
+
 Result<void> Renderer::exportAudioOnly(const Sequence& seq, const std::string& path, ExportOptions opts) {
     EncodeSettings es = opts.encode;
     es.audioOnly = true;
     es.withAudio = true;
-    es.audioFormat = seq.audioFormat;
     // One file, or one for each channel.
-    const int channels = es.audioFormat.channels;
+    const int channels = es.separateChannels ? seq.audioFormat.channels : soundOfFile(seq, es, path);
+    if (es.separateChannels) es.audioFormat = seq.audioFormat;
     const bool apart = es.separateChannels && channels > 1;
     if (apart) es.audioFormat.channels = es.audioChannels = 1;
     std::vector<std::unique_ptr<MediaWriter>> writers;
     std::vector<std::string> written;
     for (int c = 0; c < (apart ? channels : 1); ++c) {
-        written.push_back(apart ? channelPath(path, c, channels) : path);
+        written.push_back(apart ? channelPath(path, c, seq.mixFormat() == audio::MixFormat::Multichannel ? -channels : channels) : path);
         auto one = createMediaWriter(written.back(), es);
         if (!one) return one.error();
         writers.push_back(std::move(one.value()));
@@ -1370,7 +1480,7 @@ Result<void> Renderer::exportAudioOnly(const Sequence& seq, const std::string& p
         if (!ab) return ab.error();
         for (std::size_t c = 0; c < writers.size(); ++c) {
             if (!apart) {
-                if (auto r = writers[c]->writeAudio(ab.value()); !r) return r;
+                if (auto r = writers[c]->writeAudio(ab.value().channels() == channels ? ab.value() : audio::folded(ab.value(), seq.mixFormat(), channels)); !r) return r;
                 continue;
             }
             AudioBuffer one(std::size_t(n), 1);
@@ -1433,7 +1543,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         es.height = seq.height;
     }
     es.frameRate = seq.frameRate;
-    es.audioFormat = seq.audioFormat;
+    const int soundChannels = soundOfFile(seq, es, path);
     auto writerR = createMediaWriter(path, es);
     if (!writerR) return writerR.error();
     auto& writer = *writerR.value();
@@ -1609,7 +1719,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
                 auto ab = renderAudio(seq, opts.rangeStart + Rational(samplesWritten, seq.audioFormat.sampleRate),
                                       static_cast<size_t>(n));
                 if (!ab) return ab.error();
-                if (auto r = writer.writeAudio(ab.value()); !r) return r;
+                if (auto r = writer.writeAudio(ab.value().channels() == soundChannels ? ab.value() : audio::folded(ab.value(), seq.mixFormat(), soundChannels)); !r) return r;
                 samplesWritten = target;
             }
         }

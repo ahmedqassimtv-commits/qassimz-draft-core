@@ -71,7 +71,7 @@ Result<void> applyPageSettings(const ExportJobRequest& req, const ExportFormat& 
     }
     if (req.keyFrameDistance > 0) e.gop = std::min(req.keyFrameDistance, 10000);
     e.audioSampleRate = std::max(0, req.audioSampleRate);
-    e.audioChannels = std::clamp(req.audioChannels, 0, 2);
+    e.audioChannels = std::clamp(req.audioChannels, 0, 32);
     if (const std::string& v = req.videoProfile; !v.empty() && (f.codec == "h264" || f.codec == "libx264")) {
         if (v != "baseline" && v != "main" && v != "high") return makeError("H.264 profile: baseline, main or high");
         e.profile = v;

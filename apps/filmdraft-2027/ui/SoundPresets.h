@@ -31,6 +31,13 @@ inline const std::vector<SoundPreset>& soundPresets() {
         {"afx.dynamics_processing", "Hard Stop at -12 dB", {{"p3_in", -12}, {"p3_out", -12}, {"p4_in", 0}, {"p4_out", -12}, {"attack", 1}}},
         {"afx.studio_reverb", "Small Room", {{"roomSize", 25}, {"damping", 60}, {"predelay", 4}, {"mix", 18}}},
         {"afx.studio_reverb", "Hall", {{"roomSize", 88}, {"damping", 35}, {"predelay", 28}, {"mix", 30}}},
+        {"afx.surround_reverb", "Small Room", {{"impulse", 0}, {"mix", 20}, {"centerWet", 20}}},
+        {"afx.surround_reverb", "Concert Hall", {{"impulse", 1}, {"size", 120}, {"predelay", 20}, {"mix", 35}}},
+        {"afx.surround_reverb", "Behind the Listener", {{"impulse", 1}, {"frontBack", -70}, {"centerWet", 0}, {"mix", 40}}},
+        {"afx.loudness_meter", "EBU R128", {{"target", -23}, {"peak", -1}}},
+        {"afx.loudness_meter", "ATSC A/85", {{"target", -24}, {"peak", -2}}},
+        {"afx.loudness_meter", "Podcast", {{"target", -16}, {"peak", -1}}},
+        {"afx.loudness_meter", "Online Video", {{"target", -14}, {"peak", -1}}},
         {"afx.delay", "Eighth at 120", {{"time", 250}, {"feedback", 35}, {"mix", 30}}},
         {"afx.delay", "Single Echo", {{"time", 420}, {"feedback", 0}, {"mix", 35}}},
     };

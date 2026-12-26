@@ -35,6 +35,7 @@ std::pair<float, float> Editor::soundWindowRoom(const std::string& type) {
     if (type == "afx.scientific_filter") return {560, 520};
     if (type == "afx.fft_filter") return {560, 380};
     if (type == "afx.mastering") return {620, 620};
+    if (type == "afx.loudness_meter") return {520, 396};
     if (type == "afx.multiband_compressor") return {560, 612};
     if (type == "afx.dynamics_processing") return {480, 522};
     if (type == "afx.analog_delay") return {460, 372};

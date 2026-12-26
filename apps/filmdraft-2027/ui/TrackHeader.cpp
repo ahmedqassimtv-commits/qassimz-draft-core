@@ -134,8 +134,8 @@ void Editor::paintMixRow(const Rect& row) {
     const double db = m_mixStrip.at("volumeDb").asNumber();
     text(shownText("Mix"), {row.x + S::headerStep(2), cy - 7, S::headerStep(3) - S::headerStep(2) + 12, 14}, 11.5f, C::text);
     valueCell("trk:mix", row.x + S::headerStep(3) + 16, cy, std::round(db * 10) / 10, "dB", -60, 15, 0.1, true, [this, strip = m_mixStrip](double v) {
-        moveLevel(strip, false, v);
-        releaseLevel(strip.at("id").asU64(0), false);
+        moveLevel(strip, "volume", v);
+        releaseLevel(strip.at("id").asU64(0), {"volume"});
     });
     // Its level along the time: in the middle at 0 dB, on the scale of a clip's own line.
     const float level = std::clamp(cy - float(db) * (row.h / 2 - 4) / (db > 0 ? 15.f : 60.f), row.y + 3, row.bottom() - 3);

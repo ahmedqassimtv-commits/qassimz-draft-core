@@ -45,7 +45,20 @@ const std::vector<double>& tpCoeffs() {
 
 double lufsOf(double meanSquare) { return meanSquare > 0 ? -0.691 + 10.0 * std::log10(meanSquare) : kNegInf; }
 
-LoudnessMeter::LoudnessMeter(int sampleRate, int channels) : m_rate(sampleRate), m_channels(std::max(1, channels)) { reset(); }
+LoudnessMeter::LoudnessMeter(int sampleRate, int channels, bool surround)
+    : m_rate(sampleRate), m_channels(std::max(1, channels)), m_surround(surround && channels == 6) { reset(); }
+
+void LoudnessMeter::reserve(double seconds) {
+    const auto blocks = static_cast<std::size_t>(std::max(0.0, seconds) * 10) + 1;
+    m_blocks400.reserve(blocks);
+    m_blocks3s.reserve(blocks);
+}
+
+double LoudnessMeter::meanOfLast(std::size_t count) const {
+    double s = 0;
+    for (std::size_t i = m_subCount - count; i < m_subCount; ++i) s += m_subs[(m_subAt + i) % m_subs.size()];
+    return s / double(count);
+}
 
 void LoudnessMeter::reset() {
     // K-weighting (BS.1770-4) designed for any rate from its analogue prototype (matches the 48 kHz
@@ -76,11 +89,11 @@ void LoudnessMeter::reset() {
     m_shelf.assign(size_t(m_channels), shelf);
     m_highpass.assign(size_t(m_channels), hp);
     m_weight.assign(size_t(m_channels), 1.0);
-    if (m_channels == 6) { m_weight[3] = 0.0; m_weight[4] = m_weight[5] = 1.41; } // 5.1: LFE out, surrounds +1.5 dB
+    if (m_surround) { m_weight[3] = 0.0; m_weight[4] = m_weight[5] = 1.41; } // 5.1: LFE out, surrounds +1.5 dB
     m_subLen = std::max(1, m_rate / 10);
     m_subFill = 0;
     m_subSum = 0;
-    m_subs.clear();
+    m_subCount = m_subAt = 0;
     m_blocks400.clear();
     m_blocks3s.clear();
     m_samples = 0;
@@ -105,14 +118,12 @@ double LoudnessMeter::truePeakOf(int ch, float x) {
     return peak;
 }
 
-void LoudnessMeter::add(const AudioBuffer& buf) {
-    const int ch = std::min(m_channels, buf.channels());
-    const size_t n = buf.frames();
-    const float* d = buf.data();
+void LoudnessMeter::add(const float* d, std::size_t n, int channels) {
+    const int ch = std::min(m_channels, channels);
     for (size_t i = 0; i < n; ++i) {
         double e = 0;
         for (int c = 0; c < ch; ++c) {
-            const float x = d[i * size_t(buf.channels()) + size_t(c)];
+            const float x = d[i * size_t(channels) + size_t(c)];
             m_samplePeak = std::max(m_samplePeak, double(std::fabs(x)));
             m_truePeak = std::max(m_truePeak, truePeakOf(c, x));
             const double k = m_highpass[size_t(c)].run(m_shelf[size_t(c)].run(x));
@@ -125,40 +136,24 @@ void LoudnessMeter::add(const AudioBuffer& buf) {
 }
 
 void LoudnessMeter::closeSubBlock() {
-    m_subs.push_back(m_subSum / m_subLen);
+    if (m_subCount < m_subs.size()) m_subs[(m_subAt + m_subCount++) % m_subs.size()] = m_subSum / m_subLen;
+    else m_subs[m_subAt] = m_subSum / m_subLen, m_subAt = (m_subAt + 1) % m_subs.size();
     m_subSum = 0;
     m_subFill = 0;
-    if (m_subs.size() > 30) m_subs.pop_front();
-    auto meanOfLast = [&](size_t count) {
-        double s = 0;
-        for (size_t i = m_subs.size() - count; i < m_subs.size(); ++i) s += m_subs[i];
-        return s / double(count);
-    };
-    if (m_subs.size() >= 4) {
+    if (m_subCount >= 4) {
         const double ms = meanOfLast(4);
         m_blocks400.push_back(ms);
         m_maxMomentary = std::max(m_maxMomentary, lufsOf(ms));
     }
-    if (m_subs.size() >= 30) {
+    if (m_subCount >= 30) {
         const double ms = meanOfLast(30);
         m_blocks3s.push_back(ms);
         m_maxShortTerm = std::max(m_maxShortTerm, lufsOf(ms));
     }
 }
 
-double LoudnessMeter::momentary() const {
-    if (m_subs.size() < 4) return kNegInf;
-    double s = 0;
-    for (size_t i = m_subs.size() - 4; i < m_subs.size(); ++i) s += m_subs[i];
-    return lufsOf(s / 4);
-}
-
-double LoudnessMeter::shortTerm() const {
-    if (m_subs.size() < 30) return kNegInf;
-    double s = 0;
-    for (double v : m_subs) s += v;
-    return lufsOf(s / 30);
-}
+double LoudnessMeter::momentary() const { return m_subCount < 4 ? kNegInf : lufsOf(meanOfLast(4)); }
+double LoudnessMeter::shortTerm() const { return m_subCount < 30 ? kNegInf : lufsOf(meanOfLast(30)); }
 
 double LoudnessMeter::integrated() const {
     // Absolute gate -70 LUFS, then relative gate 10 LU below the loudness of what passed.

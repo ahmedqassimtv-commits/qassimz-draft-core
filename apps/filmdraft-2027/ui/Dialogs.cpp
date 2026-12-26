@@ -22,6 +22,11 @@ std::string u8s(const fs::path& p) {
     const auto s = p.u8string();
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
+// What a sequence is mixed to and what its sound tracks hold, as the engine names them and as they are read.
+constexpr const char* kMixes[] = {"stereo", "5.1", "mono", "multichannel"};
+constexpr const char* kTrackSounds[] = {"standard", "mono", "5.1", "adaptive"};
+std::vector<std::string> mixLabels() { return {"Stereo", "5.1", "Mono", "Multichannel"}; }
+std::vector<std::string> trackSoundLabels() { return {"Standard", "Mono", "5.1", "Adaptive"}; }
 // The board's sequence presets (NewSequence, NewProject "Template"): name, frame size, rate.
 struct SeqPreset {
     const char* name;
@@ -313,6 +318,8 @@ void Editor::openDialog(const std::string& kind) {
         d.choice["sample"] = 1;
         d.text["vtracks"] = d.text["atracks"] = "3";
         d.text["submixes"] = "0";
+        d.choice["mix"] = d.choice["sound"] = 0;
+        d.text["channels"] = "4";
         d.choice["preview"] = 0;
         const int n = m_project ? 1 + int(Json::parse(qd_project_info_json(m_project)).value().at("sequences").size()) : 1;
         d.text["name"] = std::string("Sequence ") + (n < 10 ? "0" : "") + std::to_string(n);
@@ -422,6 +429,7 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "effect-preset") paintEffectPresetDialog(card);
     else if (isOptionDialog(m_dialog->kind)) paintOptionDialog(card);
     else if (m_dialog->kind == "work") paintWork(card);
+    else if (m_dialog->kind == "routes") paintRoutes(card);
     else if (m_dialog->kind == "colour") paintColourPicker(card);
     else if (m_dialog->kind == "add-tracks") {
         Dialog& d = *m_dialog;
@@ -430,6 +438,8 @@ void Editor::paintDialog(float w, float h) {
         textField("at:video", {body.x + 150, body.y + 12, 70, 24}, d.text["video"]);
         text("Audio tracks", {body.x + 16, body.y + 50, 130, 14}, 12, C::textMuted);
         textField("at:audio", {body.x + 150, body.y + 44, 70, 24}, d.text["audio"]);
+        text("Track type", {body.x + 16, body.y + 82, 130, 14}, 12, C::textMuted);
+        choiceField("at:sound", {body.x + 150, body.y + 76, 120, 24}, trackSoundLabels(), d.choice["sound"]);
         const float by = card.bottom() - 37;
         dialogButton("at:cancel", cancelRect(card, by), "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
         d.primary = [this] { acceptDialog(); };
@@ -607,7 +617,8 @@ void Editor::askAddTracks() {
     Dialog d;
     d.kind = "add-tracks";
     d.w = 300;
-    d.h = 182;
+    d.h = 214;
+    d.choice["sound"] = 0;
     d.title = "Add Tracks";
     d.text["video"] = "1";
     d.text["audio"] = "1";
@@ -622,12 +633,13 @@ void Editor::acceptAddTracks() {
     if (!m_dialog || !m_project) return;
     const int video = std::clamp(std::atoi(m_dialog->text["video"].c_str()), 0, 32);
     const int audio = std::clamp(std::atoi(m_dialog->text["audio"].c_str()), 0, 32);
+    const char* sound = kTrackSounds[std::size_t(std::clamp(m_dialog->choice["sound"], 0, 3))];
     m_dialog.reset();
     m_editId.clear();
     m_editText = nullptr;
     if (video == 0 && audio == 0) return;
     for (int i = 0; i < video; ++i) addTrack(m_seq, true);
-    for (int i = 0; i < audio; ++i) addTrack(m_seq, false);
+    for (int i = 0; i < audio; ++i) addTrack(m_seq, false, sound);
     edited();
 }
 
@@ -789,7 +801,9 @@ void Editor::acceptNewSequence() {
     m_editId.clear();
     if (!m_project && !newProject()) return;
     const qd_id had = m_seq;
-    createSequence(dd.text.at("name").empty() ? "Sequence" : dd.text.at("name"), w, h, r.num, r.den);
+    const char* sound = kTrackSounds[std::size_t(std::clamp(dd.choice.at("sound"), 0, 3))];
+    createSequence(dd.text.at("name").empty() ? "Sequence" : dd.text.at("name"), w, h, r.num, r.den, kMixes[std::size_t(std::clamp(dd.choice.at("mix"), 0, 3))],
+                   std::clamp(std::atoi(dd.text.at("channels").c_str()), 1, 32), sound);
     if (m_seq == had) return;
     constexpr int kRate[] = {44100, 48000, 96000};
     if (const int rate = kRate[std::clamp(dd.choice.at("sample"), 0, 2)]; rate != 48000) qd_sequence_set_format(m_project, m_seq, w, h, r.num, r.den, rate, 0);
@@ -799,7 +813,7 @@ void Editor::acceptNewSequence() {
         std::vector<qd_id> have;
         for (const TrackView& t : m_tracks)
             if (t.video == video) have.push_back(t.id);
-        for (int i = int(have.size()); i < want; ++i) addTrack(m_seq, video);
+        for (int i = int(have.size()); i < want; ++i) addTrack(m_seq, video, sound);
         for (int i = want; i < int(have.size()); ++i) qd_track_remove(m_project, m_seq, have[std::size_t(i)]);
     }
     for (int i = 0; i < wanted("submixes", 0, 16); ++i) qd_submix_add(m_project, m_seq, nullptr);
@@ -839,6 +853,7 @@ void Editor::acceptDialog() {
         m_host.invalidate();
         return;
     }
+    if (m_dialog->kind == "routes") return acceptRoutes();
     if (m_dialog->kind == "add-tracks") {
         acceptAddTracks();
         m_host.invalidate();
@@ -855,6 +870,7 @@ void Editor::acceptDialog() {
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         applyAccent();          // and so does the accent colour
         applyMemory();
+        applyMixdown();
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
@@ -869,16 +885,16 @@ void Editor::acceptDialog() {
     m_host.invalidate();
 }
 
-void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, int fpsDen) {
+void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, int fpsDen, const char* mix, int channels, const char* sound) {
     if (!m_project) return;
-    const qd_id seq = qd_sequence_add(m_project, name.c_str(), w, h, fpsNum, fpsDen);
+    const qd_id seq = qd_sequence_add_mixed(m_project, name.c_str(), w, h, fpsNum, fpsDen, mix, channels);
     if (!seq) {
         m_host.ask("New Sequence", "The sequence was not made:\n" + std::string(qd_last_error()), 1);
         return;
     }
     if (Json::parse(qd_sequence_tracks_json(m_project, seq)).value().size() == 0) {
         for (int i = 0; i < 3; ++i) addTrack(seq, true);
-        for (int i = 0; i < 3; ++i) addTrack(seq, false);
+        for (int i = 0; i < 3; ++i) addTrack(seq, false, sound);
     }
     stopPlayback();
     leaveSequence();
@@ -973,6 +989,10 @@ void Editor::paintNewSequence(const Rect& card) {
             to.choice["sample"] = rate == 44100 ? 0 : rate == 96000 ? 2 : 1;
             if (const auto tracks = Json::parse(qd_sequence_tracks_json(m_project, from)); tracks && tracks.value().isArray())
                 for (const Json& t : tracks.value().asArray()) ++(t.at("kind").asString() == "video" ? video : audio);
+            int channels = 2;
+            const std::string mix = qd_sequence_mix(m_project, from, &channels);
+            to.choice["mix"] = int(std::ranges::find_if(kMixes, [&](const char* m) { return mix == m; }) - std::begin(kMixes)) % int(std::size(kMixes));
+            if (mix == "multichannel") to.text["channels"] = std::to_string(channels);
             to.text["vtracks"] = std::to_string(std::max(1, video)), to.text["atracks"] = std::to_string(std::max(1, audio));
         };
     }
@@ -982,8 +1002,19 @@ void Editor::paintNewSequence(const Rect& card) {
         numericField("ns:vtracks", {fx, y, 70, 24}, d.text["vtracks"], 1, 1, 99, nullptr);
         y += 40;
         section("AUDIO");
+        label("Mix");
+        choiceField("ns:mix", {fx, y, 160, 24}, mixLabels(), d.choice["mix"]);
+        y += 32;
+        label("Number of channels");
+        // Only a multichannel mix has a number to choose; the others have their own.
+        if (const int mix = d.choice["mix"]; mix == 3) numericField("ns:channels", {fx, y, 70, 24}, d.text["channels"], 1, 1, 32, nullptr);
+        else text(mix == 1 ? "6" : mix == 2 ? "1" : "2", {fx + 8, y + 4, 60, 14}, 12, C::textOff);
+        y += 32;
         label("Audio tracks");
         numericField("ns:atracks", {fx, y, 70, 24}, d.text["atracks"], 1, 0, 99, nullptr);
+        y += 32;
+        label("Track type");
+        choiceField("ns:sound", {fx, y, 160, 24}, trackSoundLabels(), d.choice["sound"]);
         y += 32;
         label("Submix tracks");
         numericField("ns:submixes", {fx, y, 70, 24}, d.text["submixes"], 1, 0, 16, nullptr);

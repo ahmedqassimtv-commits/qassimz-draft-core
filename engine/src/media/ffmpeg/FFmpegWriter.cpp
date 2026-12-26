@@ -260,7 +260,14 @@ public:
         }
         m_aenc = avcodec_alloc_context3(ac);
         m_aenc->sample_rate = rate;
-        av_channel_layout_default(&m_aenc->ch_layout, s.audioChannels > 0 ? s.audioChannels : s.audioFormat.channels);
+        // 5.1 is L R C LFE Ls Rs, as the mix has it. Channels without places are written as so many, and no speaker is named.
+        const auto layout = [&s](AVChannelLayout& to, int channels) {
+            if (!s.withoutPlaces || channels <= 2) return av_channel_layout_default(&to, channels);
+            to = {};
+            to.order = AV_CHANNEL_ORDER_UNSPEC;
+            to.nb_channels = channels;
+        };
+        layout(m_aenc->ch_layout, s.audioChannels > 0 ? s.audioChannels : s.audioFormat.channels);
         m_aenc->sample_fmt = fmt;
         // A bit rate is a target for a lossy encoder; FLAC and PCM carry the samples themselves.
         if (!ffhw::audioEncoderIsLossless(ac) && s.audioBitrate > 0) m_aenc->bit_rate = s.audioBitrate;
@@ -278,7 +285,7 @@ public:
         m_aframe->nb_samples = m_aenc->frame_size > 0 ? m_aenc->frame_size : 1024;
         if (av_frame_get_buffer(m_aframe, 0) < 0) return makeError("out of memory");
         AVChannelLayout inLayout;
-        av_channel_layout_default(&inLayout, s.audioFormat.channels);
+        layout(inLayout, s.audioFormat.channels);
         swr_alloc_set_opts2(&m_swr, &m_aenc->ch_layout, m_aenc->sample_fmt, m_aenc->sample_rate, &inLayout,
                             AV_SAMPLE_FMT_FLT, s.audioFormat.sampleRate, 0, nullptr);
         av_channel_layout_uninit(&inLayout);

@@ -81,6 +81,7 @@ bool Editor::load(std::string& error) {
     draftui::setMenuErrorReporter([this](const std::string& what) { logEvent("Menu", what); });
     loadPrefs();
     applyMemory();
+    applyMixdown();
     applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
     // First run: until the board FirstRun's Workspace step has been finished on this computer.
@@ -519,6 +520,8 @@ void Editor::refresh() {
     {
         int w = 0, h = 0, num = 0, den = 0;
         if (!qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &m_seqRate)) m_seqRate = 48000;
+        m_mixFormat = qd_sequence_mix(m_project, m_seq, &m_mixChannels);
+        if (const std::size_t n = std::size_t(std::max(2, m_mixChannels)); m_peaks.size() != n) m_peaks.assign(n, 0.f), m_peakHold.assign(n, 0.f), m_hear = 0;
         const Json proxies = parse(qd_proxies_settings_json(m_project));
         m_proxiesOn = proxies.at("enabled").isBool() && proxies.at("enabled").asBool();
     }
@@ -539,6 +542,7 @@ void Editor::refresh() {
             t.muted = a[i].at("muted").asBool();
             t.locked = a[i].at("locked").asBool();
             t.colour = int(a[i].at("label").asNumber(0));
+            if (a[i].at("sound").isString()) t.sound = a[i].at("sound").asString();
             t.name = a[i].at("name").isString() ? a[i].at("name").asString() : std::string();
             if (t.name.size() > 1 && (t.name[0] == 'V' || t.name[0] == 'A') && t.name.find_first_not_of("0123456789", 1) == std::string::npos) t.name.clear();  // the engine's own number
             t.synced = !a[i].at("syncLocked").isBool() || a[i].at("syncLocked").asBool();
@@ -2512,7 +2516,7 @@ void Editor::tick() {
     // window for each of them took the processor the next frames needed, so they wait for the picture, or for a thirtieth
     // of a second when none comes.
     for (qd_playback* pb : {m_pb, m_src.pb})
-        if (pb) qd_playback_hear(pb, m_quiet ? 3 : m_hear);
+        if (pb) qd_playback_hear(pb, m_quiet ? 3 : m_hear > 2 ? m_hear + 1 : m_hear);
     bool moved = false;
     const bool playing = m_pb && qd_playback_is_playing(m_pb);
     if (m_pb) {
@@ -2577,11 +2581,11 @@ void Editor::tick() {
         device = m_audio->out;
     }
     // Read only while something moves them: at rest this was a page of text written and read sixty times a second.
-    if (device && (playing || m_peaks[0] > 1e-4f || m_peaks[1] > 1e-4f || m_peakHold[0] > 0 || m_peakHold[1] > 0)) {
+    if (device && (playing || std::ranges::any_of(m_peaks, [](float v) { return v > 1e-4f; }) || std::ranges::any_of(m_peakHold, [](float v) { return v > 0; }))) {
         const Json st = playing ? parse(qd_audio_output_stats_json(device)) : Json::object();
-        for (std::size_t ch = 0; ch < 2; ++ch) {
+        for (std::size_t ch = 0; ch < m_peaks.size(); ++ch) {
             float v = 0;
-            if (playing && st.at("peak").isArray() && st.at("peak").size() > ch) v = float(st.at("peak").asArray()[ch].asNumber());
+            if (const auto& peak = st.at("peak"); playing && peak.isArray() && peak.size() > 0) v = float(peak.asArray()[std::min(ch, peak.size() - 1)].asNumber());
             const float before = m_peaks[ch], held = m_peakHold[ch];
             m_peaks[ch] = std::max(v, m_peaks[ch] * 0.86f);
             m_peakHold[ch] = std::max(v, m_peakHold[ch] - 0.004f);

@@ -442,9 +442,10 @@ public:
             EncodeSettings as = m_settings;
             as.audioOnly = true;
             as.withAudio = false;
-            as.audioFormat = AudioFormat{48000, m_audioChannels > 0 ? m_audioChannels : 2};
-            as.container = m_settings.audioCodec.rfind("pcm_", 0) == 0 ? "wav" : "ipod";
-            audioTemp += as.container == "wav" ? ".wav" : ".m4a";
+            as.audioFormat = AudioFormat{m_settings.audioFormat.sampleRate > 0 ? m_settings.audioFormat.sampleRate : 48000, m_audioChannels > 0 ? m_audioChannels : 2};
+            const std::string& coding = m_settings.audioCodec;
+            as.container = coding.rfind("pcm_", 0) == 0 ? "wav" : coding.empty() || coding == "aac" ? "ipod" : "matroska";
+            audioTemp += as.container == "wav" ? ".wav" : as.container == "ipod" ? ".m4a" : ".mka";
             Error err;
             auto aw = createMediaWriter(audioTemp, as);
             if (!aw) return makeError("could not encode the sound: " + err.message);

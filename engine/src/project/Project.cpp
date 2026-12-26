@@ -631,9 +631,10 @@ private:
 
 Editor::Editor(ProjectPtr project) : m_project(std::move(project)) { m_history.setLock(&m_project->lock); }
 
-Result<TrackPtr> Editor::addTrack(Sequence& seq, TrackType type, const std::string& trackName) {
+Result<TrackPtr> Editor::addTrack(Sequence& seq, TrackType type, const std::string& trackName, audio::TrackSound sound) {
     auto t = std::make_shared<Track>();
     t->type = type;
+    if (type == TrackType::Audio) t->sound = sound;
     size_t n = (type == TrackType::Video ? seq.videoTracks.size() : seq.audioTracks.size()) + 1;
     t->name = trackName.empty() ? (type == TrackType::Video ? "V" : "A") + std::to_string(n) : trackName;
     if (auto r = m_history.push(std::make_unique<AddTrackCommand>(seq, t)); !r) return r.error();
@@ -954,12 +955,14 @@ Result<ClipPtr> Editor::nestClips(Sequence& seq, const std::vector<ObjectId>& cl
     ns->height = seq.height;
     ns->frameRate = seq.frameRate;
     ns->audioFormat = seq.audioFormat;
+    ns->multichannel = seq.multichannel;
     ns->background = Color(0, 0, 0, 0);
     auto addTracks = [&](const std::vector<size_t>& idx, const std::vector<TrackPtr>& from, std::vector<TrackPtr>& to) {
         for (size_t k = 0; k < idx.size(); ++k) {
             auto t = std::make_shared<Track>();
             const Track& src = *from[idx[k]];
             t->type = src.type;
+            t->sound = src.sound;
             t->name = (src.type == TrackType::Video ? "V" : "A") + std::to_string(k + 1);
             to.push_back(t);
         }
