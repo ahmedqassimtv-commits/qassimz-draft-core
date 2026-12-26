@@ -211,13 +211,16 @@ QD_API int qd_track_write_levels(qd_project* p, qd_id seq, qd_id track, const ch
 QD_API qd_id qd_submix_add(qd_project* p, qd_id seq, const char* name /* NULL: "Submix 1"... */);
 QD_API int qd_submix_remove(qd_project* p, qd_id seq, qd_id submix); /* what played into it plays into the mix */
 QD_API int qd_track_set_output(qd_project* p, qd_id seq, qd_id track, qd_id submix /* 0: the mix */);
+/* Track Output Channel Assignments: the channels of the mix a strip's left and right are heard on: 1 left, 2 right, 3 both,
+ * 0 none (as made: 1 and 2). They count where the strip plays into the mix itself; the mix has none of its own. */
+QD_API int qd_track_set_outs(qd_project* p, qd_id seq, qd_id track, int left, int right);
 /* Send number index (0..4): a copy of the strip's sound to a submix; the number after the last adds one, submix 0
  * removes it. */
 QD_API int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, qd_id submix, double volume_db, double pan,
                              int muted, int pre_fader);
 /* The strips from left to right, with their levels at `time`: [{"id","kind":"track"|"submix"|"mix","name","label","muted",
  * "solo","volumeDb","pan","stillVolumeDb","stillPan" (without keyframes),"volumeAnimated","panAnimated","automation":0 off,1 read,2 latch,3 touch,4 write,"output",
- * "sends":[{"to","volumeDb","pan","muted","preFader"}],"effects":[as clip.get's audioEffects]}] */
+ * "outs":[left,right] (see qd_track_set_outs),"sends":[{"to","volumeDb","pan","muted","preFader"}],"effects":[as clip.get's audioEffects]}] */
 QD_API const char* qd_mixer_json(qd_project* p, qd_id seq, double time);
 
 /* ---- clips (every call is undoable) */

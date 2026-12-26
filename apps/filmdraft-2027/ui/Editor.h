@@ -1733,6 +1733,9 @@ private:
     void doIn(const std::string& panel, const std::function<void()>& what);
     void paintBinPanel(const std::string& panel, const Rect& b);
     static bool isOptionDialog(std::string_view kind);
+    bool canAssignOuts(qd_id strip) const;  // it plays into the mix itself; what plays into a submix is sent on by that
+    void askTrackOuts(qd_id strip);
+    void paintTrackOuts(const Rect& card);
     void paintOptionDialog(const Rect& card);
     int m_channel = 0, m_channelIs = 0;  // the program's picture: 0 as it is, 1..3 one channel, 4 its brightness
     unsigned long long m_channelOf = 0;

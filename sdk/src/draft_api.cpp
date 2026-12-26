@@ -5223,6 +5223,24 @@ int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, qd_id su
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_track_set_outs(qd_project* p, qd_id seq, qd_id track, int left, int right) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    TrackPtr t = s->findStrip(track);
+    if (!t) return fail("track not found");
+    if (t == s->mix) return fail("the mix has no output channels to assign");
+    if (left < 0 || left > Track::Outs::kBoth || right < 0 || right > Track::Outs::kBoth) return fail("output channels: 0 to 3");
+    const Track::Outs outs{std::uint8_t(left), std::uint8_t(right)};
+    if (t->outs == outs) return 1;
+    auto r = p->editor->editMixer(*s, "Track Output Channels", [&]() -> Result<void> {
+        t->outs = outs;
+        return {};
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 const char* qd_mixer_json(qd_project* p, qd_id seq, double time) {
     try {
     auto s = seqOf(p, seq);
@@ -5246,6 +5264,10 @@ const char* qd_mixer_json(qd_project* p, qd_id seq, double time) {
         j["panAnimated"] = t.pan.isAnimated();
         j["automation"] = int64_t(t.automation);
         j["output"] = Json(t.output);
+        Json outs = Json::array();
+        outs.push(int64_t(t.outs.left));
+        outs.push(int64_t(t.outs.right));
+        j["outs"] = std::move(outs);
         Json sends = Json::array();
         for (const Send& one : t.sends) {
             Json sj = Json::object();
