@@ -300,12 +300,13 @@ void Editor::paint(Canvas& c, float w, float h) {
     }
     if (home || m_docs.empty()) m_picker.reset();
     if (m_docs.empty() && m_raw && m_raw->path.empty()) m_raw.reset();
-    if (m_docs.empty()) m_liquid.reset();
+    if (m_docs.empty()) { m_liquid.reset(); m_gallery.reset(); }
     drawPicker();
     drawTabDrag();
     drawStyle();
     drawRaw();
     drawLiquify();
+    drawGallery();
     drawForm();
     drawSheet();
     drawPlugin();

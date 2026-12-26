@@ -56,6 +56,22 @@ struct Args {
     }
 };
 
+Filter filterFrom(const Args& a) {
+    Filter f;
+    f.type = a.text("type");
+    if (const FilterType* t = filterType(f.type))
+        for (const FilterValue& v : t->values) {
+            const std::string name(v.name);
+            if (!a.has(name.c_str())) continue;
+            if (!v.choices.empty()) f.words[name] = a.text(name.c_str());
+            else if (v.unit == "colour" && a.j.at(name).isString()) { const Colour c = a.colour(name.c_str()); f.numbers[name] = c[0] * 65536.0 + c[1] * 256.0 + c[2]; }
+            else f.numbers[name] = a.j.at(name).isBool() ? a.flag(name.c_str()) : a.num(name.c_str());
+        }
+    f.front = a.colour("front", f.front);
+    f.back = a.colour("back", f.back);
+    f.seed = static_cast<uint32_t>(std::clamp(a.num("seed", 1), 0.0, 4294967295.0));
+    return f;
+}
 LayerId idOf(const Document& d, const Args& a) {
     if (a.has("id")) return static_cast<LayerId>(std::clamp(a.num("id"), 0.0, 4294967295.0));
     const Layer* l = d.active();
@@ -544,21 +560,8 @@ const std::vector<Command>& table() {
              f.numbers["radius"] = a.num("radius", 5);
              return d.applyFilter(f);
          }},
-        {{"filter.run", "Filter"}, [](D d, A a) {
-             Filter f;
-             f.type = a.text("type");
-             if (const FilterType* t = filterType(f.type))
-                 for (const FilterValue& v : t->values) {
-                     const std::string name(v.name);
-                     if (!a.has(name.c_str())) continue;
-                     if (!v.choices.empty()) f.words[name] = a.text(name.c_str());
-                     else f.numbers[name] = a.j.at(name).isBool() ? a.flag(name.c_str()) : a.num(name.c_str());
-                 }
-             f.front = a.colour("front", f.front);
-             f.back = a.colour("back", f.back);
-             f.seed = static_cast<uint32_t>(std::clamp(a.num("seed", 1), 0.0, 4294967295.0));
-             return d.applyFilter(f);
-         }},
+        {{"filter.run", "Filter"}, [](D d, A a) { return d.applyFilter(filterFrom(a)); }},
+        {{"filter.gallery", "Filter Gallery"}, [](D d, A a) { return d.applyFilters(filtersFromJson(a.j)); }},
         {{"filter.raw", "RawDraft"}, [](D d, A a) {
              const Raw raw = rawFromJson(a.has("raw") ? a.j.at("raw") : a.j);
              return raw.plain() ? Result<void>(makeError("nothing was changed")) : d.applyRaw(raw);
@@ -816,6 +819,21 @@ Json describe(const Document& doc) {
     return out;
 }
 
+std::vector<Filter> filtersFromJson(const Json& j) {
+    std::vector<Filter> all;
+    if (!j.isObject() || !j.at("effects").isArray()) return all;
+    const Args shared{j};
+    for (const Json& e : j.at("effects").asArray()) {
+        const Args a{e};
+        if (!a.flag("on", true)) continue;
+        if (all.size() == 64) break;
+        all.push_back(filterFrom(a));
+        if (!a.has("front")) all.back().front = shared.colour("front", all.back().front);
+        if (!a.has("back")) all.back().back = shared.colour("back", all.back().back);
+        if (!a.has("seed")) all.back().seed = static_cast<uint32_t>(std::clamp(shared.num("seed", 1), 0.0, 4294967295.0));
+    }
+    return all;
+}
 Json describeFilters() {
     Json all = Json::array();
     for (const FilterType& t : filterTypes()) {
@@ -836,9 +854,11 @@ Json describeFilters() {
                 Json list = Json::array();
                 for (const auto& c : v.choices) list.push(Json(Json::Array{Json(std::string(c.id)), Json(std::string(c.label))}));
                 k["choices"] = std::move(list);
+                if (v.start > 0) k["start"] = Json(std::string(v.choices[static_cast<size_t>(v.start)].id));
             }
             values.push(std::move(k));
         }
+        if (!t.group.empty()) j["group"] = Json(std::string(t.group));
         j["values"] = std::move(values);
         all.push(std::move(j));
     }

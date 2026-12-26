@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "FilterParts.h"
+#include "FiltersGallery.h"
 #include "FiltersMore.h"
 #include "qd/core/JobSystem.h"
 #include "qd/photo/Paint.h"
@@ -530,7 +531,7 @@ void surface(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t
 } // namespace
 
 namespace {
-const std::vector<FilterType>& every() { static const std::vector<FilterType> all = [] { std::vector<FilterType> v = list(); v.insert(v.end(), moreFilters().begin(), moreFilters().end()); return v; }(); return all; }
+const std::vector<FilterType>& every() { static const std::vector<FilterType> all = [] { std::vector<FilterType> v = list(); v.insert(v.end(), moreFilters().begin(), moreFilters().end()); v.insert(v.end(), galleryFilters().begin(), galleryFilters().end()); return v; }(); return all; }
 }  // namespace
 std::span<const FilterType> filterTypes() { return every(); }
 const FilterType* filterType(std::string_view id) {
@@ -553,7 +554,7 @@ std::string_view Filter::word(std::string_view name) const {
     const auto it = words.find(name);
     if (it != words.end())
         for (const auto& c : spec->choices) if (c.id == it->second) return c.id;
-    return spec->choices.front().id;
+    return spec->choices[std::min(spec->choices.size() - 1, static_cast<size_t>(spec->start))].id;
 }
 
 const uint8_t* Source::at(int x, int y) const noexcept {
@@ -566,6 +567,7 @@ int filterReach(const Filter& f) {
     const auto n = [&](const char* k) { return static_cast<int>(std::ceil(f.number(k))); };
     const std::string& t = f.type;
     if (const int more = moreReach(f); more >= 0) return more;
+    if (const int paint = galleryReach(f); paint >= 0) return paint;
     if (t == "box" || t == "smart" || t == "surface" || t == "dust" || t == "median" || t == "maximum" || t == "minimum") return n("radius") + 1;
     if (t == "motion") return n("distance") / 2 + 2;
     if (t == "emboss") return n("height") + 2;
@@ -579,7 +581,7 @@ int filterReach(const Filter& f) {
 
 void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out) {
     if (r.empty() || in.have.empty() || out.size() < static_cast<size_t>(r.w) * r.h * 4) return;
-    if (runMore(f, in, r, out)) return;
+    if (runMore(f, in, r, out) || runGallery(f, in, r, out)) return;
     const std::string& t = f.type;
     const auto n = [&](const char* k) { return static_cast<float>(f.number(k)); };
     if (t == "average") {

@@ -19,6 +19,7 @@
 #include "qd/gpu/Gpu.h"
 #include "qd/photo/Brush.h"
 #include "qd/photo/Card.h"
+#include "qd/photo/Commands.h"
 #include "qd/photo/Files.h"
 #include "qd/photo/Plugins.h"
 #include "qd/photo/RawFile.h"
@@ -197,6 +198,26 @@ int qd_photo_liquid_draw(qd_photo_liquid* net, double x, double y, double scale,
     }, 0);
 }
 int qd_photo_liquid_net(qd_photo_liquid* net, double x, double y, double by[3]) { if (!net || !by) return 0; const auto m = net->net.moved(x, y); by[0] = m[0]; by[1] = m[1]; by[2] = net->net.held(x, y); return 1; }
+int qd_photo_gallery_area(qd_photo* doc, int at[4]) {
+    if (!doc || !at) return failed("no document");
+    return guarded([&] {
+        auto r = doc->doc.galleryArea();
+        if (!r) return failed(r.error().message);
+        at[0] = r->x; at[1] = r->y; at[2] = r->w; at[3] = r->h;
+        return 1;
+    }, 0);
+}
+int qd_photo_gallery_draw(qd_photo* doc, const char* effects, int x, int y, int w, int h, uint8_t* rgba) {
+    if (!doc || !rgba || w < 1 || h < 1 || w > 16384 || h > 16384) return failed("not a picture");
+    return guarded([&] {
+        auto j = Json::parse(effects ? effects : "");
+        if (!j) return failed(j.error().message);
+        auto px = doc->doc.galleryLook(filtersFromJson(*j), {x, y, w, h});
+        if (!px) return failed(px.error().message);
+        std::ranges::copy(*px, rgba);
+        return 1;
+    }, 0);
+}
 int qd_photo_is_raw(const char* path) { return path && isCameraFile(path) ? 1 : 0; }
 qd_photo_raw* qd_photo_raw_open_file(const char* path) {
     return guarded([&]() -> qd_photo_raw* {
