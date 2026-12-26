@@ -17,8 +17,8 @@
 | 4 | `Ctrl+Alt+R` و`Ctrl+Alt+E` مكتوبين في القائمة ومش شغالين، ومفاتيح ترتيب الطبقات والترجمة ناقصة | اتصلح |
 | 5 | Multi-camera: كان بيطلع من غير صوت، والكليب بصوته بيتعد زاويتين، والزوايا بتبدأ مع بعض بس | اتصلح: مزامنة بالبداية والنهاية والعلامة والصوت، وصوت الكاميرا الأولى أو كله |
 | 6 | تلات اختيارات ناقصة في تفضيلات القص، وزراير Trim Mode كانت ثابتة على 5 إطارات أيًا كان Large Trim Offset | اتصلح |
-| 7 | مفاتيح لوحة لوحدها (نفس المفتاح بمعنى تاني حسب اللوحة) | الجاي |
-| 8 | Render and Replace، وExtract Audio، وفك الستيريو لمونو | |
+| 7 | مفاتيح لوحة لوحدها (نفس المفتاح بمعنى تاني حسب اللوحة) | اتصلح: `ui/PanelKeys.cpp`. الباقي تحت في الاختصارات |
+| 8 | Render and Replace، وExtract Audio، وفك الستيريو لمونو | الجاي |
 | 9 | عناصر جاهزة: Black Video، وColor Matte، وBars and Tone، وعدّ البداية، وفيديو شفاف | |
 | 10 | بحث واستبدال في النص المفرّغ والترجمة | |
 
@@ -129,10 +129,12 @@
 
 | الصفحة | المفتاح | عندنا |
 |---|---|---|
-| `default-keyboard-shortcuts/program-monitor-panel` | `Ctrl+R` للمساطر، و`Ctrl+Shift+;` للـ Snap، و`Ctrl+Alt+Shift+R` لقفل الأدلة، لما Program نشط | ≠ عندنا مفاتيح تانية، لأن المفتاح عندنا واحد لكل البرنامج |
-| نفس الصفحة | Ctrl مع الأسهم يحرّك الطبقة، ومع Shift بخطوة أكبر | ○ محتاج مفاتيح لكل لوحة |
-| `default-keyboard-shortcuts/project-panel` | حجم المصغرات بـ `Shift+[` و`Shift+]`، والتنقل بالأسهم، وحذف باختيارات | ○ محتاج مفاتيح لكل لوحة |
-| `default-keyboard-shortcuts/audio-track-mixer-panel` | `Ctrl+Alt+T` و`Ctrl+L` و`Ctrl+Shift+I` | ○ محتاج مفاتيح لكل لوحة |
+| `default-keyboard-shortcuts/program-monitor-panel` | `Ctrl+R` للمساطر، و`Ctrl+Shift+;` للـ Snap، و`Ctrl+Alt+Shift+R` لقفل الأدلة، لما Program نشط | ≠ ← ✔ اتأكد بـ `filmdraft_a_panel_has_keys_of_its_own` (المساطر؛ التانيين في نفس الجدول من غير اختبار لوحدهم)، والمفاتيح القديمة شغالة في باقي البرنامج |
+| نفس الصفحة | Ctrl مع الأسهم يحرّك الطبقة، ومع Shift بخطوة أكبر | ○ ← ✔ لطبقة الجرافيك المتحددة: بكسل، و5 مع Shift. نفس الاختبار |
+| `default-keyboard-shortcuts/project-panel` | حجم المصغرات بـ `Shift+[` و`Shift+]`، والتنقل بالأسهم، وحذف باختيارات | ○ ← ✔ الأسهم وShift معاها وHome وEnd وPage Up/Down و`Shift+O` والحجم. ○ حذف باختيارات (`Ctrl+Delete`)، والتنقل بين خانات الجدول بـ Tab وEnter |
+| `default-keyboard-shortcuts/history-panel` | يمين وشمال بين الخطوات | ○ ← ✔ من غير اختبار لوحدهم؛ ○ مسح خطوة |
+| `get-started/keyboard-shortcuts/about-keyboard-shortcuts/application-shortcuts-and-panel-shortcuts` | تغيير مفتاح لوحة لوحدها من شاشة الاختصارات | ○ مفاتيح اللوحات ثابتة ومش باينة في الشاشة. المفتاح اللي المستخدم غيّره بنفسه بيكسب في كل اللوحات |
+| `default-keyboard-shortcuts/audio-track-mixer-panel` | `Ctrl+Alt+T` و`Ctrl+L` و`Ctrl+Shift+I` | ✔ `Ctrl+L`؛ ○ الاتنين التانيين، لأن الأمرين نفسهم مش عندنا |
 | `default-keyboard-shortcuts/timeline-panel` | `Alt+[` و`Alt+]` لمنطقة العمل | ○ مفيش شريط منطقة عمل |
 | `default-keyboard-shortcuts/file-menu` | `Alt+Shift+M` للإرسال لطابور التصدير | ○ |
 
