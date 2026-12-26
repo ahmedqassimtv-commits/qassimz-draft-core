@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qassimz/draft.h"
@@ -111,6 +112,81 @@ MXTEST(mixer_submixes_carry_what_plays_into_them) {
     MXCHECK(d.ed.removeSubmix(*d.seq, s2).ok() && d.seq->submixes.size() == 1 && d.b->sends.empty() && d.seq->findSubmix(s1)->output == 0);
     MXCHECK(near(d.left(1), 0.3f));
     MXCHECK(d.ed.history().undo() && d.seq->submixes.size() == 2 && d.b->sends.size() == 1 && d.seq->findSubmix(s1)->output == s2);
+}
+
+// Track Output Channel Assignments: which sides of the mix the two sides of a track are heard on.
+MXTEST(mixer_a_track_is_heard_on_the_channels_it_is_given) {
+    const std::string file = steady();
+    MXCHECK(!file.empty());
+    if (file.empty()) return;
+    Desk d(file);
+    d.b->muted = true;
+    d.a->pan = 0.0f;
+    const auto sides = [&]() -> std::pair<float, float> {
+        Renderer r(*d.project);
+        auto s = r.renderAudio(*d.seq, Rational(1), 64);
+        MXCHECK(s.ok());
+        return s ? std::pair{s.value().data()[0], s.value().data()[1]} : std::pair{-1.f, -1.f};
+    };
+    const auto heard = [&](float left, float right) {
+        const auto [l, r] = sides();
+        return near(l, left) && near(r, right);
+    };
+    using O = Track::Outs;
+    MXCHECK(heard(0.2f, 0.2f));
+    d.a->outs = {O::kLeft, O::kLeft};  // both sides on the left: added up there
+    MXCHECK(heard(0.4f, 0));
+    d.a->outs = {0, O::kRight};
+    MXCHECK(heard(0, 0.2f));
+    d.a->outs = {O::kBoth, 0};
+    MXCHECK(heard(0.2f, 0.2f));
+    d.a->outs = {0, 0};
+    MXCHECK(heard(0, 0));
+    // The two sides change places, seen where they are not the same.
+    d.a->pan = -1.0f;
+    d.a->outs = {};
+    const auto [l, r] = sides();
+    MXCHECK(l > 0.1f && near(r, 0));
+    d.a->outs = {O::kRight, O::kLeft};
+    MXCHECK(heard(0, l));
+    d.a->pan = 0.0f;
+
+    // Into a submix it goes as it is; the submix has its own.
+    d.a->outs = {O::kRight, O::kRight};
+    const TrackPtr sub = d.ed.addSubmix(*d.seq).value();
+    MXCHECK(d.ed.routeStrip(*d.seq, d.a->id, sub->id).ok() && heard(0.2f, 0.2f));
+    sub->outs = {O::kLeft, 0};
+    MXCHECK(heard(0.2f, 0));
+
+    // The file keeps them, and says nothing of a track that has none of its own.
+    const Json kept = d.seq->toJson();
+    auto again = Sequence::fromJson(kept);
+    MXCHECK(again.ok() && again.value()->audioTracks[0]->outs == d.a->outs && again.value()->submixes[0]->outs == sub->outs);
+    MXCHECK(again.ok() && again.value()->audioTracks[1]->outs == O{} && d.b->toJson().dump(0).find("\"outs\"") == std::string::npos);
+    Track odd;
+    odd.mixerFromJson(Json::parse(R"({"outs":[9,-4]})").value());  // a file that was tampered with: no other bits come in
+    MXCHECK((odd.outs.left & ~O::kBoth) == 0 && (odd.outs.right & ~O::kBoth) == 0);
+}
+
+MXTEST(mixer_output_channels_are_set_and_taken_back) {
+    qd_project* p = qd_project_new("outs");
+    MXCHECK(p != nullptr);
+    if (!p) return;
+    const qd_id seq = qd_sequence_add(p, "S", 320, 180, 25, 1), track = qd_track_add(p, seq, 1);
+    const auto outs = [&](qd_id id) -> std::pair<int, int> {
+        const Json all = Json::parse(qd_mixer_json(p, seq, 0)).value();
+        for (const Json& s : all.asArray())
+            if (s.at("id").asU64(0) == id) return {int(s.at("outs").asArray().at(0).asInt()), int(s.at("outs").asArray().at(1).asInt())};
+        return {-1, -1};
+    };
+    MXCHECK((outs(track) == std::pair{1, 2}));
+    MXCHECK(qd_track_set_outs(p, seq, track, 2, 1) == 1 && (outs(track) == std::pair{2, 1}));
+    MXCHECK(qd_undo(p) && (outs(track) == std::pair{1, 2}));
+    MXCHECK(qd_redo(p) && (outs(track) == std::pair{2, 1}));
+    MXCHECK(qd_track_set_outs(p, seq, track, 4, 1) == 0 && qd_track_set_outs(p, seq, track, 1, -1) == 0 && (outs(track) == std::pair{2, 1}));
+    const Json all = Json::parse(qd_mixer_json(p, seq, 0)).value();
+    MXCHECK(qd_track_set_outs(p, seq, all.asArray().back().at("id").asU64(0), 1, 1) == 0);  // the mix
+    qd_project_free(p);
 }
 
 MXTEST(mixer_mix_strip_is_the_last_word) {

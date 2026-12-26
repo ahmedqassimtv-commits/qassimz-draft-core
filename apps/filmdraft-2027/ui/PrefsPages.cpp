@@ -966,7 +966,7 @@ const std::map<std::string, std::vector<PrefRow>, std::less<>>& prefPages() {
           {R::Own, Editor::kPlayRendered}, {R::Tick, "Show clip mismatch warning dialog"}, {R::Tick, "Rectify audio waveforms"}, {R::Own, Editor::kRestoreTabs}}},
         {"Trim",
          {{R::Line, "Large trim offset", "frames"}, {R::Line, "Audio large trim offset", "ms"}, {R::Tick, "Allow selection tool to choose Roll and Ripple trims without modifier key"},
-          {R::Tick, "Show trim view in Program monitor while trimming"}, {R::Tick, "Play around edit after trim"}}},
+          {R::Tick, "Show trim view in Program monitor while trimming"}, {R::Own, Editor::kRippleShifts}, {R::Own, Editor::kRippleCuts}, {R::Own, Editor::kLoopAtPlayhead}, {R::Tick, "Play around edit after trim"}}},
         {"Transcription",
          {{R::Box, "Language"}, {R::Line, "Language"}, {R::Line, "Processing"}, {R::Tick, "Transcribe on import"}, {R::Tick, "Recognise different speakers"}, {R::Tick, "Mark filler words"}, {R::End, ""},
           {R::Box, "Captions"}, {R::Line, "Caption line length", "characters"}, {R::Line, "Caption duration", "seconds"}, {R::End, ""}}}};

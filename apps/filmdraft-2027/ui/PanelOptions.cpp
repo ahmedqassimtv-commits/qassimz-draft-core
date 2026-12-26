@@ -149,11 +149,28 @@ std::vector<MenuItem> Editor::trackRows(std::size_t track) {
         if (!m.enabled) m.reason = "target a track first";
         out.push_back(m);
     }
-    if (!m_tracks[track].video) out.push_back(lineOf()), out.push_back(rowOf("Voice-Over Record Settings…", "trk:voice"));
+    if (!m_tracks[track].video) {
+        MenuItem outs = rowOf("Track Output Channel Assignments…", "trk:outs");
+        outs.enabled = canAssignOuts(m_tracks[track].id);
+        if (!outs.enabled) outs.reason = "the track plays into a submix, which has the output channels";
+        out.push_back(lineOf());
+        out.push_back(std::move(outs));
+        out.push_back(rowOf("Voice-Over Record Settings…", "trk:voice"));
+    }
     return out;
 }
 
-bool Editor::trackCommand(const std::string& cmd, std::size_t) {
+void Editor::flipTrack(std::size_t track, const char* what) {
+    const std::string_view which = what;
+    const TrackView one = m_tracks[track];
+    const bool on = which == "locked" ? one.locked : which == "syncLocked" ? one.synced : one.muted;
+    const Step step(*this);
+    for (std::size_t i = 0; i < m_tracks.size(); ++i)
+        if (i == track || ((m_mouse.mods & ModShift) && m_tracks[i].video == one.video)) qd_track_set(m_project, m_seq, m_tracks[i].id, what, on ? 0 : 1);
+    edited();
+}
+
+bool Editor::trackCommand(const std::string& cmd, std::size_t track) {
     if (cmd == "trk+submix") {
         if (!qd_submix_add(m_project, m_seq, nullptr)) m_host.ask("Add Audio Submix Track", qd_last_error(), 1);
         else edited(), checked("Audio Track Mixer") ? (void)0 : command("Audio Track Mixer");
@@ -171,6 +188,8 @@ bool Editor::trackCommand(const std::string& cmd, std::size_t) {
         for (const TrackView& t : m_tracks)
             if (t.target && !(what == "solo" && t.video)) qd_track_set(m_project, m_seq, t.id, what.c_str(), all ? 0 : 1);
         edited();
+    } else if (cmd == "trk:outs") {
+        if (track < m_tracks.size()) askTrackOuts(m_tracks[track].id);
     } else if (cmd == "trk:voice") {
         Dialog d;
         d.kind = "voice-settings";
@@ -494,14 +513,67 @@ void Editor::paintBinPanel(const std::string& panel, const Rect& b) {
     }
 }
 
+// ---------------------------------------------------------------- a track's output channels
+namespace {
+constexpr int kOutLeft = 1, kOutRight = 2;  // qd_track_set_outs
+std::string outKey(int side, int channel) { return std::to_string(side) + ":" + std::to_string(channel); }
+
+Json mixerStrip(qd_project* p, qd_id seq, qd_id strip) {
+    const auto all = Json::parse(qd_mixer_json(p, seq, 0));
+    if (!all) return {};
+    const auto& strips = all.value().asArray();
+    const auto it = std::ranges::find_if(strips, [strip](const Json& s) { return s.at("id").asU64(0) == strip; });
+    return it == strips.end() ? Json{} : *it;
+}
+}  // namespace
+
+bool Editor::canAssignOuts(qd_id strip) const {
+    const Json s = mixerStrip(m_project, m_seq, strip);
+    return s.isObject() && s.at("kind").asString() != "mix" && s.at("output").asU64(0) == 0;
+}
+
+void Editor::askTrackOuts(qd_id strip) {
+    if (!canAssignOuts(strip)) return;
+    const Json s = mixerStrip(m_project, m_seq, strip);
+    Dialog d;
+    d.kind = "track-outs";
+    d.w = 340, d.h = 196;
+    d.page = std::to_string(strip);
+    for (int side = 0; side < 2; ++side) {
+        const int given = int(s.at("outs").asArray().at(std::size_t(side)).asInt());
+        d.flag[outKey(side, 0)] = (given & kOutLeft) != 0;
+        d.flag[outKey(side, 1)] = (given & kOutRight) != 0;
+    }
+    m_dialog = d;
+    m_host.invalidate();
+}
+
+// A row for each side of the track, a column for each channel of the mix: a box that is ticked sends the one to the other.
+void Editor::paintTrackOuts(const Rect& card) {
+    Dialog& d = *m_dialog;
+    dialogFrame(card, "Track Output Channel Assignments");
+    static constexpr const char* kSides[] = {"Left", "Right"};
+    const float x = card.x + 16, first = card.x + 140, step = 90;
+    float y = card.y + 55;
+    text("Track", {x, y, 110, 14}, 12, C::textMuted);
+    for (int c = 0; c < 2; ++c) text(kSides[c], {first + step * float(c), y, step - 8, 14}, 12, C::textMuted);
+    for (int side = 0; side < 2; ++side) {
+        y += 30;
+        text(kSides[side], {x, y, 110, 14}, 12, C::text);
+        for (int c = 0; c < 2; ++c) checkBox("dlg:out:" + outKey(side, c), first + step * float(c), y, d.flag[outKey(side, c)], "");
+    }
+}
+
 // ---------------------------------------------------------------- the cards
-bool Editor::isOptionDialog(std::string_view kind) { return kind == "overlay-settings" || kind == "metadata-display" || kind == "voice-settings"; }
+bool Editor::isOptionDialog(std::string_view kind) { return kind == "overlay-settings" || kind == "metadata-display" || kind == "voice-settings" || kind == "track-outs"; }
 
 void Editor::paintOptionDialog(const Rect& card) {
     Dialog& d = *m_dialog;
     const bool overlays = d.kind == "overlay-settings";
     const bool voice = d.kind == "voice-settings";
-    dialogFrame(card, overlays ? "Overlay Settings" : voice ? "Voice-Over Record Settings" : "Metadata Display");
+    const bool outs = d.kind == "track-outs";
+    if (outs) paintTrackOuts(card);
+    else dialogFrame(card, overlays ? "Overlay Settings" : voice ? "Voice-Over Record Settings" : "Metadata Display");
     const float x = card.x + 16, fx = card.x + 140;
     float y = card.y + 55;
     if (overlays) {
@@ -525,7 +597,7 @@ void Editor::paintOptionDialog(const Rect& card) {
         text("Countdown", {x, y + 5, 118, 14}, 12, C::textMuted);
         numericField("dlg:count", {fx, y, 64, 24}, d.text["count"], 1, 0, 10, nullptr);
         text("seconds", {fx + 72, y + 5, 80, 14}, 12, C::textMuted);
-    } else {
+    } else if (!outs) {
         for (const ProjectColumn& c : kProjectColumns) {
             checkBox(std::string("md:") + c.label, x, y, d.flag[c.label], c.label);
             y += 26;
@@ -542,6 +614,12 @@ void Editor::paintOptionDialog(const Rect& card) {
             for (const ProjectColumn& p : kProjectColumns)
                 if (got.flag.at(p.label) && std::ranges::find(columns, p.index) == columns.end()) columns.push_back(p.index);
             return keepColumns(columns);
+        }
+        if (got.kind == "track-outs") {
+            const auto given = [&](int side) { return (got.flag.at(outKey(side, 0)) ? kOutLeft : 0) | (got.flag.at(outKey(side, 1)) ? kOutRight : 0); };
+            if (qd_track_set_outs(m_project, m_seq, std::strtoull(got.page.c_str(), nullptr, 10), given(0), given(1)) != 1) m_host.ask("Track Output Channel Assignments", qd_last_error(), 1);
+            else edited();
+            return;
         }
         if (got.kind == "voice-settings") {
             if (!got.text.at("name").empty()) m_prefs[prefKey("Voice-over", "Name")] = got.text.at("name");

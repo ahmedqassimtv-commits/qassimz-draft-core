@@ -2997,6 +2997,8 @@ const char* qd_panel_json(qd_project* p) {
             o["in"] = m.in.toDouble();
             o["out"] = m.out.toDouble();
             o["held"] = m.held;
+            o["soundOnly"] = m.soundOnly;
+            o["side"] = static_cast<int64_t>(m.channels);
         }
         if (panel.offline.contains(m.path)) o["madeOffline"] = true;
         if (const auto how = panel.interpret.find(m.path); how != panel.interpret.end()) {
@@ -3016,7 +3018,7 @@ const char* qd_panel_json(qd_project* p) {
             o["width"] = static_cast<int64_t>(i.width);
             o["height"] = static_cast<int64_t>(i.height);
             o["fps"] = i.hasVideo && !i.isStill ? i.frameRate.fps.toDouble() : 0.0;
-            o["hasVideo"] = i.hasVideo;
+            o["hasVideo"] = i.hasVideo && !m.soundOnly;
             o["hasAudio"] = i.hasAudio;
             o["still"] = i.isStill;
             o["videoCodec"] = i.videoCodec;
@@ -3052,6 +3054,16 @@ int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double in, doub
     if (!p) return fail("null project");
     auto r = p->editor->editSubclip(item, name ? name : "", secs(in), secs(out), whole != 0);
     return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sound_items(qd_project* p, const qd_id* items, int count, int apart, qd_id* out, int max) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->soundItems(idList(items, count), apart != 0);
+    if (!r) return fail(r);
+    for (int i = 0; out && i < max && i < int(r.value().size()); ++i) out[i] = r.value()[std::size_t(i)];
+    return int(r.value().size());
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
@@ -5223,6 +5235,24 @@ int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, qd_id su
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_track_set_outs(qd_project* p, qd_id seq, qd_id track, int left, int right) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    TrackPtr t = s->findStrip(track);
+    if (!t) return fail("track not found");
+    if (t == s->mix) return fail("the mix has no output channels to assign");
+    if (left < 0 || left > Track::Outs::kBoth || right < 0 || right > Track::Outs::kBoth) return fail("output channels: 0 to 3");
+    const Track::Outs outs{std::uint8_t(left), std::uint8_t(right)};
+    if (t->outs == outs) return 1;
+    auto r = p->editor->editMixer(*s, "Track Output Channels", [&]() -> Result<void> {
+        t->outs = outs;
+        return {};
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 const char* qd_mixer_json(qd_project* p, qd_id seq, double time) {
     try {
     auto s = seqOf(p, seq);
@@ -5246,6 +5276,10 @@ const char* qd_mixer_json(qd_project* p, qd_id seq, double time) {
         j["panAnimated"] = t.pan.isAnimated();
         j["automation"] = int64_t(t.automation);
         j["output"] = Json(t.output);
+        Json outs = Json::array();
+        outs.push(int64_t(t.outs.left));
+        outs.push(int64_t(t.outs.right));
+        j["outs"] = std::move(outs);
         Json sends = Json::array();
         for (const Send& one : t.sends) {
             Json sj = Json::object();
@@ -5378,6 +5412,11 @@ void qd_set_native_size(qd_project* p, int on) {
 
 void qd_set_ripple_markers(qd_project* p, int on) {
     if (p) p->editor->setRippleMarkers(on != 0);
+}
+
+void qd_set_ripple_overlap(qd_project* p, int how) {
+    using How = Editor::RippleOverlap;
+    if (p) p->editor->setRippleOverlap(how == 1 ? How::Shift : how == 2 ? How::Cut : How::Keep);
 }
 
 void qd_set_linked_selection(qd_project* p, int on) {
@@ -5809,13 +5848,16 @@ int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhea
     return qd_snap_moving(p, seq, t, tolerance, playhead, &exclude, 1, snapped);
 }
 
-const char* qd_match_frame_json(qd_project* p, qd_id seq, double t) {
+const char* qd_match_frame_json(qd_project* p, qd_id seq, double t) { return qd_match_frame_on_json(p, seq, t, nullptr, 0); }
+
+const char* qd_match_frame_on_json(qd_project* p, qd_id seq, double t, const qd_id* tracks, int count) {
     try {
     static thread_local std::string out;
     out = "null";
     if (auto s = seqOf(p, seq)) {
         std::shared_lock pl(p->project->lock);
-        if (auto m = matchFrame(*s, secs(t))) {
+        const std::vector<ObjectId> only = tracks && count > 0 ? std::vector<ObjectId>(tracks, tracks + count) : std::vector<ObjectId>{};
+        if (auto m = matchFrame(*s, secs(t), only)) {
             Json o = Json::object();
             o["track"] = Json(m->track);
             o["clip"] = Json(m->clip);

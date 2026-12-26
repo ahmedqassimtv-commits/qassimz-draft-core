@@ -737,6 +737,12 @@ void Track::mixerToJson(Json& j) const {
     j["pan"] = levelToJson(pan);
     if (automation != Automation::Read) j["automation"] = kAutomation[static_cast<int>(automation)];
     if (output) j["output"] = Json(output);
+    if (outs != Outs{}) {
+        Json both = Json::array();
+        both.push(int(outs.left));
+        both.push(int(outs.right));
+        j["outs"] = std::move(both);
+    }
     if (!sends.empty()) {
         Json list = Json::array();
         for (const Send& s : sends) {
@@ -766,6 +772,11 @@ void Track::mixerFromJson(const Json& j) {
     for (int i = 0; i < int(std::size(kAutomation)); ++i)
         if (j.at("automation").isString() && j.at("automation").asString() == kAutomation[i]) automation = static_cast<Automation>(i);
     output = j.at("output").asU64(0);
+    outs = {};
+    if (const auto& both = j.at("outs"); both.isArray() && both.size() == 2) {
+        const auto side = [](const Json& v) { return static_cast<std::uint8_t>(std::clamp(v.asNumber(), 0.0, double(Outs::kBoth))); };
+        outs = {side(both.asArray()[0]), side(both.asArray()[1])};
+    }
     sends.clear();
     for (const Json& one : j.at("sends").asArray()) {
         if (sends.size() == Sequence::kMaxSends) break;

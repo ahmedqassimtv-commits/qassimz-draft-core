@@ -508,8 +508,8 @@ void Editor::endGesture() {
     }
     case E::TrimIn: ok = qd_clip_trim(m_project, m_seq, id, g.clip.start + d, g.clip.duration - d); break;
     case E::TrimOut: ok = qd_clip_trim(m_project, m_seq, id, g.clip.start, g.clip.duration + d); break;
-    case E::RippleIn: what = "Ripple"; ok = qd_clip_ripple_trim(m_project, m_seq, id, 0, d); break;
-    case E::RippleOut: what = "Ripple"; ok = qd_clip_ripple_trim(m_project, m_seq, id, 1, d); break;
+    case E::RippleIn: what = "Ripple"; ok = rippleClip(id, 0, d); break;
+    case E::RippleOut: what = "Ripple"; ok = rippleClip(id, 1, d); break;
     case E::Roll: what = "Roll"; ok = qd_clip_roll(m_project, m_seq, id, 0, d); break;
     case E::Slide: what = "Slide"; ok = qd_clip_slide(m_project, m_seq, id, d); break;
     case E::Slip: what = "Slip"; ok = qd_clip_slip(m_project, m_seq, id, -d); break;

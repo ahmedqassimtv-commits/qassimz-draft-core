@@ -12,6 +12,8 @@
 - القوايم فيها اسم الأمر واختصاره بس، والمش متاح رمادي، ومفيش شرح جنب الأدوات.
 - الشغل اللي خلص و CI بتاعه أخضر على نفس الـ head، والفرع فيه `main`، يتدمج من غير انتظار (قراره 26 ديسمبر 05:11).
 
+- كل بند جديد بيتقارن الأول بمرجع السلوك (`.claude/skills/adobe-reference`، على فرع `foto/adobe-reference`). الجرد والأولويات في `PREMIERE_INVENTORY.md`، وصور الكورس للشكل.
+
 ## فين كل حاجة
 
 | الحاجة | الملفات |
@@ -24,6 +26,8 @@
 | نوافذ مؤثرات الصوت ورسوماتها | `ui/SoundWindow.cpp` و`ui/SoundGraphs.cpp` |
 | الفلاتر وتصميمها | `engine/include/qd/audio/FilterDesign.h` و`FilterRun.h`، والمؤثرات في `engine/src/audio/AudioEffectsBatch5.cpp` |
 | الميكسرين | `ui/TrackMixer.cpp` |
+| مفاتيح كل لوحة لوحدها | `ui/PanelKeys.cpp` (الجدول `kPanelKeys`) |
+| توزيع قنوات خرج التراك | `Track::Outs` في `Timeline.h`، والخلط في `Renderer::renderAudio` (`deliver`)، والشاشة `Editor::askTrackOuts` في `ui/PanelOptions.cpp` |
 | الانتقالات الأساسية بإعداداتها الكاملة | `engine/shaders/tr_main.glsl` (نفس السطور على المعالج والكارت)، والجدول في `engine/src/effects/SceneTransitions.cpp` |
 | Warp Stabilizer | التحليل `engine/src/effects/Stabilize.cpp`، والمؤثر في `VideoEffectsBatch2.cpp`، والزر `Editor::analyzeShake` في `ui/EffectControls.cpp` |
 | مؤثرات الملف نفسه (تاب Source) | `Project::sources` و`Sequence::sourceOf` في المحرك، و`Editor::readClipInfo` و`putOnFile` في الواجهة |
@@ -45,7 +49,8 @@
 ## اللي لسه ناقص
 
 - إدارة الألوان كصفحة في إعدادات السيكونس (المحرك شغال Rec. 709).
-- توزيع قنوات الخرج لكل تراك، وSurround Reverb، ومقياس Loudness كمؤثر.
+- Surround Reverb، ومقياس Loudness كمؤثر.
+- توزيع قنوات الخرج مش بيتكتب في ملفات التبادل (XML وFCPXML)، بيتحفظ في `.fdproj` بس.
 - البحث بالمحتوى وتوليد المؤثرات الصوتية: محتاجين موديل يشتغل على الجهاز.
 - الرفع لمواقع بحساب: محتاج حسابات المالك.
 - قياس السرعة على جهاز المالك (i5-6500، RX 580، 1600×900) بمئات الكليبات.

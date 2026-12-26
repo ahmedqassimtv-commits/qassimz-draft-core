@@ -65,6 +65,8 @@ Json ProjectPanel::toJson() const {
             o["in"] = timeToJson(m.in);
             o["out"] = timeToJson(m.out);
             if (m.held) o["held"] = true;
+            if (m.soundOnly) o["soundOnly"] = true;
+            if (m.channels) o["channels"] = static_cast<int64_t>(m.channels);
         }
         ij.push(std::move(o));
     }
@@ -112,6 +114,8 @@ Result<ProjectPanel> ProjectPanel::fromJson(const Json& j) {
                 m.in = timeFromJson(o.at("in"));
                 m.out = timeFromJson(o.at("out"));
                 m.held = o.at("held").asBool(false);
+                m.soundOnly = o.at("soundOnly").asBool(false);
+                m.channels = static_cast<int>(std::clamp<int64_t>(o.at("channels").asInt(0), 0, 4));
                 if (m.in < Time{} || m.out <= m.in) return makeError("a subclip without a length");
             }
             p.items.push_back(std::move(m));
@@ -263,6 +267,7 @@ Result<void> Editor::editSubclip(ObjectId id, const std::string& name, Time in, 
                 m.name = name;
                 m.in = whole ? Time{} : in;
                 m.out = whole ? Time{} : out;
+                if (whole) m.soundOnly = false, m.channels = 0;
             }
         return {};
     });
@@ -274,6 +279,45 @@ Result<void> Editor::holdSubclip(ObjectId id, bool on) {
             if (m.id == id && m.isSubclip()) return m.held = on, Result<void>{};
         return makeError("this is not a subclip");
     });
+}
+
+Result<std::vector<ObjectId>> Editor::soundItems(const std::vector<ObjectId>& items, bool apart) {
+    std::vector<MediaItem> made;
+    for (const ObjectId id : items) {
+        MediaItem from;
+        {
+            std::shared_lock read(m_project->lock);
+            const MediaItem* m = m_project->panel.findItem(id);
+            if (!m) return makeError("the item is not in the project");
+            from = *m;
+        }
+        const auto info = m_project->media.probe(from.path);
+        if (!info) return info.error();
+        if (!info.value().hasAudio) return makeError(from.name + " has no sound");
+        if (apart && from.channels) return makeError(from.name + " is one side already");
+        if (apart && info.value().channels != 2) return makeError(from.name + " is not stereo: its sound has " + std::to_string(info.value().channels) + " channel(s)");
+        if (!from.isSubclip()) from.in = Time{}, from.out = info.value().duration;
+        from.soundOnly = true;
+        from.x = from.y = -1;
+        // "Zoom.wav" gives "Zoom Left": the ending is the file's, and the narrow tiles need the room.
+        const std::string ending = std::filesystem::path(from.path).extension().string();
+        const std::string name = !ending.empty() && from.name.size() > ending.size() && from.name.ends_with(ending) ? from.name.substr(0, from.name.size() - ending.size()) : from.name;
+        for (int side = apart ? 1 : 0; side <= (apart ? 2 : 0); ++side) {
+            from.id = generateId();
+            from.name = name + (side == 1 ? " Left" : side == 2 ? " Right" : " Audio Extracted");
+            if (apart) from.channels = side;
+            made.push_back(from);
+        }
+    }
+    if (made.empty()) return makeError("no clip was chosen");
+    std::vector<ObjectId> ids;
+    for (const MediaItem& m : made) ids.push_back(m.id);
+    auto r = editPanel(apart ? "Breakout to Mono" : "Extract Audio", [&](ProjectPanel& p) -> Result<void> {
+        p.items.insert(p.items.end(), made.begin(), made.end());
+        return {};
+    });
+    if (!r) return r.error();
+    return ids;
 }
 
 Result<void> Editor::setMediaOffline(const std::vector<std::string>& paths, bool offline) {
