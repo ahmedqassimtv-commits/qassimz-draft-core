@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "SpeedRamp.h"
 #include "Background.h"
 #include "AudioFxRows.h"
 #include "../../shared/Curve.h"
@@ -616,6 +617,11 @@ public:
     }
     bool playingForTests() const { return playing(); }
     std::string shownTimeForTests(double t) const { return shownTime(t); }
+    Rect clipLineAreaForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return lineArea(c);
+        return {};
+    }
     std::string searchForTests() const { return m_search; }
     float fieldStartForTests() const { return m_fieldStart; }
     std::string shortcutForTests(const std::string& command) const { return shortcutOf(command); }
@@ -776,6 +782,7 @@ private:
         struct Mix { std::string type; double duration = 0, before = 0; };
         Mix transIn, transOut;  // the transitions at its two ends
         std::vector<curve::Point> volumeCurve, opacityCurve;
+        std::vector<speed::Key> speedKeys;  // Time Remapping
     };
     struct MediaView {
         qd_id id = 0;
@@ -1294,6 +1301,11 @@ private:
     };
     KeyframeCopy m_kfCopy;
     std::string m_kfSelected;
+    struct KeyAt { qd_id clip = 0, effect = 0; std::string prop; double time = 0; };
+    KeyAt m_kfAt;  // the same keyframe, as the engine is asked for it
+    bool deleteKeyframe();
+    // KeyGraph.cpp: the value of an animated setting over the clip, how fast it changes, and the handles of its curve
+    void paintKeyGraph(const Rect& r, qd_id clip, qd_id fx, const std::string& prop, const std::function<float(double)>& xOf);
     void keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y);
     // proxies being played (board ClipTypes' PROXY badge): refreshed with the timeline
     bool m_proxiesOn = false;
@@ -1663,6 +1675,7 @@ private:
     void editEffect(qd_id fx, const char* what, int value);
     void dropEffect(qd_id fx, bool audio, int from);
     bool removeChosenEffect();
+    bool effectPlays(qd_id fx) const;
     static const std::vector<std::pair<std::string, std::string>>& blendModes();  // the engine's name, the shown one
     struct EffectRow {
         std::string id;
@@ -1682,6 +1695,15 @@ private:
     qd_id m_effectSpanOf = 0;
     double m_hearUntil = -1;  // where Play the audio of this clip stops
     void paintMarkers(const Rect& b);
+    // SearchPanel.cpp: words looked for in the whole project.
+    void paintSearch(const Rect& b);
+    void goToFound(const qd::Json& one);
+    std::string m_findWords, m_findDone;   // what is in its field, and what the list below answers
+    bool m_findStale = true;               // the project changed since
+    qd::Json m_foundAll = qd::Json::array();
+    int m_findScope = 0, m_findPlace = 0;  // Everything, Text...; All, Source, Sequence
+    float m_findScroll = 0;
+    std::set<std::string> m_findClosed;    // groups folded up
     void paintHistory(const Rect& b);
     void paintInfo(const Rect& b);
     void paintMetadata(const Rect& b);
@@ -1940,6 +1962,25 @@ private:
     void paintLine(const ClipView& c, const Rect& area);
     void lineMenu(const LineHit& hit, float x, float y);
     bool deletePoints();
+    // The speed line (SpeedLines.cpp).
+    struct SpeedHit { const ClipView* clip = nullptr; Rect area; int joint = -1, half = 0, part = 0; };
+    struct SpeedNow { double speed = 1, time = -1; };
+    struct SpeedKeyAt { qd_id clip = 0; int joint = -1; };
+    std::map<qd_id, bool> m_speedShown;  // where it was asked for or put away; else it is on clips that have one
+    std::optional<SpeedNow> m_speedNow;
+    SpeedKeyAt m_speedKey;  // the chosen keyframe
+    speed::Ramp rampOf(const ClipView& c) const;
+    bool canRamp(const ClipView& c) const;
+    bool hasSpeedLine(const ClipView& c) const;
+    bool setRamp(qd_id clip, const speed::Ramp& r);
+    void removeRamp(qd_id clip);
+    std::optional<SpeedHit> speedAt(const Mouse& m) const;
+    void pressSpeed(const Mouse& m, const SpeedHit& hit);
+    bool deleteSpeedKey();
+    void speedMenu(const SpeedHit& hit, float x, float y);
+    void paintSpeed(const ClipView& c, const Rect& area);
+    std::string speedSaid() const;
+    void paintSpeedGraph(const Rect& r, qd_id clip, const std::function<float(double)>& xOf);
     void addVolume(qd_id clip, double db);           // the whole line higher or lower, points and all
     void setVolumeHere(qd_id clip, double db);       // a point at the playhead where the volume moves, else the one value
     struct { qd_id clip = 0; bool opacity = false; std::vector<double> times; } m_points;  // the chosen points

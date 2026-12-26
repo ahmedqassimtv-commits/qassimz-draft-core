@@ -476,6 +476,7 @@ void Editor::rememberRecent(const std::string& path) {
 // ---------------------------------------------------------------- the sequence
 void Editor::refresh() {
     if (!m_project) return;
+    m_findStale = true;
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     qd_set_native_size(m_project, prefString("Media", "Default media scaling", "Set to frame size") == "None");
     const Json info = parse(qd_project_info_json(m_project));
@@ -550,6 +551,8 @@ void Editor::refresh() {
                 v.speed = c.at("speed").asNumber(1.0);
                 v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
                 v.remapped = c.at("timeRemapped").isBool() && c.at("timeRemapped").asBool();
+                if (c.at("speedKeys").isArray())
+                    for (const Json& k : c.at("speedKeys").asArray()) v.speedKeys.push_back({k.at("at").asNumber(), k.at("speed").asNumber(), k.at("ramp").asBool(false), k.at("bend").asNumber(0)});
                 v.group = c.at("group").isNull() ? 0 : idOf(c.at("group"));
                 v.link = c.at("link").isNull() ? 0 : idOf(c.at("link"));
                 v.label = int(c.at("label").asNumber(0));
@@ -1549,7 +1552,7 @@ const std::map<std::string, std::string, std::less<>> kPanelOf{
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
     {"Draft Color", "lumetri_color"}, {"Color Controls", "color_controls"}, {"Clip Grid", "clip_grid"}, {"Draft Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
-    {"Sequence Index", "sequence_index"}, {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Project", "project"},
+    {"Sequence Index", "sequence_index"}, {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Search", "search"}, {"Project", "project"},
     {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
     {"Timelines", "timeline"}, {"Tools", "tools"}};
 }  // namespace
@@ -1881,7 +1884,7 @@ void Editor::command(const std::string& cmd) {
                 {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
                 {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
                 {"essential_sound", "properties"}, {"audio_mixer", "source"}, {"events", "project"},
-                {"export_queue", "properties"}, {"progress", "project"}, {"audio_clip_effect_editor", "source"}, {"audio_track_effect_editor", "source"}};
+                {"export_queue", "properties"}, {"search", "properties"}, {"progress", "project"}, {"audio_clip_effect_editor", "source"}, {"audio_track_effect_editor", "source"}};
             const auto near = kPanelNear.find(it->second);
             workspaceCall("workspace.open", "\"panel\":\"" + it->second +
                                                  (near == kPanelNear.end() ? "" : "\",\"near\":\"" + near->second) + "\"");
@@ -1933,7 +1936,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
     if (cmd == "Clear" && removeTransition()) return;
-    if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return; }
+    if (cmd == "Clear") { if (!deleteSpeedKey() && !deletePoints()) removeSelected(false); return; }
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
     if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
     if (cmd == "Deselect All") { m_selected.clear(); refresh(); return; }
@@ -2222,6 +2225,8 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
         m_host.setCursor(mix->part ? Cursor::SizeWE : Cursor::Arrow);
     } else if (over == "tl:clips" && fadeAt(m_mouse)) {
         m_host.setCursor(Cursor::SizeWE);
+    } else if (const auto fast = over == "tl:clips" ? speedAt(m_mouse) : std::nullopt; fast && (fast->joint >= 0 || m_tool != "pen")) {
+        m_host.setCursor(fast->joint >= 0 ? Cursor::SizeWE : Cursor::SizeNS);
     } else if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
         m_host.setCursor(line->point >= 0 ? Cursor::Move : Cursor::SizeNS);
     } else if (over == "tl:clips") {

@@ -239,14 +239,14 @@ void Editor::paintEffectControls(const Rect& b) {
     auto stopwatchRow = [&](const Row& r) {
         const std::string& id = r.id;
         const bool animated = r.keys && r.keys->isArray() && r.keys->size() > 0;
-        const bool slides = r.numbers.size() == 1 && r.numbers[0].hi - r.numbers[0].lo < 1e5, open = slides && m_effectSliders.count(id);
-        const float high = open ? 46.f : 24.f;
+        const bool slides = r.numbers.size() == 1 && r.numbers[0].hi - r.numbers[0].lo < 1e5, open = (slides || animated) && m_effectSliders.count(id);
+        const float high = !open ? 24.f : animated && timed ? 142.f : slides ? 46.f : 24.f;
         if ((only == "Only Keyframed" && !animated) || (only == "Only Edited" && !animated && !r.reset)) return;
         const Rect row{b.x, y, b.w, 24};
         if (!seen(high)) { y += high; return; }
         hoverGround("ecrow:" + id, row, 0, kRowSelected);
         hit(row, "ecrow:" + id);
-        if (slides) {
+        if (slides || animated) {
             chevron("ec:slide:" + id, open, {b.x + 7, y + 7, 10, 10}, C::textFaint);
             hit({b.x + 3, y, 15, 24}, "ec:slide:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
                 if (!m_effectSliders.erase(id)) m_effectSliders.insert(id);
@@ -270,7 +270,8 @@ void Editor::paintEffectControls(const Rect& b) {
         } else {  // nothing to put back: the arrow is there and rests, so that the column is one column
             icon("undo", {split - 66, y + 6, 12, 12}, ControlInk::off);
         }
-        if (open) {  // the slider: the whole of what the setting can be, end to end
+        if (open && animated && timed) paintKeyGraph({right.x, y + 26, right.w, high - 28}, clip, kfEffect, kfProp, xOf);
+        if (open && slides) {  // the slider: the whole of what the setting can be, end to end
             Number n = r.numbers[0];
             if (r.slide) n.lo = (*r.slide)[0], n.hi = (*r.slide)[1];
             const float sx = b.x + 40, sw = std::max(60.f, split - 76 - sx), sy = y + 30;
@@ -329,12 +330,24 @@ void Editor::paintEffectControls(const Rect& b) {
                 default: m_c->fillPolygon({{kx, cy - 5}, {kx + 5, cy}, {kx, cy + 5}, {kx - 5, cy}}, kc); break;
                 }
                 auto& kh = hit({kx - 6, y + 4, 12, 16}, "ec:key:" + id + std::to_string(k));
-                kh.down = [this, cStart, k, kid](const Mouse&) {
+                // Pressed it is chosen and the playhead goes to it; pulled it goes to another moment, up to its neighbours.
+                const double least = ki ? ks[ki - 1] + 1 / m_fps : 0, most = ki + 1 < ks.size() ? ks[ki + 1] - 1 / m_fps : cDur;
+                kh.down = [this, clip, cStart, k, kid, least, most, fx = kfEffect, prop = kfProp, per = seenLong / double(tx1 - tx0)](const Mouse& m) {
                     m_kfSelected = kid;
-                    seek(cStart + k);
+                    m_kfAt = {clip, fx, prop, k};
+                    m_focus = "effect_controls";
+                    startDrag([this, clip, cStart, k, fx, prop, least, most, per, x0 = m.x](const Mouse& mm) {
+                        if (std::fabs(mm.x - x0) < 3 && m_kfAt.time == k) return;
+                        const double to = std::clamp(onFrame(cStart + k + double(mm.x - x0) * per) - cStart, std::min(least, k), std::max(most, k));
+                        if (std::fabs(to - m_kfAt.time) < 1e-6 || qd_keyframe_move(m_project, m_seq, clip, fx, prop.c_str(), m_kfAt.time, to) != 1) return;
+                        m_kfAt.time = to;
+                        m_kfSelected = std::to_string(fx) + "/" + prop + "/" + std::to_string(to);
+                        edited();
+                    }, [this, cStart, k](const Mouse&) { if (m_kfAt.time == k) seek(cStart + k); }, Cursor::SizeWE);
                 };
                 kh.right = [this, clip, cStart, k, kid, kind, fx = kfEffect, prop = kfProp](const Mouse& m) {
                     m_kfSelected = kid;
+                    m_kfAt = {clip, fx, prop, k};
                     keyframeMenu(clip, fx, prop, cStart, k, kind, m.x, m.y);
                 };
             }
@@ -365,6 +378,7 @@ void Editor::paintEffectControls(const Rect& b) {
         auto& hh = hit({b.x, y, split - b.x, 26}, "ec:bar:" + id);
         hh.down = [this, id, bar](const Mouse& m) {
             m_effectChosen = id;
+            m_kfAt = {}, m_kfSelected.clear();
             m_focus = "effect_controls";
             if (!bar.fx) return;
             const float y0 = m.y;
@@ -374,6 +388,7 @@ void Editor::paintEffectControls(const Rect& b) {
         hh.dbl = [this, id](const Mouse&) { if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id); };
         hh.right = [this, id, bar, clip, name](const Mouse& m) {
             m_effectChosen = id;
+            m_kfAt = {}, m_kfSelected.clear();
             m_focus = "effect_controls";
             auto item = [](const char* label, const char* cmd, bool enabled, bool checked = false) {
                 MenuItem it;
@@ -604,18 +619,46 @@ void Editor::paintEffectControls(const Rect& b) {
         y += 24;
         }
         if (header("timeremap", "Time Remapping", {})) {
+            const auto at = std::ranges::find(m_clips, clip, &ClipView::id);
+            const bool ramps = at != m_clips.end() && canRamp(*at), on = ramps && at->remapped;
             if (seen(24)) {
-                double speed = 100;
-                bool back = false;
-                for (const auto& c : m_clips)
-                    if (c.id == clip) { speed = c.speed * 100; back = c.reverse; }
-                std::snprintf(v, sizeof v, "%s%.1f %%", back ? "-" : "", speed);
+                const double now = at == m_clips.end() ? 1 : on ? rampOf(*at).speedAt(std::clamp(local, 0.0, cDur)) : at->reverse ? -at->speed : at->speed;
+                std::snprintf(v, sizeof v, "%.1f %%", now * 100);
+                iconButton("ec:speed:clock", "stopwatch", {b.x + 18, y + 3, 18, 18}, 13, on ? C::accent : C::textMuted, [this, clip, on, ramps, local, cDur] {
+                    if (on) return removeRamp(clip);
+                    const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+                    if (!ramps || c == m_clips.end()) return say(shownText("Time Remapping works on clips of a file or a sequence, not run backwards"));
+                    speed::Ramp r = rampOf(*c);
+                    if (r.add(local) < 0) (void)r.add(cDur / 2);
+                    if (setRamp(clip, r)) edited();
+                });
                 text("Speed", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
                 text(v, {valueX, y + 5, 120, 14}, 12, C::accent);
-                hit({valueX - 4, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this](const Mouse&) { if (enabled("Speed/Duration…")) command("Speed/Duration…"); };
+                hit({valueX - 4, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this, clip, on, local, cDur, now](const Mouse&) {
+                    if (!on) {
+                        if (enabled("Speed/Duration…")) command("Speed/Duration…");
+                        return;
+                    }
+                    char s[24];
+                    std::snprintf(s, sizeof s, "%.10g", std::round(now * 10000) / 100);
+                    askText("Speed", s, [this, clip, t = std::clamp(local, 0.0, cDur)](const std::string& said) {
+                        const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+                        const double to = std::atof(said.c_str()) / 100;
+                        if (c == m_clips.end() || to < speed::Ramp::kLeast || to > speed::Ramp::kMost) return;
+                        speed::Ramp r = rampOf(*c);
+                        r.setSpeed(r.partAt(t), to);
+                        if (setRamp(clip, r)) edited();
+                    });
+                };
                 m_c->fillRect({split, y, 1, 24}, T(kLine));
             }
             y += 24;
+            if (ramps) {
+                constexpr float kGraph = 84;
+                if (timed && seen(kGraph)) paintSpeedGraph({right.x, y, right.w, kGraph}, clip, xOf);
+                if (seen(kGraph)) m_c->fillRect({split, y, 1, kGraph}, T(kLine));
+                y += timed ? kGraph : 0;
+            }
         }
         int place = -1;
         for (const auto& fx : ci.at("effects").asArray()) {
@@ -1291,10 +1334,8 @@ void Editor::keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double 
     };
     MenuItem sep;
     sep.separator = true;
-    // Auto and Continuous Bezier move the curve's handles on their own; the engine's keyframes have one ease curve,
-    // so these two wait for handles in the engine.
     std::vector<MenuItem> kinds = {item("Linear", "kind:0", kind == 0), item("Bezier", "kind:1", kind == 1),
-                                   item("Auto Bezier", "", false, false), item("Continuous Bezier", "", false, false),
+                                   item("Auto Bezier", "kind:2", false),
                                    item("Hold", "kind:4", kind == 4), item("Ease In", "kind:5", kind == 5), item("Ease Out", "kind:6", kind == 6)};
     std::vector<MenuItem> items = kinds;
     items.push_back(sep);
@@ -1303,7 +1344,6 @@ void Editor::keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double 
     temporal.submenu = true;
     temporal.items = kinds;
     items.push_back(temporal);
-    items.push_back(item("Spatial Interpolation", "", false, false));
     items.push_back(sep);
     items.push_back(item("Clear", "clear", false));
     items.push_back(item("Copy", "copy", false));

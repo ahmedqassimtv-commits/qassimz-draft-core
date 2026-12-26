@@ -179,27 +179,74 @@ public:
         addVec2("scale", "Scale", {1, 1});
         addFloat("rotation", "Rotation", 0, -360, 360);
         addFloat("opacity", "Opacity", 1, 0, 1);
+        addFloat("skew", "Skew", 0, -85, 85);
+        addFloat("skew_axis", "Skew Axis", 0, -360, 360);
+        addFloat("shutter", "Shutter Angle", 0, 0, 360);  // how much of a frame's time a moving picture is smeared over
+        addChoice("edges", "Edge Behavior", {"Transparent", "Mirror"}, 0);
     }
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         if (!in[0]) return nullptr;
-        Transform2D t;
-        t.position = pxv("position", ctx);
-        t.anchor = pxv("anchor", ctx);
-        t.scale = getVec2("scale", ctx.time);
-        t.rotationDeg = getFloat("rotation", ctx.time);
-        auto out = blank(ctx);
-        ops::composite(*out, *in[0], t.matrix(), getFloat("opacity", ctx.time));
-        return out;
+        return std::const_pointer_cast<Image>(drawn<ConstImagePtr>(ctx, float(in[0]->width()), float(in[0]->height()),
+            [&](const std::vector<Mat3>& places, float opacity) -> ConstImagePtr {
+                auto out = blank(ctx);
+                for (const Mat3& m : places) ops::composite(*out, *in[0], m, opacity);
+                return out;
+            },
+            [](const ConstImagePtr& a, const ConstImagePtr& b, float t) -> ConstImagePtr { return std::make_shared<Image>(ops::mix(*a, *b, t)); }));
     }
     bool supportsGpu() const override { return true; }
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         if (!in[0]) return nullptr;
-        Transform2D t;
-        t.position = pxv("position", ctx); t.anchor = pxv("anchor", ctx);
-        t.scale = getVec2("scale", ctx.time); t.rotationDeg = getFloat("rotation", ctx.time);
-        auto out = dev.create(ctx.outWidth(), ctx.outHeight());
-        dev.composite(*out, *in[0], t.matrix(), getFloat("opacity", ctx.time), BlendMode::Normal);
-        return out;
+        return drawn<gpu::TexturePtr>(ctx, float(in[0]->width()), float(in[0]->height()),
+            [&](const std::vector<Mat3>& places, float opacity) {
+                auto out = dev.create(ctx.outWidth(), ctx.outHeight());
+                for (const Mat3& m : places) dev.composite(*out, *in[0], m, opacity, BlendMode::Normal);
+                return out;
+            },
+            [&](const gpu::TexturePtr& a, const gpu::TexturePtr& b, float t) { return dev.mix(*a, *b, t); });
+    }
+
+private:
+    Mat3 placeAt(const RenderContext& ctx, Time t) const {
+        RenderContext then = ctx;
+        then.time = t;
+        const Vec2 at = pxv("position", then), anchor = pxv("anchor", then);
+        const float axis = degToRad(getFloat("skew_axis", t)), skew = std::tan(degToRad(std::clamp(getFloat("skew", t), -85.0f, 85.0f)));
+        Mat3 lean;
+        lean.m[1] = -skew;
+        return Mat3::translate(at) * Mat3::rotate(degToRad(getFloat("rotation", t))) * Mat3::rotate(axis) * lean * Mat3::rotate(-axis) * Mat3::scale(getVec2("scale", t)) * Mat3::translate(anchor * -1.0f);
+    }
+    // One picture, or as many as the move needs across the time the shutter is open, each with the same share.
+    template <typename Picture, typename Draw, typename Mix>
+    Picture drawn(const RenderContext& ctx, float w, float h, Draw draw, Mix mix) const {
+        const bool mirror = getFloat("edges", ctx.time) > 0.5f;
+        const auto one = [&](Time t) {
+            const Mat3 m = placeAt(ctx, t);
+            std::vector<Mat3> places;
+            if (mirror)  // the picture turned over at each side, a pixel under it so that no line shows between
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x) {
+                        if (!x && !y) continue;
+                        const Vec2 flip{x ? -1.0f : 1.0f, y ? -1.0f : 1.0f}, to{x < 0 ? 1.0f : x > 0 ? 2 * w - 1 : 0.0f, y < 0 ? 1.0f : y > 0 ? 2 * h - 1 : 0.0f};
+                        places.push_back(m * Mat3::translate(to) * Mat3::scale(flip));
+                    }
+            places.push_back(m);
+            return draw(places, getFloat("opacity", t));
+        };
+        const float open = std::clamp(getFloat("shutter", ctx.time), 0.0f, 360.0f) / 360;
+        if (open <= 0 || ctx.rate.fps.num <= 0) return one(ctx.time);
+        const Time span = ctx.rate.frameDuration() * Rational(std::lround(open * 1000), 1000), from = ctx.time - span * Rational(1, 2);
+        const Mat3 a = placeAt(ctx, from), b = placeAt(ctx, from + span);
+        float far = 0;
+        for (const Vec2 corner : {Vec2(0, 0), Vec2(w, 0), Vec2(0, h), Vec2(w, h)}) {
+            const Vec2 d = a.apply(corner) - b.apply(corner);
+            far = std::max(far, std::sqrt(d.x * d.x + d.y * d.y));
+        }
+        if (far < 0.75f) return one(ctx.time);
+        const int n = std::clamp(int(far / 3) + 2, 3, 24);
+        Picture all = one(from + span * Rational(1, 2 * n));
+        for (int i = 1; i < n; ++i) all = mix(all, one(from + span * Rational(2 * i + 1, 2 * n)), 1.0f / float(i + 1));
+        return all;
     }
 };
 

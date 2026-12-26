@@ -315,6 +315,9 @@ public:
     Result<void> setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed, bool reverse = false,
                               bool maintainPitch = true, bool ripple = false);
     // Time remapping (keyframed speed); an empty curve removes it. The clip's duration is unchanged.
+    // The same with the length the clip then has, for it and the sound that came with it: up to the next clip, or moving
+    // everything after it along (ripple).
+    Result<void> setSpeedKeys(Sequence& seq, ObjectId clip, TimeRemapCurve curve, Time duration, bool ripple);
     Result<void> setTimeRemap(Sequence& seq, ObjectId clipId, TimeRemapCurve curve);
     // Premiere's "Insert Frame Hold Segment": freeze the frame at `at` for `length`; the clip gets longer.
     Result<void> insertFrameHold(Sequence& seq, ObjectId clipId, Time at, Time length, bool ripple = false);

@@ -1022,7 +1022,15 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         MenuItem pin;
         pin.label = "Pin to Clip", pin.command = "opt:Pin to Clip";
         pin.checked = option("Pin to Clip");
-        for (const MenuItem& it : {line, all, none, line, timed, pin}) items.push_back(it);
+        // The effect whose bar is chosen.
+        const auto chosen = std::ranges::find(m_effectRows, m_effectChosen, [](const auto& r) { return r.id; });
+        MenuItem plays, gone;
+        plays.label = "Effect Enabled", plays.command = "opt:fx-enabled";
+        gone.label = "Remove Selected Effect", gone.command = "opt:fx-remove";
+        plays.enabled = gone.enabled = chosen != m_effectRows.end() && chosen->fx != 0;
+        if (!plays.enabled) plays.reason = gone.reason = "choose an effect first";
+        else plays.checked = effectPlays(chosen->fx);
+        for (const MenuItem& it : {line, all, plays, gone, none, line, timed, pin}) items.push_back(it);
     }
     if (panel == "program" || panel == "source")
         for (MenuItem& it : monitorRows(panel == "program")) items.push_back(std::move(it));

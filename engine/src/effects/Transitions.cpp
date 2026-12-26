@@ -363,8 +363,8 @@ void registerTransitions(NodeRegistry& r) {
     r.add("transition.push", "Push", "Slide", [] { return std::make_shared<MoveNode>("transition.push", true); }, "Push", "transition");
     r.add("transition.slide", "Slide", "Slide", [] { return std::make_shared<MoveNode>("transition.slide", false); }, "Slide", "transition");
     r.add("transition.iris_round", "Iris Round", "Legacy", make<IrisRoundNode>(), "Iris Round", "transition");
-    r.add("transition.barn_doors", "Barn Doors", "Wipe", make<BarnDoorsNode>(), "Barn Doors", "transition");
-    r.add("transition.cross_zoom", "Cross Zoom", "Legacy", make<CrossZoomNode>(), "Cross Zoom", "transition");
+    r.add("transition.barn_doors", "Barn Doors", "Legacy", make<BarnDoorsNode>(), "Barn Doors", "transition");
+    r.add("transition.cross_zoom", "Cross Zoom", "Lights & Blurs", make<CrossZoomNode>(), "Cross Zoom", "transition");
 }
 
 } // namespace qd

@@ -688,8 +688,8 @@ bool Editor::runShortcut(const std::string& cmd) {
         return true;
     }
     if (cmd == "Ripple Delete") { removeSelected(true); return true; }
-    if (cmd == "Clear" && m_focus == "effect_controls" && removeChosenEffect()) return true;
-    if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return true; }
+    if (cmd == "Clear" && m_focus == "effect_controls" && (deleteKeyframe() || removeChosenEffect())) return true;
+    if (cmd == "Clear") { if (!deleteSpeedKey() && !deletePoints()) removeSelected(false); return true; }
     if (cmd == "Razor Tool") return tool("blade");
     if (cmd == "Selection Tool") return tool("select");
     if (cmd == "Track Select Forward Tool") return tool("track");

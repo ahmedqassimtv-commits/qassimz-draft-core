@@ -208,6 +208,8 @@ constexpr ArabicPair kPairs[] = {
     {"Pinned Edges", "الحواف المثبتة"},
     {"Pinned From", "مثبت من"},
     {"Pinned Up To", "مثبت حتى"},
+    {"Edge Behavior", "سلوك الحواف"},
+    {"Transparent", "شفاف"},
     {"Rounded Crop", "قص بزوايا دائرية"},
     {"Opacity Mask", "قناع العتامة"},
     {"Invert Crop", "عكس القص"},

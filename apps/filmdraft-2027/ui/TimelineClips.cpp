@@ -256,6 +256,9 @@ std::string Editor::hintText() const {
         return m_tracks[end->clip->track].video && (end->out ? end->clip->fadeOut : end->clip->fadeIn) <= 0
                    ? "Drag into the clip for the default transition, as long as you pull it; double-click puts it in."
                    : "Drag into the clip to fade it; double-click takes the fade away.";
+    if (const auto fast = speedAt(m_mouse))
+        return fast->joint >= 0 ? "Drag half of the keyframe for a ramp; Shift moves both halves, Alt holds the frame, Delete removes it."
+                                : "Drag the line for the speed of this part. Ctrl-click adds a speed keyframe.";
     if (const auto line = lineAt(m_mouse)) {
         if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";
         if (m_tool == "pen") return "Click to add a point, then drag it. Straight or bent: right-click the point.";

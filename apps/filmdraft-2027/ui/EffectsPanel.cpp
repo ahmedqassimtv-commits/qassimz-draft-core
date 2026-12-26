@@ -286,7 +286,9 @@ void Editor::paintEffects(const Rect& b) {
         if (f != tree.end())
             for (const auto& [c, l] : f->second) n += l.size();
         if (!row(0, folder, folder, true, 0) || f == tree.end()) continue;
-        for (const auto& [cat, list] : f->second) {
+        std::vector<std::pair<std::string, std::vector<Item>>> cats(f->second.begin(), f->second.end());
+        std::ranges::stable_partition(cats, [](const auto& c) { return c.first != "Legacy"; });  // the old ones last
+        for (const auto& [cat, list] : cats) {
             if (cat.empty()) {
                 for (const auto& it : list) effect(14, it);
                 continue;

@@ -66,6 +66,9 @@ bool Editor::optionCommand(const std::string& cmd) {
         presetFile("import", "");
     } else if (what == "preset-all") {
         if (m_selected.size() == 1) askEffectPreset(*m_selected.begin(), 0, "");
+    } else if (what == "fx-enabled" || what == "fx-remove") {
+        const auto row = std::ranges::find(m_effectRows, m_effectChosen, [](const auto& r) { return r.id; });
+        if (row != m_effectRows.end() && row->fx) editEffect(row->fx, what == "fx-remove" ? "remove" : "enable", what == "fx-remove" ? 0 : !effectPlays(row->fx));
     } else if (what == "ec-timeline") {
         m_prefs[prefKey("Effect Controls", "Show Timeline View")] = !prefBool("Effect Controls", "Show Timeline View", true);
         savePrefs();
@@ -231,6 +234,14 @@ void Editor::paintOverlays(const Rect& r) {
         m_c->fillRoundRect(box, 3, rgba(std::uint32_t(std::lround(part * 200))));
         ownText(s, {box.x + 8, box.y + 4, box.w - 14, 14}, 12, rgba(0xFFFFFF00u | std::uint32_t(std::lround(part * 255))));
     }
+}
+
+bool Editor::effectPlays(qd_id fx) const {
+    for (const char* kind : {"effects", "audioEffects"})
+        if (m_clipInfo.isObject() && m_clipInfo.at(kind).isArray())
+            for (const Json& e : m_clipInfo.at(kind).asArray())
+                if (std::strtoull(e.at("id").asString().c_str(), nullptr, 10) == fx) return e.at("enabled").asBool(true);
+    return true;
 }
 
 // What the player puts where nothing covers the frame: the background, the chequered floor, or nothing for its alpha.

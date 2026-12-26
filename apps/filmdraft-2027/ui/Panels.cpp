@@ -172,6 +172,7 @@ void Editor::paintPanelBody(const std::string& id, const Rect& bIn) {
     else if (id == "timecode") paintTimecode(b);
     else if (id == "reference_monitor") paintReferenceMonitor(b);
     else if (id == "progress") paintProgress(b);
+    else if (id == "search") paintSearch(b);
     else if (id == "export_queue") paintExportQueue(b);
     else if (id == "events") paintEvents(b);
     else if (id == "sequence_index") paintSequenceIndex(b);
@@ -2010,6 +2011,7 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
         if (!shadow && expanded) paintFades(c, lineArea(c));
+        if (!shadow && hasSpeedLine(c)) paintSpeed(c, lineArea(c));
         if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
         if (!shadow && r.w > 12) {  // a white quarter in the corner: the file has nothing before its first frame, or after its last
             const double length = file.length;
@@ -2073,6 +2075,7 @@ void Editor::paintTimeline(const Rect& b) {
             transitionMenu(*mix, m.x, m.y);
             return;
         }
+        if (const auto fast = speedAt(m)) return speedMenu(*fast, m.x, m.y);
         if (const auto line = lineAt(m); line && (line->point >= 0 || line->onLine)) {
             lineMenu(*line, m.x, m.y);
             return;
@@ -2259,7 +2262,21 @@ void Editor::clipMenu(qd_id clip, float x, float y) {
             it.enabled = !m_exporting;
             it.reason.clear();
         }
+    if (const auto c = std::ranges::find(m_clips, clip, &ClipView::id); c != m_clips.end() && canRamp(*c)) {  // Time Remapping, under Speed/Duration
+        const auto at = std::ranges::find(items, std::string("Speed/Duration…"), &MenuItem::label);
+        MenuItem line;
+        line.label = "Time Remapping: Speed", line.command = "speed:line";
+        line.checked = hasSpeedLine(*c);
+        if (at != items.end()) items.insert(at + 1, line);
+    }
     const std::string got = menu(items, x, y);
+    if (got == "speed:line") {
+        const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+        if (c == m_clips.end()) return;
+        m_speedShown[clip] = !hasSpeedLine(*c);
+        if (m_speedShown[clip] && m_tracks[c->track].h < S::trackHeight) say(shownText("Make the track taller to see the speed line"));
+        return m_host.invalidate();
+    }
     got.starts_with("sync:") ? bringIntoSync(clip, got == "sync:slip") : command(got);
 }
 

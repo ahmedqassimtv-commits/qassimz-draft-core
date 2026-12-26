@@ -31,6 +31,8 @@ constexpr int kPattern[4][4]{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 
 
 Indexed indexColours(const uint8_t* rgba, int width, int height, int stride, bool keepAlpha) {
     Indexed out;
+    out.palette.fill(0xFF000000u);  // the ones not used are there: only the last is nothing
+    out.palette[kNothing] = 0;
     out.pixels.assign(std::size_t(width) * std::size_t(height), kNothing);
     const auto there = [keepAlpha](const uint8_t* px) { return !keepAlpha || px[3] >= 128; };
     const auto cellOf = [](int r, int g, int b) { return std::size_t(r >> (8 - kBits)) << (2 * kBits) | std::size_t(g >> (8 - kBits)) << kBits | std::size_t(b >> (8 - kBits)); };

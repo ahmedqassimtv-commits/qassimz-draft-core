@@ -3698,3 +3698,58 @@ FTEST(filmdraft_masks_and_shapes_are_made_by_hand) {
     const auto look = [&] { return qd::Json::parse(qd_clip_look_json(p, d.seq, clip, 0, 4)).value().at("effects"); };
     FCHECK(look().size() == 1 && look().asArray()[0].at("type").asString() == "fx.opacity.mask");
 }
+
+// Time Remapping on the timeline: the line shown from the clip's menu, a keyframe put on it, a part pulled slower, half of the
+// keyframe pulled into a ramp; the sound goes along, and it is all taken back a step at a time.
+FTEST(filmdraft_the_speed_of_a_clip_is_pulled_on_it) {
+    Desk d("fd_hand_speed");
+    if (!d.ready) return;
+    const std::string file = twoShots();
+    if (file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    d.ed.importFilesForTests({file});
+    d.ed.refreshForTests();
+    d.paint();
+    FCHECK(d.ed.selectMediaForTests(file));
+    d.ed.command("New Sequence From Clip");
+    d.paint();
+    const qd_id seq = d.ed.sequenceForTests();
+    for (int i = 0; i < 6 && d.ed.timeXForTests(1) - d.ed.timeXForTests(0) < 150; ++i) d.ed.key(fd::KeyPlus, 0);
+    d.paint();
+    const auto [hx, hy] = d.spot("trk:target:V1");
+    d.host.answers = {"height:Large"};
+    d.ed.mouseDown(hx, hy, 1, false, 0);
+    d.ed.mouseUp(hx, hy, 1);
+    d.paint();
+    const auto clipOf = [&](const char* kind) {
+        const auto t = qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}").c_str(), "project.read")).value();
+        return t.at("result").at(kind).asArray().at(0).at("clips").asArray().at(0);
+    };
+    const qd_id clip = std::stoull(clipOf("videoTracks").at("id").asString());
+    FCHECK(near(clipOf("videoTracks").at("duration").asNumber(), 2));
+    const auto area = d.ed.clipLineAreaForTests(clip);
+    FCHECK(area.w > 100 && area.h > 40);
+    if (area.w <= 100) return;
+    d.host.answers = {"speed:line"};
+    d.ed.mouseMove(area.x + area.w * 0.7f, area.y + area.h * 0.8f, 0, false);
+    d.ed.mouseDown(area.x + area.w * 0.7f, area.y + area.h * 0.8f, 1, false, 0);
+    d.ed.mouseUp(area.x + area.w * 0.7f, area.y + area.h * 0.8f, 1);
+    d.paint();
+    const float middle = area.y + 15 + (area.h - 19) / 2;
+    d.drag(area.x + area.w / 2, middle, area.x + area.w / 2, middle, fd::ModCtrl);
+    const auto keys = [&] { return qd::Json::parse(qd_clip_speed_keys_json(p, seq, clip)).value(); };
+    FCHECK(keys().size() == 2 && near(keys().asArray()[1].at("at").asNumber(), 1));
+    d.drag(area.x + area.w * 0.75f, middle, area.x + area.w * 0.75f, middle + 12);
+    const double slow = keys().size() == 2 ? keys().asArray()[1].at("speed").asNumber() : 0, longer = clipOf("videoTracks").at("duration").asNumber();
+    FCHECK(slow < 95 && slow > 20 && std::fabs(longer - (1 + 100 / slow)) < 0.06);
+    FCHECK(near(clipOf("audioTracks").at("duration").asNumber(), longer));
+    const auto now = d.ed.clipLineAreaForTests(clip);
+    const float x = now.x + now.w * float(1 / longer);
+    d.drag(x + 3, now.y + 6, x + 3 + now.w * 0.15f, now.y + 6);
+    FCHECK(keys().size() == 3 && keys().asArray()[1].at("ramp").asBool());
+    d.ed.command("Undo");
+    FCHECK(keys().size() == 2 && near(clipOf("videoTracks").at("duration").asNumber(), longer));
+    d.ed.command("Undo");
+    d.ed.command("Undo");
+    FCHECK(keys().size() == 0 && near(clipOf("videoTracks").at("duration").asNumber(), 2));
+}

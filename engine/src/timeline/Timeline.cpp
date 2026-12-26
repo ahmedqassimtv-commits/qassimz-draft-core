@@ -164,6 +164,24 @@ Time timeFromSeconds(double s) {
 }
 } // namespace
 
+// How far a ramp has come at u (0..1) of its length, and the sum of that from its beginning. The sum over all of it is a half
+// whatever the bend: bending a ramp plays the same frames.
+static double rampAt(double u, double bend) { return (1 - bend) * u + bend * u * u * (3 - 2 * u); }
+static double rampSum(double u, double bend) { return (1 - bend) * u * u / 2 + bend * u * u * u * (1 - u / 2); }
+
+void TimeRemapCurve::straighten(Time local) {
+    for (std::size_t i = 0; i + 1 < keys.size(); ++i) {
+        if (!keys[i].ramp || keys[i].bend <= 0 || local <= keys[i].at || local >= keys[i + 1].at) continue;
+        const SpeedKey from = keys[i];
+        const Time length = keys[i + 1].at - from.at;
+        const double s0 = from.speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
+        keys[i].bend = 0;
+        for (int k = 1; k < 8; ++k)
+            keys.insert(keys.begin() + std::ptrdiff_t(i) + k, SpeedKey{from.at + length * Rational(k, 8), Rational(std::llround((s0 + (s1 - s0) * rampAt(k / 8.0, from.bend)) * 1e6), 1000000), true, 0});
+        return;
+    }
+}
+
 void TimeRemapCurve::normalize() {
     if (keys.empty()) return;
     std::stable_sort(keys.begin(), keys.end(), [](const SpeedKey& a, const SpeedKey& b) { return a.at < b.at; });
@@ -186,7 +204,7 @@ Rational TimeRemapCurve::speedAt(Time l) const {
     const SpeedKey& k = keys[i];
     if (!k.ramp || i + 1 >= keys.size() || l <= k.at) return k.speed;
     const SpeedKey& n = keys[i + 1];
-    const double u = ((l - k.at) / (n.at - k.at)).toDouble();
+    const double u = rampAt(((l - k.at) / (n.at - k.at)).toDouble(), k.bend);
     const double v = k.speed.toDouble() + (n.speed.toDouble() - k.speed.toDouble()) * u;
     return Rational(static_cast<int64_t>(std::llround(v * 1e6)), 1000000);
 }
@@ -207,7 +225,7 @@ Time TimeRemapCurve::offsetAt(Time l) const {
             const Time full = keys[i + 1].at - k.at;
             const double x = len.toDouble(), f = full.toDouble();
             const double s0 = k.speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
-            acc += timeFromSeconds(x * s0 + (s1 - s0) * x * x / (2.0 * f));
+            acc += timeFromSeconds(x * s0 + (s1 - s0) * f * rampSum(x / f, k.bend));
         }
         if (segEnd == l) break;
     }
@@ -221,7 +239,7 @@ double TimeRemapCurve::speedSeconds(double l) const {
     const SpeedKey& k = keys[i];
     if (!k.ramp || i + 1 >= keys.size() || l <= k.at.toDouble()) return k.speed.toDouble();
     const double a = k.at.toDouble(), b = keys[i + 1].at.toDouble();
-    return k.speed.toDouble() + (keys[i + 1].speed.toDouble() - k.speed.toDouble()) * (l - a) / (b - a);
+    return k.speed.toDouble() + (keys[i + 1].speed.toDouble() - k.speed.toDouble()) * rampAt((l - a) / (b - a), k.bend);
 }
 
 double TimeRemapCurve::offsetSeconds(double l) const {
@@ -237,7 +255,7 @@ double TimeRemapCurve::offsetSeconds(double l) const {
         if (!keys[i].ramp || last) acc += x * s0;
         else {
             const double f = keys[i + 1].at.toDouble() - a, s1 = keys[i + 1].speed.toDouble();
-            acc += x * s0 + (s1 - s0) * x * x / (2.0 * f);
+            acc += x * s0 + (s1 - s0) * f * rampSum(x / f, keys[i].bend);
         }
         if (b == l) break;
     }
@@ -258,7 +276,9 @@ std::pair<Time, Time> TimeRemapCurve::extent(Time duration) const {
         if (keys[i].ramp && i + 1 < keys.size()) {
             const double s0 = keys[i].speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
             if ((s0 < 0) != (s1 < 0)) {
-                const Time z = keys[i].at + timeFromSeconds((keys[i + 1].at - keys[i].at).toDouble() * s0 / (s0 - s1));
+                double u = 0, above = 1;  // where the ramp stands at nothing
+                for (int k = 0; k < 40; ++k) (rampAt((u + above) / 2, keys[i].bend) < s0 / (s0 - s1) ? u : above) = (u + above) / 2;
+                const Time z = keys[i].at + timeFromSeconds((keys[i + 1].at - keys[i].at).toDouble() * u);
                 if (z < duration) see(z);
             }
         }
@@ -270,6 +290,11 @@ std::pair<Time, Time> TimeRemapCurve::extent(Time duration) const {
 TimeRemapCurve TimeRemapCurve::slice(Time l0, Time l1) const {
     TimeRemapCurve out;
     if (keys.empty()) return out;
+    if (std::ranges::any_of(keys, [](const SpeedKey& k) { return k.ramp && k.bend > 0; })) {
+        TimeRemapCurve plain = *this;
+        plain.straighten(l0), plain.straighten(l1);
+        if (plain.keys.size() != keys.size()) return plain.slice(l0, l1);
+    }
     // Start key: the speed in effect at l0, still ramping toward the next key if it was.
     size_t i = 0;
     while (i + 1 < keys.size() && keys[i + 1].at <= l0) ++i;
@@ -308,6 +333,7 @@ Json TimeRemapCurve::toJson() const {
         o["at"] = timeToJson(k.at);
         o["speed"] = timeToJson(k.speed);
         if (k.ramp) o["ramp"] = true;
+        if (k.ramp && k.bend > 0) o["bend"] = double(k.bend);
         a.push(std::move(o));
     }
     return a;
@@ -316,7 +342,7 @@ Json TimeRemapCurve::toJson() const {
 TimeRemapCurve TimeRemapCurve::fromJson(const Json& j) {
     TimeRemapCurve c;
     if (!j.isArray()) return c;
-    for (const auto& o : j.asArray()) c.keys.push_back(SpeedKey{timeFromJson(o.at("at")), timeFromJson(o.at("speed")), o.at("ramp").asBool(false)});
+    for (const auto& o : j.asArray()) c.keys.push_back(SpeedKey{timeFromJson(o.at("at")), timeFromJson(o.at("speed")), o.at("ramp").asBool(false), std::clamp(float(o.at("bend").asNumber(0)), 0.0f, 1.0f)});
     c.normalize();
     return c;
 }

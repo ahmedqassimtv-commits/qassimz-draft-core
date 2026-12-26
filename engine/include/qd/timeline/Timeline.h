@@ -53,13 +53,15 @@ struct ClipMotion {
 struct SpeedKey {
     Time at;           // clip-local timeline time
     Rational speed{1};
-    bool ramp = false; // linear ramp to the next key's speed
+    bool ramp = false; // goes over to the next key's speed
+    float bend = 0;    // of a ramp: 0 straight .. 1 leaving the one speed and reaching the other gently; as long either way
 };
 struct TimeRemapCurve {
     std::vector<SpeedKey> keys; // sorted by `at`; keys[0].at == 0 (normalize() enforces it)
 
     bool empty() const { return keys.empty(); }
     void normalize();                 // sort, merge duplicates, make the first key start at 0
+    void straighten(Time local);      // the bent ramp `local` lies inside of, as eight straight ones: for a cut there
     Rational speedAt(Time local) const;
     Time offsetAt(Time local) const;  // source advance from the clip start: integral of speed over [0, local]
     // Same in double seconds, for per-sample audio (no Rational per sample).

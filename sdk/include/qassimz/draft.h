@@ -353,9 +353,17 @@ QD_API int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effec
 QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 /* One keyframe (within half a frame of `time`, clip time) of a property (effect = 0: position, scale, rotation,
  * anchor, opacity, volume; else the effect's parameter): its interpolation towards the next keyframe - kind 0
- * linear, 1 bezier (ease in and out), 4 hold, 5 ease in, 6 ease out - or removed. clip.get reports each keyframe's
+ * linear, 1 bezier (ease in and out), 2 auto bezier (through it without a corner, on both sides), 4 hold, 5 ease in,
+ * 6 ease out - or removed. clip.get reports each keyframe's
  * kind ("keyframeKinds", and "kinds" per effect parameter). Undoable. */
 QD_API int qd_keyframe_set_kind(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, int kind);
+/* The keyframe at `time` goes to `to`, its value and its way to the next one with it. */
+QD_API int qd_keyframe_move(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, double to);
+/* The curve from the keyframe at `time` to the next: the handles x1, y1, x2, y2 of (0,0) (x1,y1) (x2,y2) (1,1), of the time
+ * and the change between the two. */
+QD_API int qd_keyframe_ease(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, const double ease[4]);
+/* Every keyframe of a property: [{"time", "values": [...], "kind", "ease": [x1, y1, x2, y2]}]. */
+QD_API const char* qd_clip_curve_json(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
@@ -598,6 +606,10 @@ QD_API int qd_edit_remove_ranges(qd_project* p, qd_id seq, const double* in_out,
 QD_API qd_id qd_marker_add(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* 0 on error */
 QD_API int qd_marker_update(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* "id" picks the marker */
 QD_API int qd_marker_remove(qd_project* p, qd_id seq, qd_id clip, qd_id marker);
+/* Everything in the project that has all of these words, in any order: what titles and captions say, markers, clips and
+ * files with what is known about them. [{"kind": "text|marker|clip|file", "item", "sequence", "sequenceName", "clip",
+ * "time", "name", "where"}], at most 500; [] for no words. */
+QD_API const char* qd_project_search_json(qd_project* p, const char* words);
 QD_API const char* qd_markers_json(qd_project* p, qd_id seq, qd_id clip); /* array, time order */
 /* Paste / Remove Attributes. what: 1 motion, 2 opacity, 4 effects, 8 time remap, 16 volume, 32 audio effects; with
  * 64 the pasted keyframes are spread over each clip as they were over the first. */
@@ -996,6 +1008,12 @@ QD_API int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percen
  * negative = backwards); ramp[i] != 0 ramps linearly to key i+1. n = 0 removes time remapping. */
 QD_API int qd_clip_set_time_remap(qd_project* p, qd_id seq, qd_id clip, const double* times, const double* speed_percent,
                                   const int* ramp, int n);
+/* The same, with how gently each ramp leaves and arrives (bend, 0..1, may be NULL) and the length the clip then has: for it
+ * and its own sound, up to the next clip, or moving what follows along (ripple). qd_clip_speed_keys_json reads them:
+ * [{"at", "speed": percent, "ramp", "bend"}], [] without time remapping. */
+QD_API int qd_clip_set_speed_keys(qd_project* p, qd_id seq, qd_id clip, const double* times, const double* speed_percent,
+                                  const int* ramp, const double* bend, int n, double duration, int ripple);
+QD_API const char* qd_clip_speed_keys_json(qd_project* p, qd_id seq, qd_id clip);
 /* Freeze the frame at timeline time `at` for `length` seconds (the clip gets longer). */
 QD_API int qd_clip_insert_frame_hold(qd_project* p, qd_id seq, qd_id clip, double at, double length, int ripple);
 /* 0 = frame sampling, 1 = frame blending, 2 = optical flow (in-betweens for slow motion / frame-rate changes). */

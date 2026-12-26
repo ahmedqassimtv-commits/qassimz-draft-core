@@ -1333,6 +1333,44 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
     });
 }
 
+Result<void> Editor::setSpeedKeys(Sequence& seq, ObjectId clipId, TimeRemapCurve curve, Time duration, bool ripple) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (clip->kind == Clip::Kind::Generator || clip->kind == Clip::Kind::Adjustment) return makeError("time remapping applies to media, linked and nested clips");
+    if (duration <= Time{}) return makeError("the clip would have no length");
+    curve.normalize();
+    for (const auto& k : curve.keys)
+        if (k.speed < Rational(-100) || k.speed > Rational(100)) return makeError("speed keys must be within -10000% .. 10000%");
+    // Its sound, where it has one, goes along.
+    std::vector<std::pair<TrackPtr, ObjectId>> all;
+    for (const auto* kind : {&seq.videoTracks, &seq.audioTracks})
+        for (const TrackPtr& t : *kind)
+            for (const ClipPtr& c : t->clips) {
+                const bool same = c->id == clipId || (clip->linkGroup && c->linkGroup == clip->linkGroup && c->kind == clip->kind && c->start == clip->start && c->duration == clip->duration && c->sourceIn == clip->sourceIn);
+                if (!same) continue;
+                if (t->locked) return makeError("track is locked");
+                all.emplace_back(t, c->id);
+            }
+    const Time was = clip->duration, start = clip->start;
+    if (!ripple)  // as far as the clip after it, on any of them
+        for (const auto& [t, id] : all)
+            for (const ClipPtr& c : t->clips)
+                if (c->id != id && c->start >= start + was) duration = std::min(duration, c->start - start);
+    return edit(seq, "Time Remapping", [this, all, curve, duration, was, start, ripple, &seq]() -> Result<void> {
+        for (const auto& [t, id] : all) {
+            const ClipPtr c = t->findClip(id);
+            c->timeRemap = curve;
+            if (!curve.empty()) c->speed = Rational(1), c->reverse = false;
+            c->duration = duration;
+            if (ripple)
+                for (const ClipPtr& after : t->clips)
+                    if (after->id != id && after->start >= start + was) after->start += duration - was;
+        }
+        seq.touch();
+        return checkTimeline(seq, m_project->media);
+    });
+}
+
 Result<void> Editor::interpretMedia(const std::string& path, const Interpretation& how) {
     if (how.fps < Rational(0) || (how.fps > Rational(0) && (how.fps < Rational(1) || how.fps > Rational(240)))) return makeError("a frame rate from 1 to 240");
     if (how.ignoreAlpha && how.invertAlpha) return makeError("the alpha is left out or turned round, not both");
