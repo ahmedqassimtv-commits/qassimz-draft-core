@@ -73,7 +73,7 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           $photo = (Resolve-Path design\effectdraft-suite-2027\assets\photos\felucca.jpg).Path -replace '\\', '/'
           $text = Get-Content apps\fotodraft-2027\pictures.json -Raw -Encoding UTF8
-          $text = $text.Replace('{photo}', $photo).Replace('{out}', ($out -replace '\\', '/'))
+          $text = $text.Replace('{photos}', ((Resolve-Path design\effectdraft-suite-2027\assets\photos).Path -replace '\\', '/')).Replace('{photo}', $photo).Replace('{out}', ($out -replace '\\', '/'))
           $scenes = $text | ConvertFrom-Json
           $failed = $false
           foreach ($scene in $scenes.PSObject.Properties) {
