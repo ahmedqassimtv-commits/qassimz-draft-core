@@ -1,6 +1,7 @@
 // What an open track's header carries: the keyframes of the line on its clips - step to the one before or after, put one
 // under the playhead or take it away - and the microphone, which records onto the track while the sequence plays.
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>

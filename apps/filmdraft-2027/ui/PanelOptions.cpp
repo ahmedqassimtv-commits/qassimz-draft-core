@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - what a panel's own menu turns on and off: what lies over the monitors and under them, which columns
 // and lines the Project panel shows, its named views, and bins that open in a panel of their own.
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -21,7 +22,7 @@ const std::map<std::string, bool, std::less<>> kOptions{  // and how each of the
     {"Gang Source and Program", false}, {"Timecode Overlay During Edit", true}, {"Show Transport Controls", true}, {"Show Scroll Bars", true},
     {"Show Markers", true}, {"Show Dropped Frame Indicator", false}, {"Time Ruler Numbers", false}, {"Overlays", false},
     {"Direct Manipulation During Playback", false}, {"Hover Scrub", true}, {"Preview Area", false}, {"Label Colours", false}, {"Badges", true},
-    {"Show Workspace Label", true}, {"Workspace Tabs", false}};
+    {"Pin to Clip", true}, {"Show Workspace Label", true}, {"Workspace Tabs", false}};
 
 const std::vector<std::string>& overlayWords() {
     static const std::vector<std::string> w{"None", "Sequence Timecode", "Source Timecode", "Clip Name", "Track", "Marker", "Sequence Name", "Frame"};
@@ -60,6 +61,7 @@ bool Editor::optionCommand(const std::string& cmd) {
         savePrefs();
     } else if (what.starts_with("channel:")) {
         m_channel = std::atoi(what.c_str() + 8);
+        if (m_pb) qd_playback_transparency_grid(m_pb, floorShown());
     } else if (what == "preset-import") {
         presetFile("import", "");
     } else if (what == "preset-all") {
@@ -176,7 +178,7 @@ std::vector<MenuItem> Editor::monitorRows(bool program) {
         MenuItem channels = rowOf("Channels", "opt:channels");
         channels.submenu = true;
         int i = 0;
-        for (const char* c : {"RGB", "Red", "Green", "Blue", "Luma"}) channels.items.push_back(rowOf(c, "opt:channel:" + std::to_string(i), m_channel == i)), ++i;
+        for (const char* c : {"RGB", "Red", "Green", "Blue", "Luma", "Alpha"}) channels.items.push_back(rowOf(c, "opt:channel:" + std::to_string(i), m_channel == i)), ++i;
         out.push_back(channels);
         out.push_back(optionRow("Timecode Overlay During Edit"));
         out.push_back(optionRow("Direct Manipulation During Playback"));
@@ -231,6 +233,9 @@ void Editor::paintOverlays(const Rect& r) {
     }
 }
 
+// What the player puts where nothing covers the frame: the background, the chequered floor, or nothing for its alpha.
+int Editor::floorShown() { return m_channel == 5 ? 2 : shows("Transparency Grid", false) ? 1 : 0; }
+
 // One channel of the picture, or its brightness, as greys.
 const std::vector<std::uint8_t>& Editor::channelPicture() {
     const auto& px = pictureBytes(true);
@@ -238,7 +243,7 @@ const std::vector<std::uint8_t>& Editor::channelPicture() {
     m_channelOf = m_framePicture, m_channelIs = m_channel;
     m_channelPx.resize(px.size());
     for (std::size_t i = 0; i + 3 < px.size(); i += 4) {
-        const std::uint8_t v = m_channel == 4 ? std::uint8_t((54 * px[i] + 183 * px[i + 1] + 19 * px[i + 2]) >> 8) : px[i + std::size_t(m_channel) - 1];
+        const std::uint8_t v = m_channel == 5 ? px[i + 3] : m_channel == 4 ? std::uint8_t((54 * px[i] + 183 * px[i + 1] + 19 * px[i + 2]) >> 8) : px[i + std::size_t(m_channel) - 1];
         m_channelPx[i] = m_channelPx[i + 1] = m_channelPx[i + 2] = v;
         m_channelPx[i + 3] = 255;
     }

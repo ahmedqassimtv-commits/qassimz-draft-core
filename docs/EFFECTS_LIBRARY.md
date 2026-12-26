@@ -2,11 +2,11 @@
 
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
-- مؤثرات فيديو: **120**
+- مؤثرات فيديو: **123**
 - انتقالات: **104**
-- مولّدات وعُقد تركيب: **7**
+- مولّدات وعُقد تركيب: **8**
 - مؤثرات صوت: **43**
-- تعمل على كرت الشاشة (GPU): **225**، والباقي على المعالج (CPU) بنتائج مطابقة
+- تعمل على كرت الشاشة (GPU): **228**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
 
@@ -39,6 +39,8 @@
 | Color Mode | `fx.color.mode` | — | ✅ |
 | Draft Color Curves | `fx.color.lumetri_curves` | Lumetri Color (Curves) | ✅ |
 | HSL Secondary | `fx.color.hsl_secondary` | Lumetri Color (HSL Secondary) | ✅ |
+| Draft Color Creative | `fx.color.lumetri_creative` | Lumetri Color (Creative) | ✅ |
+| Draft Color Vignette | `fx.color.lumetri_vignette` | Lumetri Color (Vignette) | ✅ |
 | Apply LUT (.cube) | `fx.color.lut` | Lumetri Color (Input LUT) | ✅ |
 | Brightness & Contrast | `fx.color.brightness_contrast` | Brightness & Contrast | ✅ |
 | Color Balance | `fx.color.color_balance` | Color Balance | ✅ |
@@ -48,6 +50,7 @@
 | Colour Pass | `fx.color.color_pass` | Colour Pass | ✅ |
 | Change to Colour | `fx.color.change_to_color` | Change to Colour | ✅ |
 | ASC CDL | `fx.color.asc_cdl` | ASC CDL | ✅ |
+| Video Limiter | `fx.color.video_limiter` | Video Limiter | ✅ |
 | Color Space Transform | `fx.color.cst` | Color Space Transform | CPU |
 
 ### Distort
@@ -415,6 +418,7 @@
 |---|---|---|---|
 | Circle | `shape.circle` | Circle | ✅ |
 | Rectangle | `shape.rect` | — | ✅ |
+| Shape | `shape.draw` | — | CPU |
 
 ### Composite
 

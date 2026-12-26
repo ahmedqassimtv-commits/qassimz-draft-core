@@ -280,7 +280,10 @@ int Editor::putTransition(qd_id clip, const std::string& type) {
         if (c.id != clip || c.track >= m_tracks.size()) continue;
         const ClipView* prev = touching(c, false);
         const double length = std::min(transitionLength(soundType(type)), prev ? 2 * std::min(prev->duration, c.duration) : c.duration);
-        return mixAt(clip, false, type, length, prev ? beforeCut(*prev, c, length) : 0);
+        const double before = prev ? beforeCut(*prev, c, length) : 0;
+        const int put = mixAt(clip, false, type, length, before);
+        if (put == 1 && prev && lacksFrames(clip, length, before)) say(shownText("Insufficient media. This transition will contain repeated frames."));
+        return put;
     }
     return 0;
 }

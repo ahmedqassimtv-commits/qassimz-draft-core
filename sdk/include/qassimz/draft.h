@@ -284,7 +284,8 @@ QD_API int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name
 QD_API int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
-/* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).
+/* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x) |
+   "cropLeft" | "cropTop" | "cropRight" | "cropBottom" (x, percent of the source).
    time < 0 sets the static value, otherwise adds/replaces a keyframe at clip-local time. */
 QD_API int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, double x, double y,
                               double time, int ease /* 0 linear, 1 ease in-out, 2 hold */);
@@ -451,7 +452,7 @@ QD_API void qd_playback_set_shown_size(qd_playback* pb, int width, int height);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* while it plays: 1, 0.5 ... 0.0625 */
 QD_API void qd_playback_set_paused_quality(qd_playback* pb, float quality); /* standing still; 0: as while it plays */
 QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
-QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
+QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* 1: a chequered floor where nothing covers the frame; 2: nothing there, so that the picture's alpha can be read */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
 /* What reaches the ears: 0 everything, 1 the left channel alone, 2 the right, 3 nothing. The meters and exports are as they were. */
 QD_API void qd_playback_hear(qd_playback* pb, int what);

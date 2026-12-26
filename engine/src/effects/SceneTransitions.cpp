@@ -133,9 +133,9 @@ const std::vector<Entry>& table() {
         {"transition.vr_random_blocks", "VR Random Blocks", "Immersive Video", "VR Random Blocks", F::Wipe, 29, {soft(5), count(12, 2, 60, "Blocks"), seed()}},
         {"transition.vr_spherical_blur", "VR Spherical Blur", "Immersive Video", "VR Spherical Blur", F::Light, 31, {amount(60)}},
         // Iris
-        {"transition.iris_box", "Iris Box", "Iris", "Iris Box", F::Wipe, 4, {soft(0), CENTRE, reverse()}},
-        {"transition.iris_cross", "Iris Cross", "Iris", "Iris Cross", F::Wipe, 5, {soft(0), CENTRE, reverse()}},
-        {"transition.iris_diamond", "Iris Diamond", "Iris", "Iris Diamond", F::Wipe, 6, {soft(0), CENTRE, reverse()}},
+        {"transition.iris_box", "Iris Box", "Legacy", "Iris Box", F::Wipe, 4, {soft(0), CENTRE, reverse()}},
+        {"transition.iris_cross", "Iris Cross", "Legacy", "Iris Cross", F::Wipe, 5, {soft(0), CENTRE, reverse()}},
+        {"transition.iris_diamond", "Iris Diamond", "Legacy", "Iris Diamond", F::Wipe, 6, {soft(0), CENTRE, reverse()}},
         // Lights & Blurs
         {"transition.burn_chroma", "Burn Chroma", "Lights & Blurs", "Burn Chroma", F::Light, 5, {angle(0), amount(70), count(3, 1, 20, "Detail"), seed()}},
         {"transition.chroma_leaks", "Chroma Leaks", "Lights & Blurs", "Chroma Leaks", F::Light, 6, {amount(55), seed()}},

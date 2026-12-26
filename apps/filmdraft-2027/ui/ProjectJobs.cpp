@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - work on a project or a sequence as a whole that asks first: another shape for a sequence, other fonts,
 // a copy of the project with only what it needs, graphics kept as templates, captions made into graphics.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

@@ -77,6 +77,7 @@ void Clip::shiftKeyframes(Time by) {
     motion.rotation.shiftKeyframes(by);
     motion.anchor.shiftKeyframes(by);
     motion.opacity.shiftKeyframes(by);
+    for (auto& side : motion.crop) side.shiftKeyframes(by);
     volumeDb.shiftKeyframes(by);
     for (const auto& e : effects) {
         for (const auto& [key, unused] : e->params()) {
@@ -102,6 +103,7 @@ void Clip::moveKeyframes(const std::function<Time(Time)>& to) {
     motion.rotation.moveKeyframes(to);
     motion.anchor.moveKeyframes(to);
     motion.opacity.moveKeyframes(to);
+    for (auto& side : motion.crop) side.moveKeyframes(to);
     volumeDb.moveKeyframes(to);
     const auto node = [&to](Node& n) {
         for (const auto& [key, unused] : n.params()) {
@@ -388,6 +390,8 @@ Json Clip::toJson() const {
     m["rotation"] = motion.rotation.toJson();
     m["anchor"] = motion.anchor.toJson();
     m["opacity"] = motion.opacity.toJson();
+    for (std::size_t i = 0; i < motion.crop.size(); ++i)
+        if (motion.crop[i].isAnimated() || motion.crop[i].staticValue() != 0) m[ClipMotion::kCropNames[i]] = motion.crop[i].toJson();
     m["blend"] = blendModeName(motion.blend);
     j["motion"] = std::move(m);
     Json fx = Json::array();
@@ -478,6 +482,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         c->motion.rotation.fromJson(m.at("rotation"));
         c->motion.anchor.fromJson(m.at("anchor"));
         c->motion.opacity.fromJson(m.at("opacity"));
+        for (std::size_t i = 0; i < c->motion.crop.size(); ++i)
+            if (m.contains(ClipMotion::kCropNames[i])) c->motion.crop[i].fromJson(m.at(ClipMotion::kCropNames[i]));
         c->motion.blend = blendModeFromName(m.at("blend").asString());
     }
     for (const auto& ej : j.at("effects").asArray()) {

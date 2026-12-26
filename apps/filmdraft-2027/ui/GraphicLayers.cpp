@@ -38,7 +38,7 @@ std::string lower(std::string v) {
     return v;
 }
 // What a style is: how the words look, and not what they say or where they stand.
-constexpr const char* kStyled[] = {"font", "weight", "size", "tracking", "line_spacing", "italic", "faux_bold", "caps", "script", "underline", "strikethrough", "baseline",
+constexpr const char* kStyled[] = {"font", "weight", "size", "tracking", "tab", "tsume", "line_spacing", "italic", "faux_bold", "caps", "script", "underline", "strikethrough", "baseline",
                                    "fill_type", "fill", "fill_2", "fill_angle", "stroke_width", "stroke", "stroke_position", "stroke_2_width", "stroke_2", "shadow", "shadow_offset", "shadow_blur",
                                    "background_opacity", "background", "background_size", "background_radius"};
 MenuItem rowNamed(std::string label, std::string command, bool on = false) {
@@ -118,7 +118,32 @@ Json Editor::newLayer(const std::string& kind) const {
 
 // Over the layers of the chosen graphic, or a graphic of its own at the playhead.
 void Editor::addLayer(const std::string& kind) {
-    if (m_project && m_seq) putLayer(newLayer(kind), kind);
+    if (!m_project || !m_seq) return;
+    if (kind != "From File") return (void)putLayer(newLayer(kind), kind);
+    const auto files = m_host.openFiles("From File", {{"Images", "*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.webp;*.bmp;*.tga;*.psd"}}, false);
+    if (files.empty()) return;
+    startSandbox();  // a picture from anywhere is looked at by the isolated checker before it is read here
+    const std::string file = files.front();
+    const auto size = std::make_shared<std::pair<int, int>>();
+    runWork("From File", kind, [this, file, size](const std::function<void(double)>&) -> std::string {
+        if (m_sandboxStart.joinable()) m_sandboxStart.join();
+        qd_sandbox_frame f{};
+        if (const int v = qd_sandbox_first_frame(file.c_str(), &f); v != QD_SANDBOX_OK && v != QD_SANDBOX_UNSUPPORTED && v != QD_SANDBOX_UNAVAILABLE) return f.reason ? f.reason : "The file was refused";
+        qd_media_info info{};
+        if (qd_media_probe(file.c_str(), &info) != 1 || info.width < 1 || info.height < 1) return qd_last_error();
+        *size = {info.width, info.height};
+        return {};
+    }, [this, file, size](const std::string& why) {
+        if (!why.empty()) return (void)m_host.ask("From File", why, 1);
+        const auto [w, h] = sequenceSize();
+        const double k = std::min({1.0, w * 0.6 / size->first, h * 0.6 / size->second});
+        Json made = newLayer("Rectangle");
+        const std::size_t slash = file.find_last_of("/\\");
+        made["name"] = slash == std::string::npos ? file : file.substr(slash + 1);
+        made["params"]["picture"] = file;
+        made["params"]["size"] = resting(pairOf(size->first * k, size->second * k));
+        putLayer(made, made.at("name").asString());
+    });
 }
 
 // ---------------------------------------------------------------- the Type, shape and Pen tools on the program's picture
@@ -480,6 +505,7 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
     iconButton("gl:new", "plus", plus, 16, C::text, [this, plus] {
         std::vector<MenuItem> items;
         for (const char* k : {"Text", "Vertical Text", "Rectangle", "Ellipse", "Polygon", "Star"}) items.push_back(rowNamed(k, k));
+        items.push_back(rowNamed("From File…", "From File"));
         if (const std::string k = menu(items, plus.x, plus.bottom() + 2); !k.empty()) addLayer(k);
     });
     m_nextHits.back().tip = shownText("New Layer");
@@ -643,6 +669,35 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
     number("Rotation", "rotation", "\u00b0", -360, 360, 0.5);
     number("Opacity", "opacity", " %", 0, 100, 0.5, 100);
 
+    if (paramOf(nd, "pin_to")) {  // Pin To: the edges that go along with another layer, or with the frame
+        const auto said = [](const Json& l) {
+            std::string s = l.at("params").at("text").isString() ? l.at("params").at("text").asString() : l.at("name").isString() ? l.at("name").asString() : "";
+            std::ranges::replace(s, '\n', ' ');
+            return s.empty() ? std::string(l.at("type").asString() == "fx.generate.text" ? "Text" : "Shape") : s;
+        };
+        const std::string to = paramOf(nd, "pin_to")->at("value").asString();
+        const int edges = int(num("pin_edges"));
+        std::vector<std::string> names{"None", "Video Frame"}, ids{"", "frame"};
+        for (const Json& l : layers)
+            if (idOf(l) != nid) names.push_back(said(l)), ids.push_back(std::to_string(idOf(l)));
+        const auto at = std::ranges::find(ids, to);
+        int picked = at == ids.end() ? 0 : int(at - ids.begin());
+        name("Pin To");
+        choiceField("gl:pin", {vx, y - 12, right - vx, 24}, names, picked, [this, clip, nid, ids, edges](int i) { pinLayer(clip, nid, ids[std::size_t(i)], edges ? edges : 15); });
+        y += 30;
+        if (!to.empty() && at != ids.end()) {
+            name("Edges");
+            float x = vx;
+            for (const auto& [i, tip, ic] : {std::tuple{0, "Left", "align-left"}, std::tuple{1, "Top", "align-top"}, std::tuple{2, "Right", "align-right"}, std::tuple{3, "Bottom", "align-bottom"}}) {
+                const bool on = edges & (1 << i);
+                iconButton(std::string("gl:pin:") + tip, ic, {x, y - 14, S::control, S::control}, 16, on ? C::accent : C::textFaint, [this, clip, nid, to, now = edges ^ (1 << i)] { pinLayer(clip, nid, to, now); });
+                m_nextHits.back().tip = shownText(tip);
+                x += S::control + 6;
+            }
+            y += 30;
+        }
+    }
+
     if (words) {
         head("Text");
         name("Style");
@@ -701,8 +756,11 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
             y += x > left ? 34 : 4;
         }
         choose("Alignment", "align");
+        choose("Vertical Alignment", "valign");
         choose("Direction", "direction");
         number("Tracking", "tracking", "", -20, 200, 0.2);
+        number("Tab Width", "tab", "", 0, 2000, 1);
+        number("Tsume", "tsume", " %", 0, 100, 0.5);
         number("Leading", "line_spacing", " %", 50, 400, 1, 100);
         number("Baseline Shift", "baseline", "", -500, 500, 0.5);
         number("Box Width", "max_width", "", 0, 8000, 2);
@@ -810,6 +868,32 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
 }
 
 // By what the layer draws, to the frame.
+void Editor::pinLayer(qd_id clip, qd_id node, const std::string& to, int edges) {
+    const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+    if (c == m_clips.end()) return;
+    const double at = std::clamp(m_position, c->start, c->start + c->duration - 0.5 / std::max(1.0, m_fps));
+    double before[4]{}, after[4]{};
+    const bool drawn = qd_effect_box(m_project, m_seq, clip, node, at, before) == 1;
+    const auto [w, h] = sequenceSize();
+    double box[4]{0, 0, double(w), double(h)};
+    if (!to.empty() && to != "frame" && qd_effect_box(m_project, m_seq, clip, std::strtoull(to.c_str(), nullptr, 10), at, box) != 1) return say(shownText("Nothing is drawn in it"));
+    const Step one(*this);
+    const double few = edges;
+    qd_effect_set_string(m_project, m_seq, clip, node, "pin_to", to.c_str());
+    qd_effect_set(m_project, m_seq, clip, node, "pin_edges", &few, 1, -1);
+    qd_effect_set(m_project, m_seq, clip, node, "pin_from", box, 2, -1);
+    qd_effect_set(m_project, m_seq, clip, node, "pin_upto", box + 2, 2, -1);
+    // It stays where it is seen now: how far it had been carried until here becomes its own place.
+    if (drawn && qd_effect_box(m_project, m_seq, clip, node, at, after) == 1)
+        for (const Json& n : m_clipInfo.at("generator").asArray()) {
+            const Json* p = std::strtoull(n.at("id").asString().c_str(), nullptr, 10) == node ? paramOf(n, "position") : nullptr;
+            if (!p || p->at("value").size() < 2) continue;
+            const double place[2] = {p->at("value").asArray()[0].asNumber() + (before[0] + before[2] - after[0] - after[2]) / 2, p->at("value").asArray()[1].asNumber() + (before[1] + before[3] - after[1] - after[3]) / 2};
+            qd_effect_set(m_project, m_seq, clip, node, "position", place, 2, -1);
+        }
+    edited();
+}
+
 void Editor::alignLayer(qd_id clip, qd_id node, const std::string& way) {
     const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
     double box[4]{};

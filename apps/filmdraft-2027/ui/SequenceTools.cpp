@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - what works on a whole sequence or a whole project at once: the Sequence Index panel, Simplify
 // Sequence, joining through edits, closing the empty stretches, clearing out what no sequence uses.
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <cmath>
 #include <cstdio>

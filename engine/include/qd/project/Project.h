@@ -22,13 +22,14 @@
 
 namespace qd {
 
-// Shared, thread-safe cache of open media readers (one per file).
+// Shared, thread-safe cache of open media readers (one per file). Whoever asks for one holds it: an undo, a changed file
+// or clear() may let go of it here while playback still reads from it.
 class MediaPool {
 public:
     // Reader for `path`, or for its proxy when proxies are switched on and one exists.
-    Result<MediaReader*> reader(const std::string& path);
+    Result<std::shared_ptr<MediaReader>> reader(const std::string& path);
     // Always the original file (export, probing real duration/format).
-    Result<MediaReader*> originalReader(const std::string& path);
+    Result<std::shared_ptr<MediaReader>> originalReader(const std::string& path);
     Result<MediaInfo> probe(const std::string& path);
     // A reader of its own for work beside the project (a scan, a measurement), giving the file as the project reads it.
     Result<std::unique_ptr<MediaReader>> openOwn(const std::string& path) const;
@@ -52,10 +53,10 @@ public:
     bool useProxies() const { return m_useProxies; }
 
 private:
-    Result<MediaReader*> open(const std::string& path, const std::string& standsFor = {});  // standsFor: a proxy's original
+    Result<std::shared_ptr<MediaReader>> open(const std::string& path, const std::string& standsFor = {});  // standsFor: a proxy's original
     mutable std::mutex m_mutex;
     struct Open {
-        std::unique_ptr<MediaReader> reader;
+        std::shared_ptr<MediaReader> reader;
         std::filesystem::file_time_type changed;
         std::uintmax_t bytes = 0;
         std::string path;

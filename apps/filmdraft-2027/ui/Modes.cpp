@@ -462,7 +462,7 @@ std::vector<const Editor::ExportRow*> Editor::exportOffered() {
 
 constexpr const char* kPresetChoices[] = {"size", "rate", "encoding", "profile", "aformat", "abitrate", "arate", "channels", "fps", "level", "interp", "scaling", "coding", "captions"};
 constexpr const char* kPresetNumbers[] = {"target", "most", "distance"};
-constexpr const char* kPresetFlags[] = {"keys", "picture", "sound", "previews", "import", "useproxies", "follow:size", "follow:profile", "follow:fps", "follow:level"};
+constexpr const char* kPresetFlags[] = {"keys", "picture", "sound", "previews", "import", "useproxies", "alpha", "follow:size", "follow:profile", "follow:fps", "follow:level"};
 // Frames of their own, for a file that is not of the sequence's shape.
 struct Frame { const char* name; int w, h; };
 constexpr Frame kFrames[] = {{"4K UHD (3840 x 2160)", 3840, 2160}, {"QHD (2560 x 1440)", 2560, 1440}, {"Full HD (1920 x 1080)", 1920, 1080}, {"HD (1280 x 720)", 1280, 720}, {"SD (854 x 480)", 854, 480},
@@ -472,6 +472,11 @@ constexpr Rate kFps[] = {{"23.976", 24000, 1001}, {"24", 24, 1}, {"25", 25, 1}, 
 constexpr const char* kLevels[] = {"3.0", "3.1", "3.2", "4.0", "4.1", "4.2", "5.0", "5.1", "5.2"};
 struct Coding { const char* name; const char* profile; };
 constexpr Coding kProRes[] = {{"Apple ProRes 422 HQ", "hq"}, {"Apple ProRes 422", "standard"}, {"Apple ProRes 422 LT", "lt"}, {"Apple ProRes 422 Proxy", "proxy"}, {"Apple ProRes 4444", "4444"}, {"Apple ProRes 4444 XQ", "4444xq"}};
+// The codings that hold what is see-through: the same ones as in the engine (FFmpegHw.cpp, encoderInputFormat).
+bool seeThrough(const std::string& codec, int coding) {
+    if (codec == "prores_ks") return std::string_view(kProRes[std::size_t(std::clamp(coding, 0, int(std::size(kProRes)) - 1))].profile).starts_with("4444");
+    return codec == "gif" || codec == "apng" || codec == "cfhd" || codec == "vp9" || codec == "libvpx-vp9";
+}
 constexpr Coding kDnx[] = {{"DNxHR HQ", "dnxhr_hq"}, {"DNxHR HQX", "dnxhr_hqx"}, {"DNxHR SQ", "dnxhr_sq"}, {"DNxHR LB", "dnxhr_lb"}, {"DNxHR 444", "dnxhr_444"}};
 struct Service { const char* key; const char* page; };
 constexpr Service kServices[] = {{"to:behance", "https://www.behance.net/portfolio/editor"}, {"to:facebook", "https://www.facebook.com/"},
@@ -934,6 +939,10 @@ void Editor::paintExportPage(const Rect& a) {
         matchedRow("Frame Rate", "exp:fps", rates, "fps");
         fixedRow("Field Order", "Progressive", "Every file is written in whole frames.", true);
         fixedRow("Aspect", "Square Pixels (1.0)", "Every file is written with square pixels.", true);
+        if (seeThrough(row->codec, m_exportChoice["coding"])) {
+            checkBox("exp:alpha", lx, ry, m_exportFlags["alpha"], "Include Alpha Channel", true);
+            ry += 40;
+        }
         // The rest waits behind one button, so the section opens on what is changed most.
         bool& all = m_exportFlags["open:video:more"];
         const char* const word = all ? "Less" : "More";
@@ -1007,7 +1016,10 @@ void Editor::paintExportPage(const Rect& a) {
         choiceRow("Audio Codec", "exp:aformat", audioLabels, "aformat");
         if (audioCodec == "libopus") fixedRow("Sample Rate", "48000 Hz", "Opus is always written at 48000 Hz.", false);
         else choiceRow("Sample Rate", "exp:arate", {"48000 Hz", "44100 Hz", "32000 Hz"}, "arate");
-        choiceRow("Channels", "exp:channels", {"Stereo", "Mono"}, "channels");
+        std::vector<std::string> ways{"Stereo", "Mono"};
+        if (row->group == "audio") ways.push_back("Separate Files (L, R)");
+        m_exportChoice["channels"] = std::clamp(m_exportChoice["channels"], 0, int(ways.size()) - 1);
+        choiceRow("Channels", "exp:channels", ways, "channels");
         heading("Bitrate Settings");
         if (lossy) {
             std::vector<std::string> rates;
@@ -1270,7 +1282,7 @@ void Editor::paintExportPage(const Rect& a) {
             if (hasSound && !(moving && !m_exportFlags["sound"])) {
                 static constexpr const char* kRates[] = {"48 kHz", "44.1 kHz", "32 kHz"};
                 facts(half, oy, rightW, "Audio:", {audioLabels[std::size_t(m_exportChoice["aformat"])], lossy ? std::to_string(kAudioKbps[std::size_t(m_exportChoice["abitrate"])]) + " kbps" : std::string("Uncompressed"),
-                                                   audioCodec == "libopus" ? "48 kHz" : kRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))], m_exportChoice["channels"] == 1 ? "Mono" : "Stereo"});
+                                                   audioCodec == "libopus" ? "48 kHz" : kRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))], m_exportChoice["channels"] == 1 ? "Mono" : m_exportChoice["channels"] == 2 ? "L + R" : "Stereo"});
             }
             text("Estimated File Size:", {half + 10, oy, 130, 15}, 12, C::text);
             text(m_duration > 0 ? bytes((mbps + kbps / 1000) * 1e6 / 8 * range) : "—", {half + 10 + measure("Estimated File Size:", 12) + 12, oy, 110, 15}, 12, C::text);
@@ -1322,7 +1334,7 @@ void Editor::watchExportQueue() {
         {
             logEvent(row.state == "done" ? "Export finished" : "Export failed", row.detail);
             if (const auto it = m_queueImports.find(row.id); it != m_queueImports.end()) {
-                if (row.state == "done") importFiles({it->second});
+                if (row.state == "done") importFiles(it->second);
                 m_queueImports.erase(it);
             }
             if (const auto it = m_queueSends.find(row.id); it != m_queueSends.end()) {
@@ -1379,6 +1391,7 @@ std::string Editor::exportExtras(const std::string& group) {
         }
         if (const int level = m_exportChoice["level"]; level > 0 && level <= int(std::size(kLevels))) x["level"] = int(std::lround(std::atof(kLevels[level - 1]) * 10));
         if (m_exportFlags["depth"]) x["depth"] = 10;
+        if (m_exportFlags["alpha"]) x["alpha"] = true;
         if (m_exportFlags["useproxies"]) x["useProxies"] = true;
         if (m_exportChoice["captions"] != 0) x["noCaptions"] = true;
         const auto numbers = [this](Json& to, const std::string& key, std::initializer_list<const char*> names) {
@@ -1401,6 +1414,7 @@ std::string Editor::exportExtras(const std::string& group) {
             x[k] = std::move(one);
         }
     }
+    if (group == "audio" && m_exportChoice["channels"] == 2) x["separateChannels"] = true;
     Json meta = Json::object();
     for (const char* key : {"title", "artist", "copyright", "comment", "keywords"})
         if (const std::string& v = m_exportText[std::string("meta:") + key]; !v.empty()) meta[key] = v;
@@ -1569,6 +1583,12 @@ void Editor::exportFromPage(bool queued) {
     if (audioCodec != "libopus") rest.sampleRate = kSampleRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))];
     rest.channels = m_exportChoice["channels"] == 1 ? 1 : 2;
     const bool addToProject = m_exportFlags["import"] && !sequence;
+    // What there is to show and to import afterwards: the file, or one for each channel.
+    std::vector<std::string> landed{path};
+    if (f.group == "audio" && m_exportChoice["channels"] == 2) {
+        const std::size_t dot = path.size() - f.extension.size() - 1;
+        landed = {path.substr(0, dot) + "_L" + path.substr(dot), path.substr(0, dot) + "_R" + path.substr(dot)};
+    }
     rest.extras = exportExtras(f.group);
     const auto [rangeIn, rangeOut] = exportSpan();
     const bool inOut = rangeIn > 0 || rangeOut < m_duration;
@@ -1613,8 +1633,8 @@ void Editor::exportFromPage(bool queued) {
             return;
         }
         m_queueOpen.insert(job);
-        if (addToProject) m_queueImports[job] = path;
-        if (std::ranges::any_of(kServices, [&](const Service& t) { return m_exportFlags[t.key]; })) m_queueSends[job] = path;
+        if (addToProject) m_queueImports[job] = landed;
+        if (std::ranges::any_of(kServices, [&](const Service& t) { return m_exportFlags[t.key]; })) m_queueSends[job] = landed.front();
         logEvent("Added to the export queue", u8s(u8p(path).filename()));
         m_mode = "edit";  // the work goes on; the queue's panel is there to be seen
         if (checked("Export Queue")) workspaceCall("workspace.activate", "\"panel\":\"export_queue\"");
@@ -1628,7 +1648,7 @@ void Editor::exportFromPage(bool queued) {
     beginWork("Exporting", u8s(u8p(path).filename()));
     if (f.group != "audio" && f.group != "still") m_work.frames = std::llround((rangeOut - rangeIn) * m_fps);
     if (m_exportThread.joinable()) m_exportThread.join();
-    m_exportThread = std::thread([this, options, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate, rest, addToProject] {
+    m_exportThread = std::thread([this, options, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate, rest, addToProject, landed] {
         struct Ctx { Editor* e; };
         Ctx ctx{this};
         char encoder[64] = {};
@@ -1640,13 +1660,13 @@ void Editor::exportFromPage(bool queued) {
                                      },
                                      &ctx);
         const std::string err = ok == 1 ? std::string() : std::string(qd_last_error());
-        m_host.post([this, path, err, addToProject] {
+        m_host.post([this, path = landed.front(), landed, err, addToProject] {
             if (m_exportThread.joinable()) m_exportThread.join();
             m_exporting = false;
             m_host.invalidate();
             const WorkEnd end = endWork();
             if (end == WorkEnd::Quitting || (end == WorkEnd::Cancelled && !err.empty())) return;
-            if (err.empty() && addToProject) importFiles({path});
+            if (err.empty() && addToProject) importFiles(landed);
             logEvent(err.empty() ? "Export finished" : "Export failed", err.empty() ? u8s(u8p(path).filename()) : err);
             if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
             else if (sendToServices(path)) return;

@@ -152,7 +152,10 @@ void Editor::paintEffectControls(const Rect& b) {
     }
     // The clip's timeline: the stretch of it in view across the right column, with marks along it.
     if (m_effectSpanOf != clip) m_effectSpanOf = clip, m_effectSpan = {0, 1};
-    const double seenFrom = m_effectSpan[0] * cDur, seenLong = std::max(1e-6, (m_effectSpan[1] - m_effectSpan[0]) * cDur);
+    // Pinned to the clip it goes no further than the clip does; else the whole sequence is there to go through.
+    const bool pinned = option("Pin to Clip");
+    const double lowest = pinned ? 0 : -cStart, whole = pinned ? cDur : std::max(cDur, std::max(m_duration, cStart + cDur));
+    const double seenFrom = lowest + m_effectSpan[0] * whole, seenLong = std::max(1e-6, (m_effectSpan[1] - m_effectSpan[0]) * whole);
     const float tx0 = right.x + 12, tx1 = std::max(right.x + 13, right.right() - 14);
     auto xOf = [&](double t) { return tx0 + float((t - seenFrom) / seenLong) * (tx1 - tx0); };
     const auto inView = [&](float x) { return timed && x >= tx0 - 7 && x <= tx1 + 7; };
@@ -162,9 +165,10 @@ void Editor::paintEffectControls(const Rect& b) {
         for (double s : {0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0})
             if ((step = s) / seenLong * (tx1 - tx0) >= 90) break;
         for (double t = std::ceil(seenFrom / step - 1e-9) * step; t <= seenFrom + seenLong + 1e-9; t += step) {
+            const double said = std::max(0.0, pinned ? t : t + cStart);
             char lab[24];
-            if (step < 1) std::snprintf(lab, sizeof lab, "%02d:%04.1f", int(t) / 60, std::fmod(t, 60));
-            else std::snprintf(lab, sizeof lab, "%02d:%02d", int(t + 1e-6) / 60, int(t + 1e-6) % 60);
+            if (step < 1) std::snprintf(lab, sizeof lab, "%02d:%04.1f", int(said) / 60, std::fmod(said, 60));
+            else std::snprintf(lab, sizeof lab, "%02d:%02d", int(said + 1e-6) / 60, int(said + 1e-6) % 60);
             const bool last = xOf(t) + 34 > b.right();  // the last mark has no room on its right
             text(lab, {last ? xOf(t) - 42 : xOf(t), b.y + 8, 40, 11}, 9.5f, C::textFaint, 400, last ? 2 : 0, true);
             m_c->fillRect({xOf(t), b.y + 20, 1, 5}, T(kTick));
@@ -458,7 +462,7 @@ void Editor::paintEffectControls(const Rect& b) {
             }
             edited();
         };
-        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}}); }})) {
+        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}, {"cropLeft", {0, 0}}, {"cropTop", {0, 0}}, {"cropRight", {0, 0}}, {"cropBottom", {0, 0}}}); }})) {
         const double W2 = m_seqW / 2.0, H2 = m_seqH / 2.0;
         const auto pair = [&](const char* prop) { const auto& a = mo.at(prop).asArray(); return std::array<double, 2>{a[0].asNumber(), a[1].asNumber()}; };
         const auto place = [&](const char* prop, const char* label) {
@@ -541,6 +545,20 @@ void Editor::paintEffectControls(const Rect& b) {
             stopwatchRow(r);
         }
         place("anchor", "Anchor Point");
+        for (const auto& [prop, label] : {std::pair{"cropLeft", "Crop Left"}, std::pair{"cropTop", "Crop Top"}, std::pair{"cropRight", "Crop Right"}, std::pair{"cropBottom", "Crop Bottom"}}) {
+            const double off = mo.at(prop).asNumber();
+            const bool on = animated(prop);
+            kfEffect = 0;
+            kfProp = prop;
+            kfKinds = &ci.at("keyframeKinds").at(prop);
+            Row r{prop, label, {{off, 0, 100, 0.25, [=, name = prop](double x) { motion(name, x, 0, on); }}}};
+            r.unit = "%";
+            r.keys = &keys.at(prop);
+            r.toggle = [=, name = prop] { toggle(name, on, off, 0); };
+            r.addKey = [=, name = prop] { motion(name, off, 0, true); };
+            if (on || off != 0) r.reset = [still, name = prop] { still({{name, {0, 0}}}); };
+            stopwatchRow(r);
+        }
         }
         if (header("opacity", "Opacity", {[this, still, clip] {
                 qd_clip_set_blend(m_project, m_seq, clip, "normal");

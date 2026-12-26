@@ -7,6 +7,7 @@
 
 #include <array>
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <cmath>
 #include <numeric>
@@ -124,7 +125,9 @@ bool adjusted(const Clip& c, bool picture) {
     const auto same = [](Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; };
     if (!picture) return c.volumeDb.isAnimated() || c.volumeDb.valueAt(Time{}) != 0 || c.pan != 0;
     const auto& m = c.motion;
-    if (m.position.isAnimated() || m.scale.isAnimated() || m.rotation.isAnimated() || m.anchor.isAnimated() || m.opacity.isAnimated()) return true;
+    if (m.position.isAnimated() || m.scale.isAnimated() || m.rotation.isAnimated() || m.anchor.isAnimated() || m.opacity.isAnimated() ||
+        std::ranges::any_of(m.crop, [](const auto& side) { return side.isAnimated(); }) || m.cropped(Time{}))
+        return true;
     return !same(m.position.valueAt(Time{}), {0, 0}) || !same(m.scale.valueAt(Time{}), {1, 1}) || m.rotation.valueAt(Time{}) != 0 ||
            !same(m.anchor.valueAt(Time{}), {0, 0}) || m.opacity.valueAt(Time{}) != 1 || m.blend != BlendMode::Normal;
 }
@@ -1055,7 +1058,7 @@ int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, d
     auto s = seqOf(p, seq);
     if (!s || !clipOf(p, *s, clip)) return 0;
     std::string key = prop ? prop : "";
-    if (key != "position" && key != "scale" && key != "anchor" && key != "rotation" && key != "opacity")
+    if (key != "position" && key != "scale" && key != "anchor" && key != "rotation" && key != "opacity" && !qd::ClipMotion{}.cropSide(key))
         return fail("unknown motion property '" + key + "'");
     const Interpolation interp = ease == 2 ? Interpolation::Hold : ease == 1 ? Interpolation::Bezier : Interpolation::Linear;
     const Easing easing = Easing::easeInOut();
@@ -1071,6 +1074,7 @@ int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, d
         else if (key == "scale") setV(c.motion.scale);
         else if (key == "anchor") setV(c.motion.anchor);
         else if (key == "rotation") setF(c.motion.rotation);
+        else if (auto* side = c.motion.cropSide(key)) setF(*side);
         else setF(c.motion.opacity);
     });
     return r ? 1 : fail(r);
@@ -1936,7 +1940,7 @@ int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double tim
     ctx.rate = s->frameRate;
     ctx.width = s->width;
     ctx.height = s->height;
-    const auto at = fx->drawnBox(ctx);
+    const auto at = fx->drawnBox(c->generator && c->generator->find(effect) ? c->generator->contextOf(effect, ctx) : ctx);
     if (!at) return fail("nothing is written in it");
     for (int i = 0; i < 4; ++i) box[i] = double((*at)[std::size_t(i)]);
     return 1;
@@ -2003,7 +2007,7 @@ void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLo
 void qd_playback_set_shown_size(qd_playback* pb, int width, int height) { if (pb) pb->engine->setShownSize(width, height); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
 void qd_playback_set_paused_quality(qd_playback* pb, float q) { if (pb) pb->engine->setPausedQuality(q); }
-void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setTransparencyGrid(on != 0); }
+void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setAlphaKept(on == 2), pb->engine->setTransparencyGrid(on == 1); }
 void qd_playback_hear(qd_playback* pb, int what) {
     if (pb && what >= 0 && what <= 3) pb->engine->setHeard(static_cast<PlaybackEngine::Heard>(what));
 }
@@ -2271,7 +2275,7 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
     if (!s || !clipOf(p, *s, clip)) return 0;
     const std::string key = prop ? prop : "";
     if (effect == 0 && key != "position" && key != "scale" && key != "rotation" && key != "anchor" && key != "opacity" &&
-        key != "volume")
+        key != "volume" && !qd::ClipMotion{}.cropSide(key))
         return fail("unknown property '" + key + "'");
     bool found = effect == 0;
     if (effect != 0) {
@@ -2290,6 +2294,7 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
             else if (key == "anchor") keepV(c.motion.anchor);
             else if (key == "rotation") keepF(c.motion.rotation);
             else if (key == "opacity") keepF(c.motion.opacity);
+            else if (auto* side = c.motion.cropSide(key)) keepF(*side);
             else keepF(c.volumeDb);
             return;
         }
@@ -2337,6 +2342,7 @@ static int keyframeEdit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, cons
             else if (key == "anchor") edit(c.motion.anchor);
             else if (key == "rotation") edit(c.motion.rotation);
             else if (key == "opacity") edit(c.motion.opacity);
+            else if (auto* side = c.motion.cropSide(key)) edit(*side);
             else if (key == "volume") edit(c.volumeDb);
             return;
         }
@@ -4315,6 +4321,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         mo["rotation"] = double(c->motion.rotation.valueAt(local));
         mo["anchor"] = vec(c->motion.anchor.valueAt(local));
         mo["opacity"] = double(c->motion.opacity.valueAt(local));
+        for (std::size_t i = 0; i < 4; ++i) mo[qd::ClipMotion::kCropNames[i]] = double(c->motion.crop[i].valueAt(local));
         mo["blend"] = blendModeName(c->motion.blend);
         // Keyframe times (clip time, seconds) of each animated property: Effect Controls draws them.
         Json keys = Json::object();
@@ -4328,6 +4335,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         keys["rotation"] = times(c->motion.rotation);
         keys["anchor"] = times(c->motion.anchor);
         keys["opacity"] = times(c->motion.opacity);
+        for (std::size_t i = 0; i < 4; ++i) keys[qd::ClipMotion::kCropNames[i]] = times(c->motion.crop[i]);
         keys["volume"] = times(c->volumeDb);
         j["keyframes"] = std::move(keys);
         // Each keyframe's interpolation, in the same order (0 linear, 1 bezier, 4 hold, 5 ease in, 6 ease out).
@@ -4337,6 +4345,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         kinds["rotation"] = keyframeKinds(c->motion.rotation);
         kinds["anchor"] = keyframeKinds(c->motion.anchor);
         kinds["opacity"] = keyframeKinds(c->motion.opacity);
+        for (std::size_t i = 0; i < 4; ++i) kinds[qd::ClipMotion::kCropNames[i]] = keyframeKinds(c->motion.crop[i]);
         kinds["volume"] = keyframeKinds(c->volumeDb);
         j["keyframeKinds"] = std::move(kinds);
         Json animated = Json::array();
@@ -4345,6 +4354,8 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         if (c->motion.rotation.isAnimated()) animated.push("rotation");
         if (c->motion.anchor.isAnimated()) animated.push("anchor");
         if (c->motion.opacity.isAnimated()) animated.push("opacity");
+        for (std::size_t i = 0; i < 4; ++i)
+            if (c->motion.crop[i].isAnimated()) animated.push(qd::ClipMotion::kCropNames[i]);
         if (c->volumeDb.isAnimated()) animated.push("volume");
         mo["animated"] = std::move(animated);
         j["motion"] = std::move(mo);

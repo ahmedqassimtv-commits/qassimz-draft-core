@@ -188,6 +188,11 @@ struct EncodeSettings {
     // encoder has a pixel format of that depth (ProRes and DNxHR always run at 10 or 12), and refused when it has
     // none, rather than handing it 8-bit data under a 10-bit name.
     int bitDepth = 8;
+    // What nothing covers stays see-through in the file, where the coding can hold that (GIF, animated PNG, ProRes 4444,
+    // CineForm, VP9); another coding gets the background as before. MediaWriter::keepsAlpha says which it was.
+    bool alpha = false;
+    // Audio only: every channel in a file of its own beside the name asked for (name_L, name_R).
+    bool separateChannels = false;
 
     // Audio-only export: the file holds a sound stream and no picture at all (an MP3, WAV, M4A, FLAC, Opus or
     // AIFF). `audioCodec` is the FFmpeg encoder; `withAudio` is ignored (there is nothing else to write).
@@ -221,6 +226,7 @@ public:
     // Smart rendering: what the video stream is coded as, and writing a compressed frame (from a source of a
     // matching format) in place of an encoded one.
     virtual CompressedFormat videoFormat() const { return {}; }
+    virtual bool keepsAlpha() const { return false; }  // EncodeSettings::alpha was asked for and this coding holds it
     virtual Result<void> writeVideoPacket(const CompressedFrame&) { return makeError("not supported"); }
     virtual bool encoderIsHardware() const { return false; } // true when it encodes on the GPU
 };

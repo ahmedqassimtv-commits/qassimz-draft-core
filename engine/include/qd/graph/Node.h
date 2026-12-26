@@ -46,6 +46,9 @@ struct RenderContext {
     std::string mediaFileName;
     Time sequenceTime;
     Time mediaTime;
+    // How far the four edges of a layer pinned to another one, or to the frame, have been carried along: left, top, right,
+    // bottom, in the pixels its settings are written in. NodeGraph::contextOf works it out.
+    std::array<float, 4> pinned{};
     Time clipLength;                 // how long the clip it is drawn for lasts; 0 = not known
 };
 

@@ -177,6 +177,8 @@ bool Editor::acceptInterpret(const Dialog& d) {
 }
 
 bool Editor::itemCommand(const std::string& cmd) {
+    static const std::set<std::string> ofItems{"item:Properties", "New Sequence From Clip", "Transcribe", "Attach Proxies…", "Reconnect Full-Res Media…", "Replace Footage…"};
+    if (ofItems.contains(cmd) && pickedMedia().empty()) return true;  // a shortcut with nothing chosen
     if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) {
         cmd == "Clear" ? clearProjectChoice() : renameProjectChoice();
     } else if (cmd == "Duplicate" && projectChosen() && m_pickedSequence) {
@@ -194,7 +196,7 @@ bool Editor::itemCommand(const std::string& cmd) {
     } else if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") {
         m_prefs[prefKey("Timeline view", cmd)] = !shows(cmd.c_str(), false);
         savePrefs();
-        if (m_pb && cmd[0] == 'T') qd_playback_transparency_grid(m_pb, shows("Transparency Grid", false));
+        if (m_pb && cmd[0] == 'T') qd_playback_transparency_grid(m_pb, floorShown());
         m_host.invalidate();
     } else if (cmd == "Toggle Audio During Scrubbing") {
         const bool on = !prefBool("Audio", "Play audio while scrubbing", true);

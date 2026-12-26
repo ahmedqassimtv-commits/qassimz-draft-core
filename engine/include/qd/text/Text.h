@@ -32,6 +32,8 @@ struct TextStyle {
     float size = 72;                   // pixels (em size)
     float lineSpacing = 1.25f;         // multiple of the font's line height
     float tracking = 0;                // extra pixels between clusters (not applied inside Arabic words)
+    float tab = 0;                     // pixels between tab stops, from where the line begins; 0 = as wide as the font says
+    float tsume = 0;                   // 0..1: how much of the empty room on either side of a letter is taken away (not inside Arabic words)
     float maxWidth = 0;                // > 0: wrap paragraphs at word boundaries
     Align align = Align::Center;
     Direction direction = Direction::Auto;

@@ -1258,6 +1258,7 @@ Result<void> Editor::applyLook(Sequence& seq, const Json& src, const std::vector
                 to.motion.scale = from.motion.scale;
                 to.motion.rotation = from.motion.rotation;
                 to.motion.anchor = from.motion.anchor;
+                to.motion.crop = from.motion.crop;
             }
             if (what & AttrOpacity) {
                 to.motion.opacity = from.motion.opacity;
@@ -1295,6 +1296,7 @@ Result<void> Editor::removeAttributes(Sequence& seq, const std::vector<ObjectId>
                 c.motion.scale = defaults.motion.scale;
                 c.motion.rotation = defaults.motion.rotation;
                 c.motion.anchor = defaults.motion.anchor;
+                c.motion.crop = defaults.motion.crop;
             }
             if (what & AttrOpacity) {
                 c.motion.opacity = defaults.motion.opacity;

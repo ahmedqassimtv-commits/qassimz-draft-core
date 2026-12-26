@@ -3,11 +3,13 @@
 // the layers below or as the opening they are seen through.
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <vector>
 
 #include "qd/effects/Mask.h"
 #include "qd/graph/Node.h"
 #include "qd/image/ImageOps.h"
+#include "qd/media/Media.h"
 
 namespace qd {
 namespace {
@@ -36,7 +38,12 @@ public:
         addFloat("shadow_blur", "Shadow Blur", 12, 0, 200);
         addBool("mask", "Mask with Shape", false);
         addBool("invert", "Invert", false);
+        addString("picture", "Picture", "");  // a file that fills it instead of a colour
         addString("path", "Path", "");  // of a Path: an outline, from its middle, in pixels
+        addString("pin_to", "Pin To", "");  // another layer's id, or "frame"; what its edges were then:
+        addFloat("pin_edges", "Pinned Edges", 0, 0, 15);
+        addVec2("pin_from", "Pinned From", {0, 0});
+        addVec2("pin_upto", "Pinned Up To", {0, 0});
     }
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
@@ -69,10 +76,28 @@ public:
         }
         const int paint = std::clamp(int(std::lround(getFloat("fill_type", t))), 0, 2);
         const Color one = getColor("fill", t), two = getColor("fill_2", t);
-        const Vec2 mid = getVec2("position", t) * q, half = getVec2("size", t) * (q * 0.5f);
+        const auto [middle, size] = placed(ctx);
+        const Vec2 mid = middle * q, half = size * (q * 0.5f);
         const float turn = (getFloat("fill_angle", t) + getFloat("rotation", t)) * 3.14159265f / 180, ux = std::cos(turn), uy = std::sin(turn);
         const float reach = std::max(1.0f, paint == 2 ? std::max(half.x, half.y) : std::abs(ux) * half.x + std::abs(uy) * half.y);
-        lay(*out, *body, opacity, [&](size_t i) {
+        if (const ConstImagePtr face = picture()) {
+            const float a = getFloat("rotation", t) * 3.14159265f / 180, cs = std::cos(a), sn = std::sin(a);
+            const float pw = float(face->width()), ph = float(face->height());
+            lay(*out, *body, opacity, [&](size_t i) {
+                const float x = float(i % size_t(w)) + 0.5f - mid.x, y = float(i / size_t(w)) + 0.5f - mid.y;
+                const float u = ((x * cs + y * sn) / std::max(half.x, 0.5f) * 0.5f + 0.5f) * pw - 0.5f, v = ((y * cs - x * sn) / std::max(half.y, 0.5f) * 0.5f + 0.5f) * ph - 0.5f;
+                const int x0 = int(std::floor(u)), y0 = int(std::floor(v));
+                const float fx = u - float(x0), fy = v - float(y0);
+                Color c(0, 0, 0, 0);
+                for (int k = 0; k < 4; ++k) {
+                    const Color p = face->pixel(std::clamp(x0 + k % 2, 0, face->width() - 1), std::clamp(y0 + k / 2, 0, face->height() - 1));
+                    const float weight = (k % 2 ? fx : 1 - fx) * (k / 2 ? fy : 1 - fy);
+                    c.r += p.r * weight, c.g += p.g * weight, c.b += p.b * weight, c.a += p.a * weight;
+                }
+                if (c.a > 1e-6f) c.r /= c.a, c.g /= c.a, c.b /= c.a;
+                return c;
+            });
+        } else lay(*out, *body, opacity, [&](size_t i) {
             if (paint == 0) return one;
             const float x = float(i % size_t(w)) + 0.5f - mid.x, y = float(i / size_t(w)) + 0.5f - mid.y;
             const float k = std::clamp(paint == 2 ? std::hypot(x, y) / reach : (x * ux + y * uy) / reach * 0.5f + 0.5f, 0.0f, 1.0f);
@@ -98,6 +123,24 @@ public:
     }
 
 private:
+    // The file's picture, read once; made no larger than it is drawn, so that a small one is not taken from every pixel of a
+    // photograph again and again.
+    ConstImagePtr picture() {
+        const std::string path = getString("picture");
+        if (path.empty()) return nullptr;
+        const std::lock_guard lock(m_lock);
+        if (m_from != path) {
+            m_from = path;
+            m_picture = nullptr;
+            if (auto reader = openMediaReader(path); reader && reader.value()->info().hasVideo)
+                if (auto got = reader.value()->videoFrameAt(Time{}, 1920, 1080)) m_picture = got.value();
+        }
+        return m_picture;
+    }
+    std::mutex m_lock;
+    std::string m_from;
+    ConstImagePtr m_picture;
+
     template <typename F>
     static void lay(Image& to, const std::vector<float>& cover, float opacity, F colour) {
         float* d = to.data();
@@ -110,9 +153,17 @@ private:
     }
 
     // In the frame's own pixels.
+    struct Place { Vec2 middle, size; };
+    Place placed(const RenderContext& ctx) const {
+        const auto& by = ctx.pinned;
+        const Vec2 size = getVec2("size", ctx.time) + Vec2{by[2] - by[0], by[3] - by[1]};
+        return {getVec2("position", ctx.time) + Vec2{by[0] + by[2], by[1] + by[3]} * 0.5f, {std::max(size.x, 0.0f), std::max(size.y, 0.0f)}};
+    }
+
     mask::Shape outline(const RenderContext& ctx) const {
         const Time t = ctx.time;
-        const Vec2 mid = getVec2("position", t), half = getVec2("size", t) * 0.5f;
+        const auto [mid, size] = placed(ctx);
+        const Vec2 half = size * 0.5f;
         const float turn = getFloat("rotation", t) * 3.14159265f / 180, c = std::cos(turn), s = std::sin(turn);
         mask::Shape made;
         switch (std::clamp(int(std::lround(getFloat("kind", t))), 0, 4)) {

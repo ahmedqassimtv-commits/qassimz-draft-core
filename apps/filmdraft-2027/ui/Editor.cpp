@@ -719,7 +719,7 @@ void Editor::startPlayback() {
     qd_playback_set_loop(m_pb, shows("Loop", false) ? 1 : 0);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
-    if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
+    if (const int floor = floorShown()) qd_playback_transparency_grid(m_pb, floor);
     m_pbFormat = {m_seqW, m_seqH, m_fps};
     openSound();
     qd_playback_seek(m_pb, 0);
@@ -1675,7 +1675,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Enable" || cmd == "Duplicate") return idle && (!m_selected.empty() || (cmd == "Duplicate" && m_pickedSequence && projectChosen()));
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
-    if (cmd == "Copy") return idle && !m_selected.empty();
+    if (cmd == "Copy") return idle && (!m_selected.empty() || pickedTransition());
+    if (cmd == "Paste" && !m_mixKept.type.empty() && m_clipboard.empty()) return idle && m_seq != 0;
     if (cmd == "Paste" || cmd == "Paste Insert") return idle && m_seq != 0 && !m_clipboard.empty();
     if (cmd == "Group") return idle && m_selected.size() >= 2;
     if (cmd == "Ungroup")
@@ -1880,7 +1881,7 @@ void Editor::command(const std::string& cmd) {
                 {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
                 {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
                 {"essential_sound", "properties"}, {"audio_mixer", "source"}, {"events", "project"},
-                {"export_queue", "properties"}};
+                {"export_queue", "properties"}, {"progress", "project"}, {"audio_clip_effect_editor", "source"}, {"audio_track_effect_editor", "source"}};
             const auto near = kPanelNear.find(it->second);
             workspaceCall("workspace.open", "\"panel\":\"" + it->second +
                                                  (near == kPanelNear.end() ? "" : "\",\"near\":\"" + near->second) + "\"");
@@ -1943,9 +1944,10 @@ void Editor::command(const std::string& cmd) {
         else m_host.ask(apart ? "Unlink" : "Link", lastError(), 1);
         return;
     }
-    if (cmd == "Copy") { copyAttributes(); copyClips(); return; }
+    if (cmd == "Copy" && m_selected.empty() && copyTransition()) return;
+    if (cmd == "Copy") { m_mixKept = {}; copyAttributes(); copyClips(); return; }
     if (cmd == "Cut") { copyAttributes(); cutClips(); return; }
-    if (cmd == "Paste") { pasteClips(false); return; }
+    if (cmd == "Paste") { if (!pasteTransition()) pasteClips(false); return; }
     if (cmd == "Paste Insert") { pasteClips(true); return; }
     if (cmd == "Group") { groupSelected(true); return; }
     if (cmd == "Ungroup") { groupSelected(false); return; }

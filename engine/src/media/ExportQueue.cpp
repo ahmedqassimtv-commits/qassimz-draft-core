@@ -80,6 +80,8 @@ Result<void> applyPageSettings(const ExportJobRequest& req, const ExportFormat& 
     if (x.isObject()) {
         e.level = static_cast<int>(std::clamp<int64_t>(x.at("level").asInt(0), 0, 62));
         if (const int64_t depth = x.at("depth").asInt(8); depth == 10 || depth == 12) e.bitDepth = static_cast<int>(depth);
+        e.alpha = x.at("alpha").asBool(false);
+        e.separateChannels = x.at("separateChannels").asBool(false);
         if (x.at("metadata").isObject())
             for (const auto& [key, v] : x.at("metadata").asObject())
                 if (v.isString() && !v.asString().empty()) e.metadata[key] = v.asString();

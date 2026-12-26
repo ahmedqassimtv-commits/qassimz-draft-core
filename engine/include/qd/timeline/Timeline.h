@@ -8,10 +8,13 @@
 //          │               speed/reverse, effects chain, motion, opacity, blend
 //          └─ Audio tracks
 //                └─ Clips: media audio, volume (dB, animated), pan
+#include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "qd/anim/Keyframes.h"
@@ -31,6 +34,15 @@ struct ClipMotion {
     AnimatedProperty<float> rotation{0.0f};      // degrees
     AnimatedProperty<Vec2> anchor{Vec2{0, 0}};   // offset from source center, pixels
     AnimatedProperty<float> opacity{1.0f};
+    // What is taken off each side of the source, percent of it: left, top, right, bottom. After the effects, before the place.
+    std::array<AnimatedProperty<float>, 4> crop{AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}};
+    static constexpr std::array<const char*, 4> kCropNames{"cropLeft", "cropTop", "cropRight", "cropBottom"};
+    bool cropped(Time at) const { return std::ranges::any_of(crop, [at](const auto& c) { return c.valueAt(at) > 0; }); }
+    // The side a name means, or nullptr.
+    AnimatedProperty<float>* cropSide(std::string_view name) {
+        const auto it = std::ranges::find(kCropNames, name);
+        return it == kCropNames.end() ? nullptr : &crop[std::size_t(it - kCropNames.begin())];
+    }
     BlendMode blend = BlendMode::Normal;
 };
 

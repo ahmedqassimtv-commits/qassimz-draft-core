@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - the Audio Clip Effect Editor and the Audio Track Effect Editor: the effects of one sound or of one
 // track in a rack of sixteen places, in the order they are heard, each turned on and off, moved, opened and changed.
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>

@@ -317,7 +317,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         m_c->fillRect(whole, T(C::black));
         if (program && m_channel) {
             const auto& px = channelPicture();
-            m_c->drawImage(px.data(), m_frameW, m_frameH, m_frameW * 4, whole, "channel", m_framePicture * 5 + unsigned(m_channel));
+            m_c->drawImage(px.data(), m_frameW, m_frameH, m_frameW * 4, whole, "channel", m_framePicture * 6 + unsigned(m_channel));
         } else drawPicture(program, whole);
         m_c->popClip();
         if (program) {
@@ -402,7 +402,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         m_c->popClip();
     }
     if (program && m_seq && !comparing && option("Overlays")) paintOverlays(m_pictureSeen);
-    if (program && m_gesture.on && m_gesture.moved && !m_gesture.box && m_pictureSeen.w > 200 && option("Timecode Overlay During Edit")) {
+    if (program && m_seq && !comparing && paintEditView(pic)) {
+    } else if (program && m_gesture.on && m_gesture.moved && !m_gesture.box && m_pictureSeen.w > 200 && option("Timecode Overlay During Edit")) {
         const auto to = targetOf(m_gesture.clip);
         const std::string s = (m_gesture.delta < 0 ? "-" : "+") + shownTime(std::fabs(m_gesture.delta), m_fps) + "   " + shownTime(to.start, m_fps);
         const float w = measure(s, 13, 600, true) + 24;
@@ -1008,10 +1009,29 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         const std::string said = shownText(label);
         ownText(said, {x + 8, headerY + 3, w - 18, 13}, 11, active ? C::text : C::textFaint);
         if (active) icon(m_sortUp ? "chevron-up" : "chevron-down", {x + 8 + std::min(w - 20, measure(said, 11)) + 4, headerY + 6, 8, 8}, C::textMuted);
-        hit({x + 2, headerY, w - 6, 20}, "prjsort:" + std::to_string(index)).down = [this, index](const Mouse&) {
-            if (m_sortColumn == index) m_sortUp = !m_sortUp;
-            else m_sortColumn = index, m_sortUp = true;
-            m_host.invalidate();
+        // pressed: sorted by it; pulled over another one: it stands there from now on
+        if (m_columnHeld == index && m_columnAt >= 0) m_c->fillRect({x, headerY, w, 20}, T(C::controlRaised));
+        hit({x + 2, headerY, w - 6, 20}, "prjsort:" + std::to_string(index)).down = [this, index, cols, restX](const Mouse& m) {
+            startDrag([this, index, cols, restX, x0 = m.x](const Mouse& mm) {
+                if (index == 0 || (m_columnHeld != index && std::fabs(mm.x - x0) < 5)) return;
+                m_columnHeld = index;
+                float at = restX;
+                m_columnAt = 0;
+                for (std::size_t i = 0; i < cols.size(); ++i, at += cols[i - 1].w)
+                    if (mm.x >= at) m_columnAt = int(i);
+            }, [this, index](const Mouse&) {
+                if (m_columnHeld != index) {
+                    if (m_sortColumn == index) m_sortUp = !m_sortUp;
+                    else m_sortColumn = index, m_sortUp = true;
+                } else {
+                    auto all = projectColumns();
+                    std::erase(all, index);
+                    all.insert(all.begin() + std::clamp(m_columnAt, 0, int(all.size())), index);
+                    keepColumns(all);
+                }
+                m_columnHeld = -1, m_columnAt = -1;
+                m_host.invalidate();
+            }, Cursor::Arrow);
         };
     };
     const Rect rest{area.x + nameW, area.y, room, area.h};
@@ -1021,7 +1041,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         float x = restX;
         for (const Col& c : cols) {
             head(c.label, c.index, x, c.w);
-            m_c->fillRect({x, headerY + 4, 1, 12}, T(C::barBorder));
+            m_c->fillRect({x, headerY + 4, 1, 12}, T(m_columnHeld >= 0 && m_columnAt == int(&c - cols.data()) ? C::accent : C::barBorder));
             x += c.w;
         }
         m_c->popClip();

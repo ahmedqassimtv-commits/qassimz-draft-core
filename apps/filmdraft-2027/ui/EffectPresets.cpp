@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - effect presets: an effect with its settings and keyframes, or everything a clip carries, kept under a
 // name. They are files of their own beside the settings and stand in the Effects panel under Presets.
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <fstream>

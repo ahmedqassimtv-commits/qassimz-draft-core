@@ -1253,6 +1253,7 @@ private:
     void paintFontList(const Rect& card);
     float paintLayers(const Rect& b, float top, qd_id clip);
     void alignLayer(qd_id clip, qd_id node, const std::string& way);
+    void pinLayer(qd_id clip, qd_id node, const std::string& to, int edges);  // to: a layer's id, "frame", or "" for none
     qd_id addTextLayer(const std::string& text, bool caption);  // the new clip, or 0
     void sliderRow(const std::string& id, const Rect& row, const char* label, double value, double lo, double hi, const std::string& shown,
                    std::function<void(double)> set, std::function<void()> done, bool enabled, float trackX, float trackW);
@@ -1553,6 +1554,13 @@ private:
     std::set<std::string> m_fxOpen{"Video Effects"};
     float m_fxScroll = 0;
     std::string m_fxBin;  // the chosen custom bin
+    // EditView.cpp
+    void paintClipFrame(const Rect& r, const ClipView* c, double local, const std::string& said, bool lit);
+    bool paintEditView(const Rect& pic);
+    bool lacksFrames(qd_id clip, double length, double before) const;
+    bool copyTransition();
+    bool pasteTransition();
+    struct KeptTransition { std::string type; double length = 0, before = 0; std::string look; } m_mixKept;
     // ImportWays.cpp
     static std::vector<std::string> numberedFrom(const std::string& first);
     void importNumbered(const std::string& first);
@@ -1579,6 +1587,7 @@ private:
     int overlayAt(int corner) const;
     void paintOverlays(const Rect& r);
     const std::vector<std::uint8_t>& channelPicture();
+    int floorShown();
     void gang(bool programMoved, double by);
     struct ProjectColumn { const char* label; float w; int index; };
     static constexpr std::array<ProjectColumn, 12> kProjectColumns{{{"Frame rate", 82, 1}, {"Media start", 98, 2}, {"Media end", 98, 6}, {"Media duration", 110, 3}, {"Video info", 104, 4},
@@ -1609,6 +1618,7 @@ private:
     unsigned long long m_channelOf = 0;
     std::vector<std::uint8_t> m_channelPx;
     bool m_ganging = false;
+    int m_columnHeld = -1, m_columnAt = -1;  // a column of the project list in the hand, and where it would go
     struct BinPanelView {
         qd_id open = 0;
         float scroll = 0, length = 0;
@@ -2271,7 +2281,7 @@ private:
     void paintProjectTile(const Rect& area, const ProjectRow& r, float x, float y);
     void paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows);
     std::map<qd_id, std::string> m_queueSends;    // queued exports whose file goes to the services switched on
-    std::map<qd_id, std::string> m_queueImports;  // queued exports whose file comes into the project
+    std::map<qd_id, std::vector<std::string>> m_queueImports;  // queued exports whose files come into the project
     void renderPreviews(double from, double to, bool redOnly = false);  // render and store what does not play, on a worker
     float renderProgress() const { return m_renderProgress; }
     void duplicateSelected();      // a copy of each selected clip, after it on its own track

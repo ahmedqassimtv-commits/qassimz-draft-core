@@ -177,7 +177,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
 void Editor::paintProperties(const Rect& all) {
     // Two pages where there is a grade to show: the clip's own numbers, and its colour.
     Rect b = all;
-    const bool grade = colourMode() || (m_cm.info.isObject() && !m_selected.empty() && m_cm.clip == *m_selected.begin() && colourEffect());
+    const bool grade = colourMode() || (m_cm.info.isObject() && !m_selected.empty() && m_cm.clip == *m_selected.begin() && !m_cm.any && colourEffect());
     if (grade) {
         const float tab = std::min(110.f, (all.w - 2 * S::stripInset) / 2);
         for (int i = 0; i < 2; ++i) {
@@ -195,7 +195,7 @@ void Editor::paintProperties(const Rect& all) {
     // A text layer's properties are its text (board Captions: the Properties tab shows the caption's style).
     if (m_clipInfo.isObject() && m_clipInfo.at("generator").isArray())
         for (const auto& n : m_clipInfo.at("generator").asArray())
-            if (n.at("type").asString() == "fx.generate.text") {
+            if (n.at("type").asString() == "fx.generate.text" || n.at("type").asString() == "shape.draw") {
                 paintEssentialGraphics(b);
                 return;
             }

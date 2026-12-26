@@ -4,6 +4,7 @@
 // Dragging the left picture trims the outgoing clip, the right the incoming one, between them rolls the edit.
 // The trims are the engine's ripple and roll edits (undoable). Esc or Trim Edit again leaves.
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <string>

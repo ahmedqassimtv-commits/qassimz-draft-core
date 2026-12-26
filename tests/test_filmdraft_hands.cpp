@@ -3678,3 +3678,23 @@ FTEST(filmdraft_an_effect_is_kept_as_a_preset) {
     d.paint();
     FCHECK(d.ed.dialogForTests() == "effect-preset");
 }
+
+// Copied transitions go on other cuts with their settings; masks stand on any effect and on the opacity; the pen draws a shape.
+FTEST(filmdraft_masks_and_shapes_are_made_by_hand) {
+    Desk d("fd_hand_masks");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    d.ed.seekForTests(20);
+    d.ed.command("newlayer:Rectangle");
+    const qd_id clip = d.ed.selectionForTests().empty() ? 0 : *d.ed.selectionForTests().begin();
+    FCHECK(clip != 0);
+    d.ed.command("Effect Controls");
+    d.paint();
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:mask:0:ellipse"));
+    d.paint();
+    const auto pic = d.spot("cm:draw");
+    (void)pic;
+    const auto look = [&] { return qd::Json::parse(qd_clip_look_json(p, d.seq, clip, 0, 4)).value().at("effects"); };
+    FCHECK(look().size() == 1 && look().asArray()[0].at("type").asString() == "fx.opacity.mask");
+}

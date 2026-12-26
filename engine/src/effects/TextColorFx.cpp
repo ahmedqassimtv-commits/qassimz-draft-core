@@ -38,10 +38,13 @@ public:
         addFloat("rotation", "Rotation", 0, -360, 360);
         addFloat("opacity", "Opacity", 1, 0, 1);
         addChoice("align", "Alignment", {"Center", "Start", "End"}, 0);
+        addChoice("valign", "Vertical Alignment", {"Middle", "Top", "Bottom"}, 0);  // which part of the words stands at the position
         addChoice("direction", "Direction", {"Auto", "Right-to-Left", "Left-to-Right"}, 0);
         addFloat("max_width", "Text Box Width", 0, 0, 8000);
         addFloat("line_spacing", "Line Spacing", 1.25f, 0.5f, 4);
         addFloat("tracking", "Tracking", 0, -20, 200);
+        addFloat("tab", "Tab Width", 0, 0, 2000);
+        addFloat("tsume", "Tsume", 0, 0, 100);
         addFloat("reveal", "Typewriter Reveal", 1, 0, 1);
         addBool("italic", "Italic", false);
         addBool("faux_bold", "Faux Bold", false);
@@ -70,6 +73,10 @@ public:
         addFloat("roll_ease_out", "Ease Out", 0, 0, 60);
         addBool("mask", "Mask with Text", false);
         addString("style", "Style", "");
+        addString("pin_to", "Pin To", "");  // another layer's id, or "frame"; what its edges were then:
+        addFloat("pin_edges", "Pinned Edges", 0, 0, 15);
+        addVec2("pin_from", "Pinned From", {0, 0});
+        addVec2("pin_upto", "Pinned Up To", {0, 0});
     }
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
@@ -122,8 +129,9 @@ private:
 
     // Where the middle of the words is. Credits that roll go up through the frame over the whole clip, whatever its length.
     Vec2 standing(const RenderContext& ctx, float height) const {
-        Vec2 at = pxv("position", ctx);
+        Vec2 at = pxv("position", ctx) + Vec2{ctx.pinned[0] + ctx.pinned[2], ctx.pinned[1] + ctx.pinned[3]} * (ctx.quality * 0.5f);
         const double length = ctx.clipLength.toDouble();
+        if (const int part = int(std::lround(getFloat("valign", ctx.time))); part && height > 0) at.y += (part == 1 ? 0.5f : -0.5f) * height * getFloat("scale", ctx.time);
         if (getFloat("roll", ctx.time) < 0.5f || length <= 0) return at;
         height *= getFloat("scale", ctx.time);
         const float frame = float(ctx.outHeight()), rest = at.y;
@@ -168,7 +176,7 @@ private:
             if (area > most) {  // a huge block shown tiny: smaller letters look the same
                 const float k = float(std::sqrt(most / area));
                 enlarge = 1.0f / k;
-                for (float* v : {&st.size, &st.strokeWidth, &st.shadowOffset.x, &st.shadowOffset.y, &st.shadowBlur, &st.maxWidth, &st.tracking, &st.baseline, &st.stroke2Width, &st.behindRoom, &st.behindRadius}) *v *= k;
+                for (float* v : {&st.size, &st.strokeWidth, &st.shadowOffset.x, &st.shadowOffset.y, &st.shadowBlur, &st.maxWidth, &st.tracking, &st.tab, &st.baseline, &st.stroke2Width, &st.behindRoom, &st.behindRadius}) *v *= k;
                 look = keyOf(st);
                 block = measured(look, st);
                 if (!block) return std::nullopt;
@@ -238,6 +246,8 @@ private:
         st.maxWidth = px("max_width", ctx);
         st.lineSpacing = getFloat("line_spacing", t);
         st.tracking = px("tracking", ctx);
+        st.tab = px("tab", ctx);
+        st.tsume = getFloat("tsume", t) / 100;
         st.reveal = getFloat("reveal", t);
         const auto pick = [&](const char* key) { return std::clamp(int(std::lround(getFloat(key, t))), 0, 2); };
         const auto on = [&](const char* key) { return getFloat(key, t) > 0.5f; };
@@ -270,7 +280,8 @@ private:
                            int(st.align), int(st.direction), st.maxWidth, st.lineSpacing, st.tracking, st.reveal) +
                std::format("|{}{}{}{}{}{}{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", int(st.italic), int(st.bolder), int(st.caps), int(st.script), int(st.underline), int(st.strike), int(st.vertical),
                            st.baseline, int(st.paint), st.paint == text::TextStyle::Paint::Solid ? "" : colour(st.fill2), st.paintAngle, int(st.strokeAt), st.stroke2Width, st.stroke2Width > 0 ? colour(st.stroke2) : "",
-                           st.behind.a > 0 ? colour(st.behind) : "", st.behindRoom, st.behindRadius);
+                           st.behind.a > 0 ? colour(st.behind) : "", st.behindRoom, st.behindRadius) +
+               std::format("|{}|{}", st.tab, st.tsume);
     }
 
     Remembered<text::Block> m_block;

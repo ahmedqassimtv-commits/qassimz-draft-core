@@ -359,12 +359,12 @@ void registerTransitions(NodeRegistry& r) {
     r.add("transition.additive_dissolve", "Additive Dissolve", "Dissolve", make<AdditiveDissolveNode>(), "Additive Dissolve", "transition");
     r.add("transition.cross_dissolve_gamma", "Cross Dissolve (Display)", "Dissolve", make<GammaDissolveNode>(), "", "transition");
     r.add("transition.film_dissolve", "Film Dissolve", "Dissolve", make<FilmDissolveNode>(), "Film Dissolve", "transition");
-    r.add("transition.light_cuts_slash", "Light Cuts Slash", "Light Cuts", make<LightCutsSlashNode>(), "Light Cuts Slash", "transition");
+    r.add("transition.light_cuts_slash", "Light Cuts Slash", "Lights & Blurs", make<LightCutsSlashNode>(), "Light Cuts Slash", "transition");
     r.add("transition.push", "Push", "Slide", [] { return std::make_shared<MoveNode>("transition.push", true); }, "Push", "transition");
     r.add("transition.slide", "Slide", "Slide", [] { return std::make_shared<MoveNode>("transition.slide", false); }, "Slide", "transition");
-    r.add("transition.iris_round", "Iris Round", "Iris", make<IrisRoundNode>(), "Iris Round", "transition");
+    r.add("transition.iris_round", "Iris Round", "Legacy", make<IrisRoundNode>(), "Iris Round", "transition");
     r.add("transition.barn_doors", "Barn Doors", "Wipe", make<BarnDoorsNode>(), "Barn Doors", "transition");
-    r.add("transition.cross_zoom", "Cross Zoom", "Zoom", make<CrossZoomNode>(), "Cross Zoom", "transition");
+    r.add("transition.cross_zoom", "Cross Zoom", "Legacy", make<CrossZoomNode>(), "Cross Zoom", "transition");
 }
 
 } // namespace qd

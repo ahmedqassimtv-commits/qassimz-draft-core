@@ -337,7 +337,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
     }
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
-    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T"), row("Vertical Text", "newlayer:Vertical Text"), row("Rectangle", "newlayer:Rectangle", "Ctrl+Alt+R"), row("Ellipse", "newlayer:Ellipse", "Ctrl+Alt+E"), row("Polygon", "newlayer:Polygon"), row("Star", "newlayer:Star")};
+    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T"), row("Vertical Text", "newlayer:Vertical Text"), row("Rectangle", "newlayer:Rectangle", "Ctrl+Alt+R"), row("Ellipse", "newlayer:Ellipse", "Ctrl+Alt+E"), row("Polygon", "newlayer:Polygon"), row("Star", "newlayer:Star"), row("From File…", "newlayer:From File")};
     // Help: the Draft Space account (sign-in; the boards' Help menu has no row for it)
     if (index == int(m_menus.menuBar.size()) - 1) {
         draftui::MenuItem sep;
@@ -1019,7 +1019,10 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         if (!all.enabled) all.reason = none.reason = "select one clip first";
         timed.label = "Show Timeline View", timed.command = "opt:ec-timeline";
         timed.checked = prefBool("Effect Controls", "Show Timeline View", true);
-        for (const MenuItem& it : {line, all, none, line, timed}) items.push_back(it);
+        MenuItem pin;
+        pin.label = "Pin to Clip", pin.command = "opt:Pin to Clip";
+        pin.checked = option("Pin to Clip");
+        for (const MenuItem& it : {line, all, none, line, timed, pin}) items.push_back(it);
     }
     if (panel == "program" || panel == "source")
         for (MenuItem& it : monitorRows(panel == "program")) items.push_back(std::move(it));

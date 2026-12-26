@@ -33,8 +33,12 @@ struct RenderSettings {
     bool onCard = false;      // with forDisplay: the window can draw it from the graphics card (Image::onCard)
     bool eightBit = false;    // for a file of 8-bit pictures: at full quality, and fetched as forDisplay is
     bool muteEffects = false;  // the clips without their effects (Global FX Mute): to look at, never to export
+    bool keepAlpha = false;   // nothing where nothing covers the frame, instead of the background: for a file that can hold it
     bool transparencyGrid = false;  // a chequered floor where nothing covers the frame, instead of the background; the same
 };
+
+// Where EncodeSettings::separateChannels puts one channel: name_L.wav, name_R.wav; _L _R _C _LFE _Ls _Rs for 5.1.
+std::string channelPath(const std::string& path, int channel, int channels);
 
 // Rendered frames kept for the next time they are asked for. Every render thread has a cache of its own, and all of them
 // share one figure for the whole program (memory::pictureLimit): the frame that has waited longest goes first, whichever
@@ -174,7 +178,7 @@ private:
     // True if the frame at t shows a Draft Link anywhere (directly or inside a nested sequence).
     bool showsLink(const Sequence& seq, Time t, int depth = 0) const;
 
-    Result<MediaReader*> mediaReader(const std::string& path) {
+    Result<std::shared_ptr<MediaReader>> mediaReader(const std::string& path) {
         return m_useProxies ? m_project.media.reader(path) : m_project.media.originalReader(path);
     }
 

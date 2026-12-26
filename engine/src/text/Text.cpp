@@ -333,14 +333,28 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
             if (fontOf[k] < 0) fontOf[k] = (k + 1 < n) ? fontOf[k + 1] : 0;
         for (auto& f : fontOf) f = std::max(f, 0);
 
+        // Tsume: the room the font leaves on either side of a letter, less a part of it. {to the left, off the advance}
+        const auto squeezed = [&](int font, const Shaped& g) -> std::pair<float, float> {
+            const std::size_t k = g.cluster;
+            if (st.tsume <= 0 || isSpace(p[k]) || g.advance <= 0 || joinsArabic(p[k])) return {0.0f, 0.0f};
+            hb_glyph_extents_t box{};
+            if (!hb_font_get_glyph_extents(hbFonts[size_t(font)], g.glyph, &box) || box.width == 0) return {0.0f, 0.0f};
+            const float left = std::max(0.0f, float(box.x_bearing) / 64.0f), right = std::max(0.0f, g.advance - float(box.x_bearing + box.width) / 64.0f);
+            const float part = std::min(st.tsume, 1.0f);
+            return {left * part, (left + right) * part};
+        };
         // Character widths (for wrapping), from shaping each level run of the paragraph.
         std::vector<float> cw(n, 0.0f);
         for (const Run& r : levelRuns(lv, fontOf, 0, n))
-            for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) cw[g.cluster] += g.advance * small[g.cluster] + thicker;
+            for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) cw[g.cluster] += (g.advance - squeezed(r.font, g).second) * small[g.cluster] + thicker;
         auto trackAfter = [&](size_t i) {
             if (st.tracking == 0 || i + 1 >= n) return 0.0f;
             return (joinsArabic(p[i]) && joinsArabic(p[i + 1])) ? 0.0f : st.tracking;  // don't break Arabic joins
         };
+
+        // How far a tab goes from `at` on its line, to the next stop.
+        const auto tabbed = [&](float at) { return st.tab - std::fmod(at, st.tab); };
+        const bool stops = st.tab > 0 && p.find(U'\t') != std::u32string::npos;
 
         // Greedy word wrap in logical order.
         std::vector<std::pair<size_t, size_t>> ranges;
@@ -353,7 +367,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
             size_t we = ws;
             while (we < n && !isSpace(p[we])) ++we;
             float wW = 0, sW = 0;
-            for (size_t k = i; k < ws; ++k) sW += cw[k] + trackAfter(k);
+            for (size_t k = i; k < ws; ++k) sW += stops && p[k] == U'\t' ? tabbed(acc + sW) : cw[k] + trackAfter(k);
             for (size_t k = ws; k < we; ++k) wW += cw[k] + trackAfter(k);
             if (st.maxWidth > 0 && acc > 0 && acc + sW + wW > st.maxWidth) {
                 ranges.push_back({lineStart, i});
@@ -369,15 +383,25 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         for (auto [a, b] : ranges) {
             while (b > a && isSpace(p[b - 1])) --b;  // trailing spaces don't count
             Line line{{}, 0, rtlPara};
+            std::vector<float> tabs(stops ? b - a : 0);  // counted from where the line begins, whichever side that is
+            if (stops) {
+                float at = 0;
+                for (size_t k = a; k < b; ++k) at += p[k] == U'\t' ? tabs[k - a] = tabbed(at) : cw[k] + trackAfter(k);
+            }
             auto runs = levelRuns(lv, fontOf, a, b);
             visualOrder(runs);
             float x = 0;
             for (const Run& r : runs) {
                 for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) {
+                    if (stops && p[g.cluster] == U'\t') {
+                        x += tabs[g.cluster - a];
+                        continue;
+                    }
+                    const auto [left, less] = squeezed(r.font, g);
                     PlacedGlyph pg;
                     pg.glyph = g.glyph;
                     pg.scale = small[g.cluster];
-                    pg.x = x + g.dx * pg.scale;
+                    pg.x = x + (g.dx - left) * pg.scale;
                     pg.y = -g.dy * pg.scale;
                     pg.cluster = g.cluster;
                     pg.paragraph = int(pi);
@@ -385,7 +409,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
                     pg.rtl = r.level & 1;
                     pg.font = r.font;
                     line.g.push_back(pg);
-                    x += g.advance * pg.scale + thicker + trackAfter(g.cluster);
+                    x += (g.advance - less) * pg.scale + thicker + trackAfter(g.cluster);
                 }
             }
             line.width = x;

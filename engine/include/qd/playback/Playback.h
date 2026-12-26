@@ -92,6 +92,7 @@ public:
     // The window can draw pictures from the graphics card: they are left there (Image::onCard), and what is fetched to
     // memory is only what somebody reads.
     void setPicturesOnCard(bool on) { m_onCard.store(on, std::memory_order_relaxed); }
+    void setAlphaKept(bool on);         // the frames with nothing where nothing is, for looking at their alpha
     void setTransparencyGrid(bool on);  // a chequered floor where nothing covers the frame; the same
     void setOutputLatency(double seconds);  // audio device latency (keeps picture in sync with what is heard)
     // The user's own audio latency setting (Premiere: Preferences > Audio Hardware > Latency), added to what the
@@ -169,7 +170,7 @@ private:
     uint64_t m_samplesSinceAnchor = 0;                   // pulled by the device since the anchor
     bool m_audioDriven = false;
     std::atomic<bool> m_onCard{false};
-    bool m_muteEffects = false, m_grid = false;
+    bool m_muteEffects = false, m_grid = false, m_keepAlpha = false;
     std::vector<float> m_scrub;  // the piece being sounded, faded at both ends
     std::size_t m_scrubAt = 0;   // the next sample of it, counted over the channels
     bool m_scrubWanted = false;  // another when it is over and the mix is ready

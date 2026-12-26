@@ -16,7 +16,7 @@
 namespace qd {
 
 // ---------------------------------------------------------------- MediaPool
-Result<MediaReader*> MediaPool::reader(const std::string& path) {
+Result<std::shared_ptr<MediaReader>> MediaPool::reader(const std::string& path) {
     if (m_useProxies) {
         std::string proxy;
         {
@@ -33,7 +33,7 @@ Result<MediaReader*> MediaPool::reader(const std::string& path) {
     return open(path);
 }
 
-Result<MediaReader*> MediaPool::originalReader(const std::string& path) { return open(path); }
+Result<std::shared_ptr<MediaReader>> MediaPool::originalReader(const std::string& path) { return open(path); }
 
 void MediaPool::setProxy(const std::string& original, const std::string& proxy) {
     std::lock_guard lock(m_mutex);
@@ -53,25 +53,25 @@ std::map<std::string, std::string> MediaPool::proxies() const {
     return m_proxies;
 }
 
-Result<MediaReader*> MediaPool::open(const std::string& path, const std::string& standsFor) {
+Result<std::shared_ptr<MediaReader>> MediaPool::open(const std::string& path, const std::string& standsFor) {
     std::lock_guard lock(m_mutex);
     const auto how = m_interpret.find(standsFor.empty() ? path : standsFor);  // a proxy is read as its original is
     const std::string key = how == m_interpret.end() ? path : path + "|" + how->second.tag();
     auto it = m_readers.find(key);
     if (m_offline.contains(path)) return makeError("this file was made offline");
-    if (it != m_readers.end()) return it->second.reader.get();
+    if (it != m_readers.end()) return it->second.reader;
     auto r = openMediaReader(path);
     if (!r) return r.error();
     if (how != m_interpret.end()) r.value() = interpreted(std::move(r.value()), how->second);
-    MediaReader* raw = r.value().get();
+    const std::shared_ptr<MediaReader> opened = std::move(r.value());
     std::error_code ec;
     const auto file = std::filesystem::u8path(path);
     Open& o = m_readers[key];
     o.path = path;
-    o.reader = std::move(r.value());
+    o.reader = opened;
     o.changed = std::filesystem::last_write_time(file, ec);
     o.bytes = std::filesystem::file_size(file, ec);
-    return raw;
+    return opened;
 }
 
 Result<std::unique_ptr<MediaReader>> MediaPool::openOwn(const std::string& path) const {
