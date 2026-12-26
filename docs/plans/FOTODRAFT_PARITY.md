@@ -20,14 +20,14 @@
 | Layer | 45 | 11 | 12 | 0 |
 | Type | 6 | 2 | 5 | 0 |
 | Select | 10 | 2 | 10 | 0 |
-| Filter | 14 | 8 | 18 | 1 |
+| Filter | 15 | 15 | 13 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 9 | 9 | 12 | 1 |
 | الجديد في الإصدار 28 | 2 | 3 | 10 | 1 |
 | من فهرس دروس Tooltorial | 5 | 6 | 34 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **161** | **105** | **164** | **6** |
+| **المجموع** | **162** | **112** | **159** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -393,32 +393,35 @@
 | Blur: Motion Blur | `Blur > Motion Blur…` | شغال | - | - |
 | Blur: Average, Blur, Blur More, Box Blur, Surface Blur | `Blur > Average`<br>`Blur > Blur`<br>`Blur > Blur More`<br>`Blur > Box Blur…`<br>`Blur > Surface Blur…` | شغال | - | - |
 | Blur: Radial Blur, Smart Blur | `Blur > Radial Blur…`<br>`Blur > Smart Blur…` | شغال | - | - |
-| Blur: Lens Blur, Shape Blur | `Blur > Lens Blur…`<br>`Blur > Shape Blur…` | ناقص | - | 6 |
-| Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | ناقص | - | 6 |
+| Blur: Lens Blur | `Blur > Lens Blur…` | جزئي | الناقص: Depth Map من الشفافية أو الماسك | 6 |
+| Blur: Shape Blur | `Blur > Shape Blur…` | ناقص | - | 6 |
+| Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | جزئي | بيشتغلوا من نافذة بأرقام. الناقص: الدبابيس والحلقات على الصورة نفسها، وأكتر من دبوس، والـ Bokeh والـ Noise | 6 |
 | Distort: Pinch, Polar Coordinates, Spherize, Twirl | `Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Spherize…`<br>`Distort > Twirl…` | شغال | - | - |
 | Distort: ZigZag | `Distort > ZigZag…` | شغال | - | - |
 | Distort: Ripple, Wave | `Distort > Ripple…`<br>`Distort > Wave…` | جزئي | شكل الموجة نفسها مش هو بتاع Photoshop | 6 |
-| Distort: Displace, Shear | `Distort > Displace…`<br>`Distort > Shear…` | ناقص | - | 6 |
+| Distort: Displace | `Distort > Displace…` | ناقص | - | 6 |
+| Distort: Shear | `Distort > Shear…` | جزئي | خمس نقط بأرقام بدل خط بيتسحب | 6 |
 | Noise: Dust & Scratches, Median | `Noise > Dust & Scratches…`<br>`Noise > Median…` | شغال | - | - |
 | Noise: Despeckle | `Noise > Despeckle` | شغال | - | - |
 | Noise: Add Noise | `Noise > Add Noise…` | جزئي | الحبيبات عشوائية، وقوتها لسه مش متقارنة | 6 |
-| Noise: Reduce Noise | `Noise > Reduce Noise…` | ناقص | - | 6 |
+| Noise: Reduce Noise | `Noise > Reduce Noise…` | جزئي | الناقص: قوة لكل قناة لوحدها. القوة مش متقارنة بـ Photoshop | 6 |
 | Pixelate: Color Halftone, Crystallize, Fragment, Mosaic | `Pixelate > Color Halftone…`<br>`Pixelate > Crystallize…`<br>`Pixelate > Fragment`<br>`Pixelate > Mosaic…` | شغال | - | - |
 | Pixelate: Mezzotint, Pointillize | `Pixelate > Mezzotint…`<br>`Pixelate > Pointillize…` | شغال | - | - |
 | Pixelate: Facet | `Pixelate > Facet` | جزئي | القاعدة اللي Photoshop بيجمّع بيها الألوان مش معروفة، والفرق في حواف الأشكال | 6 |
 | Render: Clouds, Difference Clouds, Fibers | `Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…` | جزئي | عشوائية، والشكل لسه مش متقارن | 6 |
-| Render: Flame, Picture Frame, Tree, Lens Flare, Lighting Effects | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…`<br>`Render > Lens Flare…`<br>`Render > Lighting Effects…` | ناقص | - | 6 |
+| Render: Flame, Picture Frame, Tree | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…` | ناقص | - | 6 |
+| Render: Lens Flare, Lighting Effects | `Render > Lens Flare…`<br>`Render > Lighting Effects…` | جزئي | مكان النور بأرقام مش بالسحب، وLighting بنور واحد. الشكل بتاعنا | 6 |
 | Sharpen > Unsharp Mask | `Sharpen > Unsharp Mask…` | جزئي | Threshold، وبيوقف الواجهة | 1 |
-| Sharpen > Smart Sharpen | `Sharpen > Smart Sharpen…` | ناقص | - | 6 |
+| Sharpen > Smart Sharpen | `Sharpen > Smart Sharpen…` | جزئي | الأنواع التلاتة وShadows وHighlights شغالين. القوة مش متقارنة بـ Photoshop | 6 |
 | Sharpen: Sharpen, Sharpen Edges, Sharpen More | `Sharpen > Sharpen`<br>`Sharpen > Sharpen Edges`<br>`Sharpen > Sharpen More` | شغال | - | - |
 | Sharpen: Shake Reduction | `Sharpen > Shake Reduction…` | ناقص | - | 6 |
 | Stylize: Emboss, Find Edges, Solarize, Tiles, Trace Contour | `Stylize > Emboss…`<br>`Stylize > Find Edges`<br>`Stylize > Solarize`<br>`Stylize > Tiles…`<br>`Stylize > Trace Contour…` | شغال | - | - |
 | Stylize: Wind | `Stylize > Wind…` | شغال | - | - |
 | Stylize: Diffuse | `Stylize > Diffuse…` | جزئي | Anisotropic بيطلع أنعم من بتاع Photoshop | 6 |
-| Stylize: Extrude, Oil Paint | `Stylize > Extrude…`<br>`Stylize > Oil Paint…` | ناقص | - | 6 |
+| Stylize: Extrude, Oil Paint | `Stylize > Extrude…`<br>`Stylize > Oil Paint…` | جزئي | شغالين. الشكل مش متقارن بـ Photoshop | 6 |
 | Other: High Pass, Maximum, Minimum, Offset | `Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | شغال | - | - |
 | Other: Custom | `Other > Custom…` | ناقص | - | 6 |
-| Video: De-Interlace, NTSC Colors | `Video > De-Interlace…`<br>`Video > NTSC Colors` | ناقص | - | 6 |
+| Video: De-Interlace, NTSC Colors | `Video > De-Interlace…`<br>`Video > NTSC Colors` | شغال | - | 6 |
 | Gallery > Artistic (13) | - | ناقص | - | 6 |
 | Gallery > Brush Strokes (8) | - | ناقص | - | 6 |
 | Gallery > Sketch (14) | - | ناقص | - | 6 |
