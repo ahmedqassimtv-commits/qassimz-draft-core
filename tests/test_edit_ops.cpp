@@ -455,6 +455,33 @@ ETEST(edit_subclips_and_media_made_offline) {
     ECHECK(tl.ed.relinkMedia(path, path).ok() && tl.project->media.probe(path).ok());
 }
 
+// The sound of a film as an item of its own, whole or each side apart, in one step; no file is written.
+ETEST(edit_sound_items_are_parts_of_the_same_file) {
+    if (media().empty()) return;
+    TL tl;
+    ECHECK(tl.ed.importMedia({media()}).ok());
+    auto& items = tl.project->panel.items;
+    const ObjectId film = items.front().id;
+    const std::string path = items.front().path;
+    const auto one = tl.ed.soundItems({film}, false);
+    ECHECK(one.ok() && one.value().size() == 1 && items.size() == 2);
+    if (!one) return;
+    const MediaItem* taken = tl.project->panel.findItem(one.value()[0]);
+    ECHECK(taken && taken->soundOnly && taken->channels == 0 && taken->path == path && taken->in == T(0) && taken->out > T(7));
+    ECHECK(tl.project->panel.findPath(path) && tl.project->panel.findPath(path)->id == film);  // the film is the film
+    const auto two = tl.ed.soundItems({film}, true);
+    ECHECK(two.ok() && two.value().size() == 2 && items.size() == 4);
+    if (!two) return;
+    ECHECK(tl.project->panel.findItem(two.value()[0])->channels == 1 && tl.project->panel.findItem(two.value()[1])->channels == 2);
+    ECHECK(!tl.ed.soundItems({two.value()[0]}, true).ok());  // one side has no sides
+    ECHECK(!tl.ed.soundItems({}, true).ok() && !tl.ed.soundItems({999}, false).ok() && items.size() == 4);
+    const auto read = Project::fromJson(tl.project->toJson());
+    ECHECK(read.ok());
+    const MediaItem* back = read ? read.value()->panel.findItem(two.value()[1]) : nullptr;
+    ECHECK(back && back->soundOnly && back->channels == 2);
+    ECHECK(tl.ed.undo() && items.size() == 2 && tl.ed.undo() && items.size() == 1);
+}
+
 // Remove Pauses: the pauses are told from the room by the sound itself, and all of them go in one step.
 ETEST(pauses_are_found_between_the_words) {
     const auto speech = [](float room, float voice) {  // one second of talk, one of the room, three times over; a click in the second pause

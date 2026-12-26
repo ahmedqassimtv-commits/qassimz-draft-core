@@ -1273,7 +1273,7 @@ bool Editor::createSequenceForMedia(const std::vector<int>& items) {
             qd_id made[8];
             const int n = qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in, md.sub || md.still ? len : 0, made, 8);
             if (n < 1) continue;
-            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, made, n, md.in, md.in + len);
+            tellClips(made, n, md.sub && md.held, md.in, md.in + len, md.side);
             at += len;
         }
     }
@@ -1317,7 +1317,7 @@ void Editor::placeMediaOnTimeline(const std::vector<int>& items, const Drop& dro
                 anyFailed = true;
                 continue;
             }
-            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, ids, n, md.in, md.in + len);
+            tellClips(ids, n, md.sub && md.held, md.in, md.in + len, md.side);
             at += len;
         }
     }
@@ -1519,7 +1519,9 @@ void Editor::carrySource(int mode, const Mouse& m0) {
                 const auto [num, den] = rateOf(m_src.fps > 0 ? m_src.fps : m_fps);
                 const int w = m_src.wide > 0 ? m_src.wide : 1920, h = m_src.high > 0 ? m_src.high : 1080;
                 const std::string path = m_src.path, name = m_src.name;
-                const double base = m_src.base;
+                const double base = m_src.base, length = m_src.duration;
+                const bool held = m_src.held;
+                const int side = m_src.side;
                 const qd_id before = m_seq;
                 createSequence(name, w, h, num, den);
                 if (m_seq == before || !m_seq) return;
@@ -1529,7 +1531,7 @@ void Editor::carrySource(int mode, const Mouse& m0) {
                     if (t.label == "A1") a = t.id;
                 }
                 qd_id ids[8];
-                qd_edit_overwrite(m_project, m_seq, path.c_str(), base + in, base + out, 0, wantV ? v : 0, wantA ? a : 0, ids, 8);
+                tellClips(ids, qd_edit_overwrite(m_project, m_seq, path.c_str(), base + in, base + out, 0, wantV ? v : 0, wantA ? a : 0, ids, 8), held, base, base + length, side);
                 edited();
                 return;
             }
@@ -1546,6 +1548,7 @@ void Editor::carrySource(int mode, const Mouse& m0) {
                 qd_id ids[8];
                 const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
                 n = put(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, d.at, wantV ? d.video : 0, wantA ? d.audio : 0, ids, 8);
+                tellClips(ids, n, m_src.held, m_src.base, m_src.base + m_src.duration, m_src.side);
             }
             if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
             edited();

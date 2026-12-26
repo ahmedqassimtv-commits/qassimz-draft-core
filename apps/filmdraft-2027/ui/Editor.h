@@ -822,6 +822,9 @@ private:
         std::string videoCodec, audioCodec;
         bool held = false;     // Restrict Trims to Subclip
         bool sub = false;      // a subclip: `duration` seconds of the file from `in`
+        bool soundOnly = false;  // the sound alone of it (Extract Audio, Breakout to Mono)
+        int side = 0;            // and which side, as qd_clip_set_channels counts them
+        int channels = 0;        // of the file's sound
         double in = 0;
         double assumedFps = 0, fileFps = 0;  // Interpret Footage: the rate it is read at (0: its own), and its own
         bool ignoreAlpha = false, invertAlpha = false;
@@ -868,6 +871,7 @@ private:
         double split[4] = {-1, -1, -1, -1};  // the picture's own in and out, the sound's own in and out (Mark Split); -1: none
         double base = 0;  // where in the file it begins: a subclip's start
         bool held = false;  // and clips made of it stay in it
+        int side = 0;       // one side of its sound (Breakout to Mono)
         qd_project* project = nullptr;
         qd_id seq = 0;
         qd_playback* pb = nullptr;
@@ -2481,6 +2485,9 @@ private:
     bool m_showItem = false;  // the next paint of the Project panel scrolls to the selected item
     void openSequence(qd_id seq);
     void makeSubclip();
+    void makeSoundItems(bool apart);
+    // What an item says of the clips made of it: that they stay in the part `from`..`to`, and which side is heard.
+    void tellClips(const qd_id* clips, int n, bool held, double from, double to, int side);
     void openSubclipDialog(qd_id item, const std::string& path, const std::string& name, double in, double out, double fps);
     // Work on a thread of its own, with its progress and Cancel. `work` answers "" or what went wrong.
     void runWork(const std::string& title, const std::string& what, std::function<std::string(const std::function<void(double)>&)> work,

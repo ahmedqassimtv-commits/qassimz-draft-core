@@ -631,6 +631,9 @@ void Editor::refresh() {
         m.bin = idOf(it.at("bin"));
         m.sub = it.at("subclip").asBool();
         m.held = it.at("held").asBool(false);
+        m.soundOnly = it.at("soundOnly").asBool(false);
+        m.side = int(it.at("side").asInt(0));
+        m.channels = int(it.at("channels").asInt(0));
         m.in = it.at("in").asNumber(0);
         m.x = float(it.at("x").asNumber(-1));
         m.y = float(it.at("y").asNumber(-1));
@@ -1272,9 +1275,10 @@ void Editor::openInSource(int index) {
         s.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
         s.base = m.sub ? m.in : 0;
         s.held = m.sub && m.held;
+        s.side = m.side;
         if (m.assumedFps > 0) s.duration = m.duration;  // Interpret Footage: as the project reads it
         s.fps = m.assumedFps > 0 ? m.assumedFps : info.fps > 0 ? info.fps : 25;
-        s.hasVideo = info.has_video != 0;
+        s.hasVideo = info.has_video != 0 && !m.soundOnly;
         s.hasAudio = info.has_audio != 0;
         if (info.width > 0 && info.height > 0) s.wide = info.width, s.high = info.height;
         // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
@@ -1286,7 +1290,8 @@ void Editor::openInSource(int index) {
         }
         const qd_id v = qd_track_add(s.project, s.seq, QD_TRACK_VIDEO), a = qd_track_add(s.project, s.seq, QD_TRACK_AUDIO);
         qd_id ids[4];
-        qd_clip_add_media_linked(s.project, s.seq, s.hasVideo ? v : 0, s.hasAudio ? a : 0, m.path.c_str(), 0, s.base, s.duration, ids, 4);
+        const int n = qd_clip_add_media_linked(s.project, s.seq, s.hasVideo ? v : 0, s.hasAudio ? a : 0, m.path.c_str(), 0, s.base, s.duration, ids, 4);
+        for (int i = 0; s.side && i < n; ++i) qd_clip_set_channels(s.project, s.seq, ids[i], s.side);
         s.pb = qd_playback_create(s.project, s.seq, quality);
         if (s.pb) {
             qd_playback_set_loop(s.pb, loop ? 1 : 0);
@@ -1360,7 +1365,7 @@ void Editor::edit(bool insert) {
                                              m_src.hasAudio ? a : 0, ids, 8);
     if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + lastError(), 1);
     else {
-        if (m_src.held) qd_clips_keep_within(m_project, m_seq, ids, n, m_src.base, m_src.base + m_src.duration);
+        tellClips(ids, n, m_src.held, m_src.base, m_src.base + m_src.duration, m_src.side);
         m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
         if (prefBool("Timeline", kFocusEdits, false)) m_focus = "timeline", m_sourceActive = false;
     }

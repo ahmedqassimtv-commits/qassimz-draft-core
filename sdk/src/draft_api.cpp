@@ -2997,6 +2997,8 @@ const char* qd_panel_json(qd_project* p) {
             o["in"] = m.in.toDouble();
             o["out"] = m.out.toDouble();
             o["held"] = m.held;
+            o["soundOnly"] = m.soundOnly;
+            o["side"] = static_cast<int64_t>(m.channels);
         }
         if (panel.offline.contains(m.path)) o["madeOffline"] = true;
         if (const auto how = panel.interpret.find(m.path); how != panel.interpret.end()) {
@@ -3016,7 +3018,7 @@ const char* qd_panel_json(qd_project* p) {
             o["width"] = static_cast<int64_t>(i.width);
             o["height"] = static_cast<int64_t>(i.height);
             o["fps"] = i.hasVideo && !i.isStill ? i.frameRate.fps.toDouble() : 0.0;
-            o["hasVideo"] = i.hasVideo;
+            o["hasVideo"] = i.hasVideo && !m.soundOnly;
             o["hasAudio"] = i.hasAudio;
             o["still"] = i.isStill;
             o["videoCodec"] = i.videoCodec;
@@ -3052,6 +3054,16 @@ int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double in, doub
     if (!p) return fail("null project");
     auto r = p->editor->editSubclip(item, name ? name : "", secs(in), secs(out), whole != 0);
     return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sound_items(qd_project* p, const qd_id* items, int count, int apart, qd_id* out, int max) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->soundItems(idList(items, count), apart != 0);
+    if (!r) return fail(r);
+    for (int i = 0; out && i < max && i < int(r.value().size()); ++i) out[i] = r.value()[std::size_t(i)];
+    return int(r.value().size());
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
