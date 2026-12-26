@@ -507,6 +507,9 @@ public:
     // Its ends and its name. `whole`: it is the whole file again.
     Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
     Result<void> holdSubclip(ObjectId id, bool on);  // Restrict Trims to Subclip
+    // New items with the sound alone of these, one each (Extract Audio), or two for a stereo sound, one side each
+    // (Breakout to Mono). No file is written: they are parts of the same files.
+    Result<std::vector<ObjectId>> soundItems(const std::vector<ObjectId>& items, bool apart);
     // Make Offline, and back: the clips stay with everything done to them and show "Media Offline".
     Result<void> setMediaOffline(const std::vector<std::string>& paths, bool offline);
     // Interpret Footage. Clips keep their place and length and begin on the same frame of the file; subclips keep their

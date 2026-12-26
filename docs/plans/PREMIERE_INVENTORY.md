@@ -18,7 +18,8 @@
 | 5 | Multi-camera: كان بيطلع من غير صوت، والكليب بصوته بيتعد زاويتين، والزوايا بتبدأ مع بعض بس | اتصلح: مزامنة بالبداية والنهاية والعلامة والصوت، وصوت الكاميرا الأولى أو كله |
 | 6 | تلات اختيارات ناقصة في تفضيلات القص، وزراير Trim Mode كانت ثابتة على 5 إطارات أيًا كان Large Trim Offset | اتصلح |
 | 7 | مفاتيح لوحة لوحدها (نفس المفتاح بمعنى تاني حسب اللوحة) | اتصلح: `ui/PanelKeys.cpp`. الباقي تحت في الاختصارات |
-| 8 | Render and Replace، وExtract Audio، وفك الستيريو لمونو | الجاي |
+| 8 | Extract Audio، وفك الستيريو لمونو، وقايمة Audio Options كانت فاضية | اتصلح |
+| 8ب | Render and Replace والرجوع للأصل | الجاي |
 | 9 | عناصر جاهزة: Black Video، وColor Matte، وBars and Tone، وعدّ البداية، وفيديو شفاف | |
 | 10 | بحث واستبدال في النص المفرّغ والترجمة | |
 
@@ -59,8 +60,8 @@
 |---|---|---|
 | `add-audio-effects/adjust-volume-and-levels/adjust-gain-in-audio` | Set وAdjust وNormalize Max وNormalize All، وأعلى قيمة مقاسة | ✔ في شاشة Audio Gain |
 | `add-audio-effects/advanced-audio-techniques/assign-multiple-audio-channels` | توزيع قنوات خرج التراك | ✔ للستيريو (REG-335)؛ ○ أزواج 3+4 وما بعدها، لأن الميكس ستيريو |
-| `add-audio-effects/basic-audio-editing/extract-audio-from-clips` | Extract Audio لملف صوت لوحده | ○ |
-| `add-audio-effects/advanced-audio-techniques/break-a-stereo-track-into-mono-tracks` | فك الستيريو لكليبات مونو | ○ |
+| `add-audio-effects/basic-audio-editing/extract-audio-from-clips` | Extract Audio لعنصر صوت لوحده في المشروع | ○ ← ✔ اتأكد بـ `edit_sound_items_are_parts_of_the_same_file` و`filmdraft_the_sound_of_a_file_is_taken_apart` |
+| `add-audio-effects/advanced-audio-techniques/break-a-stereo-track-into-mono-tracks` | فك الستيريو لكليبات مونو | ○ ← ✔ نفس الاختبارين؛ ○ ملفات 5.1 (ست كليبات)، لأن القراية عندنا بتنزّلها لستيريو |
 | `add-audio-effects/basic-audio-editing/synchronize-clips-using-the-synchronize-function` | بالبداية والنهاية والتايم كود والعلامة والصوت | ؟ الاختيارات موجودة، والنتايج ما اتقارنتش |
 | `add-audio-effects/basic-audio-editing/merge-clips-in-the-project-panel` | دمج صوت وصورة بنقطة مزامنة | ✔ الشاشة؛ ○ Use Audio Timecode From Clip |
 | `add-audio-effects/apply-audio-effects/designate-a-track-effect-as-pre-fade-or-post-fade` | مؤثر التراك قبل الفيدر أو بعده | ○ (قبل وبعد للـ sends بس) |
@@ -137,6 +138,10 @@
 | `default-keyboard-shortcuts/audio-track-mixer-panel` | `Ctrl+Alt+T` و`Ctrl+L` و`Ctrl+Shift+I` | ✔ `Ctrl+L`؛ ○ الاتنين التانيين، لأن الأمرين نفسهم مش عندنا |
 | `default-keyboard-shortcuts/timeline-panel` | `Alt+[` و`Alt+]` لمنطقة العمل | ○ مفيش شريط منطقة عمل |
 | `default-keyboard-shortcuts/file-menu` | `Alt+Shift+M` للإرسال لطابور التصدير | ○ |
+
+## تصدير بمقاس ثابت (من #179)
+
+DV وXDCAM HD لسه ○. الفرع القديم ما اندمجش. اللي هيعملهم يستخدم `ExportDress.cpp` (المقاس والمعدل و`fit`)، وياخد باله إن DV بـ 720×480 لازم 29.97 وبـ 720×576 لازم 25، وإن بكسله مش مربع.
 
 ## اللي لسه ما اتقراش من المرجع
 

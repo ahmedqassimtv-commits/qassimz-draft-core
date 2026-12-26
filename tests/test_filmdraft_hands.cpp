@@ -2518,6 +2518,79 @@ FTEST(filmdraft_a_field_has_a_selection_and_the_clipboard) {
     FCHECK(field() == "\u0623\u0628-\u062C!");
 }
 
+// Extract Audio and Breakout to Mono: the sound alone as an item of the project, and each side of a stereo sound as one.
+FTEST(filmdraft_the_sound_of_a_file_is_taken_apart) {
+    const auto wav = fs::temp_directory_path() / "qd-hands-sides.wav";
+    {   // two seconds: a tone on the left, nothing on the right
+        constexpr std::uint32_t rate = 8000, n = rate * 2;
+        std::ofstream out(wav, std::ios::binary);
+        const auto number = [&out](std::uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) out.put(char(v >> (8 * i) & 0xFF)); };
+        out << "RIFF"; number(36 + 4 * n, 4); out << "WAVEfmt "; number(16, 4); number(1, 2); number(2, 2); number(rate, 4); number(4 * rate, 4); number(4, 2); number(16, 2);
+        out << "data"; number(4 * n, 4);
+        for (std::uint32_t i = 0; i < n; ++i) number(std::uint32_t(std::int16_t(8000 * std::sin(double(i) * 0.3))) & 0xFFFF, 2), number(0, 2);
+    }
+    const std::string film = twoShots("qd-hands-apart.mp4", 160, 90);
+    Desk d("fd_hand_apart");
+    if (!d.ready || film.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto items = [&] {
+        const auto panel = qd::Json::parse(qd_panel_json(p)).value();
+        return std::vector<qd::Json>(panel.at("items").asArray().begin(), panel.at("items").asArray().end());
+    };
+    const auto place = [&](const std::string& name) {
+        const auto all = items();
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (all[i].at("name").asString() == name) return int(i);
+        return -1;
+    };
+    FCHECK(!d.ed.enabledForTests("Breakout to Mono") && !d.ed.enabledForTests("Extract Audio"));
+    d.ed.importFilesForTests({wav.generic_string()});
+    const std::string own = wav.filename().string(), stem = wav.stem().string();
+    FCHECK(place(own) >= 0);
+    d.ed.pickMediaForTests(place(own), 0);
+    FCHECK(d.ed.enabledForTests("Breakout to Mono"));
+    const std::size_t before = items().size();
+    d.ed.command("Breakout to Mono");
+    FCHECK(items().size() == before + 2 && place(stem + " Left") >= 0 && place(stem + " Right") >= 0 && d.ed.pickedCountForTests() == 2);
+    FCHECK(!d.ed.enabledForTests("Breakout to Mono"));  // one side has no sides
+    // What each is heard as: the left the tone, on both sides; the right nothing.
+    const auto loudest = [&](const std::string& name) {
+        d.ed.openInSourceForTests(place(name));
+        d.ed.seekForTests(1);
+        d.ed.command("Overwrite");
+        d.paint();
+        const auto heard = qd::Json::parse(qd_sequence_loudness_envelope_json(p, d.seq, 1.6, 2.6, 0.2)).value();
+        double most = -200;
+        for (const auto& v : heard.at("lufs").asArray())
+            if (v.isNumber()) most = std::max(most, v.asNumber());
+        return most;
+    };
+    const double left = loudest(stem + " Left"), right = loudest(stem + " Right"), both = loudest(own);
+    FCHECK(left > -40 && right < -60);
+    FCHECK(std::fabs(left - both - 3) < 0.3);  // the tone is on two sides now
+    d.ed.key('Z', kCtrl), d.ed.key('Z', kCtrl), d.ed.key('Z', kCtrl);
+
+    // The sound of a film: an item without a picture, that goes on a sound track alone; the film is as it was.
+    d.ed.importFilesForTests({film});
+    const std::string name = fs::path(film).filename().string();
+    FCHECK(place(name) >= 0);
+    const bool sound = place(name) >= 0 && items()[std::size_t(place(name))].at("hasAudio").asBool();
+    d.ed.pickMediaForTests(place(name), 0);
+    FCHECK(d.ed.enabledForTests("Extract Audio") == sound);
+    d.ed.pickMediaForTests(place(stem + " Left"), 0);
+    d.ed.command("Extract Audio");
+    const int taken = place(stem + " Left Audio Extracted");
+    FCHECK(taken >= 0);
+    if (taken < 0) return;
+    FCHECK(!items()[std::size_t(taken)].at("hasVideo").asBool() && items()[std::size_t(taken)].at("side").asInt() == 1);  // it is still the left
+    // It is in the file of the project.
+    const auto saved = fs::temp_directory_path() / "qd-hands-apart.fdproj";
+    FCHECK(qd_project_save(p, saved.string().c_str(), 0, 0) == 1);
+    qd_project* again = qd_project_open(saved.string().c_str());
+    FCHECK(again && std::string(qd_panel_json(again)).find("\"soundOnly\":true") != std::string::npos);
+    if (again) qd_project_free(again);
+}
+
 // Remove Pauses, from the button to the timeline: talk, room, talk, room, talk.
 FTEST(filmdraft_pauses_are_taken_out_in_one_step) {
     const auto wav = fs::temp_directory_path() / "qd-hands-talk.wav";

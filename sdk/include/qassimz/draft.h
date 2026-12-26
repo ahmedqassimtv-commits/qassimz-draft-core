@@ -751,6 +751,10 @@ QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double i
 /* Restrict Trims to Subclip ("held"): clips made of the item are told so with qd_clips_keep_within - in and out in seconds of
  * the file, out 0 = free again - and then their edges go no further. */
 QD_API int qd_subclip_hold(qd_project* p, qd_id item, int on);
+/* New items with the sound alone of these: apart 0 one each, apart 1 two for a stereo sound, its left and its right. They
+ * are parts of the same files ("soundOnly": true, "hasVideo": false, and "side" 0..2, which a clip made of one is told with
+ * qd_clip_set_channels). One undo step; returns how many were made, 0 with the reason in qd_last_error. */
+QD_API int qd_sound_items(qd_project* p, const qd_id* items, int count, int apart, qd_id* out, int max);
 QD_API int qd_clips_keep_within(qd_project* p, qd_id seq, const qd_id* clips, int count, double in, double out);
 /* Make Offline (offline 1) and back (0): the files are not read although they may be there; clips keep everything done to
  * them. qd_media_relink brings a file back too. One undo step. */
