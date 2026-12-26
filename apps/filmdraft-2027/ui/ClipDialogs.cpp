@@ -335,14 +335,14 @@ void Editor::openClipDialog(const std::string& kind) {
             return;
         }
         d.w = 420;
-        d.h = 210;
+        d.h = 168;
         d.text["target"] = "-23.0";
         d.text["measured"] = fixed1(measured);
         d.text["track"] = std::to_string(trackOfClip(sel.front()));  // ids are 64-bit: d.choice holds ints
     } else if (kind == "auto-duck") {
         if (sel.empty() || !trackOfClip(sel.front())) return;
         d.w = 460;
-        d.h = 268;
+        d.h = 212;
         d.text["level"] = "-15.0";   // where the clip goes while the other tracks are talking
         d.text["under"] = "-40.0";   // what counts as talking: momentary loudness at or above this
         d.text["fade"] = "0.15";
@@ -569,11 +569,7 @@ void Editor::paintClipDialog(const Rect& card) {
         text("Target loudness", {card.x + 16, card.y + 60, 120, 14}, 12, C::textMuted);
         textField("nt:target", {card.x + 140, card.y + 55, 80, 24}, d.text["target"]);
         text("LUFS", {card.x + 228, card.y + 60, 40, 14}, 12, C::textMuted);
-        text("Measured now: " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("The track is measured on its own, with the other tracks muted meanwhile, then",
-             {card.x + 16, card.y + 116, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("moved by the difference. Nothing else changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
-             11.5f, C::textFaint);
+        ownText(shownText("Measured now") + ": " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
     } else if (d.kind == "auto-duck") {
         dialogFrame(card, "Auto Ducking");
         text("Duck to", {card.x + 16, card.y + 60, 90, 14}, 12, C::textMuted);
@@ -585,12 +581,6 @@ void Editor::paintClipDialog(const Rect& card) {
         text("Fade", {card.x + 16, card.y + 132, 90, 14}, 12, C::textMuted);
         textField("ad:fade", {card.x + 110, card.y + 127, 70, 24}, d.text["fade"]);
         text("seconds on each step", {card.x + 190, card.y + 132, 160, 14}, 11.5f, C::textFaint);
-        text("Ducks under all the other audio tracks: the key is everything else playing, not a track you name.",
-             {card.x + 16, card.y + 168, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("They are measured with this one muted for the moment it takes, then unmuted. The clip gets volume",
-             {card.x + 16, card.y + 184, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("keyframes where they are talking and its own level where they are not.", {card.x + 16, card.y + 200, card.w - 32, 14},
-             11.5f, C::textFaint);
     } else if (d.kind == "paste-attrs" || d.kind == "remove-attrs") {
         const bool pastes = d.kind == "paste-attrs";
         const std::string way = pastes ? "pa:" : "ra:";

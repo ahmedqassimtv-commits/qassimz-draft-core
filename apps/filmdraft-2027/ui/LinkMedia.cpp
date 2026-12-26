@@ -107,8 +107,7 @@ void Editor::paintLinkMedia(const Rect& card) {
     Dialog& d = *m_dialog;
     dialogFrame(card, "Link Media");
     const std::size_t offline = std::size_t(std::count_if(m_link.rows.begin(), m_link.rows.end(), [](const LinkRow& r) { return !r.found; }));
-    text(std::to_string(offline) + (offline == 1 ? " media file is offline." : " media files are offline.") +
-             " Find them to relink, or keep working with them offline.",
+    ownText(shownText("Offline media") + ": " + std::to_string(offline),
          {card.x + 16, card.y + 56, card.w - 32, 16}, 12.5f, C::text);
     // the list: #161616, a 27 px header, 28 px rows, the current row amber at 12 %
     const Rect list{card.x + 16, card.y + 88, card.w - 32, 111};
