@@ -210,14 +210,15 @@ void main() {
                 if ((extra & 1u) != 0u) a *= greyOf(from) / 255.0;
                 if (a <= 0.0) break;
                 vec3 c = vec3(F(at + 5u), F(at + 6u), F(at + 7u));
+                if ((extra & 4u) != 0u) { vec4 q = pixelOf(P[at + 12u]); c = q.rgb; a *= q.a; }
                 if ((extra & 2u) != 0u) {
                     float dx = float(X) + 0.5 - F(at + 8u), dy = float(Y) + 0.5 - F(at + 9u), ux = F(at + 10u), uy = F(at + 11u);
                     float u = dx * ux + dy * uy, v = dx * -uy + dy * ux, t;
-                    if (rule == 1u) t = 2.0 * sqrt(u * u + v * v);
-                    else if (rule == 2u) { t = u == 0.0 && v == 0.0 ? 0.0 : atan(v, u) / 6.2831853; t = t < 0.0 ? -t : 1.0 - t; if (t >= 1.0) t = 0.0; }
-                    else if (rule == 3u) t = 2.0 * abs(u);
-                    else if (rule == 4u) t = 2.0 * (abs(u) + abs(v));
-                    else t = 0.5 + u;
+                    if (rule == 1u) t = sqrt(u * u + v * v);
+                    else if (rule == 2u) { t = u == 0.0 && v == 0.0 ? 0.0 : atan(v, u) / 6.2831853; t = t < 0.0 ? 1.0 + t : t; }
+                    else if (rule == 3u) t = abs(u);
+                    else if (rule == 4u) t = max(abs(u), abs(v));
+                    else t = u;
                     uint g = P[at + 12u] + uint(clamp(t, 0.0, 1.0) * 1024.0 + 0.5) * 4u;
                     c = vec3(F(g), F(g + 1u), F(g + 2u));
                     a *= F(g + 3u);

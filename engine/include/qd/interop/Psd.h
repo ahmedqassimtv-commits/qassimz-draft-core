@@ -68,6 +68,8 @@ struct Document {
     std::vector<Guide> guides;   // image resource 1032
     bool isPsb = false;
     int lightAngle = 120, lightAltitude = 30;  // the "global light" effects may follow
+    struct Pattern { std::string id, name; int width = 0, height = 0; std::vector<uint8_t> rgba; };
+    std::vector<Pattern> patterns;  // what its layers repeat, straight RGBA
     std::vector<Layer> layers;   // bottom -> top
     Image composite;             // flattened image stored in the file (may be empty)
     Rows compositeRows;          // for save(), instead of `composite`

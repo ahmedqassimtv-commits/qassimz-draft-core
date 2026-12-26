@@ -25,6 +25,7 @@
 #include "qd/media/Media.h"
 #include "qd/photo/Commands.h"
 #include "qd/photo/EffectsPsd.h"
+#include "qd/photo/Pattern.h"
 #include "qd/project/Package.h"
 #include "qd/text/Text.h"
 
@@ -588,6 +589,7 @@ Result<Opened> openPsd(const std::string& path) {
         }});
     if (!doc) return doc.error();
     pixels.resize(doc->layers.size());
+    for (psd::Document::Pattern& p : doc->patterns) keepPattern(std::make_shared<const Pattern>(Pattern{p.id, p.name, p.width, p.height, std::move(p.rgba)}));
     masks.resize(doc->layers.size());
     Opened out;
     out.state.width = doc->width;
@@ -685,7 +687,14 @@ Result<Opened> openPsd(const std::string& path) {
         if (l.kind != Kind::Adjustment) {
             const auto fx = in.blocks.contains("lmfx") ? in.blocks.find("lmfx") : in.blocks.contains("lfxs") ? in.blocks.find("lfxs") : in.blocks.find("lfx2");
             if (fx != in.blocks.end()) {
-                Effects e = effectsFromPsd(fx->second, static_cast<float>(doc->lightAngle), static_cast<float>(doc->lightAltitude), out.notes);
+                // Patterns linked to a layer begin at its reference point, or at its corner.
+                const Point at0 = in.isGroupMarker ? Point{} : Point{static_cast<float>(l.x), static_cast<float>(l.y)};
+                Point corner{static_cast<float>(in.left) - at0.x, static_cast<float>(in.top) - at0.y};
+                if (const auto ref = in.blocks.find("fxrp"); ref != in.blocks.end() && ref->second.size() >= 16) {
+                    const auto real = [&](size_t from) { return std::bit_cast<double>(uint64_t{be32(ref->second, from)} << 32 | be32(ref->second, from + 4)); };
+                    if (std::isfinite(real(0)) && std::isfinite(real(8))) corner = {static_cast<float>(real(0)) - at0.x, static_cast<float>(real(8)) - at0.y};
+                }
+                Effects e = effectsFromPsd(fx->second, static_cast<float>(doc->lightAngle), static_cast<float>(doc->lightAltitude), out.notes, corner, {static_cast<float>(-at0.x), static_cast<float>(-at0.y)});
                 if (const auto g = in.blocks.find("infx"); g != in.blocks.end() && !g->second.empty()) e.asGroup = g->second[0] != 0;
                 if (!e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
             }

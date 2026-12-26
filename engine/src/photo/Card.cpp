@@ -161,9 +161,10 @@ private:
     }
     void lay(const Paint& p, uint32_t d, float strength, bool covered = true) {
         const bool cover = covered && p.cover;
-        uint32_t* s = step(Lay, d, 0, cover ? source(p.cover, p.at.x, p.at.y) : 0, code(p.blend), p.steps ? p.style : 0u, (cover ? 1u : 0u) | (p.steps ? 2u : 0u));
+        uint32_t* s = step(Lay, d, 0, cover ? source(p.cover, p.at.x, p.at.y) : 0, code(p.blend), p.steps ? p.style : 0u, (cover ? 1u : 0u) | (p.steps ? 2u : 0u) | (p.picture ? 4u : 0u));
         s[4] = bits(p.opacity * strength);
         for (size_t i = 0; i < 3; ++i) s[5 + i] = bits(p.colour[i]);
+        if (p.picture) steps[steps.size() - kWords + 12] = source(p.picture, p.at.x, p.at.y);
         if (!p.steps) return;
         s[8] = bits(p.cx); s[9] = bits(p.cy); s[10] = bits(p.ux); s[11] = bits(p.uy);
         s[12] = static_cast<uint32_t>(tables.size());

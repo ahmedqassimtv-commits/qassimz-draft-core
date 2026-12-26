@@ -15,6 +15,7 @@
 
 #include "qd/core/Json.h"
 #include "qd/interop/PsdDescriptor.h"
+#include "qd/photo/Pattern.h"
 
 namespace qd::photo {
 namespace {
@@ -42,8 +43,8 @@ std::string modeName(Blend b) {
 }
 
 struct Names { Type type; const char *key, *many, *cls; };
-constexpr std::array<Names, 9> kEffects{{{Type::DropShadow, "DrSh", "dropShadowMulti", "DrSh"}, {Type::InnerShadow, "IrSh", "innerShadowMulti", "IrSh"}, {Type::OuterGlow, "OrGl", "", "OrGl"}, {Type::InnerGlow, "IrGl", "", "IrGl"},
-                                         {Type::Bevel, "ebbl", "", "ebbl"}, {Type::Satin, "ChFX", "", "ChFX"}, {Type::ColourOverlay, "SoFi", "solidFillMulti", "SoFi"}, {Type::GradientOverlay, "GrFl", "gradientFillMulti", "GrFl"}, {Type::Stroke, "FrFX", "frameFXMulti", "FrFX"}}};
+constexpr std::array<Names, 10> kEffects{{{Type::DropShadow, "DrSh", "dropShadowMulti", "DrSh"}, {Type::InnerShadow, "IrSh", "innerShadowMulti", "IrSh"}, {Type::OuterGlow, "OrGl", "", "OrGl"}, {Type::InnerGlow, "IrGl", "", "IrGl"},
+                                         {Type::Bevel, "ebbl", "", "ebbl"}, {Type::Satin, "ChFX", "", "ChFX"}, {Type::ColourOverlay, "SoFi", "solidFillMulti", "SoFi"}, {Type::GradientOverlay, "GrFl", "gradientFillMulti", "GrFl"}, {Type::PatternOverlay, "patternFill", "", "patternFill"}, {Type::Stroke, "FrFX", "frameFXMulti", "FrFX"}}};
 
 void note(std::vector<std::string>& notes, const char* s) {
     if (std::ranges::find(notes, s) == notes.end()) notes.emplace_back(s);
@@ -68,7 +69,15 @@ GradientFill gradientOf(const Json& e, std::vector<std::string>& notes) {
     g.angle = number(e, "Angl", 90, -360, 360);
     g.scale = number(e, "Scl", 100, 1, 1000) / 100;
     g.reverse = e.at("Rvrs").asBool();
+    g.right = number(e.at("Ofst"), "Hrzn", 0, -1000, 1000) / 100;
+    g.down = number(e.at("Ofst"), "Vrtc", 0, -1000, 1000) / 100;
+    using M = GradientFill::Method;
+    // An overlay says how colours mix under one name and a stroke or a fill under another. Without either: the classic way.
+    const Json& how = e.contains("PntT") ? e.at("gradientsInterpolationMethod") : e.at("gs99");
+    const std::string m = how.isString() ? how.asString() : "Gcls";
+    g.method = m == "Gcls" ? M::Classic : m == "Perc" ? M::Perceptual : m == "Lnr" ? M::Linear : m == "Smoo" ? M::Smooth : M::Plain;
     const Json& d = e.at("Grad");
+    g.smoothness = number(d, "Intr", 4096, 0, 4096) / 4096;
     if (!d.at("Clrs").isArray()) { note(notes, "A gradient made of noise was opened as black to white."); return g; }
     // A stop stands at 0..4096; between two, the middle may be moved, which a third stop there says as well.
     const auto stops = [](const Json& list, auto&& value, auto&& between) {
@@ -97,7 +106,17 @@ bool straight(const Json& contour) {  // two points, corner to corner
     return true;
 }
 
-Effect effectIn(Type t, const Json& e, float light, float altitude, std::vector<std::string>& notes) {
+void patternIn(const Json& e, bool linked, Point corner, Point page, std::vector<std::string>& notes, Effect& k) {
+    k.pattern = e.at("Ptrn").at("Idnt").asString();
+    if (!patternOf(k.pattern)) note(notes, "A pattern of the layer effects is not in the file.");
+    k.patternScale = number(e, "Scl", 100, 1, 1000) / 100;
+    k.patternAngle = number(e, "Angl", 0, -360, 360);
+    const Point from = linked ? corner : page;
+    k.patternX = from.x + number(e.at("phase"), "Hrzn", 0, -1e6, 1e6);
+    k.patternY = from.y + number(e.at("phase"), "Vrtc", 0, -1e6, 1e6);
+}
+
+Effect effectIn(Type t, const Json& e, float light, float altitude, std::vector<std::string>& notes, Point corner, Point page) {
     Effect k;
     k.type = t;
     k.on = e.at("enab").asBool(true);
@@ -122,11 +141,12 @@ Effect effectIn(Type t, const Json& e, float light, float altitude, std::vector<
     }
     if (t == Type::Satin) k.invert = e.at("Invr").asBool();
     if (t == Type::GradientOverlay) k.gradient = gradientOf(e, notes);
+    if (t == Type::PatternOverlay) patternIn(e, e.at("Algn").asBool(true), corner, page, notes, k);
     if (t == Type::Stroke) {
         const std::string side = e.at("Styl").asString(), paint = e.at("PntT").asString();
         k.side = side == "InsF" ? Effect::Side::Inside : side == "CtrF" ? Effect::Side::Center : Effect::Side::Outside;
         if (paint == "GrFl") { k.useGradient = true; k.gradient = gradientOf(e, notes); }
-        if (paint == "Ptrn") note(notes, "Strokes painted with a pattern were opened with one colour.");
+        if (paint == "Ptrn") patternIn(e, e.at("Lnkd").asBool(true), corner, page, notes, k);
     }
     if (t == Type::Bevel) {
         k.blend = modeOf(e.at("hglM").asString());
@@ -187,7 +207,7 @@ void gradientOut(Out& o, const GradientFill& g) {
     o.object("Grad", "Grdn", 5);
     o.words("Nm", "Custom");
     o.choice("GrdF", "GrdF", "CstS");
-    o.real("Intr", 4096);
+    o.real("Intr", g.smoothness * 4096);
     o.list("Clrs", static_cast<uint32_t>(g.colours.size()));
     for (const auto& [t, c] : g.colours) { o.item("Clrt", 4); o.colour("Clr", {c[0], c[1], c[2], 255}); o.choice("Type", "Clry", "UsrS"); o.whole("Lctn", static_cast<int>(std::lround(t * 4096))); o.whole("Mdpn", 50); }
     o.list("Trns", static_cast<uint32_t>(g.alphas.size()));
@@ -243,9 +263,16 @@ void effectOut(Out& o, const Effect& e, const std::string& cls, const char* key)
             if (stroke && !e.useGradient) break;
             add([&] { gradientOut(in, e.gradient); });
             unit("Angl", "#Ang", e.gradient.angle); pick("Type", "GrdT", kStyles[static_cast<size_t>(e.gradient.style)]); flag("Rvrs", e.gradient.reverse); flag("Dthr", false); flag("Algn", true); unit("Scl", "#Prc", e.gradient.scale * 100);
-            add([&] { in.object("Ofst", "Pnt", 2); in.unit("Hrzn", "#Prc", 0); in.unit("Vrtc", "#Prc", 0); });
+            pick(stroke ? "gradientsInterpolationMethod" : "gs99", "gradientInterpolationMethodType", std::array{"Gcls", "Perc", "Lnr", "Smoo", "Gcls"}[static_cast<size_t>(e.gradient.method)]);
+            add([&] { in.object("Ofst", "Pnt", 2); in.unit("Hrzn", "#Prc", e.gradient.right * 100); in.unit("Vrtc", "#Prc", e.gradient.down * 100); });
             break;
         }
+        case Type::PatternOverlay:
+            mode("Md", e.blend); unit("Opct", "#Prc", e.opacity * 100);
+            add([&] { const PatternPtr p = patternOf(e.pattern); in.object("Ptrn", "Ptrn", 2); in.words("Nm", p ? p->name : ""); in.words("Idnt", e.pattern); });
+            unit("Angl", "#Ang", e.patternAngle); unit("Scl", "#Prc", e.patternScale * 100); flag("Algn", true);
+            add([&] { in.object("phase", "Pnt", 2); in.real("Hrzn", e.patternX); in.real("Vrtc", e.patternY); });
+            break;
         case Type::Count: break;
     }
     if (key) o.object(key, cls, n); else o.item(cls, n);
@@ -254,7 +281,7 @@ void effectOut(Out& o, const Effect& e, const std::string& cls, const char* key)
 
 } // namespace
 
-Effects effectsFromPsd(std::span<const uint8_t> block, float lightAngle, float lightAltitude, std::vector<std::string>& notes) {
+Effects effectsFromPsd(std::span<const uint8_t> block, float lightAngle, float lightAltitude, std::vector<std::string>& notes, Point corner, Point page) {
     Effects out;
     if (block.size() < 8) return out;
     const auto d = psd::readDescriptor(block.subspan(8));  // a version, then the descriptor's own
@@ -265,14 +292,13 @@ Effects effectsFromPsd(std::span<const uint8_t> block, float lightAngle, float l
     const auto one = [&](Type t, const Json& e) {
         if (!e.isObject() || out.list.size() >= 64) return;
         if (e.contains("present") && !e.at("present").asBool()) return;
-        Effect k = effectIn(t, e, lightAngle, lightAltitude, notes);
+        Effect k = effectIn(t, e, lightAngle, lightAltitude, notes, corner, page);
         out.list.push_back(std::move(k));
     };
     for (const Names& n : kEffects) {
         if (*n.many && j.at(n.many).isArray()) { for (const Json& e : j.at(n.many).asArray()) one(n.type, e); }
         else if (j.contains(n.key)) one(n.type, j.at(n.key));
     }
-    if (j.at("patternFill").isObject() && j.at("patternFill").at("enab").asBool() && out.on) note(notes, "Pattern overlays are not drawn yet.");
     return out;
 }
 

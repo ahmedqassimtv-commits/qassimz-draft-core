@@ -55,10 +55,11 @@ struct Paint {
     Rect at;                         // where the cover's (0, 0) is
     bool seenThrough = false;        // Under: also behind a layer whose fill is low
     bool hides = false;              // Under: what is under it by then is not seen through it
+    const Raster* picture = nullptr;  // colours of its own instead, placed as the cover is; not owned
     // A gradient instead of the colour: 1025 steps, and where along it a point of the document is.
     const std::array<float, 4>* steps = nullptr;
     uint8_t style = 0;               // GradientFill::Style
-    float cx = 0, cy = 0, ux = 0, uy = 0;  // its middle; one step along it, as 0..1 a pixel
+    float cx = 0, cy = 0, ux = 0, uy = 0;  // where it begins (straight) or its middle; one step along it, as 0..1 a pixel
 };
 
 // A layer or, when `group` is set, a folder of them. Pixels are straight (not premultiplied) 8-bit RGBA, not owned.

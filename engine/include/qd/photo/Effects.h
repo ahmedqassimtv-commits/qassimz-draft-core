@@ -22,13 +22,16 @@ struct GradientFill {
     enum class Style : uint8_t { Linear, Radial, Angle, Reflected, Diamond } style = Style::Linear;
     float angle = 90, scale = 1;
     bool reverse = false;
+    float right = 0, down = 0;  // its middle, moved by parts of the shape
+    enum class Method : uint8_t { Classic, Perceptual, Linear, Smooth, Plain } method = Method::Classic;  // how one colour becomes the next
+    float smoothness = 1;       // how much slower that is next to a stop
     std::vector<std::pair<float, std::array<uint8_t, 3>>> colours{{0.0f, {0, 0, 0}}, {1.0f, {255, 255, 255}}};
     std::vector<std::pair<float, float>> alphas{{0.0f, 1.0f}, {1.0f, 1.0f}};
     friend bool operator==(const GradientFill&, const GradientFill&) = default;
 };
 
 struct Effect {
-    enum class Type : uint8_t { DropShadow, InnerShadow, OuterGlow, InnerGlow, Bevel, Satin, ColourOverlay, GradientOverlay, Stroke, Count } type = Type::DropShadow;
+    enum class Type : uint8_t { DropShadow, InnerShadow, OuterGlow, InnerGlow, Bevel, Satin, ColourOverlay, GradientOverlay, Stroke, PatternOverlay, Count } type = Type::DropShadow;
     bool on = true;
     Blend blend = Blend::Normal;
     float opacity = 1;
@@ -41,6 +44,8 @@ struct Effect {
     enum class Side : uint8_t { Outside, Inside, Center } side = Side::Outside;  // stroke
     bool useGradient = false; // stroke: `gradient` instead of `colour`
     GradientFill gradient;
+    std::string pattern;      // pattern overlay, and a stroke that has one: its id (Pattern.h)
+    float patternScale = 1, patternAngle = 0, patternX = 0, patternY = 0;  // its corner, in the layer's own pixels
     // Bevel: blend, opacity and colour are the lit side's.
     float altitude = 30, depth = 1, soften = 0;
     bool up = true, hard = false;
@@ -69,6 +74,7 @@ struct EffectCovers {
     std::shared_ptr<const Effects> effects;
     Rect shape;                   // what the shape covers
     std::vector<Raster> covers;   // in the order paintsOf() names them
+    std::vector<Raster> pictures;  // patterns laid out over the shape; empty for the others
     std::vector<std::vector<std::array<float, 4>>> gradients;  // 1025 steps each, straight colour and opacity
 };
 std::shared_ptr<EffectCovers> makeCovers(std::shared_ptr<const Effects> effects, const ShapeReader& shape, const Rect& inked);

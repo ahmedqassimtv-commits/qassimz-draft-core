@@ -292,21 +292,31 @@ private:
             grey.resize(static_cast<size_t>(m_width));
             if (!p.cover->readRow(m_x0 - p.at.x, m_y - p.at.y, m_width, grey.data(), m_level) && p.cover->outside() == 0) return;
         }
+        std::vector<uint8_t> colours;
+        if (p.picture) {
+            colours.resize(static_cast<size_t>(m_width) * 4);
+            if (!p.picture->readRow(m_x0 - p.at.x, m_y - p.at.y, m_width, colours.data(), m_level)) return;
+        }
         for (int i = 0; i < m_width; ++i) {
             float a = p.opacity * strength;
             if (p.cover) a *= grey[static_cast<size_t>(i)] / 255.0f;
             if (a <= 0.0f) continue;
             Rgb c{p.colour[0], p.colour[1], p.colour[2]};
+            if (p.picture) {
+                const uint8_t* q = colours.data() + static_cast<size_t>(i) * 4;
+                c = {q[0] / 255.0f, q[1] / 255.0f, q[2] / 255.0f};
+                a *= q[3] / 255.0f;
+            }
             if (p.steps) {
                 const float dx = static_cast<float>(m_x0 + i) + 0.5f - p.cx, dy = static_cast<float>(m_y) + 0.5f - p.cy;
                 const float u = dx * p.ux + dy * p.uy, v = dx * -p.uy + dy * p.ux;
                 float t = 0;
                 switch (p.style) {
-                    case 1: t = 2.0f * std::sqrt(u * u + v * v); break;                                     // radial
-                    case 2: t = std::atan2(v, u) / 6.2831853f; t = t < 0 ? -t : 1.0f - t; if (t >= 1) t = 0; break;  // angle
-                    case 3: t = 2.0f * std::fabs(u); break;                                                 // reflected
-                    case 4: t = 2.0f * (std::fabs(u) + std::fabs(v)); break;                                // diamond
-                    default: t = 0.5f + u; break;
+                    case 1: t = std::sqrt(u * u + v * v); break;                                            // radial
+                    case 2: t = std::atan2(v, u) / 6.2831853f; t = t < 0 ? 1.0f + t : t; break;                      // angle
+                    case 3: t = std::fabs(u); break;                                                        // reflected
+                    case 4: t = std::max(std::fabs(u), std::fabs(v)); break;                                // diamond
+                    default: t = u; break;
                 }
                 const auto& s = p.steps[static_cast<size_t>(std::clamp(t, 0.0f, 1.0f) * 1024.0f + 0.5f)];
                 c = {s[0], s[1], s[2]};

@@ -137,6 +137,66 @@ std::string utf16beToUtf8(const uint8_t* p, size_t chars) {
     return out;
 }
 
+// The patterns of a document: each a few planes of its own, raw or in runs, 8 or 16 bits deep.
+void readPatterns(Reader& r, size_t end, std::vector<Document::Pattern>& out) {
+    while (r.pos() + 20 <= end && out.size() < 2000) {
+        const uint32_t length = r.u32();
+        const size_t next = std::min(end, r.endOf(length) + (4 - length % 4) % 4);
+        Document::Pattern p;
+        const uint32_t version = r.u32(), mode = r.u32();
+        r.skip(4);
+        const uint32_t letters = r.u32();
+        if (version != 1 || !r.has(size_t(letters) * 2) || r.pos() + size_t(letters) * 2 > next) { r.seek(next); continue; }
+        p.name = utf16beToUtf8(r.bytes(size_t(letters) * 2).data(), letters);
+        p.id = r.str(r.u8());
+        std::vector<uint8_t> table;
+        if (mode == 2) { table = r.bytes(768); r.skip(4); }
+        r.skip(8);  // a version and the length of what follows
+        const int32_t top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
+        const uint32_t planes = r.u32();
+        const int64_t w = int64_t(right) - left, h = int64_t(bottom) - top;
+        if (!r.ok() || w < 1 || h < 1 || w > 8192 || h > 8192 || planes > 56 || (mode != 1 && mode != 2 && mode != 3)) { r.seek(next); continue; }
+        p.width = static_cast<int>(w);
+        p.height = static_cast<int>(h);
+        const size_t n = static_cast<size_t>(w * h);
+        p.rgba.assign(n * 4, 255);
+        size_t colour = 0;
+        for (uint32_t k = 0; k < planes + 2 && r.pos() + 8 <= next; ++k) {
+            const uint32_t written = r.u32();
+            if (!written) continue;
+            const uint32_t size = r.u32();
+            if (!size) continue;
+            const size_t after = std::min(next, r.endOf(size));
+            r.skip(4);
+            const int32_t t = r.i32(), l = r.i32(), b = r.i32(), rr = r.i32();
+            const int depth = r.u16(), how = r.u8();
+            const size_t to = k < planes ? colour++ : 3, bps = static_cast<size_t>(depth) / 8;
+            if (int64_t(rr) - l == w && int64_t(b) - t == h && (depth == 8 || depth == 16) && to < 4 && (how == 0 || how == 1)) {
+                const size_t row = static_cast<size_t>(w) * bps;
+                std::vector<uint32_t> counts(static_cast<size_t>(h), static_cast<uint32_t>(row));
+                if (how == 1) for (uint32_t& c : counts) c = r.u16();
+                std::vector<uint8_t> line(row);
+                for (size_t y = 0; y < counts.size() && r.has(counts[y]) && r.pos() + counts[y] <= after; ++y) {
+                    const std::vector<uint8_t> in = r.bytes(counts[y]);
+                    if (how == 0) std::copy_n(in.begin(), std::min(in.size(), row), line.begin());
+                    else
+                        for (size_t i = 0, o = 0; i < in.size() && o < row;) {
+                            const uint8_t c = in[i++];
+                            if (c < 128) { const size_t m = std::min({size_t(c) + 1, in.size() - i, row - o}); std::copy_n(in.begin() + static_cast<std::ptrdiff_t>(i), m, line.begin() + static_cast<std::ptrdiff_t>(o)); i += m; o += m; }
+                            else if (c > 128 && i < in.size()) { const size_t m = std::min(size_t(257 - c), row - o); std::fill_n(line.begin() + static_cast<std::ptrdiff_t>(o), m, in[i++]); o += m; }
+                        }
+                    for (size_t x = 0; x < static_cast<size_t>(w); ++x) p.rgba[(y * static_cast<size_t>(w) + x) * 4 + to] = line[x * bps];
+                }
+            }
+            r.seek(after);
+        }
+        if (mode == 1) for (size_t i = 0; i < n; ++i) p.rgba[i * 4 + 1] = p.rgba[i * 4 + 2] = p.rgba[i * 4];
+        if (mode == 2 && table.size() == 768) for (size_t i = 0; i < n; ++i) { const size_t v = p.rgba[i * 4]; for (size_t c = 0; c < 3; ++c) p.rgba[i * 4 + c] = table[v * 3 + c]; }
+        out.push_back(std::move(p));
+        r.seek(next);
+    }
+}
+
 bool isAdjustment(const std::string& key) {
     static constexpr std::string_view keys[] = {"levl", "curv", "expA", "hue2", "nvrt", "post", "thrs", "brit", "blnc", "blwh", "phfl", "mixr", "clrL", "selc", "grdm", "vibA"};
     return std::ranges::find(keys, std::string_view(key)) != std::end(keys);
@@ -381,7 +441,23 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
     if (lmLen > 0) {
         const uint64_t liLen = psb ? r.u64() : r.u32();
         const size_t liEnd = r.endOf(liLen);
-        (void)liEnd; // global layer mask info follows; we jump to lmEnd below
+        // What the whole document has besides its layers lies after them, and is needed for them: the patterns.
+        const size_t layersAt = r.pos();
+        r.seek(liEnd);
+        if (r.has(4) && r.pos() + 4 <= lmEnd) {
+            r.skip(r.u32());
+            while (r.pos() + 12 <= lmEnd) {
+                const std::string sig = r.str(4);
+                if (sig != "8BIM" && sig != "8B64") break;
+                const std::string key = r.str(4);
+                const bool longLen = psb && (key == "LMsk" || key == "Lr16" || key == "Lr32" || key == "Layr" || key == "Mt16" || key == "Mt32" || key == "Mtrn" || key == "Alph" || key == "FMsk" || key == "lnk2" || key == "lnkE" || key == "FEid" || key == "FXid" || key == "PxSD");
+                const uint64_t len = longLen ? r.u64() : r.u32();
+                const size_t end = r.endOf(len);
+                if (key == "Patt" || key == "Pat2" || key == "Pat3") readPatterns(r, end, doc.patterns);
+                r.seek(end + (4 - len % 4) % 4);
+            }
+        }
+        r.seek(layersAt);
         if (liLen > 0) {
             // A negative count means the first alpha channel holds the merged transparency; the layers are |count|.
             // Widened before negating: -(-32768) does not fit in 16 bits.
@@ -490,7 +566,7 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                         const uint32_t locks = r.u32();
                         rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
-                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx" || key == "CgEd") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
+                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx" || key == "CgEd" || key == "fxrp") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.blocks[key] = r.bytes(static_cast<size_t>(len));
                     } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
