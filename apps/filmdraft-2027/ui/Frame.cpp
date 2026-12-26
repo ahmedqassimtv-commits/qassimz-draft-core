@@ -96,16 +96,11 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
     m_paintedOn = &c, m_paintedScale = c.scale().factor();
     m_flow.begin();
-    if (m_dialogAt.w > 0 && !m_dialog && !m_dialogUnder && m_dialogGoes == Flow::Clock::time_point{} && !reducedMotion()) {
+    if (m_dialogAt.w > 0 && !(m_dialogOver ? m_dialog && m_dialogUnder : m_dialog || m_dialogUnder)) {  // the one the last paint shows was closed
         c.setMirror(m_rtl);
-        if (c.keep(m_dialogAt)) m_dialogGoes = Flow::Clock::now();  // what the last paint shows of it
-        else m_dialogAt = {};
-    }
-    else if (m_dialogAt.w > 0 && m_dialogOver && !(m_dialog && m_dialogUnder)) {  // the upper of two was closed: it goes as one alone does
-        c.setMirror(m_rtl);
-        m_overAt = !reducedMotion() && c.keep(m_dialogAt) ? m_dialogAt : Rect{};
-        m_overGoes = Flow::Clock::now();
-        m_dialogOver = false;
+        m_leaves.from(c, m_dialogAt);
+        m_leavesOver = std::exchange(m_dialogOver, false) && (m_dialog || m_dialogUnder);
+        m_dialogAt = {};
     }
     if (m_dragging && m_carried == Carried::Panel && m_carriedFrom.w <= 0)
         if (const Group* g = groupOf(m_dragPanel)) {  // the panel as it looks now goes with the hand
@@ -178,7 +173,7 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
         }
     }
     m_dialogHits = m_nextHits.size();
-    if (m_dialog) m_dialogGoes = {};
+    if (m_dialog && !m_leavesOver) m_leaves.stop();  // another one was opened in its place
     if (!m_dialog && m_dialogUnder) {
         m_dialog = std::move(m_dialogUnder);
         m_dialogUnder.reset();
