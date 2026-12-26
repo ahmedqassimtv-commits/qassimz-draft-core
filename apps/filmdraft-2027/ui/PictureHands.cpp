@@ -10,6 +10,7 @@
 #include "Style.h"
 #include "qassimz/draft.h"
 #include "qd/text/Kerning.h"
+#include "qd/text/Spans.h"
 
 namespace fd {
 using namespace draftui;
@@ -863,9 +864,13 @@ bool Editor::wordsKey(int vk, unsigned mods) {
     if (ctrl && vk == 'V') {
         std::string s = m_host.clipboardText();
         std::erase(s, '\r');
-        if (!s.empty()) insertText(s);
+        if (s.empty()) return true;
+        const std::size_t at = letterOf(m_writing->text, selected().first);
+        insertText(s);
+        if (s == m_copiedWords.text) dressWords(at);
         return true;
     }
+    if (ctrl && (vk == 'C' || vk == 'X')) takeWords();
     if (fieldKey(vk, mods)) {
         wordsChanged();
         return true;
@@ -875,6 +880,55 @@ bool Editor::wordsKey(int vk, unsigned mods) {
         return false;
     }
     return true;
+}
+
+namespace {
+constexpr const char* kOfWords[] = {"font", "weight", "italic", "size", "fill", "baseline", "underline", "strikethrough"};  // what a word may have of its own
+}  // namespace
+
+// The chosen words go on the clipboard as text; how they look is kept beside it.
+void Editor::takeWords() {
+    const auto [a, b] = selected();
+    const auto node = writtenLayer();
+    if (a == b || !node) return;
+    const std::size_t from = letterOf(m_writing->text, a), to = letterOf(m_writing->text, b);
+    const Json* own = paramOf(*node, "looks");
+    const std::string looks = own ? own->at("value").asString() : std::string();
+    m_copiedWords.text = m_writing->text.substr(a, b - a);
+    m_copiedWords.looks.clear();
+    for (std::size_t i = from; i < to; ++i)
+        for (const char* key : kOfWords) {
+            Json is = qd::text::lookAt(looks, i, key);
+            if (is.isNull())
+                if (const Json* p = paramOf(*node, key)) is = p->at("value");
+            if (!is.isNull()) m_copiedWords.looks = qd::text::lookSet(m_copiedWords.looks, i - from, i - from + 1, key, is.isBool() ? Json(is.asBool() ? 1.0 : 0.0) : is);
+        }
+}
+
+// Words that were just pasted before letter `at` look as they did where they came from.
+void Editor::dressWords(std::size_t at) {
+    const auto node = writtenLayer();
+    if (!node) return;
+    const Json* own = paramOf(*node, "looks");
+    const std::string was = own ? own->at("value").asString() : std::string();
+    std::string now = was;
+    for (const qd::text::Look& l : qd::text::looksFrom(m_copiedWords.looks))
+        for (const auto& [key, value] : l.is.asObject()) {
+            const Json* rest = paramOf(*node, key.c_str());
+            const bool same = rest && (rest->at("value").isNumber() && value.isNumber() ? std::fabs(rest->at("value").asNumber() - value.asNumber()) < 1e-6 : rest->at("value").dump(0) == value.dump(0));
+            now = qd::text::lookSet(now, at + l.from, at + l.to, key, same ? Json() : value);
+        }
+    if (now == was) return;
+    qd_effect_set_string(m_project, m_seq, m_writing->clip, m_writing->layer, "looks", now.c_str());
+    heldChanged();
+}
+
+std::optional<Json> Editor::writtenLayer() const {
+    const Json info = clipJson(m_writing->clip);
+    if (info.isObject() && info.at("generator").isArray())
+        for (const Json& n : info.at("generator").asArray())
+            if (idOf(n.at("id")) == m_writing->layer) return n;
+    return std::nullopt;
 }
 
 // The letters chosen of the words that are written, for a panel that changes how they look.

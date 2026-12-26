@@ -4167,6 +4167,13 @@ FTEST(filmdraft_one_word_looks_different) {
     FCHECK(near(of("size").at("value").asNumber(), before));
     const std::string looks = of("looks").asString();
     FCHECK(looks.find("\"from\":4") != std::string::npos && looks.find("\"to\":7") != std::string::npos && looks.find("\"size\"") != std::string::npos);
+    // copied and pasted, the word brings its look along; the words beside it keep theirs
+    d.ed.key('C', kCtrl);
+    d.ed.key(fd::KeyHome, 0);
+    d.ed.key('V', kCtrl);
+    FCHECK(of("text").asString() == "twoOne two" && of("looks").asString().find("\"from\":0") != std::string::npos && of("looks").asString().find("\"to\":3") != std::string::npos);
+    for (int i = 0; i < 3; ++i) d.ed.key(fd::KeyBack, 0);
+    FCHECK(of("text").asString() == "One two");
     d.ed.key(fd::KeyHome, 0);
     say("A ");
     FCHECK(of("text").asString() == "A One two" && of("looks").asString().find("\"from\":6") != std::string::npos);

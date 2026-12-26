@@ -1340,6 +1340,10 @@ private:
     void paintWords();
     bool wordsKey(int vk, unsigned mods);
     std::optional<std::pair<std::size_t, std::size_t>> chosenLetters(qd_id layer) const;
+    void takeWords();
+    void dressWords(std::size_t at);
+    std::optional<qd::Json> writtenLayer() const;
+    struct { std::string text, looks; } m_copiedWords;  // of the last words that were copied from the picture
     std::optional<std::size_t> kernPlace() const;
     double kernNow() const;
     void setKern(double to);
