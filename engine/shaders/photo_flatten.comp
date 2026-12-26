@@ -130,12 +130,33 @@ float look(uint t, float v) {
     float a = F(t + i);
     return a + (F(t + i + 1u) - a) * (at - float(i));
 }
+vec3 light(vec3 v) { return mix(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, lessThanEqual(v, vec3(0.04045))); }
+vec3 value(vec3 l) { l = clamp(l, 0.0, 1.0); return mix(1.055 * pow(max(l, vec3(1e-9)), vec3(1.0 / 2.4)) - 0.055, 12.92 * l, lessThanEqual(l, vec3(0.0031308))); }
+vec3 vibrance(vec3 c, float amount) {
+    float hi = most(c), lo = least(c), d = hi - lo;
+    if (d <= 0.0 || amount == 0.0) return c;
+    float s = d / hi, t = 1.0 - s, now, k;
+    if (amount < 0.0) {
+        float u = -amount, part = clamp(0.2492 + t * (1.1085 + t * (-0.1505 - 0.2593 * t)), 0.0, 1.0);
+        now = s * clamp(1.0 - part * (u + 0.0586 * u * (1.0 - u)), 0.0, 1.0);
+        k = 1.75 * u * s * t;
+    } else {
+        float h = hi == c.r ? (c.g >= c.b ? (c.g - c.b) / d : 6.0 + (c.g - c.b) / d) : hi == c.g ? 2.0 + (c.b - c.r) / d : 4.0 + (c.r - c.g) / d;
+        const float few = 0.8318;
+        float u = amount * (h <= 0.5 ? few : h < 5.0 / 6.0 ? few + (1.0 - few) * (h - 0.5) * 3.0 : h > 5.0 ? 1.0 - (1.0 - few) * (h - 5.0) : 1.0);
+        now = min(1.0, s * (1.0 + u * (0.8892 * s * t + 1.5829 * pow(max(0.0, 1.0 - hi), 0.8452) * pow(t, 2.0822))));
+        k = -0.4945 * u * s * t;
+    }
+    float top = hi * (1.0 - k * (1.0 - hi)), low = top * (1.0 - now);
+    return low + (c - lo) * ((top - low) / d);
+}
 vec3 adjusted(uint way, uint t, vec3 c) {
     switch (way) {
         case 1u: return vec3(look(t, c.r), look(t + 1025u, c.g), look(t + 2050u, c.b));
         case 2u: {
-            float y = grey(c), k = (1.0 + F(t + 1u)) * (1.0 + F(t) * (1.0 - satOf(c)));
-            return clamp(y + (c - y) * k, 0.0, 1.0);
+            c = vibrance(light(c), F(t));
+            float y = 0.28804 * c.r + 0.71187 * c.g + 0.00009 * c.b;
+            return value(y + (c - y) * (1.0 + F(t + 1u)));
         }
         case 3u: {
             if (F(t + 3u) < 0.5) c = lighter(c, F(t + 2u));
@@ -159,8 +180,10 @@ vec3 adjusted(uint way, uint t, vec3 c) {
             return F(t + 6u) >= 0.5 ? brighten(vec3(F(t + 8u), F(t + 9u), F(t + 10u)), y) : vec3(y);
         }
         case 5u: {
-            float k = F(t), y = grey(c);
-            c *= 1.0 - k + k * vec3(F(t + 8u), F(t + 9u), F(t + 10u));
+            float y = grey(c);
+            c = light(c);
+            vec3 x = vec3(0.4360747 * c.r + 0.3850649 * c.g + 0.1430804 * c.b, 0.2225045 * c.r + 0.7168786 * c.g + 0.0606169 * c.b, 0.0139322 * c.r + 0.0971045 * c.g + 0.7141733 * c.b) * vec3(F(t + 11u), F(t + 12u), F(t + 13u));
+            c = value(vec3(3.1338561 * x.x - 1.6168667 * x.y - 0.4906146 * x.z, -0.9787684 * x.x + 1.9161415 * x.y + 0.0334540 * x.z, 0.0719453 * x.x - 0.2289914 * x.y + 1.4052427 * x.z));
             return F(t + 1u) >= 0.5 ? brighten(c, y) : c;
         }
         case 6u: return vec3(grey(c) >= F(t) ? 1.0 : 0.0);

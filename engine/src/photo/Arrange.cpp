@@ -332,14 +332,16 @@ Result<void> Document::equalize() {
     uint64_t sum = 0;
     for (const auto& c : n)
         for (size_t v = 0; v < 256; ++v) { all[v] += c[v]; sum += c[v]; }
-    const auto first = static_cast<size_t>(std::ranges::find_if(all, [](uint64_t k) { return k > 0; }) - all.begin());
-    const uint64_t skip = all[first];
-    if (sum == skip) return error("the layer is all one tone");
+    // Each tone goes where the middle of those that have it stands; the darkest to black and the lightest to white.
+    const auto has = [](uint64_t k) { return k > 0; };
+    const double first = static_cast<double>(*std::ranges::find_if(all, has)), last = static_cast<double>(*std::find_if(all.rbegin(), all.rend(), has)), ends = (first + last) / 2, room = static_cast<double>(sum) - ends;
+    if (std::ranges::count_if(all, has) < 2 || room <= 0) return error("the layer is all one tone");
     std::array<float, 256> curve{};
-    uint64_t run = 0;
+    double run = 0;
     for (size_t v = 0; v < 256; ++v) {
-        run += all[v];
-        curve[v] = v <= first ? 0.0f : static_cast<float>(static_cast<double>(run - skip) / static_cast<double>(sum - skip));
+        const double half = static_cast<double>(all[v]) / 2;
+        curve[v] = static_cast<float>(std::clamp((run + half - first / 2) / room, 0.0, 1.0));
+        run += half * 2;
     }
     return recolour(Adjuster(curve));
 }

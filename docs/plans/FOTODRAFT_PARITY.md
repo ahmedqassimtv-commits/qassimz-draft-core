@@ -20,14 +20,14 @@
 | Layer | 45 | 11 | 12 | 0 |
 | Type | 2 | 2 | 9 | 0 |
 | Select | 10 | 2 | 10 | 0 |
-| Filter | 8 | 9 | 19 | 1 |
+| Filter | 14 | 7 | 19 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 7 | 8 | 14 | 1 |
 | الجديد في الإصدار 28 | 2 | 2 | 11 | 1 |
 | من فهرس دروس Tooltorial | 5 | 3 | 37 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **143** | **91** | **190** | **6** |
+| **المجموع** | **149** | **89** | **190** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -42,11 +42,18 @@
 | 520 مستند | مطابق (فرق 3 من 255 بالكتير) | مطابق في 99% من الصورة | مختلف |
 |---|---|---|---|
 | قبل | 314 | 26 | 180 |
-| بعد | 446 | 28 | 46 |
+| بعد | 447 | 29 | 44 |
 
 اللي لسه مختلف: Brightness/Contrast الجديد (الفرق في المتوسط 4 وأقصاه 13)، Vibrance فوق ضبط تاني، شكل Bevel الناعم، Dissolve، تدرّج Noise، الضوضاء جوه التأثيرات، Stroke بتدرّج Shape Burst، نعومة ماسك طبقات اللون عند حافة الصورة، وArtboards.
 
-**الفلاتر:** الملفات دي مفيهاش فلاتر. `tools/fotodraft/make_reference.py` بيعمل سكريبت واحد يشتغل جوه Photoshop عند المالك، ويطلّع 196 نتيجة من فلاتره وضبطه على صورتين معروفين، و`foto-flat --reference` بيقارنها بفلاترنا. السكريبت لسه ما اتجربش في Photoshop.
+**الفلاتر والضبط:** الملفات دي مفيهاش فلاتر. `tools/fotodraft/make_reference.py` بيعمل سكريبت واحد يشتغل جوه Photoshop، والمالك شغّله على Photoshop 28.0.0 يوم 26 ديسمبر 2026. `foto-flat --reference` بيقارن 166 نتيجة منهم بنتايجنا:
+
+| 166 نتيجة | أقل من 1% من البكسلات مختلفة | أكتر |
+|---|---|---|
+| قبل | 61 | 105 |
+| بعد | 115 | 51 |
+
+من الـ 51: العشوائي (السحاب والألياف والحبيبات والبلورات والتنقيط والبعثرة والبلاط والرياح) عمره ما هيتطابق بكسل ببكسل، والمقارنة فيه بالشكل. والتشويهات (Pinch وTwirl وSpherize وZigZag) والتمويه الدائري فرقهم في المتوسط أقل من 3 من 255، على الحواف بس. اللي شكله نفسه مختلف: Ripple وWave وFacet وDiffuse الـ Anisotropic. ومعرض الفلاتر وLens Flare وShadows/Highlights نتايجهم موجودة، وفلاترهم عندنا لسه.
 
 ## الأدوات
 
@@ -381,26 +388,30 @@
 | Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
 | Blur: Motion Blur | `Blur > Motion Blur…` | شغال | - | - |
-| Blur: Average, Box Blur, Surface Blur | `Blur > Average`<br>`Blur > Box Blur…`<br>`Blur > Surface Blur…` | شغال | - | - |
-| Blur: Radial Blur, Smart Blur | `Blur > Radial Blur…`<br>`Blur > Smart Blur…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Blur: Average, Blur, Blur More, Box Blur, Surface Blur | `Blur > Average`<br>`Blur > Blur`<br>`Blur > Blur More`<br>`Blur > Box Blur…`<br>`Blur > Surface Blur…` | شغال | - | - |
+| Blur: Radial Blur, Smart Blur | `Blur > Radial Blur…`<br>`Blur > Smart Blur…` | شغال | - | - |
 | Blur: Lens Blur, Shape Blur | `Blur > Lens Blur…`<br>`Blur > Shape Blur…` | ناقص | - | 6 |
 | Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | ناقص | - | 6 |
 | Distort: Pinch, Polar Coordinates, Spherize, Twirl | `Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Spherize…`<br>`Distort > Twirl…` | شغال | - | - |
-| Distort: Ripple, Wave, ZigZag | `Distort > Ripple…`<br>`Distort > Wave…`<br>`Distort > ZigZag…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Distort: ZigZag | `Distort > ZigZag…` | شغال | - | - |
+| Distort: Ripple, Wave | `Distort > Ripple…`<br>`Distort > Wave…` | جزئي | شكل الموجة نفسها مش هو بتاع Photoshop | 6 |
 | Distort: Displace, Shear | `Distort > Displace…`<br>`Distort > Shear…` | ناقص | - | 6 |
 | Noise: Dust & Scratches, Median | `Noise > Dust & Scratches…`<br>`Noise > Median…` | شغال | - | - |
-| Noise: Add Noise, Despeckle | `Noise > Add Noise…`<br>`Noise > Despeckle` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Noise: Despeckle | `Noise > Despeckle` | شغال | - | - |
+| Noise: Add Noise | `Noise > Add Noise…` | جزئي | الحبيبات عشوائية، وقوتها لسه مش متقارنة | 6 |
 | Noise: Reduce Noise | `Noise > Reduce Noise…` | ناقص | - | 6 |
 | Pixelate: Color Halftone, Crystallize, Fragment, Mosaic | `Pixelate > Color Halftone…`<br>`Pixelate > Crystallize…`<br>`Pixelate > Fragment`<br>`Pixelate > Mosaic…` | شغال | - | - |
-| Pixelate: Facet, Mezzotint, Pointillize | `Pixelate > Facet`<br>`Pixelate > Mezzotint…`<br>`Pixelate > Pointillize…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
-| Render: Clouds, Difference Clouds, Fibers | `Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Pixelate: Mezzotint, Pointillize | `Pixelate > Mezzotint…`<br>`Pixelate > Pointillize…` | شغال | - | - |
+| Pixelate: Facet | `Pixelate > Facet` | جزئي | القاعدة اللي Photoshop بيجمّع بيها الألوان مش معروفة، والفرق في حواف الأشكال | 6 |
+| Render: Clouds, Difference Clouds, Fibers | `Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…` | جزئي | عشوائية، والشكل لسه مش متقارن | 6 |
 | Render: Flame, Picture Frame, Tree, Lens Flare, Lighting Effects | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…`<br>`Render > Lens Flare…`<br>`Render > Lighting Effects…` | ناقص | - | 6 |
 | Sharpen > Unsharp Mask | `Sharpen > Unsharp Mask…` | جزئي | Threshold، وبيوقف الواجهة | 1 |
 | Sharpen > Smart Sharpen | `Sharpen > Smart Sharpen…` | ناقص | - | 6 |
-| Sharpen: Sharpen Edges | `Sharpen > Sharpen Edges` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Sharpen: Sharpen, Sharpen Edges, Sharpen More | `Sharpen > Sharpen`<br>`Sharpen > Sharpen Edges`<br>`Sharpen > Sharpen More` | شغال | - | - |
 | Sharpen: Shake Reduction | `Sharpen > Shake Reduction…` | ناقص | - | 6 |
 | Stylize: Emboss, Find Edges, Solarize, Tiles, Trace Contour | `Stylize > Emboss…`<br>`Stylize > Find Edges`<br>`Stylize > Solarize`<br>`Stylize > Tiles…`<br>`Stylize > Trace Contour…` | شغال | - | - |
-| Stylize: Diffuse, Wind | `Stylize > Diffuse…`<br>`Stylize > Wind…` | جزئي | نفس الإعدادات والفكرة، وشدة الأرقام مش متقارنة بـ Photoshop نفسه | 6 |
+| Stylize: Wind | `Stylize > Wind…` | شغال | - | - |
+| Stylize: Diffuse | `Stylize > Diffuse…` | جزئي | Anisotropic بيطلع أنعم من بتاع Photoshop | 6 |
 | Stylize: Extrude, Oil Paint | `Stylize > Extrude…`<br>`Stylize > Oil Paint…` | ناقص | - | 6 |
 | Other: High Pass, Maximum, Minimum, Offset | `Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | شغال | - | - |
 | Other: Custom | `Other > Custom…` | ناقص | - | 6 |

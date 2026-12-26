@@ -5,7 +5,7 @@
 //
 // Says for each: OK or why not, the size, and what could not be kept, apart by tabs.
 //
-//   foto-flat --reference doc.psd list.json    a document made by make_reference.py's script: its layer "chart" is given
+//   foto-flat --reference doc.psd list.json [folder]    a document made by make_reference.py's script: its layer "chart" is given
 //                                              to our own filters, and each result held against the layer of that name
 #include <algorithm>
 #include <cstdint>
@@ -30,7 +30,7 @@ std::vector<uint8_t> pixelsOf(const qd::photo::Layer& l, const qd::photo::Rect& 
     return px;
 }
 
-int reference(const char* file, const char* list) {
+int reference(const char* file, const char* list, const std::string& into) {
     using namespace qd::photo;
     std::ifstream in(list);
     auto items = qd::Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
@@ -61,6 +61,7 @@ int reference(const char* file, const char* list) {
                 sum += d;
                 off += d > 3;
             }
+            if (!into.empty()) std::ofstream(into + "/" + l.name + ".rgba", std::ios::binary).write(reinterpret_cast<const char*>(ours.data()), static_cast<std::streamsize>(ours.size()));
             const double n = static_cast<double>(ours.size() / 4);
             std::printf("%-32s %6.2f%% off   mean %6.2f   most %3d\n", l.name.c_str(), 100 * off / n, sum / n, most);
         }
@@ -72,7 +73,7 @@ int reference(const char* file, const char* list) {
 
 int main(int argc, char** argv) {
     using namespace qd::photo;
-    if (argc == 4 && std::string(argv[1]) == "--reference") return reference(argv[2], argv[3]);
+    if (argc >= 4 && std::string(argv[1]) == "--reference") return reference(argv[2], argv[3], argc > 4 ? argv[4] : "");
     for (std::string line; std::getline(std::cin, line);) {
         const std::size_t tab = line.find('\t');
         if (tab == std::string::npos) continue;

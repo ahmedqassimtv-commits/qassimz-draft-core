@@ -1108,7 +1108,17 @@ Result<void> Document::applyAdjustment(const Adjustment& a) {
     auto t = target();
     if (!t) return t.error();
     if (t->mask && a.type != "invert") return error("choose the layer itself, not its mask");
-    if (!t->mask) return recolour(Adjuster(a));
+    if (!t->mask) {
+        if (a.type != "brightness" || a.value("legacy") < 0.5) return recolour(Adjuster(a));
+        Adjustment from = a;  // the old contrast spreads from how light the picture is
+        if (const auto counted = histogram(); counted.ok()) {
+            double sum = 0, all = 0;
+            for (size_t c = 0; c < 3; ++c)
+                for (size_t v = 0; v < 256; ++v) { const double n = static_cast<double>(counted.value()[c][v]) * (c == 0 ? 0.3 : c == 1 ? 0.59 : 0.11); sum += n * static_cast<double>(v); all += n; }
+            if (all > 0) from.middle = static_cast<float>(std::round(sum / all) / 255);
+        }
+        return recolour(Adjuster(from));
+    }
     const Rect r = area();
     // Outside the picture the mask turns too, so moving the layer later shows no seam.
     const Rect mine{r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h};

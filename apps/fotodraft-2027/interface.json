@@ -697,6 +697,8 @@
      "ar": "تمويه",
      "items": [
       {"en": "Average", "ar": "متوسط", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "average"}},
+      {"en": "Blur", "ar": "تمويه", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "blurOnce"}},
+      {"en": "Blur More", "ar": "تمويه أكتر", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "blurMore"}},
       {"en": "Box Blur…", "ar": "تمويه مربع…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "box"}},
       {"en": "Gaussian Blur…", "ar": "تمويه جاوس…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "gaussian"}},
       {"en": "Lens Blur…", "ar": "تمويه العدسة…", "later": "Not yet", "laterAr": "لسه"},
@@ -776,7 +778,9 @@
      "ar": "حدّة",
      "items": [
       {"en": "Shake Reduction…", "ar": "تقليل الاهتزاز…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Sharpen", "ar": "حدّة", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "sharpenOnce"}},
       {"en": "Sharpen Edges", "ar": "حدّة الحواف", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "sharpenEdges"}},
+      {"en": "Sharpen More", "ar": "حدّة أكتر", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "sharpenMore"}},
       {"en": "Smart Sharpen…", "ar": "حدّة ذكية…", "later": "Not yet", "laterAr": "لسه"},
       {"en": "Unsharp Mask…", "ar": "حدّة…", "ui": "dialog.sharpen", "needs": "pixels"}
      ]

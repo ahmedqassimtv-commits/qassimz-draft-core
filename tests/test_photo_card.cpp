@@ -206,7 +206,7 @@ KTEST(photo_card_filters_as_the_processor_does) {
         if (a.part > some) std::printf("  %s: at most %d apart, %.4f%% by more than one\n", type, a.most, a.part * 100);
         return a.part <= some;
     };
-    for (const double r : {0.4, 2.0, 9.5, 60.0}) KCHECK(same("gaussian", {{"radius", r}}));
+    for (const double r : {3.0, 4.2, 9.5, 60.0}) KCHECK(same("gaussian", {{"radius", r}}));
     KCHECK(same("highPass", {{"radius", 7}}) && same("box", {{"radius", 1}}) && same("box", {{"radius", 45}}));
     KCHECK(same("motion", {{"angle", 33}, {"distance", 40}}));
     for (const char* m : {"spin", "zoom"}) for (const char* q : {"draft", "good", "best"}) KCHECK(same("radial", {{"amount", 30}}, {{"method", m}, {"quality", q}}, 0.0005));

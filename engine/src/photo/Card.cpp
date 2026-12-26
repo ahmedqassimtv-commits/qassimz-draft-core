@@ -534,7 +534,7 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
         const double pixels = static_cast<double>(r.w) * r.h;
         if (t == "gaussian" || t == "highPass") {
             const float radius = n("radius");
-            if (radius * 3 > 2990) return false;
+            if (radius * 3 > 2990 || radius < kFineBlur) return false;  // the small ones are quick, and made another way
             means(*device, in, r, meanOf(radius), 3, out);
             if (t == "highPass")
                 for (int y = 0; y < r.h; ++y)
@@ -550,7 +550,7 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
             const float a = n("angle") * kPi / 180, far = n("distance");
             const int count = std::clamp(static_cast<int>(std::ceil(far)) + 1, 2, 401);
             Gather g{};
-            g.p = {static_cast<float>(count), std::cos(a), -std::sin(a), far};
+            g.p = {static_cast<float>(count), std::cos(a), -std::sin(a), far, std::fabs(std::cos(a)) < 1e-3f || std::fabs(std::sin(a)) < 1e-3f ? 1.0f : 0.0f};
             gather(*device, in, r, g, count * 4.0, {}, out);
         } else if (t == "radial") {
             const float amount = n("amount");
@@ -559,12 +559,12 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
             Gather g{};
             g.op = 1;
             g.seed = f.seed;
-            g.p = {r.x + n("x") / 100 * r.w - 0.5f, r.y + n("y") / 100 * r.h - 0.5f, spin ? amount * 0.5f * kPi / 180 : amount / 200, static_cast<float>(most), spin ? 1.0f : 0.0f, draft ? 1.0f : 0.0f};
+            g.p = {r.x + n("x") / 100 * r.w, r.y + n("y") / 100 * r.h, spin ? amount * kPi / 180 : amount / 200, static_cast<float>(most), spin ? 1.0f : 0.0f, draft ? 1.0f : 0.0f};
             gather(*device, in, r, g, most * 8.0, {}, out);
         } else if (t == "halftone") {
             const float cell = n("radius") * std::numbers::sqrt2_v<float>;
             std::vector<uint8_t> soft(out.size());
-            means(*device, in, r, {std::max(1, static_cast<int>(cell / 2)), 0}, 1, soft);
+            means(*device, in, r, {std::max(1, static_cast<int>(cell * 0.75f)), 0}, 1, soft);
             Gather g{};
             g.op = 3;
             g.p[0] = cell;
@@ -578,8 +578,8 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
             // Its cost grows with the square of the radius, where the processor's running counts do not: past this the
             // processor is no slower.
             const int radius = static_cast<int>(std::lround(n("radius")));
-            const double look = (2.0 * radius + 1) * (2.0 * radius + 1);
-            if (!everyJob() && (radius > 40 || pixels * look > 4e10)) return false;
+            const double look = smart ? 289 : (2.0 * radius + 1) * (2.0 * radius + 1);
+            if (!everyJob() && ((radius > 40 && !smart) || pixels * look > 4e10)) return false;
             Gather g{};
             g.op = 2;
             g.p = {static_cast<float>(radius), n("threshold") * (smart ? 2.55f : 2.5f), smart ? 1.0f : 0.0f};

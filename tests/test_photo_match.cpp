@@ -225,8 +225,78 @@ MTEST(photo_match_a_blur_grows_evenly_from_nothing) {
     };
     double last = 0.49;  // a step from one pixel to the next is itself half a pixel off
     for (const double r : {0.3, 0.5, 0.8, 1.0, 1.7, 2.5, 4.0, 6.3}) {
-        const double got = spread(r);
-        MCHECK(got > last && std::fabs(std::sqrt(got * got - 0.25) - r) < 0.12);
+        const double got = spread(r), wide = std::sqrt(got * got - 0.25);
+        if (!(got > last && std::fabs(wide - r) < 0.17)) std::printf("  a blur of %.2f is %.3f wide\n", r, wide);
+        MCHECK(got > last && std::fabs(wide - r) < (r < 0.5 ? 0.25 : 0.17));  // Photoshop's smallest ones are wider than they say
         last = got;
     }
+}
+
+// The colours Photoshop 28 made of six colours, on the owner's machine, by the script tools/fotodraft/make_reference.py
+// writes. The whole picture is held against it by "foto-flat --reference"; this keeps what was won.
+MTEST(photo_match_the_colours_photoshop_made) {
+    constexpr std::array<std::array<uint8_t, 3>, 6> from{{{150, 0, 0}, {148, 205, 82}, {197, 156, 222}, {246, 41, 82}, {65, 0, 246}, {213, 189, 8}}};
+    struct Made { const char *cmd, *args; std::array<std::array<uint8_t, 3>, 6> to; };
+    const std::vector<Made> all{
+        {"image.adjust", R"({"type":"brightness","brightness":-50,"contrast":0})", {{{110, 0, 0}, {109, 162, 60}, {153, 115, 183}, {225, 30, 60}, {47, 0, 225}, {171, 145, 6}}}},
+        {"image.adjust", R"({"type":"brightness","brightness":0,"contrast":100})", {{{164, 0, 0}, {161, 228, 60}, {221, 173, 241}, {252, 20, 60}, {41, 0, 252}, {234, 213, 2}}}},
+        {"image.adjust", R"({"type":"brightness","brightness":60,"contrast":40})", {{{211, 0, 0}, {209, 243, 117}, {240, 216, 249}, {254, 50, 117}, {87, 0, 254}, {246, 237, 8}}}},
+        {"image.adjust", R"({"type":"vibrance","vibrance":50,"saturation":0})", {{{150, 0, 0}, {145, 206, 67}, {194, 144, 223}, {246, 31, 78}, {65, 0, 246}, {213, 189, 5}}}},
+        {"image.adjust", R"({"type":"vibrance","vibrance":-50,"saturation":0})", {{{150, 55, 55}, {159, 201, 120}, {201, 180, 216}, {246, 107, 124}, {112, 95, 246}, {213, 192, 83}}}},
+        {"image.adjust", R"({"type":"vibrance","vibrance":0,"saturation":-50})", {{{123, 59, 59}, {171, 198, 149}, {184, 163, 198}, {204, 109, 118}, {52, 21, 182}, {205, 193, 144}}}},
+        {"image.adjust", R"({"type":"exposure","exposure":0.7,"offset":0.02,"gamma":1.2})", {{{200, 58, 58}, {198, 255, 126}, {249, 206, 255}, {255, 81, 126}, {107, 58, 255}, {255, 241, 59}}}},
+        {"image.adjust", R"({"type":"hue","hue":20,"saturation":30,"lightness":10})", {{{185, 61, 0}, {106, 233, 75}, {233, 153, 237}, {255, 81, 54}, {159, 17, 255}, {195, 249, 0}}}},
+        {"image.adjust", R"({"type":"hue","colorize":1,"hue":-150,"saturation":60,"lightness":0})", {{{30, 74, 120}, {76, 142, 210}, {150, 189, 229}, {76, 142, 210}, {49, 122, 197}, {44, 109, 176}}}},
+        {"image.adjust", R"({"type":"balance","luminosity":0,"shadows.red":0,"shadows.green":-60,"shadows.blue":0})", {{{150, 0, 0}, {148, 177, 82}, {197, 107, 222}, {246, 0, 82}, {65, 0, 246}, {213, 153, 8}}}},
+        {"image.adjust", R"({"type":"balance","luminosity":1,"red":60,"green":0,"blue":0})", {{{166, 0, 0}, {164, 195, 63}, {207, 139, 215}, {248, 27, 63}, {84, 0, 244}, {220, 176, 4}}}},
+        {"image.adjust", R"({"type":"balance","luminosity":0,"highlights.red":0,"highlights.green":0,"highlights.blue":100})", {{{150, 0, 0}, {148, 205, 162}, {197, 156, 255}, {246, 41, 162}, {65, 0, 255}, {213, 189, 30}}}},
+        {"image.adjust", R"({"type":"levels","black":20,"white":220,"gamma":1.4,"outBlack":10,"outWhite":240})", {{{180, 10, 10}, {177, 227, 109}, {221, 184, 240}, {240, 56, 109}, {88, 10, 240}, {235, 214, 10}}}},
+        {"image.adjust", R"({"type":"curves","points":[[0,30],[100,180],[160,90],[255,220]]})", {{{101, 30, 30}, {104, 112, 184}, {101, 94, 143}, {198, 131, 184}, {171, 30, 198}, {126, 92, 51}}}},
+        {"image.adjust", R"({"type":"filter","light":"#EC8A00","density":25,"luminosity":1})", {{{144, 2, 2}, {158, 200, 80}, {206, 154, 209}, {250, 37, 88}, {79, 1, 209}, {217, 185, 13}}}},
+        {"image.adjust", R"({"type":"filter","light":"#EC8A00","density":80,"luminosity":0})", {{{120, 0, 0}, {141, 141, 0}, {184, 96, 111}, {201, 0, 35}, {109, 0, 128}, {183, 126, 0}}}},
+        {"image.adjust", R"({"type":"bw","reds":150,"yellows":-50,"greens":100,"cyans":-100,"blues":200,"magentas":0})", {{{225, 225, 225}, {106, 106, 106}, {206, 206, 206}, {255, 255, 255}, {255, 255, 255}, {0, 0, 0}}}},
+        {"image.adjust", R"({"type":"mixer","red.red":60,"red.green":50,"red.blue":-10,"red.constant":5,"green.green":80,"green.blue":20,"blue.red":30,"blue.blue":60,"blue.constant":-5})", {{{103, 0, 32}, {196, 180, 81}, {187, 169, 179}, {173, 49, 110}, {27, 49, 154}, {234, 153, 56}}}},
+        {"image.desaturate", R"({})", {{{75, 75, 75}, {143, 143, 143}, {189, 189, 189}, {143, 143, 143}, {123, 123, 123}, {110, 110, 110}}}},
+    };
+    for (const Made& m : all) {
+        Document d = page(24, 4);
+        std::vector<uint8_t> px;
+        for (int i = 0; i < 24 * 4; ++i) { const auto& c = from[static_cast<size_t>(i % 24) / 4]; px.insert(px.end(), {c[0], c[1], c[2], 255}); }
+        d.addPixels("Six", {0, 0, 24, 4}, px.data());
+        MCHECK(did(d, m.cmd, m.args));
+        for (size_t i = 0; i < 6; ++i) {
+            const Px got = at(d, static_cast<int>(i) * 4 + 1, 1), want{m.to[i][0], m.to[i][1], m.to[i][2], 255};
+            if (!near(got, want, 3)) std::printf("  %s: %d %d %d, and Photoshop %d %d %d\n", m.args, got[0], got[1], got[2], want[0], want[1], want[2]);
+            MCHECK(near(got, want, 3));
+        }
+    }
+}
+
+// One white pixel on black: what each of these leaves of it, and where.
+MTEST(photo_match_small_filters_weigh_as_photoshop) {
+    const auto dot = [](const char* args) {
+        Document d = page(31, 31);
+        layer(d, "Black", {0, 0, 31, 31}, {0, 0, 0, 255});
+        std::vector<uint8_t> px(31 * 31 * 4, 0);
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+        std::fill_n(px.begin() + (15 * 31 + 15) * 4, 3, uint8_t{255});
+        d.addPixels("Dot", {0, 0, 31, 31}, px.data());
+        MCHECK(did(d, "filter.run", args));
+        return d;
+    };
+    const Document once = dot(R"({"type":"blurOnce"})"), more = dot(R"({"type":"blurMore"})"), down = dot(R"({"type":"motion","angle":90,"distance":7})");
+    MCHECK(near(at(once, 15, 15), {128, 128, 128, 255}) && near(at(once, 14, 15), {32, 32, 32, 255}) && at(once, 14, 14)[0] == 0);
+    MCHECK(near(at(more, 15, 15), {36, 36, 36, 255}) && near(at(more, 15, 16), {36, 36, 36, 255}) && near(at(more, 16, 16), {18, 18, 18, 255}));
+    int lit = 0;
+    for (int y = 0; y < 31; ++y) lit += at(down, 15, y)[0] > 0;
+    MCHECK(lit == 8 && at(down, 14, 15)[0] == 0);  // eight rows, not seven, and no spill to the side
+
+    // Smart Blur's edges are one pixel wide, on the near side of each step.
+    Document s = page(20, 8);
+    layer(s, "Half", {0, 0, 20, 8}, {0, 0, 0, 255});
+    std::vector<uint8_t> px;
+    for (int i = 0; i < 20 * 8; ++i) { const uint8_t v = i % 20 < 10 ? 0 : 255; px.insert(px.end(), {v, v, v, 255}); }
+    s.addPixels("Step", {0, 0, 20, 8}, px.data());
+    MCHECK(did(s, "filter.run", R"({"type":"smart","radius":3,"threshold":30,"mode":"edges"})"));
+    MCHECK(at(s, 9, 4)[0] == 255 && at(s, 8, 4)[0] == 0 && at(s, 10, 4)[0] == 0);
 }

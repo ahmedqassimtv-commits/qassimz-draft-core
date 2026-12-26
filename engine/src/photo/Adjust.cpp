@@ -79,6 +79,71 @@ void brighten(float& r, float& g, float& b, float to) {
     if (hi > 1) { const float k = (1 - y) / std::max(1e-6f, hi - y); r = y + (r - y) * k; g = y + (g - y) * k; b = y + (b - y) * k; }
     r = clamp01(r); g = clamp01(g); b = clamp01(b);
 }
+// The light a value stands for, and back: some adjustments are sums of light, not of values.
+struct Light {
+    std::array<float, 1026> to{};
+    std::array<float, 4098> from{};
+    Light() {
+        for (size_t i = 0; i < to.size(); ++i) { const double v = static_cast<double>(i) / 1024; to[i] = static_cast<float>(v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4)); }
+        for (size_t i = 0; i < from.size(); ++i) { const double r = static_cast<double>(i) / 4096, v = r * r; from[i] = static_cast<float>(v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055); }
+    }
+};
+const Light kLight;
+template <size_t N> float along(const std::array<float, N>& t, float at) { const auto i = static_cast<size_t>(at); return t[i] + (t[i + 1] - t[i]) * (at - static_cast<float>(i)); }
+inline float light(float v) { return along(kLight.to, clamp01(v) * 1024); }
+inline float value(float l) { return along(kLight.from, std::sqrt(clamp01(l)) * 4096); }  // evenly in the root, so the dark end is as fine
+
+// Vibrance: colours move towards or away from grey by how much colour they have, in light. The form and its numbers were
+// fitted to what Photoshop 28 makes of 40,000 colours; it is within one step of it on average (tools/fotodraft).
+void vibrance(float& r, float& g, float& b, float amount) {
+    const float hi = std::max({r, g, b}), lo = std::min({r, g, b}), d = hi - lo;
+    if (d <= 0 || amount == 0) return;
+    const float s = d / hi, t = 1 - s;
+    float now, k;
+    if (amount < 0) {
+        const float u = -amount, part = clamp01(0.2492f + t * (1.1085f + t * (-0.1505f - 0.2593f * t)));
+        now = s * clamp01(1 - part * (u + 0.0586f * u * (1 - u)));
+        k = 1.75f * u * s * t;
+    } else {
+        // Skin is spared: reds and oranges move less.
+        const float h = hi == r ? (g >= b ? (g - b) / d : 6 + (g - b) / d) : hi == g ? 2 + (b - r) / d : 4 + (r - g) / d;
+        constexpr float least = 0.8318f;
+        const float u = amount * (h <= 0.5f ? least : h < 5.0f / 6 ? least + (1 - least) * (h - 0.5f) * 3 : h > 5 ? 1 - (1 - least) * (h - 5) : 1.0f);
+        now = std::min(1.0f, s * (1 + u * (0.8892f * s * t + 1.5829f * std::pow(1 - hi, 0.8452f) * std::pow(t, 2.0822f))));
+        k = -0.4945f * u * s * t;
+    }
+    const float top = hi * (1 - k * (1 - hi)), low = top * (1 - now), by = (top - low) / d;
+    r = low + (r - lo) * by;
+    g = low + (g - lo) * by;
+    b = low + (b - lo) * by;
+}
+
+// What Brightness makes of every eighth value from 0 to 255, for some of its settings: read off Photoshop 28. Between two
+// settings it is between their curves.
+struct Brighter { float amount; std::array<float, 33> to; };
+constexpr std::array<Brighter, 9> kBrighter{{
+    {-150, {0, 3, 6, 9, 12, 16, 19, 22, 25, 28, 31, 34, 37, 40, 44, 47, 50, 53, 56, 60, 63, 67, 71, 75, 79, 85, 90, 97, 106, 116, 131, 156, 255}},
+    {-100, {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64, 68, 73, 77, 82, 87, 92, 98, 104, 111, 118, 127, 136, 147, 160, 177, 204, 255}},
+    {-50, {0, 6, 12, 18, 23, 29, 35, 41, 47, 53, 58, 64, 70, 76, 82, 88, 93, 99, 105, 112, 118, 125, 132, 140, 148, 156, 165, 175, 186, 198, 212, 230, 255}},
+    {-20, {0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 71, 78, 85, 92, 99, 106, 113, 120, 127, 134, 141, 148, 156, 163, 171, 179, 187, 196, 205, 215, 227, 240, 255}},
+    {0, {0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 255}},
+    {20, {0, 9, 18, 27, 36, 45, 54, 64, 73, 82, 91, 100, 109, 118, 127, 136, 145, 154, 163, 172, 181, 189, 197, 205, 212, 220, 226, 233, 238, 243, 248, 252, 255}},
+    {50, {0, 11, 22, 33, 44, 55, 66, 77, 88, 99, 110, 121, 132, 142, 152, 162, 171, 180, 188, 196, 203, 210, 217, 223, 228, 233, 238, 242, 246, 249, 251, 254, 255}},
+    {100, {0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 149, 161, 173, 184, 193, 202, 209, 216, 222, 227, 232, 236, 240, 243, 245, 247, 249, 250, 252, 253, 253, 254, 255}},
+    {150, {0, 21, 41, 62, 82, 103, 124, 144, 162, 179, 193, 205, 214, 222, 229, 234, 239, 242, 245, 247, 249, 250, 251, 252, 253, 253, 254, 254, 254, 255, 255, 255, 255}},
+}};
+float brighter(float amount, float v) {  // v: 0..255
+    size_t k = 1;
+    while (k + 1 < kBrighter.size() && kBrighter[k].amount < amount) ++k;
+    const auto on = [v](const Brighter& b) {  // a smooth line through its points
+        std::array<std::pair<float, float>, 33> p;
+        for (size_t i = 0; i < 33; ++i) p[i] = {std::min(255.0f, static_cast<float>(i) * 8), b.to[i]};
+        return curveAt(p, v);
+    };
+    const float t = std::clamp((amount - kBrighter[k - 1].amount) / (kBrighter[k].amount - kBrighter[k - 1].amount), 0.0f, 1.0f);
+    return on(kBrighter[k - 1]) * (1 - t) + on(kBrighter[k]) * t;
+}
+
 // Between two stops of a gradient: slower next to them, as Photoshop's are.
 inline float eased(float u) { return 0.5f * u + 0.5f * u * u * (3 - 2 * u); }
 constexpr std::array<const char*, 6> kHues{"reds", "yellows", "greens", "cyans", "blues", "magentas"};
@@ -158,31 +223,18 @@ Adjuster::Adjuster(const Adjustment& a) {
             for (int i = 0; i <= 1024; ++i) m_table[static_cast<size_t>(c)][static_cast<size_t>(i)] = clamp01(f(c, static_cast<float>(i) / 1024.0f));
     };
     if (a.type == "brightness") {
-        const float g = std::exp2(-num("brightness") / 100), k = num("contrast") / 100;
+        const float k = num("contrast") / 100;
         if (num("legacy") >= 0.5f) {
             // The old way: everything moves by the same amount, then spreads from the middle.
             const float add = num("brightness") / 255, slope = k >= 1 ? 1000.0f : k > 0 ? 1 / (1 - k) : 1 + k;
-            constexpr float mid = 127.0f / 255;
+            const float mid = a.middle;
             table([&](int, float v) { return k > 0 ? (v + add - mid) * slope + mid : (v - mid) * slope + mid + add; });
-        } else if (g != 1.0f || k != 0.0f) {
-            // Contrast lifts one side of the middle and lowers the other by 25 levels at most; brightness then slides the
-            // curve along the other diagonal, so black and white stay where they are.
+        } else if (num("brightness") != 0 || k != 0.0f) {
+            // Brightness first, black and white where they are. Contrast then lifts one side of the middle and lowers the
+            // other by 25 levels at most.
             const std::array<std::pair<float, float>, 4> bend{{{0, 0}, {63, 63 - 25 * k}, {191, 191 + 25 * k}, {255, 255}}};
-            const float b = num("brightness") / 150, ab = std::fabs(b);
-            std::array<float, 1025> in{}, out{};
-            for (int i = 0; i <= 1024; ++i) {
-                const float v = static_cast<float>(i) / 1024;
-                const float lift = b * v * (1 - v) * 0.5f * (ab * (1.65f * std::pow(v, 0.35f) - std::pow(v, 10.0f)) + (1 - ab) * (1.96f * std::pow(v, 0.4f) + std::pow(v, 4.0f)) + std::pow(v, 1.25f));
-                in[static_cast<size_t>(i)] = v - lift;
-                out[static_cast<size_t>(i)] = curveAt(bend, v * 255) / 255 + lift;
-            }
-            table([&](int, float v) {
-                const auto at = std::ranges::upper_bound(in, v);
-                if (at == in.begin()) return out.front();
-                if (at == in.end()) return out.back();
-                const auto n = static_cast<size_t>(at - in.begin());
-                return out[n - 1] + (out[n] - out[n - 1]) * (v - in[n - 1]) / std::max(1e-6f, in[n] - in[n - 1]);
-            });
+            const float lift = num("brightness");
+            table([&](int, float v) { return clamp01(curveAt(bend, brighter(lift, v * 255)) / 255); });
         }
     } else if (a.type == "levels") {
         struct Level { float lo, hi, g, o0, o1; };
@@ -200,8 +252,22 @@ Adjuster::Adjuster(const Adjustment& a) {
         const float k = std::exp2(num("exposure")), o = num("offset"), g = 1 / num("gamma");
         table([&](int, float v) { return std::pow(std::max(0.0f, std::pow(v, 2.2f) * k + o), g / 2.2f); });
     } else if (a.type == "balance") {
-        for (const std::string part : {"shadows.", "", "highlights."}) for (const char* c : {"red", "green", "blue"}) m_more.push_back(num(part + c) / 100);
-        if (std::ranges::any_of(m_more, [](float v) { return v != 0; })) { m_way = Way::Balance; m_n = {num("luminosity")}; }
+        // Levels of its own for each channel: the shadows move where black is, the highlights where white is, the midtones
+        // the bend between. To keep the light, all three are first moved so that none, or none on the whole, gains by it.
+        std::array<std::array<float, 3>, 3> by{};
+        const std::array<const char*, 3> parts{"shadows.", "", "highlights."}, names{"red", "green", "blue"};
+        for (size_t p = 0; p < 3; ++p) for (size_t c = 0; c < 3; ++c) by[p][c] = num(std::string(parts[p]) + names[c]);
+        const bool keep = num("luminosity") >= 0.5f;
+        if (keep)
+            for (size_t p = 0; p < 3; ++p) {
+                const float hi = std::max({by[p][0], by[p][1], by[p][2]}), lo = std::min({by[p][0], by[p][1], by[p][2]});
+                for (float& v : by[p]) v -= p == 0 ? hi : p == 2 ? lo : (hi + lo) / 2;
+            }
+        std::array<std::array<float, 3>, 3> level{};  // black, white, bend
+        for (size_t c = 0; c < 3; ++c)
+            level[c] = {std::max(0.0f, -by[0][c]) / 255, 1 - std::max(0.0f, by[2][c]) / 255, std::exp2(-(by[1][c] + (keep ? 0 : (by[0][c] + by[2][c]) / 2)) / 100)};
+        if (level != std::array<std::array<float, 3>, 3>{{{0, 1, 1}, {0, 1, 1}, {0, 1, 1}}})
+            table([&](int c, float v) { const auto& l = level[static_cast<size_t>(c)]; return std::pow(clamp01((v - l[0]) / (l[1] - l[0])), l[2]); });
     } else if (a.type == "invert") {
         table([](int, float v) { return 1 - v; });
     } else if (a.type == "posterize") {
@@ -229,7 +295,9 @@ Adjuster::Adjuster(const Adjustment& a) {
     } else if (a.type == "filter") {
         m_way = Way::Filter;
         m_n = {num("density") / 100, num("luminosity")};
-        m_a = unit(a.light);
+        const auto c = unit(a.light);
+        const float R = light(c[0]), G = light(c[1]), B = light(c[2]), k = m_n[0];
+        m_b = {1 - k + k * (0.4360747f * R + 0.3850649f * G + 0.1430804f * B) / 0.96422f, 1 - k + k * (0.2225045f * R + 0.7168786f * G + 0.0606169f * B), 1 - k + k * (0.0139322f * R + 0.0971045f * G + 0.7141733f * B) / 0.82521f};
     } else if (a.type == "threshold") {
         m_way = Way::Threshold;
         m_n = {(num("level") - 0.5f) / 255};
@@ -288,10 +356,13 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
             b = look(2, b);
             return;
         case Way::Vibrance: {
-            const float y = grey(r, g, b), sat = std::max({r, g, b}) - std::min({r, g, b}), k = (1 + m_n[1]) * (1 + m_n[0] * (1 - sat));
-            r = clamp01(y + (r - y) * k);
-            g = clamp01(y + (g - y) * k);
-            b = clamp01(y + (b - y) * k);
+            float R = light(r), G = light(g), B = light(b);
+            vibrance(R, G, B, m_n[0]);
+            if (const float k = 1 + m_n[1]; k != 1) {  // away from the grey as light as it; blue hardly counts
+                const float y = 0.28804f * R + 0.71187f * G + 0.00009f * B;
+                R = y + (R - y) * k; G = y + (G - y) * k; B = y + (B - y) * k;
+            }
+            r = value(R); g = value(G); b = value(B);
             return;
         }
         case Way::Hue:
@@ -306,10 +377,12 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
             return;
         }
         case Way::Filter: {
-            const float k = m_n[0], y = grey(r, g, b);
-            r *= 1 - k + k * m_a[0];
-            g *= 1 - k + k * m_a[1];
-            b *= 1 - k + k * m_a[2];
+            // Light through coloured glass: each of X, Y and Z is let through by as much as the colour has of it.
+            const float y = grey(r, g, b), R = light(r), G = light(g), B = light(b);
+            const float X = (0.4360747f * R + 0.3850649f * G + 0.1430804f * B) * m_b[0], Y = (0.2225045f * R + 0.7168786f * G + 0.0606169f * B) * m_b[1], Z = (0.0139322f * R + 0.0971045f * G + 0.7141733f * B) * m_b[2];
+            r = value(3.1338561f * X - 1.6168667f * Y - 0.4906146f * Z);
+            g = value(-0.9787684f * X + 1.9161415f * Y + 0.0334540f * Z);
+            b = value(0.0719453f * X - 0.2289914f * Y + 1.4052427f * Z);
             if (m_n[1] >= 0.5f) brighten(r, g, b, y);
             return;
         }
@@ -329,15 +402,6 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
             r = p[0] + (p[3] - p[0]) * t;
             g = p[1] + (p[4] - p[1]) * t;
             b = p[2] + (p[5] - p[2]) * t;
-            return;
-        }
-        case Way::Balance: {
-            // How much of a tone a pixel is follows its lightness; each tone pulls the channels its own way.
-            const float l = (std::max({r, g, b}) + std::min({r, g, b})) / 2, was = grey(r, g, b);
-            const float low = clamp01((l - 0.333f) / -0.25f + 0.5f) * 0.7f, high = clamp01((l + 0.333f - 1) / 0.25f + 0.5f) * 0.7f, mid = clamp01((l - 0.333f) / 0.25f + 0.5f) * clamp01((l + 0.333f - 1) / -0.25f + 0.5f) * 0.7f;
-            float* const c[3] = {&r, &g, &b};
-            for (size_t i = 0; i < 3; ++i) *c[i] = clamp01(*c[i] + m_more[i] * low + m_more[3 + i] * mid + m_more[6 + i] * high);
-            if (m_n[0] >= 0.5f) brighten(r, g, b, was);
             return;
         }
         case Way::Mixer: {

@@ -80,7 +80,7 @@ void warp(const Source& in, const Rect& r, std::span<uint8_t> out, Edge e, Fn&& 
 }
 template <typename Fn>  // the same round the middle: fn(dx, dy, radius) with the edge at 1; outside it nothing moves
 void round(const Source& in, const Rect& r, std::span<uint8_t> out, Fn&& from) {
-    const float hw = r.w / 2.0f, hh = r.h / 2.0f, cx = r.x + hw - 0.5f, cy = r.y + hh - 0.5f;
+    const float hw = r.w / 2.0f, hh = r.h / 2.0f, cx = r.x + hw, cy = r.y + hh;  // the middle as Photoshop counts it: half a pixel on
     warp(in, r, out, Edge::Repeat, [&](float x, float y) -> Point {
         const float dx = (x - cx) / hw, dy = (y - cy) / hh, d = std::sqrt(dx * dx + dy * dy);
         if (d >= 1 || d < 1e-6f) return {x, y};
@@ -240,6 +240,10 @@ const std::vector<FilterType>& list() {
         {"clouds", "Clouds", {}, true},
         {"differenceClouds", "Difference Clouds", {}, true},
         {"fibers", "Fibers", {{"variance", "Variance", 1, 64, 16, "", {}}, {"strength", "Strength", 1, 64, 4, "", {}}, {"pattern", "Random pattern", 1, 999, 1, "", {}}}, true},
+        {"blurOnce", "Blur", {}},
+        {"blurMore", "Blur More", {}},
+        {"sharpenOnce", "Sharpen", {}},
+        {"sharpenMore", "Sharpen More", {}},
         {"sharpenEdges", "Sharpen Edges", {}},
         {"diffuse", "Diffuse", {{"mode", "Mode", 0, 0, 0, "", {{"normal", "Normal"}, {"darken", "Darken only"}, {"lighten", "Lighten only"}, {"anisotropic", "Anisotropic"}}}}},
         {"emboss", "Emboss", {{"angle", "Angle", -360, 360, 135, "\u00B0", {}}, {"height", "Height", 1, 100, 3, "px", {}}, {"amount", "Amount", 1, 500, 100, "%", {}}}},
@@ -335,14 +339,14 @@ void extremes(const Source& in, const Rect& r, int radius, bool most, bool disc,
 }
 
 void radialBlur(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out) {
-    const float cx = r.x + static_cast<float>(f.number("x") / 100) * r.w - 0.5f, cy = r.y + static_cast<float>(f.number("y") / 100) * r.h - 0.5f;
+    const float cx = r.x + static_cast<float>(f.number("x") / 100) * r.w, cy = r.y + static_cast<float>(f.number("y") / 100) * r.h;
     const float amount = static_cast<float>(f.number("amount"));
     const bool spin = f.word("method") == "spin", draft = f.word("quality") == "draft";
     const int most = draft ? 12 : f.word("quality") == "best" ? 512 : 48;
     rows(r.h, [&](int y) {
         for (int x = 0; x < r.w; ++x) {
             const float dx = r.x + x - cx, dy = r.y + y - cy, far = std::sqrt(dx * dx + dy * dy);
-            const float arc = spin ? amount * 0.5f * kPi / 180 : amount / 200;  // the whole turn, or how much of the way in and out
+            const float arc = spin ? amount * kPi / 180 : amount / 200;  // the whole turn, or how much of the way in and out
             const int n = std::clamp(static_cast<int>(std::ceil(far * arc)) + 1, 1, most);
             const float shake = draft ? chance(r.x + x, r.y + y, f.seed) - 0.5f : 0.0f;
             Px s{};
@@ -372,7 +376,7 @@ void waves(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> 
         std::vector<float> m(static_cast<size_t>(size));
         for (int g = 0; g < n; ++g) {
             const float length = l0 + (l1 - l0) * chance(g, 1, pattern + which), high = h0 + (h1 - h0) * chance(g, 2, pattern + which), start = chance(g, 3, pattern + which);
-            for (int i = 0; i < size; ++i) m[static_cast<size_t>(i)] += wave(static_cast<float>(i) / length + start) * high * scale / static_cast<float>(n);
+            for (int i = 0; i < size; ++i) m[static_cast<size_t>(i)] += wave(static_cast<float>(i) / (2 * length) + start) * high * scale * 0.81f / static_cast<float>(n);  // a length is from one crest to the next hollow
         }
         return m;
     };
@@ -393,7 +397,7 @@ void halftone(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
         s[i] = std::sin(a);
     }
     std::vector<uint8_t> soft(static_cast<size_t>(r.w) * r.h * 4);
-    boxBlur(in, r, std::max(1, static_cast<int>(cell / 2)), soft);
+    boxBlur(in, r, std::max(1, static_cast<int>(cell * 0.75f)), soft);
     each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
         if (!p[3]) return;
         const float px = static_cast<float>(x - r.x), py = static_cast<float>(y - r.y);
@@ -405,7 +409,7 @@ void halftone(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
                     const float gu = std::floor(u) + 0.5f + static_cast<float>(i), gv = std::floor(v) + 0.5f + static_cast<float>(j);
                     const float qx = (gu * c[k] - gv * s[k]) * cell, qy = (gu * s[k] + gv * c[k]) * cell;
                     const int sx = std::clamp(static_cast<int>(std::lround(qx)), 0, r.w - 1), sy = std::clamp(static_cast<int>(std::lround(qy)), 0, r.h - 1);
-                    const float dark = 1 - soft[(static_cast<size_t>(sy) * r.w + sx) * 4 + k] / 255.0f, size = cell * std::sqrt(dark / kPi) * (1 + 0.2533f * dark * dark * dark * dark);  // as much of the square as it is dark, and all of it at black
+                    const float dark = 1 - soft[(static_cast<size_t>(sy) * r.w + sx) * 4 + k] / 255.0f, size = cell * 0.97f * std::sqrt(dark / kPi) * (1 + 0.2533f * dark * dark * dark * dark);  // as much of the square as it is dark, and all of it at black
                     if (size > 0.3f) ink = std::max(ink, std::clamp(size - std::hypot(px - qx, py - qy) + 0.5f, 0.0f, 1.0f));
                 }
             o[k] = to8(255 * (1 - ink));
@@ -416,7 +420,7 @@ void halftone(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
 void crystals(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out, bool dots) {
     const int cell = whole(f.number("cell"));
     const Strewn seeds{cell, f.seed};
-    const int gx0 = floorDiv(r.x, cell) - 1, gy0 = floorDiv(r.y, cell) - 1, gw = floorDiv(r.right(), cell) + 2 - gx0, gh = floorDiv(r.bottom(), cell) + 2 - gy0;
+    const int gx0 = floorDiv(r.x, cell) - 1, gy0 = floorDiv(r.y, cell) - 1, gw = floorDiv(r.right(), cell) + 2 - gx0;
     std::vector<uint32_t> of(static_cast<size_t>(r.w) * r.h);
     std::vector<float> far(dots ? of.size() : 0);
     rows(r.h, [&](int y) {
@@ -428,18 +432,22 @@ void crystals(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
             if (dots) far[i] = d;
         }
     });
-    std::vector<Sum> sums(static_cast<size_t>(gw) * gh);
-    for (int y = 0; y < r.h; ++y)
-        for (int x = 0; x < r.w; ++x) gather(sums[of[static_cast<size_t>(y) * r.w + x]], in.at(r.x + x, r.y + y));
+    const auto colour = [&](uint32_t which) {  // a cell takes the colour under its seed, not the mean of what it covers
+        const auto at = seeds.of(gx0 + static_cast<int>(which) % gw, gy0 + static_cast<int>(which) / gw);
+        return load(in.at(std::clamp(whole(at[0]), r.x, r.right() - 1), std::clamp(whole(at[1]), r.y, r.bottom() - 1)));
+    };
     const float size = static_cast<float>(cell) * 0.56f;
     each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
         const size_t i = static_cast<size_t>(y - r.y) * r.w + (x - r.x);
-        const Px c = mean(sums[of[i]]);
+        const Px c = colour(of[i]);
         if (!dots) { store(c, o); return; }
         if (!p[3]) return;
-        // A dab of the colour there, a little lighter or darker than its neighbours, on the background colour.
-        const float k = std::clamp(size - far[i] + 0.5f, 0.0f, 1.0f), shade = (static_cast<float>(mixed(of[i], 9, f.seed) >> 24) / 255.0f - 0.5f) * 24;
-        for (size_t j = 0; j < 3; ++j) o[j] = to8(f.back[j] + ((c[3] > 0 ? c[j] * 255 / c[3] : 0) + shade - f.back[j]) * k);
+        // A dab of the colour there, each channel of it a little off, on the background colour.
+        const float k = std::clamp(size - far[i] + 0.5f, 0.0f, 1.0f);
+        for (size_t j = 0; j < 3; ++j) {
+            const float shade = (static_cast<float>(mixed(of[i], static_cast<uint32_t>(j) + 9, f.seed) >> 24) / 255.0f - 0.5f) * 90;
+            o[j] = to8(f.back[j] + (std::clamp((c[3] > 0 ? c[j] * 255 / c[3] : 0) + shade, 0.0f, 255.0f) - f.back[j]) * k);
+        }
     });
 }
 
@@ -467,36 +475,42 @@ void tiles(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> 
     const int size = std::max(1, r.h / whole(f.number("count"))), far = whole(size * f.number("offset") / 100);
     for (int ty = 0; ty * size < r.h; ++ty)
         for (int tx = 0; tx * size < r.w; ++tx) {
+            // A tile slides inside its own square, a pixel smaller than it, so a line of what is behind shows round every one.
             const int dx = whole((chance(tx, ty, f.seed) * 2 - 1) * static_cast<float>(far)), dy = whole((chance(tx, ty, f.seed + 9) * 2 - 1) * static_cast<float>(far));
+            const Rect own{tx * size, ty * size, std::max(1, size - 1), std::max(1, size - 1)};
             for (int y = ty * size; y < std::min(r.h, (ty + 1) * size); ++y)
                 for (int x = tx * size; x < std::min(r.w, (tx + 1) * size); ++x)
-                    if (x + dx >= 0 && x + dx < r.w && y + dy >= 0 && y + dy < r.h) std::copy_n(in.at(r.x + x, r.y + y), 4, out.data() + (static_cast<size_t>(y + dy) * r.w + x + dx) * 4);
+                    if (x + dx >= own.x && x + dx < own.right() && y + dy >= own.y && y + dy < own.bottom() && x + dx < r.w && y + dy < r.h) std::copy_n(in.at(r.x + x, r.y + y), 4, out.data() + (static_cast<size_t>(y + dy) * r.w + x + dx) * 4);
         }
 }
 
 void wind(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out) {
+    // What is lighter drags over what is darker down the line: each pixel is made from the one before it. Wind lets go of
+    // it slowly, Blast all at once, and Stagger moves the whole line.
     const std::string_view how = f.word("method");
     const int way = f.word("from") == "right" ? -1 : 1;  // where it blows to
     rows(r.h, [&](int y) {
         uint8_t* line = out.data() + static_cast<size_t>(y) * r.w * 4;
-        for (int x = 0; x < r.w; ++x) std::copy_n(in.at(r.x + x, r.y + y), 4, line + static_cast<size_t>(x) * 4);
+        const int row = r.y + y, back = how == "stagger" ? 20 + static_cast<int>(chance(row, 0, f.seed) * 34) : 0;
+        Px held = load(in.at(r.x + (way > 0 ? 0 : r.w - 1) - way * (back + 1), row));
+        float hold = 0, bright = -1;
         for (int i = 0; i < r.w; ++i) {
-            const int x = way < 0 ? i : r.w - 1 - i;
-            const uint8_t *p = in.at(r.x + x, r.y + y), *next = in.at(r.x + x + way, r.y + y);
-            // It takes colour off the edges it blows over: from a pixel to a darker, or clearer, one.
-            if (lum(p) * p[3] / 255 - lum(next) * next[3] / 255 < 24) continue;
-            const float luck = chance(r.x + x, r.y + y, f.seed);
-            const int length = how == "blast" ? 12 + static_cast<int>(luck * 60) : how == "stagger" ? static_cast<int>(luck * luck * 40) : static_cast<int>(luck * luck * 32);
-            for (int k = 1; k <= length; ++k) {
-                const int at = x + way * k;
-                if (at < 0 || at >= r.w) break;
-                const float fade = how == "blast" ? 0.9f * (1 - static_cast<float>(k) / static_cast<float>(length + 1) * 0.6f) : how == "stagger" ? (k % 7 < 4 ? 0.8f : 0.15f) : 1 - static_cast<float>(k) / static_cast<float>(length + 1);
-                uint8_t* o = line + static_cast<size_t>(at) * 4;
-                Px c{};
-                add(c, load(o), 1 - fade);
-                add(c, load(p), fade);
-                if (c[0] + c[1] + c[2] + c[3] > o[3] * (o[0] + o[1] + o[2]) / 255.0f + o[3]) store(c, o);
+            const int x = way > 0 ? i : r.w - 1 - i;
+            const uint8_t* p = in.at(r.x + x - way * back, row);
+            uint8_t* o = line + static_cast<size_t>(x) * 4;
+            if (back > 0) { std::copy_n(p, 4, o); continue; }
+            const float light = lum(p) * p[3] / 255, luck = chance(r.x + x, row, f.seed);
+            if (bright > light + 0.5f) {
+                if (how == "blast") hold = luck < 0.1f ? 0.0f : 1.0f;
+                else if (hold <= 0 || luck < 0.2f) { const float k = chance(row, r.x + x, f.seed + 5); hold = 1 - 0.5f * k * k; }
+            } else {
+                hold = 0;
             }
+            Px c = load(p);
+            if (hold > 0) { for (size_t k = 0; k < 4; ++k) c[k] += (held[k] - c[k]) * hold; }
+            held = c;
+            bright = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+            if (hold > 0) store(c, o); else std::copy_n(p, 4, o);
         }
     });
 }
@@ -508,9 +522,10 @@ void mezzotint(const Filter& f, const Source& in, const Rect& r, std::span<uint8
     const int dot = kind == "coarseDots" ? 3 : kind == "grainyDots" ? 2 : 1;
     each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
         if (!p[3]) return;
-        for (size_t k = 0; k < 3; ++k) {
-            const auto seed = f.seed + static_cast<uint32_t>(k) * 31;
-            float t;
+        // One chance for the three channels, and never a sure one: black still has its white grains.
+        float t;
+        {
+            const uint32_t seed = f.seed;
             if (lines || strokes) {  // the same chance along a line, which starts somewhere else in every row
                 const int row = strokes ? y + x : y, along = strokes ? x - y : x;
                 t = chance(floorDiv(along + static_cast<int>(chance(row, 0, seed) * static_cast<float>(length)), length), row, seed);
@@ -518,20 +533,47 @@ void mezzotint(const Filter& f, const Source& in, const Rect& r, std::span<uint8
                 t = chance(floorDiv(x, dot), floorDiv(y, dot), seed);
                 if (kind == "mediumDots") t = (t + chance(x + 1, y, seed)) / 2;
             }
-            o[k] = p[k] > t * 254 ? 255 : 0;
         }
+        for (size_t k = 0; k < 3; ++k) o[k] = 0.15f + 0.7f * p[k] / 255 > t ? 255 : 0;
     });
 }
 
 void surface(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t> out, bool hard) {
     const auto t = static_cast<float>(f.number("threshold")) * (hard ? 2.55f : 2.5f);
-    const std::string_view mode = hard ? f.word("mode") : std::string_view();
-    if (mode == "edges" || mode == "overlay") {
+    if (hard) {
+        // Smart Blur: the mean of what is near and whose channels are all within the threshold. A wide one looks at some of
+        // what is near, not all of it.
+        const std::string_view mode = f.word("mode");
+        const int radius = std::max(1, whole(f.number("radius"))), step = 1 + (radius - 1) / 8, reach = radius * radius;
+        const auto soft = [&](int x, int y) {
+            const uint8_t* p = in.at(x, y);
+            std::array<float, 3> s{};
+            float all = 0;
+            for (int j = -(radius / step) * step; j <= radius; j += step)
+                for (int i = -(radius / step) * step; i <= radius; i += step) {
+                    const uint8_t* q = in.at(x + i, y + j);
+                    if (i * i + j * j > reach || !q[3] || static_cast<float>(std::max({std::abs(q[0] - p[0]), std::abs(q[1] - p[1]), std::abs(q[2] - p[2])})) > t) continue;
+                    for (size_t c = 0; c < 3; ++c) s[c] += q[c];
+                    ++all;
+                }
+            for (size_t c = 0; c < 3; ++c) s[c] = all > 0 ? s[c] / all : p[c];
+            return s;
+        };
+        if (mode != "edges" && mode != "overlay") {
+            each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) { if (p[3]) { const auto s = soft(x, y); for (size_t c = 0; c < 3; ++c) o[c] = to8(s[c]); } });
+            return;
+        }
+        // Its edges are where the soft picture still steps to the pixel on the right or below.
         const bool alone = mode == "edges";
+        const Rect more{r.x, r.y, r.w + 1, r.h + 1};
+        std::vector<std::array<float, 3>> made(static_cast<size_t>(more.w) * more.h);
+        rows(more.h, [&](int y) { for (int x = 0; x < more.w; ++x) made[static_cast<size_t>(y) * more.w + x] = soft(std::min(r.x + x, in.have.right() - 1), std::min(r.y + y, in.have.bottom() - 1)); });
         each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
             if (!p[3]) return;
-            const bool edge = std::max({slope(in, x, y, 0), slope(in, x, y, 1), slope(in, x, y, 2)}) > t * 2;
-            if (edge) o[0] = o[1] = o[2] = 255;
+            const auto *a = made.data() + static_cast<size_t>(y - r.y) * more.w + (x - r.x), *right = a + 1, *below = a + more.w;
+            float steps = 0;
+            for (size_t c = 0; c < 3; ++c) steps = std::max({steps, std::fabs((*right)[c] - (*a)[c]), std::fabs((*below)[c] - (*a)[c])});
+            if (steps > t / 5) o[0] = o[1] = o[2] = 255;
             else if (alone) o[0] = o[1] = o[2] = 0;
         });
         return;
@@ -543,7 +585,7 @@ void surface(const Filter& f, const Source& in, const Rect& r, std::span<uint8_t
             const int lo = std::max(0, static_cast<int>(std::floor(p[k] - t))), hi = std::min(255, static_cast<int>(std::ceil(p[k] + t)));
             float sum = 0, all = 0;
             for (int i = lo; i <= hi; ++i) {
-                const float w = hard ? 1.0f : std::max(0.0f, 1 - std::fabs(static_cast<float>(i - p[k])) / t);
+                const float w = std::max(0.0f, 1 - std::fabs(static_cast<float>(i - p[k])) / t);
                 const float n = w * static_cast<float>(c.n[k][static_cast<size_t>(i)]);
                 sum += n * static_cast<float>(i);
                 all += n;
@@ -607,7 +649,7 @@ int filterReach(const Filter& f) {
     if (t == "crystallize" || t == "pointillize") return n("cell") * 2;
     if (t == "highPass" || t == "gaussian") return std::min(3000, n("radius") * 3 + 2);
     if (t == "halftone") return n("radius") * 2;
-    if (t == "wind") return 72;
+    if (t == "wind") return 300;
     if (t == "fragment") return 5;
     return 2;
 }
@@ -628,12 +670,14 @@ void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8
     } else if (t == "motion") {
         const float a = n("angle") * kPi / 180, dx = std::cos(a), dy = -std::sin(a), far = n("distance");
         const int count = std::clamp(static_cast<int>(std::ceil(far)) + 1, 2, 401);
+        const bool straight = std::fabs(dx) < 1e-3f || std::fabs(dy) < 1e-3f;  // along the rows or columns it takes whole pixels
         rows(r.h, [&](int y) {
             for (int x = 0; x < r.w; ++x) {
                 Px s{};
                 for (int i = 0; i < count; ++i) {
                     const float k = (static_cast<float>(i) / static_cast<float>(count - 1) - 0.5f) * far;
-                    add(s, between(in, in.have, static_cast<float>(r.x + x) + dx * k, static_cast<float>(r.y + y) + dy * k, Edge::Repeat), 1.0f / static_cast<float>(count));
+                    const float mx = straight ? std::floor(dx * k + 0.501f) : dx * k, my = straight ? std::floor(dy * k + 0.501f) : dy * k;
+                    add(s, between(in, in.have, static_cast<float>(r.x + x) + mx, static_cast<float>(r.y + y) + my, Edge::Repeat), 1.0f / static_cast<float>(count));
                 }
                 store(s, out.data() + (static_cast<size_t>(y) * r.w + x) * 4);
             }
@@ -644,18 +688,18 @@ void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8
         surface(f, in, r, out, t == "smart");
     } else if (t == "pinch") {
         const float k = n("amount") / 100;
-        round(in, r, out, [&](float dx, float dy, float d) -> Point { const float by = std::pow(std::sin(kPi / 2 * d), -k); return {dx * by, dy * by}; });
+        round(in, r, out, [&](float dx, float dy, float d) -> Point { const float in_ = 1 - d * d, by = 1 + 0.78f * k * in_ * in_; return {dx * by, dy * by}; });
     } else if (t == "polar") {
-        const float hw = r.w / 2.0f, hh = r.h / 2.0f, cx = r.x + hw - 0.5f, cy = r.y + hh - 0.5f;
+        const float hw = r.w / 2.0f, hh = r.h / 2.0f, cx = r.x + hw, cy = r.y + hh;
         // The top edge becomes the middle, and the left edge meets the right one straight up from it.
         if (f.word("way") == "toPolar") warp(in, r, out, Edge::Repeat, [&](float x, float y) -> Point {
             const float dx = (x - cx) / hw, dy = (y - cy) / hh;
             float a = std::atan2(-dx, -dy) / (2 * kPi);
             if (a < 0) a += 1;
-            return {r.x + a * r.w - 0.5f, r.y + std::sqrt(dx * dx + dy * dy) * r.h - 0.5f};
+            return {r.x + a * r.w, r.y + std::sqrt(dx * dx + dy * dy) * r.h};
         });
         else warp(in, r, out, Edge::Repeat, [&](float x, float y) -> Point {
-            const float a = (x - r.x + 0.5f) / r.w * 2 * kPi, d = (y - r.y + 0.5f) / r.h;
+            const float a = (x - r.x + 1) / r.w * 2 * kPi, d = (y - r.y) / r.h;
             return {cx - std::sin(a) * d * hw, cy - std::cos(a) * d * hh};
         });
     } else if (t == "ripple") {
@@ -671,22 +715,22 @@ void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8
         const std::string_view mode = f.word("mode");
         if (mode == "normal") round(in, r, out, [&](float dx, float dy, float d) -> Point { const float by = bend(d) / d; return {dx * by, dy * by}; });
         else warp(in, r, out, Edge::Repeat, [&](float x, float y) -> Point {
-            const float hw = r.w / 2.0f, hh = r.h / 2.0f, cx = r.x + hw - 0.5f, cy = r.y + hh - 0.5f;
+            const float hw = r.w / 2.0f, hh = r.h / 2.0f, cx = r.x + hw, cy = r.y + hh;
             return mode == "across" ? Point{cx + bend((x - cx) / hw) * hw, y} : Point{x, cy + bend((y - cy) / hh) * hh};
         });
     } else if (t == "twirl") {
-        const float a = n("angle") * kPi / 180, wide = static_cast<float>(r.w) / static_cast<float>(r.h);
-        round(in, r, out, [&](float dx, float dy, float d) -> Point { const Point p = turned(dx * wide, dy, -a * (1 - d) * (1 - d)); return {p.x / wide, p.y}; });
+        const float a = n("angle") * kPi / 180;
+        round(in, r, out, [&](float dx, float dy, float d) -> Point { return turned(dx, dy, -a * (1 - d) * (1 - d)); });
     } else if (t == "wave") {
         waves(f, in, r, out);
     } else if (t == "zigzag") {
         const float k = n("amount") / 100, ridges = n("ridges");
         const std::string_view style = f.word("style");
         round(in, r, out, [&](float dx, float dy, float d) -> Point {
-            const float w = std::sin(d * ridges * kPi) * k * (1 - d);
-            if (style == "around") return turned(dx, dy, w * kPi / 4);
-            if (style == "out") { const float by = 1 + w * 0.25f; return {dx * by, dy * by}; }
-            return {dx + w * 0.12f, dy + w * 0.12f};
+            const float up = std::sin(d * ridges * kPi), w = up * up * k * (1 - d);  // as many ridges as were asked for, lower towards the edge
+            if (style == "around") return turned(dx, dy, w * -200 * kPi / 180);
+            if (style == "out") { const float by = std::max(0.0f, d - 0.4f * w) / d; return {dx * by, dy * by}; }
+            return {dx + w * 1.5625f, dy + w * 1.5625f};
         });
     } else if (t == "addNoise") {
         const float k = n("amount") / 100 * 127.5f;
@@ -704,7 +748,7 @@ void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8
         each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
             if (!p[3] || std::max({slope(in, x, y, 0), slope(in, x, y, 1), slope(in, x, y, 2)}) > 90) return;  // an edge stays
             Px s{};
-            for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) add(s, load(in.at(x + i, y + j)), 1.0f / 9);
+            for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) add(s, load(in.at(x + i, y + j)), i == 0 && j == 0 ? 0.34f : i == 0 || j == 0 ? 0.115f : 0.05f);
             store(s, o);
             o[3] = p[3];
         });
@@ -763,12 +807,24 @@ void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8
         });
     } else if (t == "sharpenEdges") {
         each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
-            const float edge = std::max({slope(in, x, y, 0), slope(in, x, y, 1), slope(in, x, y, 2)});
-            const float k = std::clamp((edge - 60) / 120, 0.0f, 1.0f);
-            if (!p[3] || k <= 0) return;
+            // What Sharpen does, in each channel by how steep it is there.
+            if (!p[3]) return;
+            const uint8_t *a = in.at(x - 1, y), *b = in.at(x + 1, y), *u = in.at(x, y - 1), *d = in.at(x, y + 1);
+            for (size_t c = 0; c < 3; ++c) {
+                const float steep = std::fabs(float(b[c]) - a[c]) + std::fabs(float(d[c]) - u[c]), k = std::clamp((steep - 30) / 55, 0.0f, 1.0f);
+                o[c] = to8(p[c] + (p[c] - (a[c] + b[c] + u[c] + d[c]) / 4.0f) * k);
+            }
+        });
+    } else if (t == "sharpenOnce" || t == "sharpenMore" || t == "blurOnce" || t == "blurMore") {
+        // Three by three, each weighed by its cover: the one in the middle, the four beside it, the four at the corners.
+        const std::array<float, 3> w = t == "sharpenOnce" ? std::array{2.0f, -0.25f, 0.0f} : t == "sharpenMore" ? std::array{3.0f, -0.25f, -0.25f} : t == "blurOnce" ? std::array{0.5f, 0.125f, 0.0f} : std::array{1 / 7.0f, 1 / 7.0f, 1 / 14.0f};
+        const bool keep = t.starts_with("sharpen");
+        each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
+            if (keep && !p[3]) return;
             Px s{};
-            for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) add(s, load(in.at(x + i, y + j)), 1.0f / 9);
-            if (s[3] > 1) for (size_t c = 0; c < 3; ++c) o[c] = to8(p[c] + (p[c] - s[c] * 255 / s[3]) * k);
+            for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) if (const float k = w[static_cast<size_t>(i * i + j * j)]; k != 0) add(s, load(in.at(x + i, y + j)), k);
+            if (!keep) { store(s, o); return; }
+            for (size_t c = 0; c < 3; ++c) o[c] = to8(s[3] > 1 ? s[c] * 255 / s[3] : p[c]);
         });
     } else if (t == "diffuse") {
         const std::string_view mode = f.word("mode");
@@ -791,11 +847,11 @@ void runFilter(const Filter& f, const Source& in, const Rect& r, std::span<uint8
             if (mode == "normal" || (mode == "darken" ? lum(q) < lum(p) : lum(q) > lum(p))) std::copy_n(q, 4, o);
         });
     } else if (t == "emboss") {
-        const float a = n("angle") * kPi / 180, far = n("height") / 2, dx = std::cos(a) * far, dy = -std::sin(a) * far, k = n("amount") / 200;
+        const float a = n("angle") * kPi / 180, far = n("height") / 2, dx = std::cos(a) * far, dy = -std::sin(a) * far, k = n("amount") / 100;
         each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) {
             if (!p[3]) return;
             const Px toward = between(in, in.have, static_cast<float>(x) + dx, static_cast<float>(y) + dy, Edge::Repeat), away = between(in, in.have, static_cast<float>(x) - dx, static_cast<float>(y) - dy, Edge::Repeat);
-            for (size_t c = 0; c < 3; ++c) o[c] = to8(128 + (away[c] - toward[c]) * k);
+            for (size_t c = 0; c < 3; ++c) o[c] = to8(128 + (toward[c] - away[c]) * k);
         });
     } else if (t == "findEdges") {
         each(in, r, out, [&](int x, int y, const uint8_t* p, uint8_t* o) { if (p[3]) for (size_t c = 0; c < 3; ++c) o[c] = to8(255 - slope(in, x, y, c)); });

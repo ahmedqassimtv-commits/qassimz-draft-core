@@ -36,6 +36,7 @@ struct Adjustment {
     std::array<uint8_t, 3> dark{0, 0, 0}, light{255, 255, 255};  // gradient map ends; photo filter and the tint of black & white use `light`
     std::vector<std::pair<float, std::array<uint8_t, 3>>> ramp;  // gradient map: every stop, 0..1; empty = `dark` to `light`
     std::shared_ptr<const Cube> cube;  // color lookup
+    float middle = 127.0f / 255;       // the old contrast spreads from here; from the picture's own middle when it is applied to one
 
     double value(std::string_view name) const;  // the type's default when not set
     void set(std::string_view name, double v);  // kept inside the type's limits
@@ -66,7 +67,7 @@ public:
     void apply(float& r, float& g, float& b) const noexcept;
     void apply(std::span<uint8_t> rgba) const noexcept;  // straight 8-bit pixels; alpha stays
 
-    enum class Way : uint8_t { Nothing, Table, Vibrance, Hue, BlackWhite, Filter, Threshold, Map, HueRanges, Balance, Mixer, Selective, Ramp, Cube };
+    enum class Way : uint8_t { Nothing, Table, Vibrance, Hue, BlackWhite, Filter, Threshold, Map, HueRanges, Mixer, Selective, Ramp, Cube };
     // What it is made of, for the same on a graphics card.
     Way way() const noexcept { return m_way; }
     const std::array<std::array<float, 1025>, 3>& tables() const noexcept { return m_table; }

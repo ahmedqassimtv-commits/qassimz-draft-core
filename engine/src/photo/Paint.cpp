@@ -68,7 +68,62 @@ void meanPass(std::vector<float>& v, int w, int h, int ch, Mean mean, bool acros
         }
     });
 }
+// Small blurs by the weights themselves, as Photoshop's come out at a half, one and two pixels; between them, between those.
+std::vector<float> fineKernel(float sigma) {
+    if (!(sigma < kFineBlur) || !(sigma > 0)) return {};
+    struct Known { float sigma; std::array<float, 10> w; };
+    std::array<Known, 5> known{{{0, {1}}, {0.5f, {0.5698f, 0.2151f}}, {1, {0.3745f, 0.2346f, 0.0705f, 0.0078f}}, {2, {0.2258f, 0.1682f, 0.1172f, 0.0666f, 0.0273f, 0.0079f}}, {kFineBlur, {}}}};
+    {   // the last is what the running means make of it, so that nothing jumps where they take over
+        const Mean m = meanOf(kFineBlur);
+        std::vector<double> one, all{1};
+        for (int i = -m.r - 1; i <= m.r + 1; ++i) one.push_back((std::abs(i) > m.r ? m.edge : 1.0) / (2 * m.r + 1 + 2.0 * m.edge));
+        for (int t = 0; t < 3; ++t) {
+            std::vector<double> next(all.size() + one.size() - 1, 0.0);
+            for (size_t a = 0; a < all.size(); ++a) for (size_t b = 0; b < one.size(); ++b) next[a + b] += all[a] * one[b];
+            all = std::move(next);
+        }
+        for (size_t i = 0; i < known[4].w.size() && all.size() / 2 + i < all.size(); ++i) known[4].w[i] = static_cast<float>(all[all.size() / 2 + i]);
+    }
+    size_t n = 1;
+    while (n + 1 < known.size() && known[n].sigma < sigma) ++n;
+    const float t = (sigma - known[n - 1].sigma) / (known[n].sigma - known[n - 1].sigma);
+    std::vector<float> k(10);
+    float sum = 0;
+    for (size_t i = 0; i < 10; ++i) { k[i] = known[n - 1].w[i] * (1 - t) + known[n].w[i] * t; sum += k[i] * (i ? 2.0f : 1.0f); }
+    while (k.size() > 1 && k.back() < 1e-5f) k.pop_back();
+    for (float& v : k) v /= sum;
+    return k;
+}
+void fine(std::vector<float>& v, int w, int h, int ch, const std::vector<float>& k) {
+    const auto wide = static_cast<size_t>(w) * static_cast<size_t>(ch);
+    const auto far = static_cast<int>(k.size()) - 1;
+    std::vector<float> half(v.size());
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 16, [&](size_t from, size_t to) {
+        for (size_t y = from; y < to; ++y) {
+            const float* p = v.data() + y * wide;
+            float* o = half.data() + y * wide;
+            for (int x = 0; x < w; ++x)
+                for (int c = 0; c < ch; ++c) {
+                    float s = p[x * ch + c] * k[0];
+                    for (int i = 1; i <= far; ++i) s += (p[std::max(0, x - i) * ch + c] + p[std::min(w - 1, x + i) * ch + c]) * k[static_cast<size_t>(i)];
+                    o[x * ch + c] = s;
+                }
+        }
+    });
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 16, [&](size_t from, size_t to) {
+        for (size_t y = from; y < to; ++y) {
+            float* o = v.data() + y * wide;
+            const float* m = half.data() + y * wide;
+            for (size_t x = 0; x < wide; ++x) o[x] = m[x] * k[0];
+            for (int i = 1; i <= far; ++i) {
+                const float *a = half.data() + static_cast<size_t>(std::max(0, static_cast<int>(y) - i)) * wide, *b = half.data() + static_cast<size_t>(std::min(h - 1, static_cast<int>(y) + i)) * wide, by = k[static_cast<size_t>(i)];
+                for (size_t x = 0; x < wide; ++x) o[x] += (a[x] + b[x]) * by;
+            }
+        }
+    });
+}
 void gaussian(std::vector<float>& v, int w, int h, int ch, float sigma) {
+    if (const std::vector<float> k = fineKernel(sigma); !k.empty()) { fine(v, w, h, ch, k); return; }
     const Mean mean = meanOf(sigma);
     for (int i = 0; i < 3 && (mean.r || mean.edge > 0); ++i) {
         meanPass(v, w, h, ch, mean, true);

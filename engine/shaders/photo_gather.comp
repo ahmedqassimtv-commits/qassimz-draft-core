@@ -36,7 +36,10 @@ void main() {
     if (pc.op == 0) {  // motion: how many, the way, how far
         int n = int(pc.p[0]);
         vec4 s = vec4(0);
-        for (int i = 0; i < n; ++i) s += between(have, vec2(x, y) + vec2(pc.p[1], pc.p[2]) * ((float(i) / float(n - 1) - 0.5) * pc.p[3])) * (1.0 / float(n));
+        for (int i = 0; i < n; ++i) {
+            vec2 k = vec2(pc.p[1], pc.p[2]) * ((float(i) / float(n - 1) - 0.5) * pc.p[3]);
+            s += between(have, vec2(x, y) + (pc.p[4] > 0.5 ? floor(k + 0.501) : k)) * (1.0 / float(n));
+        }
         made = store(s);
     } else if (pc.op == 1) {  // radial: the middle, the arc, how many at most, spin, draft
         float dx = float(x) - pc.p[0], dy = float(y) - pc.p[1], arc = pc.p[2];
@@ -50,16 +53,32 @@ void main() {
             s += between(area, vec2(pc.p[0], pc.p[1]) + q) * (1.0 / float(n));
         }
         made = store(s);
-    } else if (pc.op == 2) {  // near in tone and in place: radius, threshold, hard
+    } else if (pc.op == 2) {  // near in tone and in place: radius, threshold, Smart Blur or not
         if (own >> 24 == 0u) { o[py * pc.aw + px] = own; return; }
         int r = int(pc.p[0]);
         float t = pc.p[1];
-        vec3 me = vec3(bytes(own).rgb), sum = vec3(0), all = vec3(0), lo = max(vec3(0), floor(me - t)), hi = min(vec3(255), ceil(me + t));
+        if (pc.p[2] > 0.5) {  // Smart Blur: a disc of those whose channels are all within it, every step-th one
+            ivec3 mine = ivec3(bytes(own).rgb);
+            int step_ = 1 + (r - 1) / 8, from = -(r / step_) * step_;
+            vec3 s = vec3(0);
+            float n = 0.0;
+            for (int j = from; j <= r; j += step_)
+                for (int i = from; i <= r; i += step_) {
+                    uint v = at(x + i, y + j);
+                    ivec3 d = abs(ivec3(bytes(v).rgb) - mine);
+                    if (i * i + j * j > r * r || v >> 24 == 0u || float(max(d.r, max(d.g, d.b))) > t) continue;
+                    s += vec3(bytes(v).rgb);
+                    n += 1.0;
+                }
+            o[py * pc.aw + px] = packed(vec4(n > 0.0 ? s / n : vec3(mine), float(own >> 24)));
+            return;
+        }
+        vec3 me = vec3(bytes(own).rgb), sum = vec3(0), all = vec3(0);
         for (int j = -r; j <= r; ++j)
             for (int i = -r; i <= r; ++i) {
                 uint v = at(x + i, y + j);
                 if (v >> 24 == 0u) continue;
-                vec3 c = vec3(bytes(v).rgb), w = pc.p[2] > 0.5 ? vec3(greaterThanEqual(c, lo)) * vec3(lessThanEqual(c, hi)) : max(vec3(0), 1.0 - abs(c - me) / t);
+                vec3 c = vec3(bytes(v).rgb), w = max(vec3(0), 1.0 - abs(c - me) / t);
                 sum += w * c;
                 all += w;
             }
@@ -75,7 +94,7 @@ void main() {
                 for (int i = -1; i <= 1; ++i) {
                     float gu = floor(u) + 0.5 + float(i), gv = floor(v) + 0.5 + float(j), qx = (gu * co - gv * si) * cell, qy = (gu * si + gv * co) * cell;
                     ivec2 s = clamp(ivec2(floor(vec2(qx, qy) + 0.5)), ivec2(0), ivec2(pc.aw, pc.ah) - 1);
-                    float dark = 1.0 - float(bytes(soft[s.y * pc.aw + s.x])[k]) / 255.0, size = cell * sqrt(dark / 3.14159265) * (1.0 + 0.2533 * dark * dark * dark * dark);
+                    float dark = 1.0 - float(bytes(soft[s.y * pc.aw + s.x])[k]) / 255.0, size = cell * 0.97 * sqrt(dark / 3.14159265) * (1.0 + 0.2533 * dark * dark * dark * dark);
                     if (size > 0.3) ink = max(ink, clamp(size - length(vec2(float(px) - qx, float(py) - qy)) + 0.5, 0.0, 1.0));
                 }
             c[k] = 255.0 * (1.0 - ink);

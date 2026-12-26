@@ -87,10 +87,10 @@ for rgb, d, keep in (((236, 138, 0), 25, 1), ((236, 138, 0), 80, 1), ((236, 138,
     item(f'photo filter {rgb} {d} {keep}', C, f'L.photoFilter(rgb{rgb}, {d}, {"true" if keep else "false"})', adj('filter', light='#%02X%02X%02X' % rgb, density=d, luminosity=keep))
 item('black and white', C, act('BanW', num('Rd  ', 40), num('Yllw', 60), num('Grn ', 40), num('Cyn ', 60), num('Bl  ', 20), num('Mgnt', 80)), adj('bw'))
 item('black and white strong', C, act('BanW', num('Rd  ', 150), num('Yllw', -50), num('Grn ', 100), num('Cyn ', -100), num('Bl  ', 200), num('Mgnt', 0)), adj('bw', reds=150, yellows=-50, greens=100, cyans=-100, blues=200, magentas=0))
-for way in ('RELATIVE', 'ABSOLUTE'):
-    none = '[0,0,0,0]'
-    item(f'selective {way.lower()}', C, f'L.selectiveColor(SelectionMethod.{way}, [-50,30,40,20], {none}, [60,0,-40,0], {none}, [0,-60,0,30], {none}, [0,0,30,0], [20,-10,0,10], [0,0,0,-40])',
-         adj('selective', absolute=int(way == 'ABSOLUTE'), **{'reds.cyan': -50, 'reds.magenta': 30, 'reds.yellow': 40, 'reds.black': 20, 'greens.cyan': 60, 'greens.yellow': -40, 'blues.magenta': -60, 'blues.black': 30, 'whites.yellow': 30, 'neutrals.cyan': 20, 'neutrals.magenta': -10, 'neutrals.black': 10, 'blacks.black': -40}))
+for way in ('Rltv', 'Absl'):
+    inks = {'reds': (-50, 30, 40, 20), 'greens': (60, 0, -40, 0), 'blues': (0, -60, 0, 30), 'whites': (0, 0, 30, 0), 'neutrals': (20, -10, 0, 10), 'blacks': (0, 0, 0, -40)}
+    ids = {'reds': 'Rds ', 'greens': 'Grns', 'blues': 'Bls ', 'whites': 'Whts', 'neutrals': 'Ntrl', 'blacks': 'Blks'}
+    item(f'selective {way}', C, f'selective({json.dumps(way)}, {json.dumps([[ids[k], *v] for k, v in inks.items()])})', adj('selective', absolute=int(way == 'Absl'), **{f'{k}.{n}': v for k, all4 in inks.items() for n, v in zip(('cyan', 'magenta', 'yellow', 'black'), all4)}))
 item('mixer', C, 'L.mixChannels([[60, 50, -10, 5], [0, 80, 20, 0], [30, 0, 60, -5]], false)', adj('mixer', **{'red.red': 60, 'red.green': 50, 'red.blue': -10, 'red.constant': 5, 'green.green': 80, 'green.blue': 20, 'blue.red': 30, 'blue.blue': 60, 'blue.constant': -5}))
 item('posterize 5', C, 'L.posterize(5)', adj('posterize', levels=5))
 item('threshold 100', C, 'L.threshold(100)', adj('threshold', level=100))
@@ -108,8 +108,8 @@ for how, ours in (('SPIN', 'spin'), ('ZOOM', 'zoom')): item(f'radial {ours}', S,
 for r, t in ((5, 15), (15, 40)): item(f'surface {r} {t}', S, act('surfaceBlur', px('Rds ', r), num('Thsh', t)), run('surface', radius=r, threshold=t))
 item('smart blur', S, 'L.applySmartBlur(5, 30, SmartBlurQuality.HIGH, SmartBlurMode.NORMAL)', run('smart', radius=5, threshold=30))
 item('smart blur edges', S, 'L.applySmartBlur(5, 30, SmartBlurQuality.HIGH, SmartBlurMode.EDGEONLY)', run('smart', radius=5, threshold=30, mode='edges'))
-item('average', S, 'L.applyAverage()', run('average')); item('blur', S, 'L.applyBlur()', None); item('blur more', S, 'L.applyBlurMore()', None)
-item('sharpen', S, 'L.applySharpen()', None); item('sharpen more', S, 'L.applySharpenMore()', None); item('sharpen edges', S, 'L.applySharpenEdges()', run('sharpenEdges'))
+item('average', S, 'L.applyAverage()', run('average')); item('blur', S, 'L.applyBlur()', run('blurOnce')); item('blur more', S, 'L.applyBlurMore()', run('blurMore'))
+item('sharpen', S, 'L.applySharpen()', run('sharpenOnce')); item('sharpen more', S, 'L.applySharpenMore()', run('sharpenMore')); item('sharpen edges', S, 'L.applySharpenEdges()', run('sharpenEdges'))
 for a, r, t in ((100, 1.5, 0), (200, 5, 0), (150, 2, 20)): item(f'unsharp {a} {r} {t}', S, f'L.applyUnSharpMask({a}, {r}, {t})', {'cmd': 'filter.sharpen', 'args': {'amount': a / 100, 'radius': r}} if not t else None)
 for a in (50, -50, 100): item(f'pinch {a}', S, f'L.applyPinch({a})', run('pinch', amount=a))
 item('to polar', S, 'L.applyPolarCoordinates(PolarConversionType.RECTANGULARTOPOLAR)', run('polar', way='toPolar'))
@@ -134,7 +134,7 @@ for a, h, m in ((135, 3, 100), (0, 1, 100), (45, 6, 250)): item(f'emboss {a} {h}
 item('find edges', S, act('FndE'), run('findEdges')); item('solarize', S, act('Slrz'), run('solarize'))
 item('tiles', S, act('Tls ', num('NmbT', 10), num('MxmO', 10), pick('FlCl', 'FlCl', 'FlBc')), run('tiles'))
 for k, ours in (('Uppr', 'upper'), ('Lwr ', 'lower')): item(f'contour {ours}', S, act('TrcC', num('Lvl ', 128), pick('Edg ', 'CntE', k)), run('contour', edge=ours))
-for k, ours in (('Wnd ', 'wind'), ('Blst', 'blast'), ('Stgr', 'stagger')): item(f'wind {ours}', S, act('Wnd ', pick('WndM', 'WndM', k), pick('Drct', 'Drct', 'Rght')), run('wind', method=ours))
+for k, ours in (('Wnd ', 'wind'), ('Blst', 'blast'), ('Stgr', 'stagger')): item(f'wind {ours}', S, act('Wnd ', pick('WndM', 'WndM', k), pick('Drct', 'Drct', 'Rght')), run('wind', method=ours, **{'from': 'left'}))
 for r in (2, 10): item(f'high pass {r}', S, f'L.applyHighPass({r})', run('highPass', radius=r))
 for r in (1, 5): item(f'maximum {r}', S, f'L.applyMaximum({r})', run('maximum', radius=r)); item(f'minimum {r}', S, f'L.applyMinimum({r})', run('minimum', radius=r))
 for o, ours in (('WRAPAROUND', 'wrap'), ('REPEATEDGEPIXELS', 'repeat')): item(f'offset {ours}', S, f'L.applyOffset(30, -20, OffsetUndefinedAreas.{o})', run('offset', across=30, down=-20, outside=ours))
@@ -181,6 +181,19 @@ SCRIPT = r'''#target photoshop
         d.putBoolean(id("Clrz"), colorize);
         d.putList(id("Adjs"), list);
         executeAction(id("HStr"), d, DialogModes.NO);
+    }
+    function selective(way, inks) {
+        var d = new ActionDescriptor(), list = new ActionList();
+        for (var i = 0; i < inks.length; i++) {
+            var one = new ActionDescriptor();
+            one.putEnumerated(id("Clrs"), id("Clrs"), id(inks[i][0]));
+            var names = ["Cyn ", "Mgnt", "Ylw ", "Blck"];
+            for (var k = 0; k < 4; k++) if (inks[i][k + 1]) one.putUnitDouble(id(names[k]), id("#Prc"), inks[i][k + 1]);
+            list.putObject(id("ClrC"), one);
+        }
+        d.putEnumerated(id("Mthd"), id("CrcM"), id(way));
+        d.putList(id("ClrC"), list);
+        executeAction(id("SlcC"), d, DialogModes.NO);
     }
     function rgb(r, g, b) { var c = new SolidColor(); c.rgb.red = r; c.rgb.green = g; c.rgb.blue = b; return c; }
     function bytes(text) {

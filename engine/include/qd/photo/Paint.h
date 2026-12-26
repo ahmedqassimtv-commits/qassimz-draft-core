@@ -70,6 +70,7 @@ void sharpen(Raster& on, const Rect& area, float radius, float amount, const Lim
 std::vector<uint8_t> blurred(std::span<const uint8_t> rgba, int w, int h, float radius);
 // The running mean that, taken three times across and three times down, makes a blur of `sigma`: 2r + 1 pixels in full
 // and one more at each end that counts `edge`, so that it grows evenly from nothing.
+constexpr float kFineBlur = 3;  // below it a blur is made of its own weights, not of means
 struct Mean { int r; float edge; };
 Mean meanOf(float sigma);
 // A mask with its edges softened by `by` pixels: three means one after the other, each twice as wide, with parts of pixels.
