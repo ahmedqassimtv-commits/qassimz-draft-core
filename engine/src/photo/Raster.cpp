@@ -82,6 +82,13 @@ bool Raster::readRow(int x, int y, int width, uint8_t* out, int level) const {
     return any;
 }
 
+void Raster::owners(const Rect& r, int level, std::vector<std::shared_ptr<const void>>& into) const {
+    if (r.empty()) return;
+    const int size = kTile >> level, x0 = floorDiv(r.x, size), x1 = floorDiv(r.right() - 1, size), y0 = floorDiv(r.y, size), y1 = floorDiv(r.bottom() - 1, size);
+    for (int ty = y0; ty <= y1; ++ty)
+        for (auto it = m_tiles.lower_bound({ty, x0}); it != m_tiles.end() && it->first.first == ty && it->first.second <= x1; ++it) into.push_back(it->second);
+}
+
 void Raster::read(const Rect& r, uint8_t* out) const {
     for (int y = 0; y < r.h; ++y) readRow(r.x, r.y + y, r.w, out + static_cast<size_t>(y) * r.w * m_channels);
 }
@@ -115,6 +122,8 @@ uint8_t* Raster::own(int tx, int ty) {
         slot = std::make_shared<Tile>(std::vector<uint8_t>(static_cast<size_t>(kTile) * kTile * m_channels, m_channels == 1 ? m_outside : uint8_t{0}));
     } else if (slot.use_count() > 1 || slot->small.load(std::memory_order_acquire)) {
         slot = std::make_shared<Tile>(slot->pixels);
+    } else {
+        std::atomic_thread_fence(std::memory_order_acquire);  // the last other holder may have been a save on another thread
     }
     return slot->pixels.data();
 }

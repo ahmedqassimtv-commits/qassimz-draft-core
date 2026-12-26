@@ -60,6 +60,8 @@ const Tool* Spec::tool(const std::string& id) const {
     for (const auto& g : tools)
         for (const Tool& t : g)
             if (t.id == id) return &t;
+    for (const Tool& t : extra)
+        if (t.id == id) return &t;
     return nullptr;
 }
 
@@ -74,14 +76,29 @@ Shortcut shortcut(const std::string& written) {
     if (rest.size() == 1) {
         const char c = rest[0];
         if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) s.key = c;
-        else if (const size_t i = std::string_view(";+,-./[\\]").find(c); i != std::string_view::npos)
-            s.key = std::array{0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xDB, 0xDC, 0xDD}[i];
+        else if (const size_t i = std::string_view(";+,-./[\\]'").find(c); i != std::string_view::npos)
+            s.key = std::array{0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xDB, 0xDC, 0xDD, 0xDE}[i];
     } else if (rest == "Delete") s.key = 0x2E;
     else if (rest == "Backspace") s.key = 0x08;
     else if (rest == "Tab") s.key = 0x09;
+    else if (rest == "Enter") s.key = 0x0D;
+    else if (rest == "Esc") s.key = 0x1B;
     else if (rest.size() >= 2 && rest[0] == 'F' && rest[1] >= '1' && rest[1] <= '9') s.key = 0x6F + (rest.size() == 3 ? 10 + rest[2] - '0' : rest[1] - '0');
     if (!s.key) s.mods = 0;
     return s;
+}
+std::string written(const Shortcut& s) {
+    std::string name;
+    constexpr std::string_view marks = ";+,-./[\\]'";
+    constexpr std::array codes{0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xDB, 0xDC, 0xDD, 0xDE};
+    if ((s.key >= 'A' && s.key <= 'Z') || (s.key >= '0' && s.key <= '9')) name = static_cast<char>(s.key);
+    else if (s.key >= 0x70 && s.key <= 0x7B) name = "F" + std::to_string(s.key - 0x6F);
+    else if (s.key == 0x2E) name = "Delete";
+    else if (s.key == 0x08) name = "Backspace";
+    else if (s.key == 0x09) name = "Tab";
+    else for (std::size_t i = 0; i < codes.size(); ++i) if (codes[i] == s.key) name = marks[i];
+    if (name.empty()) return {};
+    return std::string(s.mods & ModCtrl ? "Ctrl+" : "") + (s.mods & ModAlt ? "Alt+" : "") + (s.mods & ModShift ? "Shift+" : "") + name;
 }
 
 }  // namespace foto

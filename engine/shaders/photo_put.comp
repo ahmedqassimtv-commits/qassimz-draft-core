@@ -1,0 +1,7 @@
+#version 450
+// Draft Core - so many words from one buffer into another at a place of its own: a tile of a layer into the card's store.
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer B0 { uint to[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint from[]; };
+layout(push_constant) uniform C { uint to0, from0, count; } pc;
+void main() { uint i = gl_GlobalInvocationID.x; if (i < pc.count) to[pc.to0 + i] = from[pc.from0 + i]; }

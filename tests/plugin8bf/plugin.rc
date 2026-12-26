@@ -1,0 +1,18 @@
+// What each of the filters in plugin.cpp says of itself, as programs that take such plug-ins read it: a one, the version, how
+// many properties, then for each who made it, its key, a nought, how long it is, and what it says, up to a whole four bytes.
+#define PROPERTY(key, size) 0x3842494DL, key, 0L, size
+#define FILTER(letters, name, nameSize, entry, entrySize) \
+    1, 0L, 6L, \
+    PROPERTY(0x6B696E64L, 4L), 0x3842464DL, \
+    PROPERTY(0x76657273L, 4L), 0x00040000L, \
+    PROPERTY(0x63617467L, 12L), "\013EffectDraft", \
+    PROPERTY(0x6E616D65L, nameSize), name, \
+    PROPERTY(0x38363634L, entrySize), entry, \
+    PROPERTY(0x66696369L, 28L), 0x0101, 0, 0x0101, 0, 0, 0, 0x0101, 0, 0x0101, 0, 0x0101, 0, 0x0101, 0
+
+16001 PIPL BEGIN FILTER(8, "\011Turn Over\0\0", 12L, "TurnOver\0\0\0\0", 12L) END
+16002 PIPL BEGIN FILTER(9, "\011Questions\0\0", 12L, "Questions\0\0\0", 12L) END
+16003 PIPL BEGIN FILTER(5, "\005Falls\0\0", 8L, "Falls\0\0\0", 8L) END
+16004 PIPL BEGIN FILTER(7, "\007Endless", 8L, "Endless\0", 8L) END
+16005 PIPL BEGIN FILTER(4, "\004Deaf\0\0\0", 8L, "Deaf\0\0\0\0", 8L) END
+16006 PIPL BEGIN FILTER(7, "\007Refuses", 8L, "Refuses\0", 8L) END

@@ -33,7 +33,14 @@ typedef struct qd_photo qd_photo;
 
 enum qd_photo_ink {
     QD_INK_PAINT = 0, QD_INK_ERASE, QD_INK_CLONE, QD_INK_DODGE, QD_INK_BURN, QD_INK_SATURATE, QD_INK_DESATURATE,
-    QD_INK_BLUR, QD_INK_SHARPEN
+    QD_INK_BLUR, QD_INK_SHARPEN,
+    QD_INK_PATTERN,    /* a pattern, by its id in the brush's "pattern" */
+    QD_INK_HISTORY,    /* the layer as it was at history.source, or when the document was opened */
+    QD_INK_SMUDGE, QD_INK_MIX,
+    QD_INK_HEAL,       /* as QD_INK_CLONE, and at the end it takes on the light of the place */
+    QD_INK_SPOT,       /* what was painted over is made again from what is round it, at the end */
+    QD_INK_REPLACE,    /* the colour changes where it is like the one under the middle of the tip */
+    QD_INK_BACKDROP    /* the same is erased */
 };
 typedef struct qd_photo_brush {
     float size;       /* document pixels across */
@@ -60,13 +67,33 @@ QD_API void qd_photo_free(qd_photo* doc);
 QD_API int qd_photo_do(qd_photo* doc, const char* command, const char* args_json);
 QD_API const char* qd_photo_commands_json(void);
 QD_API const char* qd_photo_adjustments_json(void);
+QD_API const char* qd_photo_filters_json(void);  /* the filters of the command filter.run, their values and limits */
+QD_API const char* qd_photo_patterns_json(void); /* the patterns known: [{"id","name","width","height"}], the program's own first */
 QD_API const char* qd_photo_effects_json(void);  /* the layer effects there are, their values and limits */
 /* Sizes, layers (top first), what is selected, the history. */
 QD_API const char* qd_photo_json(qd_photo* doc);
 QD_API int qd_photo_mark_saved(qd_photo* doc);
+/* A copy of the document as it is now, without its history, that another thread may save while this one is worked on.
+ * It shares the pixels, so it costs next to nothing. When the save worked, tell the document which history step it was
+ * (historyIndex of qd_photo_json at the time). Free the copy with qd_photo_free. */
+QD_API qd_photo* qd_photo_snapshot(qd_photo* doc);
+QD_API int qd_photo_mark_saved_at(qd_photo* doc, int history_index);
+/* The document as it was opened (or begun), to look at beside what became of it. Free it with qd_photo_free. */
+QD_API qd_photo* qd_photo_opened(qd_photo* doc);
+/* x, y, width, height of what a layer covers, in pixels of the picture; width 0 = nothing. */
+QD_API int qd_photo_layer_bounds(qd_photo* doc, uint32_t layer, int bounds[4]);
+/* How many steps are kept: 50 unless this says another number, 1 to 1000. */
+QD_API int qd_photo_history_limit(qd_photo* doc, int steps);
+/* Pixels an inch, without a history step: for a document that was just made. */
+QD_API int qd_photo_start_resolution(qd_photo* doc, float ppi);
 
 /* A new layer with these straight RGBA pixels (width * 4 bytes a row). One history step. */
 QD_API int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, int x, int y, int width, int height);
+
+/* The same without a history step, for a picture that is then moved and sized (qd_photo_transform_begin ... end, which
+ * makes the step; the command history.revert takes the picture away again). onto: a layer the picture is put on, seen
+ * only where that layer is, or inside it when it is a group; 0 = above the active one. Returns the new layer, 0 = not. */
+QD_API uint32_t qd_photo_place(qd_photo* doc, uint32_t onto, const char* name, const uint8_t* rgba, int x, int y, int width, int height);
 
 /* A stroke, from pointer down to pointer up; the history gets one step called `label`. For QD_INK_CLONE the colour
  * comes from (clone_dx, clone_dy) further away. */
@@ -74,14 +101,51 @@ QD_API int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b
 QD_API int qd_photo_stroke_to(qd_photo* doc, float x, float y, float pressure);
 QD_API int qd_photo_stroke_end(qd_photo* doc, const char* label);
 
+/* The same with a whole brush: brush_json holds what the Brush Settings panel can say (qd_photo_brushes_json lists the
+ * program's own as examples; what is left out is as it is for a plain round brush), and the pen says how it is held.
+ * NULL for the pen: a mouse. */
+typedef struct qd_photo_pen {
+    float pressure;   /* 0..1 */
+    float tilt;       /* 0 upright .. 1 lying down */
+    float leaning;    /* which way it leans, degrees against the clock */
+    float turn;       /* round its own axis, degrees */
+    float wheel;      /* 0..1 */
+} qd_photo_pen;
+QD_API int qd_photo_stroke_start(qd_photo* doc, int ink, const char* brush_json, const char* colour, float x, float y, const qd_photo_pen* pen, float clone_dx, float clone_dy);
+QD_API int qd_photo_stroke_pen(qd_photo* doc, float x, float y, const qd_photo_pen* pen);
+/* The pointer stands still. A brush that builds up (an airbrush) goes on painting there; call it some 30 times a second. */
+QD_API int qd_photo_stroke_hold(qd_photo* doc);
+
+/* The brushes the program comes with: [{"name", "group", "brush": {...}}]. */
+QD_API const char* qd_photo_brushes_json(void);
+/* The pictures brushes are tipped with that are known now: [{"id", "name", "width", "height"}]. */
+QD_API const char* qd_photo_tips_json(void);
+/* A stroke of a brush as the panels show it: width * height bytes, how much of each pixel it covers. */
+QD_API int qd_photo_brush_preview(const char* brush_json, int width, int height, uint8_t* cover);
+/* One mark of its tip, as large as fits. */
+QD_API int qd_photo_brush_mark(const char* brush_json, int width, int height, uint8_t* cover);
+/* What is selected, or the whole picture, becomes a tip: dark paints, white does not. Returns its id and size as JSON,
+ * {"id", "width", "height"}, or "" when there is nothing to take. */
+QD_API const char* qd_photo_brush_define(qd_photo* doc, const char* name);
+
 /* Moves the selected layers through a matrix (x' = a*x + c*y + e, y' = b*x + d*y + f), always from where they were
  * at begin. end with keep = 0 puts them back. */
 QD_API int qd_photo_transform_begin(qd_photo* doc);
 QD_API int qd_photo_transform_to(qd_photo* doc, double a, double b, double c, double d, double e, double f);
 QD_API int qd_photo_transform_end(qd_photo* doc, int keep, const char* label);
 
+/* The graphics card helps with drawing and with the filters that take long, wherever that pays and there is one: ask for
+ * the device first (qd_gpu_prepare, which returns at once). 0: the processor alone. The pixels of a saved or exported
+ * picture are always put together by the processor. Not in the web module. qd_photo_card_json: {"on", "working", "flattened", "filtered", "refused"},
+ * and "name", "memoryMB" and "software" of the device once there is one. */
+QD_API void qd_photo_use_card(int on);
+QD_API const char* qd_photo_card_json(void);
+
 /* The picture on screen: view.width * view.height straight RGBA, clear outside the document. */
 QD_API int qd_photo_draw(qd_photo* doc, const qd_photo_view* view, uint8_t* rgba);
+/* The same, when rgba still holds what this document's last draw or redraw put in it: only what changed since is written,
+ * so a brush costs what it touched. at (may be NULL) receives x, y, width, height of that part; width 0 = nothing. */
+QD_API int qd_photo_redraw(qd_photo* doc, const qd_photo_view* view, uint8_t* rgba, int at[4]);
 QD_API int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba);
 /* A part of the flattened picture, straight RGBA. */
 QD_API int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t* rgba);
@@ -97,6 +161,58 @@ QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 QD_API qd_photo* qd_photo_open(const char* path_utf8);
 QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
 QD_API const char* qd_photo_notes_json(qd_photo* doc);
+/* Filter plug-ins made for Photoshop (.8bf; Windows). `folders`: ["..."], beside the ones where their makers put them.
+ * Nothing of a file is run to list it. Each: {"path", "name", "category", "entry", "takes"}, and "why" when it cannot run. */
+QD_API const char* qd_photo_plugins_json(const char* folders);
+/* One of them at work on the active layer, in a process of its own (qd-8bf-host.exe, beside the program). `plugin`: one of
+ * the list; `options`: {"title", "fore": [r, g, b], "back", "window": [x, y, w, h] on the screen, "silent": without its
+ * window, as it was left the last time}. The document may not change until it is applied. */
+typedef struct qd_photo_plugin qd_photo_plugin;
+QD_API qd_photo_plugin* qd_photo_plugin_start(qd_photo* doc, const char* plugin, const char* options);
+QD_API int qd_photo_plugin_again(qd_photo_plugin* run, qd_photo* doc, const char* options);  /* after it ended, in the same process */
+QD_API int qd_photo_plugin_state(qd_photo_plugin* run, int* percent);  /* 0 working, 1 done, 2 cancelled, -1 failed: qd_photo_last_error */
+QD_API int qd_photo_plugin_apply(qd_photo_plugin* run, qd_photo* doc);  /* once, after 1: one step, by the plug-in's name */
+QD_API void qd_photo_plugin_cancel(qd_photo_plugin* run);
+QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process too */
+/* The Raw window. A layer's pixels are held while its window is open; `settings` is what the command "filter.raw" takes as
+ * "raw": {"values": {"exposure": 0.5, ...}, "curves", "masks", "fixes", "look", "tables", "guides", "fit", ...}. */
+typedef struct qd_photo_raw qd_photo_raw;
+QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...], "looks": [{"group", "name"}]} */
+QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_last_error says why */
+/* The file of a camera: DNG, CR2, NEF, ARW, RW2, ORF, PEF. Its light is kept as the sensor saw it, so what was over white
+ * and what was in the dark can be brought back; "white": {"kelvin", "tint"} among the settings is the light it was taken in. */
+QD_API int qd_photo_is_raw(const char* path);                     /* by its name */
+QD_API qd_photo_raw* qd_photo_raw_open_file(const char* path);    /* takes a second or more; any thread. NULL: qd_photo_last_error says why */
+QD_API const char* qd_photo_raw_camera_json(const qd_photo_raw* raw);  /* {"maker", "model", "lens", "taken", "iso", "shutter", "aperture", "focal", "kelvin", "tint"}; {} for a layer */
+QD_API qd_photo* qd_photo_raw_make(qd_photo_raw* raw, const char* settings, const char* name);  /* a document of what the settings make of it */
+QD_API void qd_photo_raw_close(qd_photo_raw* raw);
+QD_API void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]);  /* x, y, w, h in the document */
+/* `w` x `h` pixels of it from x, y of the document, `scale` of them to one of the document's: straight RGBA. `show`: 1 + the
+ * mask to lay over it, 0, -1 for what is made sharper, -100 - n (n to 100) for small spots. `counts` (may be NULL): 768 numbers, how often red, green and blue have each value. */
+QD_API int qd_photo_raw_draw(qd_photo_raw* raw, const char* settings, double x, double y, double scale, int w, int h, int show, uint8_t* rgba, uint32_t* counts);
+/* What the picture says by itself: "auto" and "upright" ({"how": "auto" | "level" | "vertical" | "full" | "guided" | "off"}) give
+ * `settings` back with their values in it, "neutral" ({"x", "y"}) with the balance that makes that place grey; "colour"
+ * ({"x", "y"}) gives {"rgb": [0..1], "hsl": [0..1]} of the picture as `settings` make it; "under" and "over"
+ * ({"points": [x, y, ...]}) points of the result in the picture as it was, and back; "place" ({"index"}) how far away
+ * mended place `index` takes from, [x, y]. */
+QD_API const char* qd_photo_raw_ask(qd_photo_raw* raw, const char* what, const char* settings, const char* args);
+/* Where the letters of a text layer lie, in the document, turned and bent as the text is: {"frame": the block's corners,
+ * "more": not all of it fits its box, "vertical", "lines": [{"begin", "end": letters counted as code points, "rtl", "base":
+ * [x0, y0, x1, y1] along the baseline, "carets": the same four for the caret before each letter and after the last,
+ * "cells": four corners of each letter's place}]}. */
+QD_API const char* qd_photo_text_json(qd_photo* doc, uint32_t layer);
+/* The styles a family has: [["Bold", 700, 0 upright or 1 italic], ...]. */
+QD_API const char* qd_photo_font_styles_json(const char* family);
+/* What a font has: {"glyphs": [[glyph, letter or 0, "name"]], "features": ["liga", ...]}. */
+QD_API const char* qd_photo_font_json(const char* family, int weight, int italic);
+/* The other shapes its font has for a letter of a text layer: [{"feature", "glyph"}], the one it has now first. */
+QD_API const char* qd_photo_alternates_json(qd_photo* doc, uint32_t layer, unsigned letter);
+/* One glyph, width * height bytes: how much of each pixel it covers. */
+QD_API int qd_photo_glyph(const char* family, int weight, int italic, unsigned glyph, int width, int height, uint8_t* cover);
+/* Photoshop's brush files (.abr). Reading gives {"brushes": [{"name", "group", "brush"}], "notes": ["..."]}, or "" when it
+ * is none; the tips and patterns it holds are known from then on. Writing takes such a list. */
+QD_API const char* qd_photo_brushes_read(const char* path_utf8);
+QD_API int qd_photo_brushes_write(const char* path_utf8, const char* brushes_json);
 #endif
 
 #ifdef __cplusplus

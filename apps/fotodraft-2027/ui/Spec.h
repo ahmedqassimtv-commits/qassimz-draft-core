@@ -16,6 +16,8 @@ struct Row {
     std::string needs, later;    // why it may be off now, or that it is not made yet
     std::string check, dynamic;
     bool separator = false;
+    bool hidden = false;         // the person took it out of the menu; its keys still work
+    std::string tint;            // the colour the person gave it
     std::vector<Row> items;
 };
 struct Menu {
@@ -28,6 +30,7 @@ struct Tool {
 struct Spec {
     std::vector<Menu> menus;
     std::vector<std::vector<Tool>> tools;  // groups; an empty one is a divider
+    std::vector<Tool> extra;               // taken off the strip by the person; they still have their letters
     std::map<std::string, std::string> needs;
 
     static qd::Result<Spec> load(const std::string& path, bool arabic = false);
@@ -42,5 +45,6 @@ struct Shortcut {
     friend bool operator==(const Shortcut&, const Shortcut&) = default;
 };
 Shortcut shortcut(const std::string& written);
+std::string written(const Shortcut& s);  // the other way; "" when it has no name here
 
 }  // namespace foto

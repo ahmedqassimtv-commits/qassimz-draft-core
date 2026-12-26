@@ -11,13 +11,14 @@ namespace {
 
 class DescriptorReader {
 public:
-    explicit DescriptorReader(std::span<const uint8_t> b) : m_b(b) {}
+    DescriptorReader(std::span<const uint8_t> b, bool classes) : m_b(b), m_classes(classes) {}
 
     Json object(int depth) {
         Json out = Json::object();
         if (depth > 64) { m_ok = false; return out; }
         (void)text();  // the class's name
-        (void)key();   // and its id
+        std::string cls = key();  // and its id
+        if (m_classes) out["_class"] = Json(std::move(cls));
         const uint32_t n = u32();
         for (uint32_t i = 0; i < n && m_ok; ++i) {
             const std::string k = key();
@@ -94,7 +95,8 @@ private:
         if (type == "comp") { const double hi = static_cast<int32_t>(u32()); return Json(hi * 4294967296.0 + u32()); }
         if (type == "bool") { const std::string b = raw(1); return Json(!b.empty() && b[0] != 0); }
         if (type == "type" || type == "GlbC") { (void)text(); (void)key(); return {}; }
-        if (type == "alis" || type == "tdta" || type == "Pth ") { (void)raw(u32()); return {}; }
+        if (type == "tdta") return Json(raw(u32()));  // bytes as they are
+        if (type == "alis" || type == "Pth ") { (void)raw(u32()); return {}; }
         if (type == "UnFl") { (void)raw(4); const uint32_t n = u32(); if (n > m_b.size() / 8) m_ok = false; else (void)raw(size_t{n} * 8); return {}; }
         m_ok = false;  // the length of anything else is not known, so nothing after it can be read
         return {};
@@ -102,13 +104,13 @@ private:
 
     std::span<const uint8_t> m_b;
     size_t m_at = 0;
-    bool m_ok = true;
+    bool m_ok = true, m_classes;
 };
 
 } // namespace
 
-Result<Json> readDescriptor(std::span<const uint8_t> bytes) {
-    DescriptorReader r(bytes);
+Result<Json> readDescriptor(std::span<const uint8_t> bytes, bool classes) {
+    DescriptorReader r(bytes, classes);
     Json j = r.object(0);
     if (!r.ok()) return makeError("the descriptor is damaged or holds something unknown");
     return j;
