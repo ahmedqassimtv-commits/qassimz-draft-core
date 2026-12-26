@@ -95,7 +95,10 @@ void Editor::paintEffects(const Rect& b) {
         }
     if (catalog.at("audio").isArray())
         for (const auto& e : catalog.at("audio").asArray())
-            add("Audio Effects", e.at("category").asString(), Item{e.at("type").asString(), e.at("name").asString(), "audio", false});
+        {
+            const bool cross = e.at("type").asString().rfind("atrans.", 0) == 0;
+            add(cross ? "Audio Transitions" : "Audio Effects", e.at("category").asString(), Item{e.at("type").asString(), e.at("name").asString(), cross ? "transition" : "audio", false});
+        }
     m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41});
     float y = b.y + 49 - m_fxScroll;
     const bool searching = !m_fxSearch.empty() || m_fxFilter;
@@ -137,8 +140,8 @@ void Editor::paintEffects(const Rect& b) {
         const Item item = it;
         h.down = [this, item, ic](const Mouse& m0) {
             m_fxSelected = item.type;
-            startDrag([this, m0, name = item.name, ic](const Mouse& mm) {
-                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Effect, m_carriedName = name, m_carriedIcon = ic;
+            startDrag([this, m0, name = item.name, ic, type = item.type](const Mouse& mm) {
+                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Effect, m_carriedName = name, m_carriedIcon = ic, m_carriedType = type;
             },
                       [this, item](const Mouse& mm) {
                           if (m_carried != Carried::Effect) return;
@@ -156,6 +159,10 @@ void Editor::paintEffects(const Rect& b) {
                               return;
                           }
                           if (!here("timeline") || !inside(m_tlArea, m_mouse.x, m_mouse.y)) return;  // the timeline is never mirrored
+                          if (item.kind == "transition") {
+                              dropTransition(item.type, m_mouse);
+                              return;
+                          }
                           const double at = xToTime(m_mouse.x);
                           for (const auto& c : m_clips) {
                               const TrackView& t = m_tracks[c.track];
@@ -211,6 +218,43 @@ void Editor::paintEffects(const Rect& b) {
     };
 }
 
+// A file or a sequence in the hand: its picture and its name go with the pointer, a little see-through, and how many
+// there are when it is more than one.
+void Editor::paintCarriedMedia(float w, float h, bool lands) {
+    std::string name;
+    const MediaView* m = m_carried == Carried::Media && m_selectedMedia >= 0 && m_selectedMedia < int(m_media.size()) ? &m_media[std::size_t(m_selectedMedia)] : nullptr;
+    if (m) name = m->name;
+    if (m_carried == Carried::Sequence)
+        for (const auto& s : m_sequences)
+            if (s.id == m_pickedSequence) name = s.name;
+    constexpr float kWide = 128, kHigh = 72;
+    const Rect at{std::min(m_mouse.x + 12, w - kWide - 6), std::min(m_mouse.y + 12, h - kHigh - 26), kWide, kHigh};
+    m_c->fillRoundRect({at.x - 2, at.y, at.w + 4, at.h + 24}, 5, rgba(0x00000055));
+    m_c->fillRoundRect({at.x - 2, at.y - 2, at.w + 4, at.h + 24}, 5, T(C::controlRaised));
+    m_c->fillRect(at, C::black);
+    if (lands) m_c->strokeRoundRect({at.x - 2, at.y - 2, at.w + 4, at.h + 24}, 5, 1.5f, T(C::accent));
+    if (m && m->hasVideo) {
+        std::lock_guard lock(m_thumbMutex);
+        const Thumb& t = m_thumbs[m->path];
+        if (!t.px.empty()) m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, at, "carried:" + m->path, std::uint64_t(t.w) * 4099u + std::uint64_t(t.h) + t.px.size());
+    } else {
+        icon(m ? "wave-audio" : "sequence", {at.x + kWide / 2 - 12, at.y + kHigh / 2 - 12, 24, 24}, C::textMuted);
+    }
+    ownText(name, {at.x + 4, at.bottom() + 3, kWide - 8, 14}, 11, C::textStrong);
+    if (const auto n = pickedMedia().size(); m && n > 1) {
+        const std::string many = std::to_string(n);
+        const float tw = std::max(18.f, measure(many, 11, 600) + 10);
+        m_c->fillRoundRect({at.right() - tw + 4, at.y - 8, tw, 18}, 9, T(C::accent));
+        text(many, {at.right() - tw + 4, at.y - 6, tw, 14}, 11, C::onAccent, 600, 1);
+    }
+}
+
+// While something is carried the pointer is a closed hand, and says where it cannot be let go.
+bool Editor::holdPointer() {
+    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel) return false;
+    return m_host.setEditPointer(m_carriedLands ? pointer::Edit::Hold : pointer::Edit::HoldNo);
+}
+
 // An item in the hand (effect, media, sequence, or Source monitor range) is seen beside the pointer, highlighting when over a valid drop target.
 void Editor::paintCarriedEffect(float w, float h) {
     if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return;
@@ -218,7 +262,15 @@ void Editor::paintCarriedEffect(float w, float h) {
     const bool inTlDrop = here("timeline") && m_mouse.x >= m_tlArea.x && m_mouse.x < m_tlArea.right() &&
                           m_mouse.y >= m_tlArea.y - 18.f && m_mouse.y < m_tlArea.bottom();
     if (m_carried == Carried::Effect) {
-        if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {
+        if (m_carriedType.rfind("transition.", 0) == 0 || m_carriedType.rfind("atrans.", 0) == 0) {  // the place it would take on the cut
+            if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y))
+                if (const auto to = transitionLanding(m_carriedType, m_mouse)) {
+                    TransitionView t;
+                    t.track = to->track, t.from = to->from, t.to = to->from + to->length;
+                    paintTransitionBox(transitionBox(t), m_carriedName, true, true);
+                    lands = true;
+                }
+        } else if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {
             const double at = xToTime(m_mouse.x);
             for (const auto& c : m_clips) {
                 const TrackView& t = m_tracks[c.track];
@@ -245,16 +297,15 @@ void Editor::paintCarriedEffect(float w, float h) {
     } else if (m_carried == Carried::SourceBoth || m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio) {
         lands = m_seq ? inTlDrop : (here("timeline") && inside(m_tlDropArea, m_mouse.x, m_mouse.y));
     }
-    const std::string label = m_carried == Carried::Effect ? shownText(m_carriedName) : m_carriedName;
-    const float wide = std::min(w - 16, measure(label, 12, 600) + 40);
+    if (std::exchange(m_carriedLands, lands) != lands) holdPointer();
+    if (m_carried == Carried::Effect) return;  // the closed hand and the clip that lights up say it all
+    if (m_carried == Carried::Media || m_carried == Carried::Sequence) return paintCarriedMedia(w, h, lands);
+    const float wide = std::min(w - 16, measure(m_carriedName, 12, 600) + 40);
     const Rect tag{std::clamp(m_mouse.x + 14, 6.f, std::max(6.f, w - wide - 6)), std::clamp(m_mouse.y + 16, 6.f, std::max(6.f, h - 32)), wide, 26};
     m_c->fillRoundRect({tag.x, tag.y + 2, tag.w, tag.h}, 5, rgba(0x00000066));
     m_c->fillRoundRect(tag, 5, T(lands ? C::accent : C::controlRaised));
     icon(m_carriedIcon.empty() ? "film" : m_carriedIcon, {tag.x + 9, tag.y + 6, 14, 14}, lands ? C::onAccent : C::accent);
-    if (m_carried == Carried::Effect)
-        text(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
-    else
-        ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
+    ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
 }
 
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
@@ -264,9 +315,7 @@ void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id
         const qd_id fx = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str());
         if ((ok = fx != 0)) m_effectChosen = "afx" + std::to_string(fx);
     }
-    else if (kind == "transition")  // Preferences › Timeline › Video transition (default 1 s)
-        ok = qd_clip_set_transition(m_project, m_seq, clip, type.c_str(),
-                                    std::max(0.04, std::atof(prefString("Timeline", "Video transition", "1.00").c_str())));
+    else if (kind == "transition") ok = putTransition(clip, type);
     else {
         const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
         if ((ok = fx != 0)) m_effectChosen = "fx" + std::to_string(fx);  // the one to be set next; its places are on the picture

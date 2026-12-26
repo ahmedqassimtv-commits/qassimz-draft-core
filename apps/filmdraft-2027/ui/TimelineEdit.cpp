@@ -24,7 +24,7 @@ bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::Stret
 void Editor::viewTo(double pxPerSec, double scroll) {
     m_view.go({1 / std::clamp(pxPerSec, 0.5, 4000.0), std::max(0.0, scroll)}, timeline::Travel::Clock::now());
     if (m_tlArea.w <= 0 || reducedMotion()) stepView();
-    m_host.invalidate();
+    m_host.invalidateMoving();
 }
 
 void Editor::zoomAbout(double pxPerSec, double at) {
@@ -113,6 +113,11 @@ E Editor::editAt(const Mouse& m) const {
 void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     m_focus = "timeline";
     m_sourceActive = false;
+    if (const auto mix = transitionUnder(m)) {
+        pressTransition(m, *mix, dbl);
+        return;
+    }
+    m_pickedTransition = {};
     const E edit = editAt(m);
     const ClipView* under = clipAt(m.x, m.y, tracks);
     if (edit == E::Pan) {
@@ -637,6 +642,13 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_snapLine = line;
         return;
     }
+    if (m_transitionNow) {
+        const std::string s = timecode(*m_transitionNow, m_fps);
+        const float w = measure(s, 11, 600) + 14;
+        const Rect tip{m_mouse.x + 12, m_mouse.y - 26, w, 20};
+        m_c->fillRoundRect(tip, 4, rgba(0x000000D9));
+        text(s, {tip.x, tip.y + 3, w, 14}, 11, rgb(0xF2F2F2), 600, 1, true);
+    }
     if (m_fadeNow >= 0) {
         const std::string s = shownText("Fade") + "  " + timecode(m_fadeNow, m_fps);
         Rect tip{m_mouse.x + 14, m_mouse.y - 28, measure(s, 11, 600, true) + 16, 20};
@@ -715,7 +727,7 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
     float wide = area.h * 16 / 9;
     bool waiting = false;
     m_c->pushClip(area);
-    const auto draw = [&](int slotIndex, double t, double within, float x, bool fromRight) {
+    const auto draw = [&](int, double t, double within, float x, bool fromRight) {
         const std::uint8_t* px = nullptr;
         int w = 0, h = 0;
         const double st = source(t);
@@ -723,11 +735,9 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
         waiting = waiting || got == 0 || got == 2;
         if (got <= 0 || !px || w < 1 || h < 1) return;
         wide = area.h * float(w) / float(h);
-        const std::string slot = "still:" + std::to_string(c.id) + ":" + std::to_string(slotIndex);
-        const std::uint64_t stamp = (std::uint64_t(reinterpret_cast<std::uintptr_t>(px)) * 1315423911ULL) ^
-                                    (std::uint64_t(w) << 32) ^ std::uint64_t(h) ^
-                                    (std::uint64_t(std::llround(st * 100.0)) * 2654435761ULL);
-        m_c->drawImage(px, w, h, w * 4, {fromRight ? x - wide : x, area.y, wide, area.h}, slot.c_str(), stamp);
+        // One picture for each place in the file, however many clips show it.
+        const std::string slot = "still:" + c.media + ":" + std::to_string(std::llround(st * 1000)) + ":" + std::to_string(high);
+        m_c->drawImage(px, w, h, w * 4, {fromRight ? x - wide : x, area.y, wide, area.h}, slot, std::uint64_t(got) * 1000003u + std::uint64_t(w) * 4099u + std::uint64_t(h));
     };
     draw(0, 0, 0, area.x, false);
     const bool along = shows("Thumbnails Along the Clip", false) && !c.remapped;
@@ -746,8 +756,7 @@ void Editor::paintPictures(const ClipView& c, const Rect& area) {
 }
 
 // A clip's sound, from the file: the waveform is measured in the background, kept on disk, and drawn for exactly the
-// pixels on screen, one lane for each channel. Rasterised buffers and GPU bitmaps are cached per clip channel so
-// playback and hovering never re-rasterise unchanged audio waveforms every paint frame.
+// pixels on screen, one lane for each channel.
 void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     if (c.media.empty() || c.remapped || wave.h < 6) return;
     auto& held = m_waves[c.media];
@@ -773,7 +782,6 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     }
     // Standing on the floor, a few columns past each end are measured too: the drawing looks that far to either side.
     const bool standing = shows("Rectified Audio Waveforms");
-    const bool logScale = shows("Logarithmic Waveform Scaling");
     const double file = fileSeconds(c.media);  // the measuring is of the file as it is, not as it is interpreted
     from = (c.sourceIn + from) * file;
     to = (c.sourceIn + to) * file;
@@ -782,42 +790,49 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     from -= reach * each;
     to += reach * each;
     const Color body = T(colour);
+    // The drawing is kept until something in it changes: a timeline cut two hundred times had every wave worked out again,
+    // and sent to the graphics card again, in every paint.
+    std::uint64_t stamp = 1469598103934665603ull;
+    const auto mix = [&stamp](std::uint64_t v) { stamp = (stamp ^ v) * 1099511628211ull; };
+    for (const std::uint64_t v : {std::uint64_t(std::llround(from * 1e5)), std::uint64_t(std::llround(to * 1e5)), std::uint64_t(columns), std::uint64_t(rows), std::uint64_t(body.rgba),
+                                  std::uint64_t(standing), std::uint64_t(shows("Logarithmic Waveform Scaling", false)), std::uint64_t(c.reverse), std::uint64_t(c.channels), std::uint64_t(std::hash<std::string>{}(c.media)),
+                                  std::uint64_t(state == 0 ? std::chrono::steady_clock::now().time_since_epoch().count() / 250'000'000 : 0)})
+        mix(v);
+    // The drawing is as tall as the sound is loud here: the clip's volume and its keyframes are in it.
+    const bool dynamic = shows("Dynamic Audio Waveforms");
+    if (dynamic) {
+        mix(std::uint64_t(std::llround(c.volumeDb * 100)));
+        for (const auto& p : c.volumeCurve)
+            for (const double v : {p.time, p.value, double(p.kind), double(p.x1), double(p.y1), double(p.x2), double(p.y2)}) mix(std::uint64_t(std::llround(v * 1000)));
+        if (!c.volumeCurve.empty()) mix(std::uint64_t(std::llround((x0 - wave.x) * 10)));
+    }
+    const auto gainAt = [&](int column) {
+        const double db = c.volumeCurve.empty() ? c.volumeDb : curve::valueAt(c.volumeCurve, (x0 - wave.x + double(column) / k) / m_pxPerSec, c.volumeDb);
+        return float(std::pow(10.0, db / 20));
+    };
     for (int ch = 0; ch < lanes; ++ch) {
         // Audio Channels: the lane is the side of the file that is heard there.
         const int heard = lanes < 2 ? ch : c.channels == 1 ? 0 : c.channels == 2 ? 1 : c.channels == 3 ? 1 - ch : ch;
-        WaveCacheEntry& entry = m_waveCache[{c.id, ch}];
-        const bool sameWave = !entry.pixels.empty() && entry.media == c.media &&
-                              std::fabs(entry.from - from) <= 1e-6 && std::fabs(entry.to - to) <= 1e-6 &&
-                              entry.columns == columns && entry.rows == rows && entry.heard == heard &&
-                              entry.state == state && std::fabs(entry.ready - ready) <= 1e-6 &&
-                              entry.standing == standing && entry.logScale == logScale &&
-                              entry.reverse == c.reverse && entry.colourRgba == body.rgba;
-        if (!sameWave) {
-            m_waveColumns.assign(std::size_t(all), qd_peak{});
-            qd_waveform_columns(held.get(), heard, from, to, all, m_waveColumns.data());
-            if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
-            if (standing)
-                waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, logScale, entry.pixels);
-            else
-                waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, entry.pixels);
-            entry.media = c.media;
-            entry.from = from;
-            entry.to = to;
-            entry.ready = ready;
-            entry.columns = columns;
-            entry.rows = rows;
-            entry.heard = heard;
-            entry.state = state;
-            entry.standing = standing;
-            entry.logScale = logScale;
-            entry.reverse = c.reverse;
-            entry.colourRgba = body.rgba;
-            entry.stamp = ++m_waveStamp;
-        }
+        const Rect at{x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k};
         const std::string slot = "wave:" + std::to_string(c.id) + ":" + std::to_string(ch);
-        m_c->drawImage(entry.pixels.data(), columns, rows, columns * 4,
-                       {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k},
-                       slot.c_str(), entry.stamp);
+        if (!m_c->drawKept(at, slot, stamp)) {
+        m_waveColumns.assign(std::size_t(all), qd_peak{});
+        qd_waveform_columns(held.get(), heard, from, to, all, m_waveColumns.data());
+        if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
+        if (dynamic && (c.volumeDb != 0 || !c.volumeCurve.empty())) {
+            const float level = gainAt(0);
+            for (int i = 0; i < all; ++i) {
+                const float gain = c.volumeCurve.empty() ? level : gainAt(i - reach);
+                qd_peak& p = m_waveColumns[std::size_t(i)];
+                p = {p.low * gain, p.high * gain, p.rms * gain};
+            }
+        }
+        if (standing)
+            waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, shows("Logarithmic Waveform Scaling", false), m_wavePixels);
+        else
+            waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
+        m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, at, slot, stamp);
+        }
         if (lane > 22 && wave.w > 40) {  // which side it is, at the lane's foot
             const char* side = lanes < 2 ? "Ch. 1" : heard ? "R" : "L";
             const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, lanes < 2 ? 28.f : 11.f, 13};

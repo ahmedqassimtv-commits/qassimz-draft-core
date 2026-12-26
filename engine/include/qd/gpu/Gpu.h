@@ -113,6 +113,7 @@ enum PixelOp : int {
     OpChannelMixer = 16, OpLumetriBasic = 17, OpColorBalance = 18, OpVibrance = 19, OpLut3D = 20,
     OpGammaCorrection = 21, OpExtract = 22, OpProcAmp = 23, OpColorPass = 24, OpChangeToColor = 25,
     OpGradeCurves = 26, OpHslSecondary = 27, OpColorMode = 28, OpDetailMoments = 29, OpDetailLine = 30,
+    OpCreative = 31, OpLensVignette = 32,
 };
 
 std::vector<AdapterInfo> enumerateAdapters();

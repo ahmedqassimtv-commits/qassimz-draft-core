@@ -81,6 +81,9 @@ public:
     // The same, for a picture that is drawn again in most paints: `slot` names the place it is shown in and `stamp` the
     // picture. The pixels are read and sent to the graphics card only when the stamp is another one than last time.
     void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp);
+    // Draws what the slot holds when it is this stamp, and says whether it did: a picture that takes work to make (a
+    // waveform) is made only when it is not. What no paint has asked for lately is let go.
+    bool drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp);
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);

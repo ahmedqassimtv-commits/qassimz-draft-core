@@ -115,6 +115,8 @@ public:
     // The frame for a window that shows it at `width` x `height`, smaller than it is: a reader that can make it at that
     // size from the start does, in a fraction of the time; another gives the whole frame, and the caller resizes it.
     virtual Result<ConstImagePtr> videoFrameAt(Time t, [[maybe_unused]] int width, [[maybe_unused]] int height) { return videoFrame(t); }
+    // Soon asked for: a reader that has to go somewhere for it goes now, and nobody else waits meanwhile.
+    virtual void prepare(Time) {}
     // Reads `frames` audio frames starting at media time `start`, converted to `fmt`.
     // Missing samples (before start / after end) are zero-filled.
     virtual Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) = 0;
@@ -197,10 +199,19 @@ struct EncodeSettings {
     std::string container;
 };
 
+// A picture in the form its writer encodes, made ahead of its turn.
+struct PreparedFrame {
+    virtual ~PreparedFrame() = default;
+};
+
 class MediaWriter {
 public:
     virtual ~MediaWriter() = default;
     virtual Result<void> writeVideo(const Image& frame) = 0;
+    // The same in two steps: the picture is prepared on any thread, several at once, and written in its turn. A writer that
+    // cannot answers null, and takes the picture itself.
+    virtual Result<std::shared_ptr<PreparedFrame>> prepareVideo(const Image&) { return std::shared_ptr<PreparedFrame>(); }
+    virtual Result<void> writePrepared(PreparedFrame&) { return makeError("not supported"); }
     virtual Result<void> writeAudio(const AudioBuffer& samples) = 0;
     virtual Result<void> finish() = 0;
     virtual std::string encoderName() const { return {}; } // the FFmpeg encoder actually used

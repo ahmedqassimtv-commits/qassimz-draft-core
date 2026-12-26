@@ -13,7 +13,22 @@ namespace {
 
 constexpr float kKr = 0.2126f, kKb = 0.0722f, kKg = 1.0f - kKr - kKb;
 
-float encode(float linear) { return linear < 0 ? -linearToSrgb(-linear) : linearToSrgb(linear); }
+// linearToSrgb from a table: a scope asks for it three times for every pixel of the frame. Read between its entries it is
+// within 0.000002 of the formula everywhere.
+constexpr int kEncodeSteps = 16384;
+float encode(float linear) {
+    static const std::vector<float> table = [] {
+        std::vector<float> t(kEncodeSteps + 2);
+        for (size_t i = 0; i < t.size(); ++i) t[i] = linearToSrgb(static_cast<float>(i) / kEncodeSteps);
+        return t;
+    }();
+    const float v = std::fabs(linear);
+    if (!(v <= 1.0f)) return linear < 0 ? -linearToSrgb(v) : linearToSrgb(v);
+    const float at = v * kEncodeSteps;
+    const size_t i = static_cast<size_t>(at);
+    const float e = table[i] + (table[i + 1] - table[i]) * (at - static_cast<float>(i));
+    return linear < 0 ? -e : e;
+}
 
 int levelBin(float v, int levels) { // v in 0..1 nominal
     const float ire = v * 100.0f;
@@ -355,6 +370,8 @@ void joinCodes(std::vector<float>& v, int rows, int columns, float rowsPerCode) 
     }
 }
 
+constexpr float kShare = 256;  // what one pixel of the frame adds up to
+
 // Up to three channels drawn over the whole width (waveforms) or side by side (parades).
 Image drawLanes(const Image& img, Trace kind, int width, int height, const TraceOptions& opt) {
     const Weights w = weightsOf(opt.matrix);
@@ -379,6 +396,10 @@ Image drawLanes(const Image& img, Trace kind, int width, int height, const Trace
     const size_t cells = static_cast<size_t>(cols) * static_cast<size_t>(height);
     std::vector<std::vector<uint32_t>> counts(static_cast<size_t>(lanes), std::vector<uint32_t>(cells));
     const int step = std::max(1, opt.step), iw = img.width();
+    // Most footage arrives in 8 bits. A level is drawn over just the height one code has on this scale (never less than a
+    // row), shared out between the rows by how much of each it covers: codes side by side then meet exactly, and an even sky
+    // is an even surface at any size - no gaps where the trace is taller than the codes, no bars where the two beat.
+    const float tall = std::max(1.0f, static_cast<float>(height - 1) * 100.0f / (range.high - range.low) / 255.0f);
     forRows(img.height(), step, counts,
         [&](auto& acc, int y) {
             const float* p = img.row(y);
@@ -391,7 +412,11 @@ Image drawLanes(const Image& img, Trace kind, int width, int height, const Trace
                     if (opt.clamp) v = std::clamp(v, 0.0f, 100.0f);
                     const float at = (range.high - v) / (range.high - range.low) * static_cast<float>(height - 1);
                     if (!(at > -0.5f && at < static_cast<float>(height) - 0.5f)) return;
-                    ++acc[lane][static_cast<size_t>(at + 0.5f) * static_cast<size_t>(cols) + col];
+                    const float from = at + 0.5f - tall * 0.5f, to = from + tall;
+                    for (int row = static_cast<int>(std::floor(from)); static_cast<float>(row) < to; ++row) {
+                        const float part = std::min(to, static_cast<float>(row + 1)) - std::max(from, static_cast<float>(row));
+                        acc[lane][static_cast<size_t>(std::clamp(row, 0, height - 1)) * static_cast<size_t>(cols) + col] += static_cast<uint32_t>(part / tall * kShare + 0.5f);
+                    }
                 };
                 const float cb = (s.b - luma) / (2.0f * (1.0f - w.b)), cr = (s.r - luma) / (2.0f * (1.0f - w.r));
                 if (kind == Trace::Rgb || kind == Trace::ParadeRgb || kind == Trace::ParadeRgbWhite) {
@@ -416,7 +441,6 @@ Image drawLanes(const Image& img, Trace kind, int width, int height, const Trace
         const Rgb c = colours[static_cast<size_t>(l)];
         const int left = parade ? l * laneW : 0;
         std::vector<float> smooth(counts[static_cast<size_t>(l)].begin(), counts[static_cast<size_t>(l)].end());
-        joinCodes(smooth, height, cols, static_cast<float>(height - 1) * 100.0f / (range.high - range.low) / 255.0f);
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < laneW; ++x) {
                 // Fewer columns than pixels: neighbours are blended, so a small picture gives a smooth trace, not bars.
@@ -426,7 +450,7 @@ Image drawLanes(const Image& img, Trace kind, int width, int height, const Trace
                 const float* row = smooth.data() + static_cast<size_t>(y) * static_cast<size_t>(cols);
                 const float n = row[x0] * (1 - t) + row[x1] * t;
                 if (n <= 0) continue;
-                const float d = glow(n / even, 0.6f);
+                const float d = glow(n / (even * kShare), 0.6f);
                 const Color add = fromDisplay({c.r * d, c.g * d, c.b * d});
                 plotAdd(out, left + x, y, add.r, add.g, add.b);
             }

@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "Background.h"
 #include "AudioFxRows.h"
 #include "../../shared/Curve.h"
 #include "../../shared/Docking.h"
@@ -109,6 +110,9 @@ public:
     virtual std::string clipboardText() { return {}; }              // the words on it
     virtual void interfaceScaleChanged() {}  // read again from the editor
     virtual void invalidate() = 0;
+    // Only what follows the playhead and the view of the timeline has changed: the pictures, the timeline, the meters and
+    // the values at the playhead. Menus, header and the panels of files and effects stay as they are on the screen.
+    virtual void invalidateMoving() { invalidate(); }
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
     // for a fresh frame. False where there is no window to paint (the tests).
@@ -207,7 +211,11 @@ public:
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
 
     // drawing and input (design px)
-    void paint(Canvas& c, float width, float height);
+    // movingOnly: see Host::invalidateMoving. The canvas must still hold the last paint. Where that is not enough (a dialog,
+    // a tooltip, a panel under way) the whole window is painted all the same.
+    void paint(Canvas& c, float width, float height, bool movingOnly = false);
+    bool paintedWholeForTests() const { return m_paintedWhole; }
+    void newProjectForTests() { openDialog("new-project"); }
     void mouseDown(float x, float y, int button /* 0 left, 1 right */, bool dbl, unsigned mods);
     void mouseMove(float x, float y, unsigned mods, bool leftDown);
     void mouseUp(float x, float y, int button);
@@ -568,7 +576,7 @@ public:
     int titleToolForTests() const { return m_titleTool; }
     std::string titleDumpForTests() const;
     // where the last paint put things on the timeline
-    void settleForTests() { sourceOpened(true); scopesMeasured(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    void settleForTests() { sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     bool travellingForTests() const { return m_view.on(); }
     std::string saidForTests() const { return m_said; }
@@ -702,6 +710,8 @@ private:
         double volumeDb = 0;
         double opacity = 1;
         double fadeIn = 0, fadeOut = 0;
+        struct Mix { std::string type; double duration = 0, before = 0; };
+        Mix transIn, transOut;  // the transitions at its two ends
         std::vector<curve::Point> volumeCurve, opacityCurve;
     };
     struct MediaView {
@@ -810,6 +820,8 @@ private:
     void paintDemoTimeline(const Rect& r, const std::vector<DemoTrack>& tracks, double at, float show);
     void paintDemoColour(const Rect& panel, float show);
     void gradeDemo(double t);  // the photo of the Color card through its three wheels
+    void paintLook(float x0, float x1, float& y);
+    void paintLumetriSettings(const Rect& b);
     void drawColourWheel(const Rect& w, double dx, double dy, const std::function<Color(Color)>& tone);
     bool firstRunKey(int vk);
     void finishFirstRun(bool skipped);
@@ -901,6 +913,7 @@ private:
     std::shared_ptr<ColourWork> m_colourWork;
     unsigned m_editStamp = 0, m_pictureStamp = 0;  // edits; frames shown on the Program monitor
     bool m_fineValue = false;
+    bool m_tenths = false;  // the numbers of a grade: 0.0
     void paintColorControls(const Rect& b);
     void paintColourHud();
     void paintClipGrid(const Rect& b);
@@ -979,6 +992,24 @@ private:
     std::pair<std::string, int> m_curveHeld{"", -1};
     int m_curveChannel = 0;
     float m_lumScroll = 0, m_lumLength = 0;
+    bool m_lumSettings = false, m_lumThree = false;  // the panel's second page; HSL Secondary corrected with three wheels
+    // The look on the clip's own picture: made beside the interface, the last one shown until the next is ready.
+    struct LookPicture {
+        std::vector<std::uint8_t> rgba;
+        int w = 0, h = 0;
+        std::string key;
+    };
+    struct LookWork {
+        LookPicture picture;
+        std::thread thread;
+        std::atomic<bool> done{false};
+        ~LookWork() { if (thread.joinable()) thread.join(); }
+    };
+    LookPicture m_look1;
+    std::unique_ptr<LookWork> m_lookWork;
+    unsigned m_lookStamp = 0;
+    void lookMade(bool wait = false);
+    std::map<int, std::vector<std::uint8_t>> m_wheels;  // the ring of a colour wheel, by its size in pixels
     void paintScopes(const Rect& b);
     // TrackMixer.cpp
     void paintAudioMixer(const Rect& b);
@@ -1277,6 +1308,10 @@ private:
     std::chrono::steady_clock::time_point m_motionUntil{};
     void animatingFor(float ms);
     bool m_tipShown = false;
+    // What is pressed is known: its description goes at the press and stays away until the pointer has left the control. The
+    // place is kept too, because a press can put another control under a pointer that has not moved (Play, then Pause).
+    std::optional<std::pair<float, float>> m_tipQuiet;
+    void quietTip() { m_tipShown = false; m_tipQuiet = std::pair{m_mouse.x, m_mouse.y}; }
     // Palette.cpp
     struct PaletteItem {
         std::string section, label, where, shortcut, command;
@@ -1603,6 +1638,38 @@ private:
     // The fade at a clip's end: a handle in its upper corner, pulled into the clip for as long as the fade lasts.
     struct FadeHit { const ClipView* clip; bool out; };
     std::optional<FadeHit> fadeAt(const Mouse& m) const;
+    // Transitions on the timeline (Transitions.cpp).
+    struct TransitionView {
+        qd_id clip = 0, other = 0;  // the clip it belongs to, and the one that goes at a cut
+        bool out = false;           // at the clip's end, to nothing
+        std::size_t track = 0;
+        std::string type, name;
+        double cut = 0, from = 0, to = 0;
+    };
+    struct TransitionHit { const TransitionView* at; int part; };  // -1 its left end, 1 its right end, 0 between them
+    struct Landing { qd_id clip; bool out; double from, length, before; std::size_t track; };
+    std::vector<TransitionView> m_transitions;
+    std::pair<qd_id, bool> m_pickedTransition{};
+    std::optional<double> m_transitionNow;  // the length shown beside the pointer while one is pulled
+    static std::string transitionName(const std::string& type);
+    const ClipView* touching(const ClipView& c, bool after) const;
+    void collectTransitions();
+    const TransitionView* pickedTransition() const;
+    Rect transitionBox(const TransitionView& t) const;
+    void paintTransitionBox(const Rect& r, const std::string& name, bool picked, bool ghost);
+    void paintTransitions(bool pictures);
+    std::optional<TransitionHit> transitionUnder(const Mouse& m) const;
+    bool setTransition(qd_id clip, bool out, const std::string& type, double duration, double before);
+    void pressTransition(const Mouse& m, const TransitionHit& hit, bool dbl);
+    bool removeTransition();
+    void showEffectControls();
+    double beforeCut(const ClipView& prev, const ClipView& next, double duration) const;
+    double transitionLength(bool sound) const;
+    std::optional<Landing> transitionLanding(const std::string& type, const Mouse& m) const;
+    void dropTransition(const std::string& type, const Mouse& m);
+    int putTransition(qd_id clip, const std::string& type);
+    void transitionMenu(const TransitionHit& hit, float x, float y);
+    void paintTransitionControls(const Rect& b, const TransitionView& t);
     // An open track's header (TrackHeader.cpp): its name, and the keyframes of the line on its clips.
     void paintTrackKeys(std::size_t track, float left, float cy);
     const ClipView* clipUnderPlayhead(std::size_t track) const;
@@ -1636,17 +1703,6 @@ private:
     std::map<std::string, std::unique_ptr<qd_waveform, WaveCloser>> m_waves;
     std::vector<qd_peak> m_waveColumns;
     std::vector<std::uint8_t> m_wavePixels;
-    struct WaveCacheEntry {
-        std::string media;
-        double from = 0, to = 0, ready = -1;
-        int columns = 0, rows = 0, heard = -1, state = -1;
-        bool standing = false, logScale = false, reverse = false;
-        std::uint32_t colourRgba = 0;
-        std::uint64_t stamp = 0;
-        std::vector<std::uint8_t> pixels;
-    };
-    std::map<std::pair<qd_id, int>, WaveCacheEntry> m_waveCache;
-    std::uint64_t m_waveStamp = 1;
     struct RenderBarRun { double start = 0, end = 0; int state = 0; };
     std::vector<RenderBarRun> m_renderBar;
     std::uint64_t m_uiRevision = 0, m_renderBarRev = ~0ULL;
@@ -1842,6 +1898,7 @@ private:
     Rect m_projectArea{};
     void paintProjectTile(const Rect& area, const ProjectRow& r, float x, float y);
     void paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows);
+    std::map<qd_id, std::string> m_queueSends;    // queued exports whose file goes to the services switched on
     std::map<qd_id, std::string> m_queueImports;  // queued exports whose file comes into the project
     void renderPreviews(double from, double to, bool redOnly = false);  // render and store what does not play, on a worker
     float renderProgress() const { return m_renderProgress; }
@@ -1878,6 +1935,7 @@ private:
     Paths m_paths;
     Canvas* m_c = nullptr;  // during paint
     std::function<Color(Color)> m_colors;
+    std::map<std::string, std::function<Color(Color)>> m_themeCards;  // each theme in small, by its name and the accent
     // Dark and light only: the accent is a setting of its own, so "amber" is no longer a theme - a saved one falls
     // back to dark, which draws the same greys the boards do with the accent on top.
     std::string m_theme = "dark";
@@ -1952,6 +2010,9 @@ private:
     // recorded here so the ghost can only ever be a panel.
     enum class Carried { None, Panel, Media, Effect, Sequence, SourceBoth, SourceVideo, SourceAudio };
     Carried m_carried = Carried::None;
+    bool m_carriedLands = false;  // it can be let go where the pointer is
+    bool holdPointer();
+    void paintThemeCard(const Rect& r, const std::string& theme);
     std::string m_dragPanel;
     bool m_dragging = false;
     float m_dragX0 = 0, m_dragY0 = 0;
@@ -1964,6 +2025,15 @@ private:
         int index = 0;
         Rect r;
     };
+    struct Span { std::size_t from = 0, to = 0; };
+    std::vector<Span> m_groupHits;  // which of m_hits each of m_groups made; empty when the last paint had no workspace
+    bool m_paintedWhole = true, m_mirroredBefore = false;
+    // Whole paints since the window, its size or its scale became what it is. A first one lays out by what it measures on
+    // the way, so what it drew is not left standing: the parts a moving paint keeps are those of a later one.
+    int m_wholePaints = 0;
+    const Canvas* m_paintedOn = nullptr;
+    float m_paintedScale = 0;
+    bool paintMoving(float width, float height);
     std::vector<TabPlace> m_tabs;  // where the last paint put each tab
     docking::Light m_light;
     docking::Glide m_glide;
@@ -1986,6 +2056,10 @@ public:
         bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
     };
     std::shared_ptr<AudioSlot> m_audio;
+    void openSound();            // the device Preferences name, or the one Windows plays to
+    static constexpr const char* kWindowsSound = "Same as Windows";
+    std::string m_soundName;     // what the open device was asked for by
+    bool m_soundChanged = false; // another device was chosen: opened at the next tick that finds none being opened
     // The sound devices, asked for off the interface thread: Windows can take a second to list them, and Preferences
     // read the list several times in every paint, which froze the program on a page with one. The page shows what is
     // known and is painted again when the answer comes; the list is asked for again when it is older than a few seconds.
@@ -2008,6 +2082,7 @@ private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
     bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
+    float m_pausedQuality = 1.f;  // Paused Resolution: the Program monitor standing still
     float m_quality = 1.f, m_sourceQuality = 1.f;  // playback resolution of the Program and Source monitors: Full until a person asks for less
     std::vector<TrackView> m_tracks;
     std::vector<ClipView> m_clips;
@@ -2044,7 +2119,9 @@ private:
     std::unique_ptr<ScopeWork> m_scopeWork;
     void scopesMeasured(bool wait = false);
     std::chrono::steady_clock::time_point m_scopeAgain{};  // when one that could not be measured is tried once more
+    std::string m_carriedType;  // the effect in the hand
     void paintCarriedEffect(float w, float h);
+    void paintCarriedMedia(float w, float h, bool lands);
     std::string m_carriedName, m_carriedIcon;
     std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which
     std::set<std::string> m_soundFolded;
@@ -2103,7 +2180,23 @@ private:
     std::map<std::string, Thumb> m_thumbs;
     std::atomic<std::uint64_t> m_thumbStamp{1};
     std::mutex m_thumbMutex;
-    std::vector<std::thread> m_threads;
+    Background m_background;
+    // The Import page's folder, read away from the window: a slow or sleeping disk must not hold a frame.
+    struct Folder {
+        struct File { std::string path, name; double size = 0; };
+        std::string path;
+        bool ready = false;
+        std::vector<File> folders, files;
+        std::chrono::steady_clock::time_point asked{};
+    };
+    Folder m_folder;
+    std::vector<std::pair<std::string, std::string>> m_places;  // the page's locations that are there: label, path
+    bool m_placesAsked = false;
+    std::map<std::string, double> m_importSizes;  // of what was chosen, whichever folder it lies in
+    void readImportFolder();
+    void readImportPlaces();
+    // The first clip put on an empty sequence of another size or rate: the person says which of the two gives way.
+    void fitToFirst(int width, int height, double fps);
 
     std::optional<Dialog> m_dialog;
     std::string m_editId;  // the text field being typed in
@@ -2173,7 +2266,7 @@ private:
     std::set<std::string> m_probeAsked;
     // Import / Export pages
     std::string m_mode = "edit";  // the header's mode tab: import, edit, export
-    std::string m_importDir;
+    std::string m_importDir, m_importSearch;
     float m_importScroll = 0;
     std::set<std::string> m_importChosen;
     std::map<std::string, bool> m_importFlags, m_exportFlags;
@@ -2198,6 +2291,13 @@ private:
         bool gpuQuality = false;  // the quality counts while the GPU may encode, even when the software encoder has none
     };
     const std::vector<ExportRow>& exportRows();
+    std::vector<qd::Json>& exportPresets();  // the person's own, read once
+    void writeExportPresets();
+    void saveExportPreset(const std::string& name);
+    std::pair<double, double> exportRange() const;
+    bool sendToServices(const std::string& path);
+    std::optional<std::vector<qd::Json>> m_exportPresets;
+    std::vector<const ExportRow*> exportOffered();  // those this machine writes, by name
     // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
     // format's defaults instead of being carried across.
     std::string m_exportLastFormat;

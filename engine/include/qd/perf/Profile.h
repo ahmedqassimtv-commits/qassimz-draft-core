@@ -57,8 +57,11 @@ struct Profile {
 };
 
 Profile profileFor(const Machine& m);
-// This computer (system info + default GPU + hardware codecs). Probed once, then cached.
+// This computer (system info + default GPU). Probed once, then cached.
 const Machine& currentMachine();
+// The same with the hardware decoders and encoders that open here. Finding out opens every one of them, which takes seconds on
+// some drivers: for a report, never on the way to a picture or on an interface's thread.
+const Machine& measuredMachine();
 const Profile& currentProfile();
 Json toJson(const Machine& m);
 

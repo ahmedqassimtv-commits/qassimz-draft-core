@@ -95,7 +95,7 @@ find_package(PkgConfig REQUIRED)
 if(WIN32)
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi)
   # dwrite: text; ole32: COM (WASAPI audio, known folders); shell32: plugin folders; winhttp: HTTPS model downloads.
-  target_link_libraries(qd_core PUBLIC dwrite ole32 shell32 winhttp)
+  target_link_libraries(qd_core PUBLIC dwrite ole32 shell32 winhttp avrt)
 else()
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi fontconfig)
 endif()
@@ -417,6 +417,9 @@ if(WIN32)
   if(TARGET qd-aex-host)
     install(TARGETS qd-aex-host RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
   endif()
+  # The design data DraftUI's sizes and motion come from (Apache-2.0: the licence and the notice go with every copy).
+  install(FILES design/spectrum-design-data/LICENSE DESTINATION Common/licenses RENAME spectrum-design-data.txt)
+  install(FILES design/spectrum-design-data/COPYRIGHT DESTINATION Common/licenses RENAME spectrum-design-data-copyright.txt)
   # Licences: vcpkg's copyright file of every port in this build, as Common\licenses\<port>.txt.
   if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
     install(CODE "

@@ -158,7 +158,8 @@ void Editor::timelineView(float x, float y) {
     line();
     row("Show Audio Waveforms");
     row("Rectified Audio Waveforms");
-    row("Logarithmic Waveform Scaling");
+    row("Logarithmic Waveform Scaling", false);
+    row("Dynamic Audio Waveforms");
     row("Show Volume Line");
     row("Show Audio Names");
     line();
@@ -177,7 +178,7 @@ void Editor::timelineView(float x, float y) {
     const std::string c = menu(items, x, y);
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        static const std::set<std::string> off{"Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
+        static const std::set<std::string> off{"Logarithmic Waveform Scaling", "Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
         const bool on = !shows(what.c_str(), !off.count(what));
         m_prefs[prefKey("Timeline view", what)] = on;
         if (on && what == "Thumbnails at Both Ends") m_prefs[prefKey("Timeline view", "Thumbnails Along the Clip")] = false;
@@ -232,6 +233,7 @@ std::string Editor::hintText() const {
              : m_tool == "hand"   ? "Drag the timeline to move along it."
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";
+    if (const auto mix = transitionUnder(m_mouse)) return mix->part ? "Drag to change how long the transition is; Shift moves this end alone." : "Drag to move the transition over the cut; Delete takes it off; double-click for its settings.";
     if (fadeAt(m_mouse)) return "Drag into the clip to fade it; double-click takes the fade away.";
     if (const auto line = lineAt(m_mouse)) {
         if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";

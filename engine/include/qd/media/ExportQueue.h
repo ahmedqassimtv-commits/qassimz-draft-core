@@ -45,6 +45,7 @@ struct ExportJobRequest {
     int width = 0;                  // smaller than the sequence's; the height follows
     int audioSampleRate = 0, audioChannels = 0;
     bool usePreviews = false;
+    bool noAudio = false;  // the picture alone
     bool smartRender = true;
 };
 

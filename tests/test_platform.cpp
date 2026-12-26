@@ -119,11 +119,11 @@ PTEST(workspace_presets_follow_their_boards) {
 
 PTEST(workspace_follows_the_docking_board) {
     auto w = ws::preset("effect", "Editing").value();
-    // A frame too narrow for the ratios: every group still gets its minimum (Timeline 480, Project 220, Tools 36).
+    // A frame too narrow for the ratios: every group keeps a size a hand can use (Tools keeps its own 36).
     for (const auto& pr : w.layout(1100, 700, ws::kGutter)) {
         const ws::PanelType* t = ws::findPanelType(pr.panel);
         PCHECK(t != nullptr);
-        if (t && pr.visible) PCHECK(pr.rect.w >= t->minWidth && pr.rect.h >= t->minHeight);
+        if (t && pr.visible) PCHECK(pr.rect.w >= std::min(t->minWidth, ws::kNarrowest) && pr.rect.h >= std::min(t->minHeight, ws::kLowest));
     }
     // Gaps: 4 px bands between neighbours (2 in the monitors row, 3 in the timeline row, 1 between the rows).
     const auto gaps = w.gaps(1440, 830, ws::kGutter);
@@ -159,9 +159,9 @@ PTEST(workspace_follows_the_docking_board) {
         ws::Rect s1{};
         for (const auto& pr : e.layout(1440, 830, ws::kGutter)) if (pr.panel == "source") s1 = pr.rect;
         PCHECK(std::abs(s1.w - 700) <= 1);
-        PCHECK(e.resizeTo(row->splitPath, 0, 50, 1440, 830, ws::kGutter));  // far left: Source stops at 360
+        PCHECK(e.resizeTo(row->splitPath, 0, 50, 1440, 830, ws::kGutter));  // far left: it stops where a panel is still one
         for (const auto& pr : e.layout(1440, 830, ws::kGutter)) if (pr.panel == "source") s1 = pr.rect;
-        PCHECK(s1.w == 360);  // Effect Controls, a tab of that group, needs 360
+        PCHECK(s1.w == ws::kNarrowest);  // whatever the other tabs of the group would like
         PCHECK(e.equalize(row->splitPath, 0));
         ws::Rect s2{}, p2{};
         for (const auto& pr : e.layout(1440, 830, ws::kGutter)) {

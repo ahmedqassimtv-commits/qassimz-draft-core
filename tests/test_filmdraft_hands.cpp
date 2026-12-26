@@ -52,11 +52,16 @@ struct FakeHost : fd::Host {
         ++paintNowCalls;
         return false;
     }
-    std::string popupMenu(const std::vector<draftui::MenuItem>&, float, float, int) override {
+    std::vector<std::string> opened;  // the pages asked for
+    void openUrl(const std::string& url) override { opened.push_back(url); }
+    std::string popupMenu(const std::vector<draftui::MenuItem>& items, float, float, int) override {
         if (answers.empty()) return {};
         std::string a = answers.front();
         answers.erase(answers.begin());
-        return a;
+        if (!a.starts_with('=')) return a;
+        for (const auto& it : items)  // "=Label": the row that says so
+            if (it.label == a.substr(1)) return it.command.empty() ? it.label : it.command;
+        return {};
     }
     void setCursor(fd::Cursor) override {}
     void capture(bool) override {}
@@ -192,6 +197,7 @@ struct Desk : Cut {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             paint();
         }
+        if (!ed.controlPoint(hit, &x, &y)) std::printf("  not there: %s\n", hit.c_str());
         FCHECK(ed.controlPoint(hit, &x, &y));
         return {x, y};
     }
@@ -594,12 +600,6 @@ FTEST(filmdraft_sizes_come_from_the_design_file) {
     FCHECK(near(tools.x - project.right(), fd::S::panelGutter) && near(tl.x - tools.right(), fd::S::panelGutter));
     const auto [x, y] = d.spot("tool:blade");
     FCHECK(std::fabs(x - (tools.x + tools.w / 2)) < 1);
-    // Its edges move it: the panel on the far side gives or takes the room.
-    d.drag(tools.right() + 2, tools.y + 200, tools.right() + 62, tools.y + 200);
-    const auto after = d.group("tools");
-    FCHECK(near(after.w, tools.w) && std::fabs(after.x - tools.x - 60) < 3 && std::fabs(d.group("project").w - project.w - 60) < 3);
-    d.drag(after.x - 2, after.y + 200, after.x - 42, after.y + 200);
-    FCHECK(near(d.group("tools").w, tools.w) && std::fabs(d.group("tools").x - after.x + 40) < 3);
 }
 
 // Properties: a number is pulled or typed, the diamond puts a keyframe, Crop puts its effect on, and each is one undo.
@@ -791,6 +791,95 @@ FTEST(filmdraft_only_buttons_darken_when_pressed) {
     FCHECK(!d.ed.pressMarkForTests());
 }
 
+// What the owner met on 25 December: a dark block over a pressed tab, three tabs where seven had room, a tooltip that came
+// up over whatever was pressed, and a time bar whose ends covered the thumb they belong to.
+FTEST(filmdraft_tabs_and_tips_stay_out_of_the_way) {
+    Desk d("fd_hand_quiet");
+    if (!d.ready) return;
+    d.ed.command("workspace:Editing");
+    d.paint();
+    const auto [x, y] = d.spot("tab:program");
+    d.ed.mouseMove(x, y, 0, false);
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.paint();
+    FCHECK(!d.ed.pressMarkForTests());
+    d.ed.mouseUp(x, y, 0);
+    // Every tab that fits is shown, and the arrows for the rest are there only when there is a rest.
+    for (const auto& g : d.ed.groups()) {
+        std::size_t shown = 0;
+        float last = 0, used = 0;
+        bool more = false;
+        for (const auto& [id, r] : d.ed.hitPlacesForTests()) {
+            if (r.y < g.r.y - 1 || r.y > g.r.y + 32 || r.x < g.r.x - 1 || r.x > g.r.right()) continue;
+            if (id.rfind("tab:", 0) == 0) ++shown, last = std::max(last, r.right()), used += r.w;
+            more = more || id.rfind("overflow:", 0) == 0;
+        }
+        if (shown == 0) continue;
+        FCHECK(more == (shown < g.panels.size()));
+        FCHECK(last <= g.r.right());
+        if (more) FCHECK(last > g.r.right() - 200);  // no wider hole than one more long name
+    }
+    // The time bar: its thumb is held in the middle, its ends beside it, and none covers another.
+    draftui::Rect left{}, right{};
+    for (const auto& [id, r] : d.ed.hitPlacesForTests()) {
+        if (id == "tl:hleft") left = r;
+        if (id == "tl:hright") right = r;
+    }
+    FCHECK(right.x - left.right() >= 40);
+}
+
+// A paint for the playhead alone leaves the screen exactly as a whole one would, and every control where it was.
+FTEST(filmdraft_a_paint_for_the_playhead_is_the_same_picture) {
+    Desk d("fd_hand_moving");
+    if (!d.ready) return;
+    for (const char* workspace : {"Editing", "Color with Timeline", "Audio"}) {
+        d.ed.command(std::string("workspace:") + workspace);
+        d.paint();
+        d.paint();
+        const auto draw = [&](bool moving) {
+            d.canvas->begin();
+            d.ed.paint(*d.canvas, 1440, 900, moving);
+            FCHECK(d.canvas->end().ok());
+            std::vector<draftui::Color> px;
+            px.reserve(1440 * 900);
+            for (int py = 0; py < 900; ++py)
+                for (int at = 0; at < 1440; ++at) px.push_back(d.canvas->pixel(at, py));
+            return px;
+        };
+        const auto [x, y] = d.spot("tl:clips");
+        d.ed.mouseMove(x, y, 0, false);
+        d.paint();
+        d.ed.wheel(x, y, -1, 0);  // the view goes on
+        d.ed.settleForTests();
+        const auto part = draw(true);
+        FCHECK(!d.ed.paintedWholeForTests());
+        const auto held = d.ed.hitPlacesForTests();
+        const auto whole = draw(false);
+        FCHECK(d.ed.paintedWholeForTests());
+        FCHECK(part == whole);
+        const auto after = d.ed.hitPlacesForTests();
+        FCHECK(held.size() == after.size());
+        for (std::size_t i = 0; i < std::min(held.size(), after.size()); ++i) FCHECK(held[i].first == after[i].first);
+    }
+}
+
+FTEST(filmdraft_a_new_project_opens_on_its_files) {
+    Desk d("fd_hand_new_project");
+    if (!d.ready) return;
+    d.ed.newProjectForTests();
+    d.paint();
+    d.host.answer = 0;
+    const auto [x, y] = d.spot("np:create");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    const auto [sx, sy] = d.spot("imp:skip");  // the Import page is up
+    d.ed.mouseDown(sx, sy, 0, false, 0);
+    d.ed.mouseUp(sx, sy, 0);
+    d.paint();
+    (void)d.spot("tl:clips");
+}
+
 // The colour panel by hand: a part opens and the others fold, a slider is one undo, a curve takes a point and gives it
 // back, a part is switched off without losing its settings, and Auto says why when there is nothing to measure.
 FTEST(filmdraft_the_colour_panel_grades_by_hand) {
@@ -805,7 +894,7 @@ FTEST(filmdraft_the_colour_panel_grades_by_hand) {
         const auto r = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value();
         for (const auto& fx : r.at("result").at("effects").asArray())
             if (fx.at("type").asString() == type) {
-                if (std::string(key) == "enabled") return fx.at("enabled");
+                if (std::string(key) == "enabled" || std::string(key) == "given") return fx.at(key);
                 for (const auto& p : fx.at("params").asArray())
                     if (p.at("key").asString() == key) return p.at("value");
             }
@@ -837,6 +926,33 @@ FTEST(filmdraft_the_colour_panel_grades_by_hand) {
     d.drag(gx, gy - 30, gx, gy - 30, kCtrl);
     const std::string back = value("fx.color.lumetri_curves", "master").asString();
     FCHECK(std::count(back.begin(), back.end(), ';') == 1);
+    // The look: the arrow puts the next one on, and what is made last still works after the correction and before the curves.
+    FCHECK(d.ed.pressControl("lum:open:Creative"));
+    d.paint();
+    FCHECK(d.ed.pressControl("lum:look-next"));
+    d.paint();
+    FCHECK(value("fx.color.lumetri_creative", "given").asString().rfind("look:", 0) == 0);
+    std::vector<std::string> order;
+    {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        const auto got = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value();
+        for (const auto& fx : got.at("result").at("effects").asArray()) order.push_back(fx.at("type").asString());
+    }
+    FCHECK((order == std::vector<std::string>{"fx.color.lumetri_basic", "fx.color.lumetri_creative", "fx.color.lumetri_curves"}));
+    // A wheel pulled up is red, whatever its slot says of the light; the slot is its own setting.
+    FCHECK(d.ed.pressControl("lum:open:Color Wheels & Match"));
+    d.paint();
+    const auto [wx, wy] = d.spot("lum:wheel:midtone");
+    d.drag(wx, wy, wx, wy - 40);
+    FCHECK(value("fx.color.color_balance", "midtoneRed").asNumber() > 5 && value("fx.color.color_balance", "midtoneGreen").asNumber() < -2 && value("fx.color.color_balance", "shadowRed").asNumber() == 0);
+    const auto [lx, ly] = d.spot("lum:wheel:midtone:luma");
+    d.drag(lx, ly, lx, ly - 12);
+    FCHECK(value("fx.color.color_balance", "midtoneLuma").asNumber() > 5);
+    FCHECK(d.ed.pressControl("lum:open:HSL Secondary"));
+    d.paint();
+    FCHECK(d.ed.pressControl("lum:count:sat"));
+    d.paint();
+    FCHECK(value("fx.color.hsl_secondary", "satOff").asBool() || value("fx.color.hsl_secondary", "satOff").asNumber() > 0);
     FCHECK(d.ed.pressControl("lum:reset"));
     d.paint();
     FCHECK(value("fx.color.lumetri_curves", "master").isNull() && value("fx.color.lumetri_basic", "contrast").isNull());
@@ -1208,15 +1324,27 @@ FTEST(filmdraft_the_export_page_writes_what_it_shows) {
         FCHECK(shown(id) >= 0);
     };
     press("mode:Export");
-    FCHECK(shown("exp:preset") >= 0 && shown("exp:size") > shown("exp:preset"));
+    // Every section starts closed, all of them in sight; one opens from its own line.
+    FCHECK(shown("exp:preset") >= 0 && shown("exp:size") < 0 && shown("exp:section:general") > shown("exp:section:video"));
+    press("exp:section:video");
+    FCHECK(shown("exp:size") < 0 && shown("exp:follow:size") > shown("exp:preset"));  // it follows the source until its box is cleared
     press("exp:preset", "2");  // Adaptive Low Bitrate
+    press("exp:follow:size");
+    FCHECK(shown("exp:size") > shown("exp:preset"));
     press("exp:size", "1");    // the next size under the sequence's
+    reveal("exp:rest");
+    FCHECK(shown("exp:rate") < 0);
+    press("exp:rest");  // More
     reveal("exp:rate");
     press("exp:rate", "0");    // CBR: there is no maximum to set then
     reveal("exp:target");
     FCHECK(shown("exp:most") < 0);
+    reveal("exp:section:audio");
+    press("exp:section:audio");
     reveal("exp:channels");
     press("exp:channels", "1");
+    reveal("exp:section:general");
+    press("exp:section:general");
     reveal("exp:previews");
     // A section closes and opens again from its heading, and the fixed part is never covered by what has scrolled.
     FCHECK(shown("exp:preset") >= 0 && shown("exp:size") < 0);
@@ -1237,6 +1365,115 @@ FTEST(filmdraft_the_export_page_writes_what_it_shows) {
     FCHECK(none || qd_media_probe(file.c_str(), &info) == 1);
     FCHECK(none || (info.width == 1280 && info.height == 720));
     FCHECK(none || (info.channels == 1 && info.sample_rate == 48000));
+}
+
+// The switches of the page do what they say: a file without its sound, a file without its picture, up to the end as it was
+// moved on the page's own bar, and handed to the service that is switched on.
+FTEST(filmdraft_the_export_page_leaves_out_what_is_switched_off) {
+    Desk d("qd-hands-export-switches");
+    if (!d.ready) return;  // no drawing on this system
+    const auto press = [&](const std::string& id, const std::string& answer = {}, float by = 0) {
+        if (!answer.empty()) d.host.answers = {answer};
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        if (by != 0) d.ed.mouseMove(x + by, y, 0, true);
+        d.ed.mouseUp(x + by, y, 0);
+        d.paint();
+    };
+    const auto written = [&](const std::string& ext) {
+        for (const auto& e : fs::recursive_directory_iterator(d.host.dir))
+            if (e.path().extension() == ext) return e.path().string();
+        return std::string();
+    };
+    const double whole = qd_sequence_duration(d.ed.projectForTests(), d.seq);
+    press("mode:Export");
+    press("exp:format", "=QuickTime ProRes 422");  // written by the engine itself on every machine
+    press("exp:use:audio");
+    press("exp:range:out", {}, -560);
+    press("exp:dest:to:youtube");
+    d.host.queued = true;
+    press("exp:go");
+    FCHECK(workEnds(d));
+    qd_media_info info{};
+    FCHECK(qd_media_probe(written(".mov").c_str(), &info) == 1);
+    FCHECK(info.width > 0 && info.channels == 0);
+    FCHECK(info.duration > 0 && info.duration < whole - 0.1);
+    FCHECK(d.host.opened == std::vector<std::string>{"https://www.youtube.com/upload"} && d.host.revealed.size() == 1);
+    d.paint();  // the card of the export is gone
+    // The sound alone.
+    press("exp:dest:to:youtube");
+    press("exp:use:audio");
+    press("exp:use:video");
+    press("exp:go");
+    FCHECK(workEnds(d));
+    const std::string sound = written(".m4a").empty() ? written(".wav") : written(".m4a");
+    info = {};
+    FCHECK(qd_media_probe(sound.c_str(), &info) == 1);
+    FCHECK(info.width == 0 && info.channels == 2);
+    FCHECK(d.host.opened.size() == 1);
+    for (const auto& a : d.host.asks) std::printf("  %s\n", a.c_str());
+}
+
+// What the fields hold is kept under a name, comes back when it is chosen, and is gone when it is deleted.
+FTEST(filmdraft_the_export_page_keeps_a_preset) {
+    Desk d("qd-hands-export-preset");
+    if (!d.ready) return;  // no drawing on this system
+    const auto press = [&](const std::string& id, const std::string& answer = {}) {
+        if (!answer.empty()) d.host.answers = {answer};
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    const fs::path kept = fs::path(d.host.settingsDir()) / "Export Presets.json";
+    const auto presets = [&] {
+        std::ifstream in(kept, std::ios::binary);
+        const auto all = qd::Json::parse(std::string((std::istreambuf_iterator<char>(in)), {}));
+        return all && all.value().isArray() ? all.value() : qd::Json::array();
+    };
+    press("mode:Export");
+    press("exp:format", "=QuickTime ProRes 422");
+    press("exp:use:audio");
+    press("exp:more:preset", "save");
+    FCHECK(d.ed.dialogForTests() == "edit-text");
+    d.ed.key(13, 0);
+    d.paint();
+    FCHECK(presets().asArray().size() == 1);
+    FCHECK(presets().asArray().size() == 1 && presets().asArray()[0].at("format").asString() == "prores-mov" && !presets().asArray()[0].at("sound").asBool(true));
+    press("exp:preset", "0");
+    press("exp:preset", "=My preset");
+    press("exp:more:preset", "delete");
+    FCHECK(presets().asArray().empty());
+}
+
+// The tool strip is pulled wider and its tools take the room, column after column up to one row; pulled back it is one
+// column again, and what the rest of the window had is still there.
+FTEST(filmdraft_the_tools_spread_out_as_their_strip_is_pulled) {
+    Desk d("qd-hands-tools-wide");
+    if (!d.ready) return;  // no drawing on this system
+    const auto place = [&](const std::string& id) {
+        const auto all = d.ed.hitPlacesForTests();
+        const auto at = std::find_if(all.begin(), all.end(), [&](const auto& h) { return h.first == id; });
+        return at == all.end() ? draftui::Rect{} : at->second;
+    };
+    const auto pull = [&](float by) {  // the edge between the tools and the timeline
+        const draftui::Rect g = d.group("tools");
+        d.drag(g.right() + 2, g.y + g.h / 2, g.right() + 2 + by, g.y + g.h / 2);
+        d.paint();
+    };
+    const draftui::Rect before = d.group("tools"), project = d.group("project"), line = d.group("timeline");
+    FCHECK(place("tool:select").x == place("tool:track").x && place("tool:select").y < place("tool:track").y);
+    pull(72);
+    FCHECK(std::abs(d.group("tools").w - before.w - 72) <= 2);
+    FCHECK(place("tool:ripple").y == place("tool:select").y && place("tool:blade").y > place("tool:select").y);  // three in a row
+    pull(300);
+    FCHECK(place("tool:type").y == place("tool:select").y && place("tool:type").x > place("tool:hand").x);  // all in one
+    FCHECK(std::abs(d.group("project").w - project.w) <= 2);  // the timeline gave the room, nobody else
+    pull(-600);  // past one column: it stays one, and the strip is pushed along
+    FCHECK(std::abs(d.group("tools").w - before.w) <= 2 && place("tool:select").x == place("tool:track").x);
+    FCHECK(d.group("project").w < project.w && d.group("timeline").w > line.w);
 }
 
 // Add to Queue: the job is written behind the work with what the page shows, its panel opens, and closing asks while it runs.
@@ -1657,6 +1894,7 @@ FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
         d.paint();
         const int row = int(std::lround((d.spot("tl:ruler").second + 27 - 2) * scale));  // through the point of its head
         std::vector<unsigned> first;
+        bool told = false;
         for (int i = 0; i < 24; ++i) {
             d.ed.seekForTests(1.0 + i * 0.0417);
             d.paint();
@@ -1664,6 +1902,11 @@ FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
             std::vector<unsigned> now;
             for (int x = at - reach; x <= at + reach; ++x) now.push_back(unsigned(d.canvas->pixel(x, row).rgba));
             if (first.empty()) first = now;
+            if (now != first && !told) {  // what was there instead, once
+                told = true;
+                for (std::size_t x = 0; x < now.size(); ++x)
+                    if (now[x] != first[x]) std::printf("  scale %.2f, place %d, pixel %d: %08x, was %08x\n", double(scale), i, int(x) - reach, now[x], first[x]);
+            }
             FCHECK(now == first);
             FCHECK(std::set<unsigned>(now.begin(), now.end()).size() > 1);  // it is there
         }
@@ -2448,6 +2691,45 @@ FTEST(filmdraft_a_panel_floats_in_its_own_window) {
     d.paint();
     for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
     FCHECK(d.host.asks.empty());
+}
+
+// Not run by itself: QD_TIMELINE_BENCH=1 times what the hand feels on a timeline cut many times.
+FTEST(filmdraft_timeline_stays_quick_when_cut_many_times) {
+    if (!std::getenv("QD_TIMELINE_BENCH")) return;
+    const std::string file = std::getenv("QD_TIMELINE_BENCH");
+    Desk d("qd-hands-bench");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    qd_id v = 0, a = 0;
+    const auto tracks = qd::Json::parse(qd_sequence_tracks_json(p, d.seq)).value();
+    for (const auto& t : tracks.asArray()) {
+        const qd_id id = qd_id(std::stoull(t.at("id").asString()));
+        if (t.at("kind").asString() == "video" && !v) v = id;
+        if (t.at("kind").asString() == "audio" && !a) a = id;
+    }
+    qd_id ids[4];
+    for (int i = 0; i < 200; ++i) FCHECK(v && a && qd_clip_add_media_linked(p, d.seq, v, a, file.c_str(), 10 + i * 0.2, (i * 7) % 40 * 0.1, 0.2, ids, 4) == 2);
+    d.ed.refreshForTests();
+    d.ed.command("Zoom to Sequence");
+    for (int i = 0; i < 40; ++i) d.paint(), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto time = [&](const char* what, int n, auto&& f) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n; ++i) f(i);
+        std::fprintf(stderr, "BENCH %-28s %7.2f ms\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n);
+    };
+    time("paint", std::getenv("QD_BENCH_LONG") ? 200 : 20, [&](int) { d.paint(); });
+    time("tick", 20, [&](int) { d.ed.tick(); });
+    time("refresh", 10, [&](int) { d.ed.refreshForTests(); });
+    const auto group = d.group("timeline");
+    const float y = d.ed.trackYForTests(v), x = d.ed.timeXForTests(20.1);
+    time("hover move", 20, [&](int i) { d.ed.mouseMove(x + float(i), y, 0, false); });
+    d.ed.mouseDown(x, y, 0, false, 0);
+    time("drag move", 20, [&](int i) { d.ed.mouseMove(x + float(i) * 3, y, 0, true); });
+    time("drag move + paint", 20, [&](int i) { d.ed.mouseMove(x + float(i) * 3, y, 0, true); d.paint(); });
+    time("drop", 1, [&](int) { d.ed.mouseUp(x + 60, y, 0); });
+    time("wheel + paint", 20, [&](int i) { d.ed.wheel(x, y, i % 2 ? 1.f : -1.f, 0); d.paint(); });
+    time("wheel ctrl + paint", 20, [&](int i) { d.ed.wheel(x, y, i % 2 ? 1.f : -1.f, fd::ModAlt); d.paint(); });
+    (void)group;
 }
 
 // Adobe Premiere Pro-style drag and drop: OS files dropped on Timeline or Source, multi-clip Project drag in one undo

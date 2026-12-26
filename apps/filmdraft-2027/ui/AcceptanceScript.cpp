@@ -97,6 +97,10 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         hitRectAtForTests(float(px), float(py), &rx, &ry, &rw, &rh);
         std::fprintf(stderr, "ui.press: under=%s container=%d pressed=%s rect=%.0f,%.0f,%.0f,%.0f\n", under.c_str(),
                      container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
+    } else if (name == "ui.move") {  // the pointer on its way with the button held: what is carried, and where it would land
+        const float px = float(nump(prm, "x", 0)), py = float(nump(prm, "y", 0));
+        mouseMove((px + m_mouse.x) / 2, (py + m_mouse.y) / 2, 0, true);
+        mouseMove(px, py, 0, true);
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
     } else if (name == "sound.window") {  // the window of the last sound effect of a clip (the selected one) or of a strip

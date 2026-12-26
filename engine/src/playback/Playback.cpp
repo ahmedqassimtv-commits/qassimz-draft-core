@@ -19,6 +19,8 @@ namespace {
 double secondsSince(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 constexpr size_t kAudioBlock = 1024;
 constexpr double kIdleSeconds = 20;      // paused with nothing to render for this long: memory kept for speed is given back
+constexpr double kKeptThroughAnEdit = 0.08;  // seconds of the sound already mixed that an edit while it plays leaves alone
+constexpr std::chrono::milliseconds kQuietAfterEdit{200};
 constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the wall clock
 } // namespace
 
@@ -46,6 +48,7 @@ PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options
     for (int i = 0; i < workers; ++i) m_videoRenderers.push_back(std::make_unique<Renderer>(*m_project));
     for (int i = 0; i < workers; ++i) m_videoThreads.emplace_back([this, i] { videoLoop(size_t(i)); });
     m_audioThread = std::thread([this] { audioLoop(); });
+    m_scoutThread = std::thread([this] { scoutLoop(); });
 }
 
 PlaybackEngine::~PlaybackEngine() {
@@ -54,7 +57,9 @@ PlaybackEngine::~PlaybackEngine() {
     m_wakeAudio.notify_all();
     for (auto& t : m_videoThreads)
         if (t.joinable()) t.join();
+    m_wakeScout.notify_all();
     if (m_audioThread.joinable()) m_audioThread.join();
+    if (m_scoutThread.joinable()) m_scoutThread.join();
 }
 
 // ---------------------------------------------------------------- clock & transport
@@ -131,6 +136,8 @@ void PlaybackEngine::play(double rate) {
     if (rate < 0 && pos <= rangeIn() + 1e-9) pos = lastFrame;
     m_rate = rate;
     m_state = PlayState::Playing;
+    m_eased = false;
+    m_lateFrames = 0;
     m_audioDriven = false;
     reanchorLocked(pos);
     // Pre-roll: while paused the audio thread already mixed from the playhead; keep it if it still starts here.
@@ -167,6 +174,28 @@ void PlaybackEngine::seek(Time t) {
     flushAudioLocked(s);
     m_passedOver = -1;
     m_seekRequest = frameOf(s);
+    m_wakeVideo.notify_all();
+}
+
+// Something in the sequence was changed. The clock is not touched: going back to where the window last saw the playhead
+// threw away the sound that was ready and set the playhead back a little, every time a control moved while it played.
+void PlaybackEngine::refresh() {
+    double duration;
+    {
+        std::shared_lock pl(m_project->lock);
+        duration = m_seq->duration().toDouble();
+    }
+    std::lock_guard lk(m_mutex);
+    m_duration = duration;
+    if (m_state != PlayState::Playing) {
+        const double s = std::clamp(clockSecondsLocked(), 0.0, std::max(0.0, m_duration));
+        reanchorLocked(s);
+        m_audioDriven = false;
+        flushAudioLocked(s);  // what play() would start with is of before the edit...
+        m_audioQuietUntil = Clock::now() + kQuietAfterEdit;  // ...and is mixed once the hand rests, not for each move of it
+        m_passedOver = -1;
+        m_seekRequest = frameOf(s);
+    }
     m_wakeVideo.notify_all();
 }
 
@@ -225,8 +254,21 @@ void PlaybackEngine::setLoop(bool loop) {
 
 void PlaybackEngine::setQuality(float q) {
     std::lock_guard lk(m_mutex);
-    m_opt.quality = std::clamp(q, 0.1f, 1.0f);
+    m_opt.quality = std::clamp(q, 0.0625f, 1.0f);
+    m_eased = false;
+    m_lateFrames = 0;
     m_frames.clear();
+    m_framesQuality = qualityLocked();
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setPausedQuality(float q) {
+    std::lock_guard lk(m_mutex);
+    const float was = qualityLocked();
+    m_pausedQuality = q <= 0 ? 0 : std::clamp(q, 0.0625f, 1.0f);
+    if (qualityLocked() == was) return;
+    m_frames.clear();
+    m_framesQuality = qualityLocked();
     m_wakeVideo.notify_all();
 }
 
@@ -247,10 +289,13 @@ float PlaybackEngine::effectiveQuality() const {
     return qualityLocked();
 }
 
+// What was asked for: one size while it plays, one standing still. Playing too slowly at it, half or a quarter of the frame
+// when that still has half as many pixels again as its place on the screen.
 float PlaybackEngine::qualityLocked() const {
     float q = m_opt.quality;
-    if (m_shownW > 0 && m_shownH > 0)
-        for (; q > 0.13f && float(m_frameW) * q * 0.5f >= float(m_shownW) && float(m_frameH) * q * 0.5f >= float(m_shownH);) q *= 0.5f;
+    if (m_state != PlayState::Playing) return m_pausedQuality > 0 ? m_pausedQuality : q;
+    if (m_eased && m_shownW > 0 && m_shownH > 0)
+        for (; q > 0.26f && float(m_frameW) * q * 0.5f >= 1.5f * float(m_shownW) && float(m_frameH) * q * 0.5f >= 1.5f * float(m_shownH);) q *= 0.5f;
     return q;
 }
 
@@ -326,6 +371,7 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
         if (cur != m_lastShownIndex && playing) ++m_stats.framesShown;
         m_lastShown = it->second;
         m_lastShownIndex = cur;
+        m_shownRevision = m_framesRevision;
     } else {
         if (playing && cur != m_lastCountedIndex && cur != m_lastShownIndex) {
             ++m_stats.framesDropped;
@@ -337,10 +383,12 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
             auto ub = m_frames.lower_bound(cur);
             if (ub != m_frames.begin()) {
                 --ub;
-                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || !playing) {
+                // Standing still, what is nearest the playhead: a drag backwards has better than the last frame before it.
+                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || (!playing && cur - ub->first <= std::abs(m_lastShownIndex - cur))) {
                     if (playing && ub->first != m_lastShownIndex) ++m_stats.framesShown;
                     m_lastShown = ub->second;
                     m_lastShownIndex = ub->first;
+                    m_shownRevision = m_framesRevision;
                 }
             }
         } else {
@@ -467,6 +515,21 @@ PlaybackStats PlaybackEngine::stats() const {
     return s;
 }
 
+// While something is dragged, edits come faster than pictures are made, so every picture is behind by the time it is ready
+// and one after the other was thrown away: the monitor stood still until the hand did. Each is newer than the one on the
+// screen, though, so it is shown; the last edit's own picture follows and settles it. Never backwards: not an older
+// revision, and not a frame farther from the playhead than what is there.
+void PlaybackEngine::showWhatIsMadeLocked(int64_t index, const ConstImagePtr& picture, uint64_t revision) {
+    if (m_state == PlayState::Playing && m_framesRevision == revision) return;  // frame() takes these when their time comes
+    if (m_lastShown && revision < m_shownRevision) return;
+    const int64_t cur = frameOf(clockSecondsLocked());
+    if (m_state == PlayState::Playing && (index > cur) == (m_rate > 0) && index != cur) return;  // not before its time
+    if (m_lastShown && std::abs(index - cur) > std::abs(m_lastShownIndex - cur)) return;
+    m_lastShown = picture;
+    m_lastShownIndex = index;
+    m_shownRevision = revision;
+}
+
 // ---------------------------------------------------------------- video thread
 
 void PlaybackEngine::videoLoop(size_t worker) {
@@ -494,8 +557,8 @@ void PlaybackEngine::videoLoop(size_t worker) {
             m_duration = dur;
             m_fps = fps;
             m_frameW = wide, m_frameH = high;
-            if (rev != m_framesRevision || qualityLocked() != m_framesQuality) {
-                m_frames.clear();  // an edit or a quality change: everything buffered is stale
+            if (rev != m_framesRevision || qualityLocked() > m_framesQuality) {
+                m_frames.clear();  // an edit, or more of the picture is wanted: everything buffered is stale
                 m_passedOver = -1;
                 m_framesRevision = rev;
                 m_framesQuality = qualityLocked();
@@ -515,7 +578,8 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 const int dir = playing && m_rate < 0 ? -1 : 1;
                 const int stride = playing ? std::max(1, int(std::floor(std::abs(m_rate)))) : 1;
                 // As many ahead as asked for, fewer when a frame is large for this computer's memory.
-                const int most = int(memory::picturesThatFit(m_frameBytes, size_t(std::max(1, m_opt.framesAhead)), 4));
+                const int wanted = std::max(1, m_opt.framesAhead) * (m_frameBytes > 0 && m_frameBytes < (4u << 20) ? 2 : 1);  // small ones: enough to ride over a cut
+                const int most = int(memory::picturesThatFit(m_frameBytes, size_t(wanted), 4));
                 const int ahead = playing ? most : std::max(2, most / 4);
                 // Evict frames that fell out of the window (the frame on screen is kept separately).
                 for (auto it = m_frames.begin(); it != m_frames.end();) {
@@ -603,7 +667,9 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality != qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        if (r.value() && muted == m_muteEffects && grid == m_grid) showWhatIsMadeLocked(target, r.value(), renderedRev);
+        if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        m_framesQuality = std::min(m_framesQuality, quality);  // the least there is: more wanted, and all are made again
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
         m_lastRender = Clock::now();
@@ -611,9 +677,61 @@ void PlaybackEngine::videoLoop(size_t worker) {
         ++m_stats.framesRendered;
         m_renderMsTotal += ms;
         m_recentMs = m_recentMs > 0 ? m_recentMs * 0.8 + ms * 0.2 : ms;
+        if (m_state == PlayState::Playing && !m_eased) {
+            const double shownMs = 1000.0 / std::max(1e-6, m_fps.toDouble() * std::abs(m_rate));
+            m_lateFrames = m_recentMs / double(m_videoRenderers.size()) > shownMs * 1.05 ? m_lateFrames + 1 : 0;
+            if (m_lateFrames >= 6) m_eased = true;
+        }
         m_stats.backend = renderer.lastBackend();
         if (m_seekRequest == target) m_seekRequest.reset();
         m_frameReady.notify_all();
+    }
+}
+
+// ---------------------------------------------------------------- scout thread
+
+// A cut into the middle of a file is reached by decoding from the key frame before it, which can be two hundred pictures
+// back. Left until the picture is wanted, everything stops at every cut. So while it plays, the next cut on every track
+// is gone to as soon as the one before it has been reached.
+void PlaybackEngine::scoutLoop() {
+    std::map<ObjectId, uint64_t> gone;  // clips gone to, and in which revision
+    while (!m_quit) {
+        double front = -1;
+        {
+            std::unique_lock lk(m_mutex);
+            m_wakeScout.wait_for(lk, std::chrono::milliseconds(m_state == PlayState::Playing ? 40 : 200), [&] { return m_quit.load(); });
+            if (m_quit) return;
+            if (m_state != PlayState::Playing || m_rate <= 0) {
+                gone.clear();
+                continue;
+            }
+            front = clockSecondsLocked();
+            if (!m_frames.empty()) front = std::max(front, double(m_frames.rbegin()->first) / std::max(1e-6, m_fps.toDouble()));
+        }
+        struct Next { std::string media; Time at; ObjectId clip; uint64_t revision; double start; };
+        std::vector<Next> next;
+        {
+            std::shared_lock pl(m_project->lock);
+            for (const auto& track : m_seq->videoTracks) {
+                if (!track) continue;
+                const Clip* first = nullptr;
+                for (const auto& c : track->clips) {
+                    if (!c || c->kind != Clip::Kind::Media || !c->enabled) continue;
+                    const double start = c->start.toDouble();
+                    if (start <= front || start > front + 4 || (first && first->start <= c->start)) continue;
+                    first = c.get();
+                }
+                if (!first) continue;
+                if (const auto it = gone.find(first->id); it != gone.end() && it->second == m_seq->revision) continue;
+                next.push_back({first->mediaPath, first->sourceFrameTime(first->start, m_seq->frameRate.frameDuration()), first->id, m_seq->revision, first->start.toDouble()});
+            }
+        }
+        std::ranges::sort(next, {}, &Next::start);
+        for (const Next& n : next) {
+            if (m_quit) return;
+            gone[n.clip] = n.revision;
+            if (auto reader = m_project->media.reader(n.media); reader && reader.value()->info().hasVideo) reader.value()->prepare(n.at);
+        }
     }
 }
 
@@ -633,6 +751,7 @@ void PlaybackEngine::audioLoop() {
             std::unique_lock lk(m_mutex);
             auto needWork = [&] {
                 if (m_rate != 1.0 && m_state == PlayState::Playing) return false;  // shuttle: no audio
+                if (m_state != PlayState::Playing && Clock::now() < m_audioQuietUntil) return false;
                 // Device watchdog: if nobody has pulled audio for a while, the wall clock takes over again.
                 if (m_state == PlayState::Playing && m_audioDriven && secondsSince(m_anchorWall) > kDeviceTimeout) {
                     const double pos = m_anchorSec + double(m_samplesSinceAnchor) / sr;
@@ -667,9 +786,11 @@ void PlaybackEngine::audioLoop() {
         }
         if (rev != m_audioRevision) {
             if (m_audioRevision != 0 && m_ringFill > 0) {
-                // Edited while playing: re-mix from the read head so the change is heard right away.
-                m_audioCursor -= int64_t(m_ringFill);
-                m_ringRead = m_ringFill = 0;
+                // Edited: mixed again from a moment after the read head. What lies before that is played as it is, so a
+                // control that is dragged while it plays is heard at once and never empties the ring under the device.
+                const size_t kept = std::min(m_ringFill, size_t(kKeptThroughAnEdit * sr));
+                m_audioCursor -= int64_t(m_ringFill - kept);
+                m_ringFill = kept;
                 m_audioRevision = rev;
                 ++m_audioGeneration;
                 continue;

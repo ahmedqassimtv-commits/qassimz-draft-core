@@ -84,6 +84,10 @@ std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::
 }
 
 void Editor::paintEffectControls(const Rect& b) {
+    if (const TransitionView* mix = pickedTransition()) {
+        paintTransitionControls(b, *mix);
+        return;
+    }
     if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
         text(m_project ? "Select a clip in the Timeline to see its effects" : "", {b.x + 10, b.y + b.h / 2 - 8, b.w - 20, 16}, 12,
              C::textOff, 400, 1);
@@ -413,7 +417,7 @@ void Editor::paintEffectControls(const Rect& b) {
         const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
                               std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
         m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");
-        if (m_pb) qd_playback_seek(m_pb, m_position);
+        if (m_pb) qd_playback_refresh(m_pb);
         m_dirty = true;
     };
     auto motion = [this, clip, local, refreshClip](const char* prop, double x, double yv, bool keyed) {
@@ -1207,7 +1211,7 @@ void Editor::paintEffectPoints() {
                 if (!clipPoint(mm.x + dx, mm.y + dy, px, py)) return;
                 put(px, py);
                 reloadClip();
-                if (m_pb) qd_playback_seek(m_pb, m_position);
+                if (m_pb) qd_playback_refresh(m_pb);
             }, [this](const Mouse&) { edited(); }, Cursor::Move);
         };
     }

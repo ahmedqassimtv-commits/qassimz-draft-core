@@ -25,6 +25,7 @@
 #include <tuple>
 #include <vector>
 
+#include "qd/effects/PixelOps.h"
 #include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
@@ -1210,17 +1211,26 @@ int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double 
 }
 
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
+    return qd_clip_set_transition_at(p, seq, clip, 0, type, duration, 0);
+}
+
+int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type, double duration, double before) {
     try {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     std::string t = type ? type : "";
     if (!t.empty()) {
-        NodePtr n = NodeRegistry::instance().create(t);
-        if (!n || n->inputCount() != 2) return fail("not a transition type: " + t);
+        if (t.rfind("atrans.", 0) == 0) {
+            if (!AudioEffectRegistry::instance().create(t)) return fail("not a transition type: " + t);
+        } else {
+            NodePtr n = NodeRegistry::instance().create(t);
+            if (!n || n->inputCount() != 2) return fail("not a transition type: " + t);
+        }
     }
     auto r = p->editor->modifyClip(*s, clip, "Transition", [=](Clip& c) {
-        if (t.empty() || duration <= 0) c.transitionIn.reset();
-        else c.transitionIn = Transition{t, secs(duration)};
+        auto& at = at_end ? c.transitionOut : c.transitionIn;
+        if (t.empty() || duration <= 0) at.reset();
+        else at = Transition{t, secs(duration), at_end ? Time{} : secs(std::clamp(before, 0.0, duration))};
     });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
@@ -1485,6 +1495,72 @@ int qd_clip_effects_on(qd_project* p, qd_id seq, qd_id clip, double time, unsign
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+const char* qd_looks_json(void) {
+    static const std::string text = [] {
+        Json list = Json::array();
+        for (const auto& [id, name] : fx::builtInLooks()) {
+            Json one = Json::object();
+            one["id"] = id, one["name"] = name;
+            list.push(std::move(one));
+        }
+        return list.dump(0);
+    }();
+    return text.c_str();
+}
+
+int qd_clip_look_preview(qd_project* p, qd_id seq, qd_id clip, double time, const char* look, double intensity, unsigned char* rgba, int width, int height) {
+    try {
+    if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return fail("no picture");
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return 0;
+    const auto& all = l->clip->effects;
+    const auto own = std::find_if(all.begin(), all.end(), [](const NodePtr& n) { return n->typeName() == "fx.color.lumetri_creative"; });
+    Renderer r(*p->project);
+    const float quality = std::clamp(1.5f * float(width) / float(std::max(l->seq->width, 1)), 0.05f, 1.f);
+    const auto pic = see(p, [&] { return r.effectInput(*l->seq, *l->clip, own != all.end() ? (*own)->id() : all.empty() ? 0 : all.front()->id(), inside(*l->clip, time), quality, nullptr, nullptr); });
+    if (!pic) return fail(pic);
+    if (!pic.value()) return fail("this clip has no picture");
+    Image img = ops::resize(*pic.value(), width, height);
+    if (const std::string name = look ? look : ""; !name.empty()) {
+        const auto lut = fx::loadLook(name);
+        if (!lut) return fail(lut);
+        fx::applyPixelOp(img, gpu::OpLut3D, std::array<float, 16>{float(lut.value().size), float(std::clamp(intensity, 0.0, 200.0) / 100)}, lut.value().table);
+    }
+    img.toRGBA8(rgba, width * 4);
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_match(qd_project* p, qd_id seq, qd_id clip, double time, double reference, double out[13]) {
+    try {
+    if (!out) return fail("no place for the result");
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return 0;
+    const auto& all = l->clip->effects;
+    const auto own = std::find_if(all.begin(), all.end(), [](const NodePtr& n) { return n->typeName() == "fx.color.color_balance"; });
+    Renderer r(*p->project);
+    const auto have = see(p, [&] {
+        return own != all.end() ? r.effectInput(*l->seq, *l->clip, (*own)->id(), inside(*l->clip, time), 0.25f, nullptr, nullptr) : r.renderFrame(*l->seq, inside(*l->clip, time), {0.25f});
+    });
+    const auto want = see(p, [&] { return r.renderFrame(*l->seq, secs(std::max(reference, 0.0)), {0.25f}); });
+    if (!have || !want) return fail(!have ? have : want);
+    if (!have.value() || !want.value()) return fail("there is no picture to compare");
+    const auto pixels = [](const Image& img) {
+        std::vector<grade::Rgb> v;
+        const int step = std::max(1, int(std::sqrt(double(img.width()) * img.height() / 20000)));
+        for (int y = step / 2; y < img.height(); y += step)
+            for (int x = step / 2; x < img.width(); x += step)
+                if (const float* px = img.row(y) + x * 4; px[3] > 0.5f) v.push_back({px[0] / px[3], px[1] / px[3], px[2] / px[3]});
+        return v;
+    };
+    const grade::Match m = grade::match(pixels(*have.value()), pixels(*want.value()));
+    std::copy(std::begin(m.tints), std::end(m.tints), out);
+    std::copy(std::begin(m.lights), std::end(m.lights), out + 9);
+    out[12] = m.saturation;
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_main_hues(qd_project* p, qd_id seq, qd_id clip, double time, double* hues, int max) {
     try {
     if (!hues || max < 1) return fail("no place for the result");
@@ -1744,6 +1820,11 @@ void qd_playback_free(qd_playback* pb) { delete pb; }
 void qd_playback_play(qd_playback* pb, double rate) { if (pb) pb->engine->play(rate); }
 void qd_playback_pause(qd_playback* pb) { if (pb) pb->engine->pause(); }
 void qd_playback_seek(qd_playback* pb, double t) { if (pb) pb->engine->seek(secs(t)); }
+void qd_playback_refresh(qd_playback* pb) {
+    try {
+        if (pb) pb->engine->refresh();
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
 void qd_playback_scrub(qd_playback* pb, double t) {
     try {
     if (pb) pb->engine->scrub(secs(t));
@@ -1758,6 +1839,7 @@ void qd_playback_set_range(qd_playback* pb, double in, double out) {
 void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
 void qd_playback_set_shown_size(qd_playback* pb, int width, int height) { if (pb) pb->engine->setShownSize(width, height); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
+void qd_playback_set_paused_quality(qd_playback* pb, float q) { if (pb) pb->engine->setPausedQuality(q); }
 void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setTransparencyGrid(on != 0); }
 void qd_playback_mute_effects(qd_playback* pb, int on) { if (pb) pb->engine->setMuteEffects(on != 0); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
@@ -2719,6 +2801,7 @@ static ExportJobRequest jobRequest(qd_id seq, const qd_export_options& o) {
     req.width = o.width;
     req.audioSampleRate = o.audio_sample_rate;
     req.audioChannels = o.audio_channels;
+    req.noAudio = o.no_audio != 0;
     return req;
 }
 namespace {
@@ -2926,7 +3009,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.encode.videoCodec = f->codec;
     eo.encode.container = f->container;
     eo.encode.audioCodec = audioCodec.empty() ? f->audioCodec : audioCodec;
-    eo.encode.withAudio = !eo.encode.audioCodec.empty();
+    eo.encode.withAudio = !eo.encode.audioCodec.empty() && !o->no_audio;
     eo.encode.hardware = o->hardware ? HardwareMode::Auto : HardwareMode::Off;
     eo.encode.allowGpl = o->allow_gpl != 0;
     // The row knows who writes it: the separate GPL encoder process (with a real quality setting) or this build's
@@ -3402,7 +3485,7 @@ const char* qd_performance_profile_json(void) {
     try {
     static std::string out;
     Json j = Json::object();
-    j["machine"] = perf::toJson(perf::currentMachine());
+    j["machine"] = perf::toJson(perf::measuredMachine());
     j["profile"] = perf::currentProfile().toJson();
     out = j.dump();
     return out.c_str();
@@ -3844,7 +3927,14 @@ Json timelineJson(const Sequence& s) {
                     Json tr = Json::object();
                     tr["type"] = c->transitionIn->type;
                     tr["duration"] = c->transitionIn->duration.toDouble();
+                    tr["before"] = std::max(0.0, (c->start - t->transitionSpan(*c).from).toDouble());
                     cj["transitionIn"] = std::move(tr);
+                }
+                if (c->transitionOut) {
+                    Json tr = Json::object();
+                    tr["type"] = c->transitionOut->type;
+                    tr["duration"] = c->transitionOut->duration.toDouble();
+                    cj["transitionOut"] = std::move(tr);
                 }
                 cs.push(std::move(cj));
             }

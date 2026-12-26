@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <iterator>
 
 #include "Editor.h"
 #include "Style.h"
@@ -29,7 +30,53 @@ std::string u8name(const std::string& path, bool stem) {
 }
 }  // namespace
 
-void Editor::paint(Canvas& c, float width, float height) {
+// Most paints come from the playhead: a frame, a meter, a step of the view. The panels that only hold files, effects or
+// lists have nothing to say about it, and they with the menus and the header were half of what a paint cost.
+bool Editor::paintMoving(float width, float height) {
+    const auto works = [this] {  // held on a control whose panel is painted here
+        for (const std::string_view own : {"tl:", "pgm:", "src:"})
+            if (m_pressed.starts_with(own)) return true;
+        return m_pressed.empty() && !m_drag;
+    };
+    if (width != m_w || height != m_h || m_groupHits.size() != m_groups.size() || m_groups.empty() || !m_maximized.empty() || m_home || m_firstRun ||
+        m_fullScreen || m_dialog || m_tipShown || m_openBar >= 0 || !m_mode.empty() && m_mode != "edit" || signInShown() || m_carried != Carried::None ||
+        m_layoutFollow || !works() || m_glide.moving(docking::Clock::now()) || m_rtl != m_mirroredBefore)
+        return false;
+    m_c->setMirror(m_mirrored = m_rtl);
+    const auto tabs = m_tabs;
+    std::deque<Hit> hits;
+    std::size_t kept = 0;
+    const auto keep = [&](std::size_t to) {
+        for (; kept < to; ++kept) hits.push_back(std::move(m_hits[kept]));
+    };
+    for (std::size_t i = 0; i < m_groups.size(); ++i) {
+        const Group& g = m_groups[i];
+        const std::string& front = g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))];
+        Span& span = m_groupHits[i];
+        keep(span.from);
+        const std::size_t from = hits.size();
+        static constexpr std::string_view kStill[] = {"project", "effects", "media_browser", "history", "markers", "learn", "libraries", "tools"};
+        if (std::ranges::find(kStill, front) != std::end(kStill)) {
+            keep(span.to);
+        } else {
+            m_nextHits.clear();
+            m_c->pushClip(g.r);
+            m_c->fillRect(g.r, gutter());
+            paintGroup(g);
+            m_c->popClip();
+            std::ranges::move(m_nextHits, std::back_inserter(hits));
+            kept = span.to;
+        }
+        span = {from, hits.size()};
+    }
+    keep(m_hits.size());
+    m_hits = std::move(hits);
+    m_nextHits.clear();
+    m_tabs = tabs;
+    return true;
+}
+
+void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     struct Took {
         double& ms;
         std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
@@ -38,6 +85,15 @@ void Editor::paint(Canvas& c, float width, float height) {
     const OnSurface on(*this, "");
     m_paintedPosition = m_position;
     m_c = &c;
+    if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
+    m_paintedOn = &c, m_paintedScale = c.scale().factor();
+    m_paintedWhole = !(movingOnly && m_wholePaints >= 3 && paintMoving(width, height));
+    if (!m_paintedWhole) {
+        m_c = nullptr;
+        return;
+    }
+    m_groupHits.clear();
+    ++m_wholePaints;
     m_w = width;
     m_h = height;
     m_nextHits.clear();
@@ -45,7 +101,7 @@ void Editor::paint(Canvas& c, float width, float height) {
     // screen follows the two switches the moment they are ticked, and there is no path that forgets to re-read them.
     applyLanguage();
     c.setMirror(m_rtl);
-    m_mirrored = m_rtl;
+    m_mirrored = m_mirroredBefore = m_rtl;
     if (signInShown()) {  // the release build opens only signed in (AccountUi.cpp)
         paintSignIn(width, height);
         m_hits.swap(m_nextHits);
@@ -134,6 +190,12 @@ void Editor::paint(Canvas& c, float width, float height) {
 std::optional<Rect> Editor::pressMark(const Hit& h) const {
     if (!h.down || h.r.h > 36 || h.r.w > 280 || h.id == m_editId) return std::nullopt;
     if (h.cursor != Cursor::Arrow && h.cursor != Cursor::Hand) return std::nullopt;
+    // A tab, a menu's name, a heading that folds, a row of a list: words, not buttons. A dark block over them is a shape
+    // nothing on the screen has.
+    for (const std::string_view words : {"tab:", "tabmenu:", "overflow:", "bar:", "mode:", "ws:", "nav:", "fx:", "imp:", "lum:open:", "lum:sub:", "lum:tab:", "lum:clip", "ec:tab:", "ec:open", "ec:row",
+                                         "eg:tab:", "prop:tab:", "prop:open", "prj:item", "prj:bin", "home:recent", "trk:head"})
+        if (std::string_view(h.id).starts_with(words)) return std::nullopt;
+    if (h.id.find(":tab:") != std::string::npos) return std::nullopt;
     if (h.id.find("scroll") != std::string::npos || h.id.rfind("tl:", 0) == 0 || h.id.rfind("gap:", 0) == 0) return std::nullopt;
     return h.r;
 }
@@ -302,8 +364,6 @@ std::vector<MenuItem> Editor::barItems(int index) {
                                  "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"})
             p->items.push_back(row(std::string(page) + "…", std::string("prefs:") + page));
     }
-    if (auto* q = sub("Playback Resolution"))
-        q->items = {row("Full", "quality:1"), row("1/2", "quality:0.5"), row("1/4", "quality:0.25")};
     if (auto* l = sub("Label")) {
         // The label colours of the clip context menu (board ContextMenus), for the selected Project items.
         l->items = labelItems("label:", -1, "None");
@@ -338,7 +398,13 @@ void Editor::bind(std::vector<MenuItem>& items) {
                 m.label = label;
                 return m;
             };
-            if (it.label == "Replace With Clip")
+            if (it.label == "Playback Resolution" || it.label == "Paused Resolution") {
+                const std::string what = it.label == "Playback Resolution" ? "quality:" : "paused:";
+                for (const auto& [name, size] : {std::pair{"Full", "1"}, std::pair{"1/2", "0.5"}, std::pair{"1/4", "0.25"}, std::pair{"1/8", "0.125"}, std::pair{"1/16", "0.0625"}}) {
+                    it.items.push_back(row(name));
+                    it.items.back().command = what + size;
+                }
+            } else if (it.label == "Replace With Clip")
                 it.items = {row("From Source Monitor"), row("From Source Monitor, Match Frame"), row("From Bin")};
             else if (it.label == "Multi-Camera") {
                 it.items = {row("Multi-Camera View")};
@@ -640,7 +706,9 @@ void Editor::paintWorkspace(const Rect& area) {
     for (const auto& g : m_groups) {
         Group shown = g;
         shown.r = m_glide.at(g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))], g.r, now, follow || reducedMotion());
+        const std::size_t from = m_nextHits.size();
         paintGroup(shown);
+        m_groupHits.push_back({from, m_nextHits.size()});
     }
     if (m_glide.moving(now)) animatingFor(docking::kGlideMs);
     // Gaps: dragging resizes both neighbours, a double-click makes them equal, and the seam is the whole of the
@@ -703,8 +771,13 @@ void Editor::paintGroup(const Group& g) {
     std::vector<int> hidden;
     const auto tabNeed = [&](int i) {
         const std::string& p = g.panels[std::size_t(i)];
-        return (p == "timeline" ? 16.f : 0.f) + std::min(measure(panelTitle(p), 12), r.w - 60) + 6 + S::tabMenuIcon;
+        return (p == "timeline" ? 16.f : 0.f) + std::min(measure(panelTitle(p), 12), r.w - 60) + (i == std::clamp(g.active, 0, int(g.panels.size()) - 1) ? 6 + S::tabMenuIcon : 0.f);
     };
+    // Only the tab in front has a menu beside its name, so only it takes the room of one; and the arrows for the rest take
+    // theirs only when there is a rest.
+    float every = S::tabX;
+    for (int i = 0; i < int(g.panels.size()); ++i) every += tabNeed(i) + S::tabGap;
+    const float end = every - S::tabGap <= r.w - 8 ? r.right() - 8 : r.right() - 40;
     // The panel in front always has its tab in the row: the ones before it give way when there is no room for all.
     const int front = std::clamp(g.active, 0, int(g.panels.size()) - 1);
     const float frontNeed = tabNeed(front) + S::tabGap;
@@ -714,9 +787,9 @@ void Editor::paintGroup(const Group& g) {
         const bool active = i == g.active, isTimeline = p == "timeline";
         const float tw = std::min(measure(title, 12), r.w - 60);
         const float lead = isTimeline ? 16.f : 0.f;  // the sequence tab's close button (C-Tabs)
-        const float need = lead + tw + 6 + S::tabMenuIcon;
+        const float need = tabNeed(i);
         const float keep = i < front ? frontNeed : 0;
-        if (i != front && (overflow || x + need + keep > r.right() - 40)) {
+        if (i != front && (overflow || x + need + keep > end)) {
             overflow = true;
             hidden.push_back(i);
             continue;

@@ -68,8 +68,7 @@ Editor::~Editor() {
     if (m_renderThread.joinable()) m_renderThread.join();
     if (m_sandboxThread.joinable()) m_sandboxThread.join();
     if (m_sandboxStart.joinable()) m_sandboxStart.join();
-    for (auto& t : m_threads)
-        if (t.joinable()) t.join();
+    m_background.stop();
     closeSource();
     stopPlayback();
     if (m_project) qd_project_free(m_project);
@@ -244,8 +243,13 @@ void Editor::switchWorkspace(const std::string& name) {
     Json ws;
     if (auto j = Json::parse(saved); j && j.value().contains("layout")) ws = j.value();
     // A Color workspace kept from before Color Mode is the one that is now called Color with Timeline.
-    if (name == "Color" && !ws.isNull() && !prefBool("Workspace", "Color Mode", false)) ws = Json();
-    if (name == "Color" && !prefBool("Workspace", "Color Mode", false)) m_prefs[prefKey("Workspace", "Color Mode")] = true, savePrefs();
+    // Asked of the arrangement itself, once: the older one was also kept under this name after Color Mode was there, and
+    // hid it (the owner's own computer).
+    if (name == "Color" && !prefBool("Workspace", "Color Mode is seen", false)) {
+        if (!ws.isNull() && ws.at("layout").dump(0).find("\"color_controls\"") == std::string::npos) ws = Json();
+        m_prefs[prefKey("Workspace", "Color Mode is seen")] = true;
+        savePrefs();
+    }
     if (ws.isNull()) {
         const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
                                                        name + "\"}}").c_str(), ""));
@@ -525,6 +529,9 @@ void Editor::refresh() {
                 v.opacity = c.at("opacity").asNumber(1);
                 v.fadeIn = c.at("fadeIn").asNumber(0);
                 v.fadeOut = c.at("fadeOut").asNumber(0);
+                for (const bool out : {false, true})
+                    if (const Json& mix = c.at(out ? "transitionOut" : "transitionIn"); mix.isObject())
+                        (out ? v.transOut : v.transIn) = ClipView::Mix{mix.at("type").asString(), mix.at("duration").asNumber(0), mix.at("before").asNumber(0)};
                 for (const bool picture : {false, true}) {
                     const Json& from = c.at(picture ? "opacityCurve" : "volumeCurve");
                     if (!from.isArray()) continue;
@@ -540,6 +547,7 @@ void Editor::refresh() {
     };
     take(tl.at("videoTracks"), true);
     take(tl.at("audioTracks"), false);
+    collectTransitions();
     m_media.clear();
     m_bins.clear();
     const Json panel = parse(qd_panel_json(m_project));
@@ -600,12 +608,6 @@ void Editor::refresh() {
     ++m_uiRevision;
     m_renderBar.clear();
     m_renderBarRev = ~0ULL;
-    {
-        std::set<qd_id> liveClips;
-        for (const auto& c : m_clips) liveClips.insert(c.id);
-        for (auto it = m_waveCache.begin(); it != m_waveCache.end();)
-            it = liveClips.count(it->first.first) ? std::next(it) : m_waveCache.erase(it);
-    }
     m_throughEdits.clear();
     if (m_clips.size() > 1 && !m_tracks.empty()) {
         std::vector<std::vector<const ClipView*>> perTrack(m_tracks.size());
@@ -661,7 +663,7 @@ void Editor::edited() {
     ++m_changesSinceSave;
     m_snapshotDue = std::chrono::steady_clock::now();
     refresh();
-    if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
+    if (m_pb) qd_playback_refresh(m_pb);  // the picture under the playhead may have changed
 }
 
 namespace {
@@ -683,11 +685,18 @@ bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_outp
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
+    qd_playback_set_paused_quality(m_pb, m_pausedQuality);
     qd_playback_set_loop(m_pb, shows("Loop", false) ? 1 : 0);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
     if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
     m_pbFormat = {m_seqW, m_seqH, m_fps};
+    openSound();
+    qd_playback_seek(m_pb, 0);
+    m_position = 0;
+}
+
+void Editor::openSound() {
     // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
     // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
     // with no audio device never does. The picture never waits for the sound: playback runs silently until the device
@@ -700,10 +709,10 @@ void Editor::startPlayback() {
     qd_playback* pb = m_pb;
     // The chosen default output, by the device id the engine knows it by (the page lists device names).
     // Finding it lists the devices, which can take a second, so the opener does that too.
-    const std::string want = prefString("Audio Hardware", "Default output", "");
+    const std::string want = m_soundName = prefString("Audio Hardware", "Default output", kWindowsSound);
     std::thread([slot, pb, want] {
         std::string device;
-        if (!want.empty())
+        if (want != kWindowsSound)
             if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
                 for (const auto& d : j.value().asArray())
                     if (d.at("name").isString() && d.at("name").asString() == want) {
@@ -720,8 +729,6 @@ void Editor::startPlayback() {
             slot->pb = nullptr;
         }
     }).detach();
-    qd_playback_seek(m_pb, 0);
-    m_position = 0;
 }
 
 void Editor::stopPlayback() {
@@ -1121,7 +1128,7 @@ void Editor::askThumb(const MediaView& m) {
     }
     const std::string path = m.path;
     const double at = std::min(1.0, m.duration / 2);
-    m_threads.emplace_back([this, path, at] {  // decoding never runs on the interface thread
+    m_background.run([this, path, at] {  // decoding never runs on the interface thread
         int w = 0, h = 0;
         std::vector<std::uint8_t> px;
         if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
@@ -1374,20 +1381,6 @@ bool Editor::anySelectedOnTrack(bool video) const {
     return false;
 }
 
-// Clip > Apply Video/Audio Transition: the cross dissolve the engine ships, at each selected clip's in point. A clip
-// shorter than the default takes half of itself, so the transition always fits inside the clip it belongs to.
-void Editor::applyTransition(bool video) {
-    if (!m_project || m_selected.empty()) return;
-    bool any = false;
-    for (const auto& c : m_clips) {
-        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].video != video) continue;
-        const double len = std::min(1.0, c.duration * 0.5);
-        if (len <= 0) continue;
-        if (qd_clip_set_transition(m_project, m_seq, c.id, "transition.dissolve", len) == 1) any = true;
-    }
-    if (any) edited();
-}
-
 // A marker over the selection, In to Out on the sequence (Premiere's Mark Selection): it keeps its range through
 // an edit before it, where a point marker at the same place would not.
 void Editor::markSelection() {
@@ -1601,7 +1594,7 @@ bool Editor::enabled(const std::string& cmd) const {
     static const std::set<std::string, std::less<>> always{"Open Project…", "Project…", "Exit", "About FilmDraft Pro…",
                                                            "Maximize Frame", "Copy System Info"};
     if (always.count(cmd) || cmd == "Sequence…" || cmd.rfind("prefs:", 0) == 0 || cmd.rfind("open:", 0) == 0 || cmd.rfind("theme:", 0) == 0 || cmd.rfind("workspace:", 0) == 0 ||
-        cmd.rfind("quality:", 0) == 0 || cmd.rfind("label:", 0) == 0)
+        cmd.rfind("quality:", 0) == 0 || cmd.rfind("paused:", 0) == 0 || cmd.rfind("label:", 0) == 0)
         return true;
     if (kPanelOf.count(cmd)) return true;
     if (cmd == "Reset to Saved Layout" || cmd == "Save Changes to this Workspace" || cmd == "Save as New Workspace…" || cmd == "Lock Workspace") return true;
@@ -1621,6 +1614,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Ripple Delete") return idle && (!m_selected.empty() || m_gap.track != 0);
     if (cmd == "Select Label Group") return !m_selected.empty();
+    if (cmd == "Clear" && pickedTransition()) return idle;
     if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
@@ -1703,6 +1697,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
     if (cmd.rfind("quality:", 0) == 0) return std::fabs(std::stof(cmd.substr(8)) - m_quality) < 1e-3;
+    if (cmd.rfind("paused:", 0) == 0) return std::fabs(std::stof(cmd.substr(7)) - m_pausedQuality) < 1e-3;
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end() && floats(it->second)) return true;
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
         // In the workspace: in one of the layout's stacks.
@@ -1777,9 +1772,20 @@ void Editor::command(const std::string& cmd) {
         });
         return;
     }
+    if (cmd.rfind("paused:", 0) == 0) {
+        m_pausedQuality = std::stof(cmd.substr(7));
+        if (m_pb) qd_playback_set_paused_quality(m_pb, m_pausedQuality);
+        m_host.invalidate();
+        return;
+    }
     if (cmd.rfind("quality:", 0) == 0) {
-        m_quality = std::stof(cmd.substr(8));
-        if (m_pb) qd_playback_set_quality(m_pb, m_quality);
+        // The still picture takes it as well: a choice made while nothing plays has to be seen. Paused Resolution, in the
+        // monitor's menu, sets the still one apart from it afterwards.
+        m_quality = m_pausedQuality = std::stof(cmd.substr(8));
+        if (m_pb) {
+            qd_playback_set_quality(m_pb, m_quality);
+            qd_playback_set_paused_quality(m_pb, m_pausedQuality);
+        }
         m_host.invalidate();
         return;
     }
@@ -1805,7 +1811,8 @@ void Editor::command(const std::string& cmd) {
         const auto group = std::find_if(m_groups.begin(), m_groups.end(), [&](const Group& g) {
             return std::find(g.panels.begin(), g.panels.end(), it->second) != g.panels.end();
         });
-        const bool behind = group != m_groups.end() && group->panels[std::size_t(std::clamp(group->active, 0, int(group->panels.size()) - 1))] != it->second;
+        // In the layout and in no group yet: nothing was painted since the layout changed, so nobody has seen it either.
+        const bool behind = group == m_groups.end() ? !floats(it->second) : group->panels[std::size_t(std::clamp(group->active, 0, int(group->panels.size()) - 1))] != it->second;
         if (checked(cmd) && behind) workspaceCall("workspace.activate", "\"panel\":\"" + it->second + "\"");
         else if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
         else {
@@ -1863,6 +1870,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Exit") { m_host.quit(); return; }
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
+    if (cmd == "Clear" && removeTransition()) return;
     if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return; }
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
     if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
@@ -2086,6 +2094,7 @@ void Editor::command(const std::string& cmd) {
 // ---------------------------------------------------------------- input
 void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     m_mouse = {x, y, mods};
+    quietTip();
     if (!m_surface.empty() && m_dialog) return;  // a dialog of the program's window is waiting
     if (m_drag && m_drag->inHand) {  // this press puts down the control that is in hand, and does nothing else
         m_drag->stays = false;
@@ -2130,8 +2139,8 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     m_mouseIn = true;
     if (m_drag) {
         if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
-        if (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit)) m_host.setCursor(m_drag->cursor);
-        m_host.invalidate();
+        if (!holdPointer() && (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit))) m_host.setCursor(m_drag->cursor);
+        m_host.invalidateMoving();
         return;
     }
     std::string over;
@@ -2142,7 +2151,9 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             cursor = it->cursor;
             break;
         }
-    if (over == "tl:clips" && fadeAt(m_mouse)) {
+    if (const auto mix = over == "tl:clips" ? transitionUnder(m_mouse) : std::nullopt) {
+        m_host.setCursor(mix->part ? Cursor::SizeWE : Cursor::Arrow);
+    } else if (over == "tl:clips" && fadeAt(m_mouse)) {
         m_host.setCursor(Cursor::SizeWE);
     } else if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
         m_host.setCursor(line->point >= 0 ? Cursor::Move : Cursor::SizeNS);
@@ -2160,12 +2171,18 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     if (over != m_hover) {
         // moving between neighbouring controls keeps a shown tooltip at once (board Tooltips: 0 ms)
         const bool keep = m_tipShown && !over.empty();
+        if (m_tipQuiet && std::hypot(x - m_tipQuiet->first, y - m_tipQuiet->second) > 3) m_tipQuiet.reset();
         m_hover = over;
         m_hoverSince = keep ? std::chrono::steady_clock::now() - std::chrono::milliseconds(600) : std::chrono::steady_clock::now();
         m_tipShown = keep;
         m_host.invalidate();
     } else if (over == "tl:clips" || over == "tl:ruler") {
-        m_host.invalidate();  // the clip under the pointer changes inside one area
+        if (over == "tl:clips") {  // one large place full of clips: what is under the pointer is told when the pointer rests, not on its way
+            m_tipShown = false;
+            m_hoverSince = std::chrono::steady_clock::now();
+            if (m_tipQuiet && std::hypot(x - m_tipQuiet->first, y - m_tipQuiet->second) > 24) m_tipQuiet.reset();
+        }
+        m_host.invalidateMoving();  // the clip under the pointer changes inside one area
     }
 }
 
@@ -2266,6 +2283,7 @@ void Editor::tick() {
     }
     sourceOpened();
     scopesMeasured();
+    lookMade();
     if (m_scopeAgain != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > m_scopeAgain) {
         m_scopeAgain = {};
         m_scopeKey = -1;
@@ -2274,7 +2292,7 @@ void Editor::tick() {
     autoSave();
     keepRecoveryCopy();
     watchExportQueue();
-    if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
+    if (!m_hover.empty() && !m_tipShown && !m_tipQuiet && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
         m_tipShown = true;
         m_host.invalidate();
     }
@@ -2327,6 +2345,20 @@ void Editor::tick() {
     }
     if (mixerTick(playing)) moved = true;
     closeLostSoundWindows();
+    if (m_soundChanged && m_pb && m_audio) {
+        qd_audio_output* before = nullptr;
+        bool free = false;
+        {
+            std::lock_guard lk(m_audio->m);
+            free = !m_audio->opening;
+            if (free) before = std::exchange(m_audio->out, nullptr);
+        }
+        if (free) {
+            m_soundChanged = false;
+            if (before) qd_audio_output_close(before);
+            openSound();
+        }
+    }
     // Audio meters: the device's peaks, held and falling as Premiere's do.
     qd_audio_output* device = nullptr;
     if (m_audio) {
@@ -2364,7 +2396,8 @@ void Editor::tick() {
         }
     }
 
-    if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
+    const bool settling = std::chrono::steady_clock::now() < m_motionUntil;  // a change is still settling
+    if (settling) repaint = true;
     if (moved) {
         // Looked at closely the playhead crosses many pixels in a thirtieth of a second, and goes in leaps. There it is drawn
         // as often as the screen shows it, as long as the painting stays under a third of this thread's time.
@@ -2374,7 +2407,7 @@ void Editor::tick() {
     }
     if (repaint) {
         m_lastRepaint = now;
-        m_host.invalidate();
+        settling ? m_host.invalidate() : m_host.invalidateMoving();
     }
 }
 

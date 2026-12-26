@@ -9,6 +9,7 @@
 #include "qd/color/Grade.h"
 #include "qd/effects/PixelOps.h"
 #include "qd/gpu/Gpu.h"
+#include "qd/graph/Node.h"
 #include "qd/image/Image.h"
 #include "qd/image/ImageOps.h"
 
@@ -193,7 +194,7 @@ GTEST(grade_curves_change_what_they_name) {
 }
 
 GTEST(grade_secondary_reaches_one_colour) {
-    float p[16], fix[16];
+    float p[16], fix[grade::kSecondarySize]{};
     grade::pack({.exposure = -1, .saturation = 50}, fix);
     grade::pack(grade::Key{.hue = 120, .hueRange = 30, .hueSoft = 10}, 0, p);
     const Rgb green{0.06f, 0.5f, 0.07f}, red{0.6f, 0.06f, 0.05f}, grey{0.3f, 0.3f, 0.3f};
@@ -244,9 +245,9 @@ GTEST(grade_is_the_same_on_the_processor_and_the_graphics_card) {
         }
     std::uniform_real_distribution<float> any(-100, 100);
     std::uniform_real_distribution<float> unit(0, 1);
-    for (int round = 0; round < 40; ++round) {
+    for (int round = 0; round < 56; ++round) {
         float p[16]{};
-        const int op = round % 5 < 3 ? 17 + round % 5 : 23 + round % 5;
+        const int op = round % 7 > 4 ? 26 + round % 7 : round % 5 < 3 ? 17 + round % 5 : 23 + round % 5;
         std::vector<float> table;
         if (op == 17) grade::pack({any(rng), any(rng), any(rng) / 50, any(rng), any(rng), any(rng), any(rng), any(rng), 100 + any(rng), any(rng)}, p);
         else if (op == 26) {
@@ -254,10 +255,16 @@ GTEST(grade_is_the_same_on_the_processor_and_the_graphics_card) {
             for (int i = 0; i < 9; ++i) grade::curveSamples({{0, unit(rng)}, {0.4f, unit(rng)}, {1, unit(rng)}}, i >= 4 && i <= 6, i >= 4, table.data() + std::size_t(i) * grade::kCurveSize);
         } else if (op == 27) {
             grade::pack(grade::Key{unit(rng) * 360, unit(rng) * 90, 20, unit(rng) * 50, 90, 10, 0, 50 + unit(rng) * 50, 20, (round & 1) != 0}, round / 5 % 4, p);
-            table.resize(16);
+            table.resize(grade::kSecondarySize);
+            for (std::size_t i = 16; i < table.size(); ++i) table[i] = any(rng);
             grade::pack({any(rng), any(rng), any(rng) / 50, any(rng), any(rng), any(rng), any(rng), any(rng), 100 + any(rng), any(rng)}, table.data());
-        } else for (int i = 0; i < 9; ++i) p[i] = any(rng);
-        if (op == 18) p[9] = float(round & 1);
+        } else if (op == 31) grade::pack(grade::Creative{50 + any(rng) / 2, any(rng), 100 + any(rng), {any(rng) / 100, any(rng) / 100}, {any(rng) / 100, any(rng) / 100}, any(rng)}, p);
+        else if (op == 32) grade::pack(grade::Vignette{any(rng) / 20, 50 + any(rng) / 2, any(rng), 50 + any(rng) / 2}, p);
+        else for (int i = 0; i < 9; ++i) p[i] = any(rng);
+        if (op == 18) {
+            p[9] = float(round & 1);
+            for (int i = 10; i < 13; ++i) p[i] = any(rng);
+        }
         Image cpu = in;
         fx::applyPixelOp(cpu, op, p, table);
         auto tex = dev->upload(in);
@@ -268,4 +275,99 @@ GTEST(grade_is_the_same_on_the_processor_and_the_graphics_card) {
             for (int i = 0; i < 256; ++i) worst = std::max(worst, std::fabs(cpu.row(y)[i] - gpu.row(y)[i]) / std::max(0.05f, std::fabs(cpu.row(y)[i])));
         GCHECK(worst < 0.004f);
     }
+}
+
+GTEST(grade_the_look_fades_tints_and_leaves_the_rest) {
+    float p[16]{};
+    GCHECK(grade::Creative{}.rests());
+    grade::pack(grade::Creative{}, p);
+    for (const Rgb c : kSome) GCHECK(near(grade::creative(p, c).r, c.r, 1e-3) && near(grade::creative(p, c).b, c.b, 1e-3));
+    grade::pack(grade::Creative{.faded = 100}, p);
+    GCHECK(code(grade::creative(p, {0, 0, 0}).g) > 0.1 && code(grade::creative(p, {1, 1, 1}).g) < 0.95);  // black lifted, white let down
+    grade::pack(grade::Creative{.shadow = {0, 1}}, p);  // up on the wheel is red
+    const Rgb dark{0.01f, 0.01f, 0.01f}, light{0.9f, 0.9f, 0.9f}, d = grade::creative(p, dark), l = grade::creative(p, light);
+    GCHECK(d.r > d.g * 1.5f && near(luma(d), luma(dark), 1e-4) && l.r < l.g * 1.12f);
+    const Rgb green = grade::wheel(-0.8660254f, -0.5f), blue = grade::wheel(0.8660254f, -0.5f);
+    GCHECK(near(green.g, 1) && near(blue.b, 1) && green.r < 0 && blue.r < 0);
+}
+
+GTEST(grade_wheels_have_a_lightness_each) {
+    float p[16]{};
+    p[9] = 1, p[10] = 100;  // the shadows' slider, all the way up
+    const Rgb dark{0.004f, 0.004f, 0.004f}, light{0.9f, 0.9f, 0.9f};
+    GCHECK(near(grade::balance(p, true, dark, p + 10).g / dark.g, std::exp2(1.5), 0.03) && near(grade::balance(p, true, light, p + 10).g, light.g, 1e-3));
+}
+
+GTEST(grade_vignette_starts_past_its_midpoint) {
+    float p[16]{};
+    grade::pack(grade::Vignette{.amount = -2}, p);
+    GCHECK(near(grade::vignette(p, 0.5f, 0.5f, 16 / 9.f), 0) && grade::vignette(p, 0, 0, 16 / 9.f) < -1.5f);
+    const float wide = grade::vignette(p, 0, 0.5f, 16 / 9.f);
+    GCHECK(near(wide, grade::vignette(p, 0.5f, 0, 16 / 9.f), 1e-4));  // as wide as the frame is
+    grade::pack(grade::Vignette{.amount = -2, .roundness = 100}, p);  // a circle: the sides are further out than the top
+    GCHECK(grade::vignette(p, 0, 0.5f, 16 / 9.f) < grade::vignette(p, 0.5f, 0, 16 / 9.f) - 0.1f);
+}
+
+// The parts that look at a pixel's neighbours too: the look with its sharpness, and one colour chosen, cleaned and softened.
+GTEST(grade_effects_are_the_same_on_the_processor_and_the_graphics_card) {
+    const gpu::DevicePtr dev = gpu::createDevice();
+    auto in = std::make_shared<Image>(96, 64);
+    for (int y = 0; y < 64; ++y)
+        for (int x = 0; x < 96; ++x) in->setPixel(x, y, x < 48 ? Color(0.5f, 0.05f + 0.002f * float(y), 0.04f, 1) : Color(0.05f, 0.4f, 0.1f + 0.004f * float(y), 1));
+    RenderContext ctx;
+    ctx.width = 96, ctx.height = 64;
+    for (const char* type : {"fx.color.lumetri_creative", "fx.color.hsl_secondary"}) {
+        auto fx = NodeRegistry::instance().create(type);
+        GCHECK(fx != nullptr);
+        if (!fx) continue;
+        for (const auto& [k, v] : {std::pair{"sharpen", 60.f}, std::pair{"faded", 40.f}, std::pair{"shadowX", 0.5f}, std::pair{"hue", 0.f}, std::pair{"hueRange", 30.f},
+                                   std::pair{"blur", 20.f}, std::pair{"denoise", 30.f}, std::pair{"exposure", -2.f}, std::pair{"midtoneBlue", 40.f}})
+            if (fx->findParam(k)) fx->setFloat(k, v);
+        const ConstImagePtr src = in;
+        const auto cpu = fx->process(ctx, std::span<const ConstImagePtr>(&src, 1));
+        GCHECK(cpu && cpu->width() == 96);
+        if (std::string_view(type) == "fx.color.hsl_secondary")  // the red half is darker, the green one as it was
+            GCHECK(cpu->pixel(8, 32).r < 0.25f && near(cpu->pixel(90, 32).g, in->pixel(90, 32).g, 0.01));
+        if (!dev) continue;
+        auto tex = dev->upload(*in);
+        gpu::Texture* t = tex.get();
+        auto made = fx->processGpu(*dev, ctx, std::span<gpu::Texture* const>(&t, 1));
+        const Image gpu = dev->download(*made);
+        float worst = 0;
+        for (int y = 0; y < 64; ++y)
+            for (int i = 0; i < 96 * 4; ++i) worst = std::max(worst, std::fabs(cpu->row(y)[i] - gpu.row(y)[i]));
+        GCHECK(worst < 0.006f);
+    }
+}
+
+GTEST(grade_match_brings_one_shot_to_another) {
+    std::mt19937 rng(9);
+    std::uniform_real_distribution<float> stops(-5, 1.5f), tint(0.5f, 1);
+    std::vector<Rgb> shot, other;
+    for (int i = 0; i < 6000; ++i) {
+        const float v = 0.18f * std::exp2(stops(rng));
+        shot.push_back({v * tint(rng), v * tint(rng), v * tint(rng)});
+    }
+    float p[16];
+    grade::pack({.temperature = 35, .exposure = 0.5f, .saturation = 80}, p);
+    for (const Rgb c : shot) other.push_back(grade::basic(p, c));
+    const auto m = grade::match(shot, other);
+    const auto away = [&](const std::vector<Rgb>& a) {
+        double sum = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) sum += std::fabs(code(a[i].r) - code(other[i].r)) + std::fabs(code(a[i].b) - code(other[i].b)) + std::fabs(code(luma(a[i])) - code(luma(other[i])));
+        return sum / double(a.size());
+    };
+    std::vector<Rgb> made;
+    for (const Rgb c : shot) made.push_back(grade::balance(m.tints, true, grade::saturate(c, m.saturation / 100, 0), m.lights));
+    GCHECK(away(made) < 0.25 * away(shot));
+}
+
+GTEST(grade_looks_are_tables_of_their_own) {
+    const auto all = fx::builtInLooks();
+    GCHECK(all.size() >= 12);
+    for (const auto& [id, name] : all) {
+        const auto l = fx::loadLook(id);
+        GCHECK(l.ok() && l.value().size == 33 && l.value().table.size() == 33 * 33 * 33 * 3 && !name.empty());
+    }
+    GCHECK(!fx::loadLook("look:nothing").ok() && !fx::loadLook("/no/such/file.cube").ok());
 }

@@ -10,6 +10,8 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 
 #include "../../shared/ClipLook.h"
 #include "Editor.h"
@@ -382,7 +384,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         if (program) return command(chosen);
         if (chosen.rfind("quality:", 0) != 0) return;
         m_sourceQuality = std::stof(chosen.substr(8));
-        if (m_src.pb) qd_playback_set_quality(m_src.pb, m_sourceQuality);
+        if (m_src.pb) qd_playback_set_quality(m_src.pb, m_sourceQuality), qd_playback_set_paused_quality(m_src.pb, m_sourceQuality);
         m_host.invalidate();
     });
     const auto monitorMenu = [this](float x, float y) {
@@ -1146,6 +1148,8 @@ void Editor::placeMediaOnTimeline(const std::vector<int>& items, const Drop& dro
     for (int idx : items)
         if (idx >= 0 && idx < int(m_media.size())) list.push_back(m_media[std::size_t(idx)]);
     if (list.empty()) return;
+    for (const MediaView& m : list)
+        if (m.hasVideo && !m.still && m.width > 0) { fitToFirst(m.width, m.height, m.fps); break; }
     Drop drop = dropIn;
     const double stillLen = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
     bool anyFailed = false;
@@ -1736,6 +1740,16 @@ void Editor::paintTimeline(const Rect& b) {
             }
     }
     const bool softer = prefBool("Appearance", "Reduce Contrast", false);
+    // What the clips' files are, looked up once: asking the whole project for every clip drawn cost clips times files.
+    struct Facts { bool soundOnly = false, offline = false; double length = 0; };
+    std::unordered_map<std::string_view, Facts> files;
+    files.reserve(m_media.size());
+    for (const auto& m : m_media) {
+        Facts& f = files[m.path];
+        f.soundOnly = f.soundOnly || !m.hasVideo;
+        f.offline = f.offline || !m.online;
+        if (!m.still) f.length = m.duration;
+    }
     // What the hand holds is drawn last, over everything it passes.
     const bool carrying = m_gesture.on && m_gesture.moved && m_gesture.edit == pointer::Edit::Move;
     for (const bool pictures : {true, false}) {
@@ -1752,12 +1766,9 @@ void Editor::paintTimeline(const Rect& b) {
         if (x1 < m_tlArea.x || x0 > m_tlArea.right()) continue;
         const float ry = tracks.y + t.y;
         const Rect r{x0, ry + 1, std::max(2.f, x1 - x0), t.h - 2};
-        bool audioOnly = false, offline = false;
-        for (const auto& m : m_media)
-            if (m.path == c.media) {
-                audioOnly = audioOnly || !m.hasVideo;
-                offline = offline || !m.online;
-            }
+        const auto known = files.find(c.media);
+        const Facts file = known != files.end() ? known->second : Facts{};
+        const bool offline = file.offline;
         // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a disabled clip is drawn at 40 %
         const auto dim = [this, &c, shadow](Color col) {
             col = T(col);
@@ -1797,16 +1808,9 @@ void Editor::paintTimeline(const Rect& b) {
             text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
         }
         if (badge) {
-            // Always there, faint while the clip is as it came. Yellow: what every clip has was changed; purple: effects
-            // were added; green: both.
-            const Rect at{r.right() - 19, r.y + 2, 15, 11};
-            if (c.fx || c.changed) {
-                m_c->fillRoundRect(at, 2, dim(c.fx && c.changed ? rgb(0x5FCB6B) : c.fx ? rgb(0xB79BFF) : rgb(0xF2C744)));
-                text("fx", {at.x, at.y - 1, at.w, 12}, 9.5f, dim(rgb(0x16161A)), 700, 1);
-            } else {
-                const Color faint = dim(nameColor);
-                text("fx", {at.x, at.y - 1, at.w, 12}, 9.5f, Color{(faint.rgba & 0xFFFFFF00u) | std::uint32_t(faint.a() * 2 / 5)}, 600, 1);
-            }
+            // Always there: faint while the clip is as it came, as clear as its name once something was put on it or changed.
+            const Color ink = dim(nameColor);
+            icon("fx-clip", {r.right() - 18, r.y + 1, 13, 13}, c.fx || c.changed ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
         }
         const bool sel = m_selected.count(c.id) > 0;
         if (shadow) {
@@ -1820,15 +1824,14 @@ void Editor::paintTimeline(const Rect& b) {
         if (!shadow && expanded) paintFades(c, lineArea(c));
         if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
         if (!shadow && r.w > 12) {  // a white corner: the file has nothing before its first frame, or after its last
-            double length = 0;
-            for (const auto& m : m_media)
-                if (m.path == c.media && !m.still) length = m.duration;
+            const double length = file.length;
             const double end = c.sourceIn + c.duration * std::fabs(c.speed), close = 0.5 / std::max(1.0, m_fps);
             const bool first = length > 0 && c.sourceIn < close, last = length > 0 && end > length - close;
             if (c.reverse ? last : first) m_c->fillPolygon({{r.x, r.y}, {r.x + 5, r.y}, {r.x, r.y + 5}}, T(C::white));
             if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 5, r.y}, {r.right(), r.y + 5}}, T(C::white));
         }
     }
+    paintTransitions(pictures);
     m_c->popClip();
     }
     if (shows("Show Through Edits"))  // a cut with nothing missing: the two halves still run on
@@ -1837,8 +1840,10 @@ void Editor::paintTimeline(const Rect& b) {
             const TrackView& t = m_tracks[ti];
             const float x = float(timeToX(at)), y0 = tracks.y + t.y;
             if (x < m_tlArea.x || x > m_tlArea.right() || t.h < 20) continue;
-            m_c->fillPolygon({{x - 4, y0 + 2}, {x, y0 + 6}, {x - 4, y0 + 10}}, T(C::white));
-            m_c->fillPolygon({{x + 4, y0 + 2}, {x, y0 + 6}, {x + 4, y0 + 10}}, T(C::white));
+            if (std::ranges::any_of(m_transitions, [&](const TransitionView& mix) { return mix.track == ti && std::fabs(mix.cut - at) < 1e-3; })) continue;
+            const Color ink = rgba(0xFFFFFFB0);
+            m_c->fillPolygon({{x - 5, y0 + 4}, {x - 1, y0 + 8}, {x - 5, y0 + 12}}, ink);
+            m_c->fillPolygon({{x + 6, y0 + 4}, {x + 2, y0 + 8}, {x + 6, y0 + 12}}, ink);
         }
     paintTimelineGesture(tracks);
     // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
@@ -1876,6 +1881,10 @@ void Editor::paintTimeline(const Rect& b) {
             }
         }
         if (target == 0) return;
+        if (const auto mix = transitionUnder(m)) {
+            transitionMenu(*mix, m.x, m.y);
+            return;
+        }
         if (const auto line = lineAt(m); line && (line->point >= 0 || line->onLine)) {
             lineMenu(*line, m.x, m.y);
             return;
@@ -1934,22 +1943,25 @@ void Editor::paintTimeline(const Rect& b) {
     const float hy = b.bottom() - S::hScroll;
     const float visible = float(m_tlArea.w / m_pxPerSec), total = float(std::max(m_duration + visible * 0.25, double(visible)));
     const Rect hbar{b.x + S::stripInset + 10, hy + 3, b.right() - S::vScroll - 10 - (b.x + S::stripInset + 10), 5};
-    const float a = hbar.x + float(m_scrollSec / total) * hbar.w, w = std::max(16.f, visible / total * hbar.w);
+    // A long film leaves a thumb too short to hold: it is drawn no shorter than a hand can take, and the way it has to go is
+    // what the bar leaves it.
+    const float w = std::min(hbar.w, std::max(44.f, visible / total * hbar.w)), way = std::max(1.f, hbar.w - w);
+    const double far = std::max(1e-6, double(total) - double(visible));
+    const float a = hbar.x + float(std::clamp(m_scrollSec / far, 0.0, 1.0)) * way;
     m_c->fillRoundRect({a, hbar.y, std::min(w, hbar.right() - a), 5}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({a - 10, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     m_c->strokeRoundRect({std::min(a + w, hbar.right()) + 2, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     // The circles at the ends of the thumb are handles: the thumb is the stretch of time on screen, so pulling one end
     // zooms and the other end stays where it is.
     auto& sbh = hit({b.x, hy - 1, hbar.right() + 10 - b.x, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
-    sbh.down = [this, hbar, total](const Mouse& m) {
+    sbh.down = [this, far, way](const Mouse& m) {
         m_view.stop();
-        const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
-        startDrag([this, hbar, total, grab](const Mouse& mm) {
-            m_scrollSec = std::max(0.0, double(mm.x - hbar.x) / hbar.w * total + grab);
+        startDrag([this, far, way, x0 = m.x, from = m_scrollSec](const Mouse& mm) {
+            m_scrollSec = std::clamp(from + double(mm.x - x0) / way * far, 0.0, far > 1e-3 ? far : 0.0);
         }, nullptr, Cursor::Hand);
     };
     for (const bool left : {true, false}) {
-        auto& end = hit({left ? a - 13 : std::min(a + w, hbar.right()) - 1, hy - 1, 14, S::hScroll + 2}, left ? "tl:hleft" : "tl:hright", Cursor::SizeWE);
+        auto& end = hit({left ? a - 12 : std::min(a + w, hbar.right()) + 1, hy - 1, 11, S::hScroll + 2}, left ? "tl:hleft" : "tl:hright", Cursor::SizeWE);
         end.down = [this, left, hbar, total, visible](const Mouse& m) {
             m_view.stop();
             const double from = m_scrollSec, to = m_scrollSec + double(visible);
@@ -2123,14 +2135,21 @@ const std::vector<std::pair<std::string, std::string>>& Editor::blendModes() {
     return modes;
 }
 
-// ---------------------------------------------------------------- Tools: one column, each in the strip's middle
+// ---------------------------------------------------------------- Tools: one column in the strip's middle, and pulled wider
+// as many columns as there is room for, up to one row
 void Editor::paintTools(const Rect& b) {
     struct Tool { const char* id; const char* icon; bool more; };
     const Tool tools[] = {{"select", "select", false}, {"track", "track-fwd", true}, {"ripple", "ripple", true}, {"blade", "blade", false},
                           {"slip", "slip", true},     {"pen", "pen", true},          {"hand", "hand", true},     {"type", "type", true}};
-    float y = b.y + S::stripTop;
-    for (const auto& t : tools) {
-        const Rect r{std::round(b.x + (b.w - S::control) / 2), y, S::control, S::control};
+    constexpr int kTools = int(std::size(tools));
+    const float step = S::control + S::controlGap;
+    const int columns = std::clamp(int((b.w - S::controlGap) / step), 1, kTools);
+    const float x0 = columns == 1 ? std::round(b.x + (b.w - S::control) / 2) : b.x + S::controlGap;
+    for (int i = 0; i < kTools; ++i) {
+        const Tool& t = tools[i];
+        const float y = b.y + S::stripTop + float(i / columns) * step;
+        if (i && y + S::control > b.bottom()) break;
+        const Rect r{x0 + float(i % columns) * step, y, S::control, S::control};
         // Slip and Slide share one button, as in Premiere.
         // Tools that belong together share a button: it shows the one chosen last, and holding or right-clicking it
         // offers the others.
@@ -2179,8 +2198,6 @@ void Editor::paintTools(const Rect& b) {
             th.tipKeys = shortcutOf(n->second.first);
             th.tipBody = n->second.second;
         }
-        y += S::control + S::controlGap;
-        if (y + S::control > b.bottom()) break;
     }
 }
 

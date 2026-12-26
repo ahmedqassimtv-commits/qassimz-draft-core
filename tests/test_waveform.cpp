@@ -202,7 +202,7 @@ WTEST(a_standing_waveform_has_no_gaps_inside_a_sound_and_keeps_its_edges) {
     constexpr int kColumns = 400, kFrom = 100, kTo = 300;
     constexpr double kEach = 0.0005;  // half a millisecond a column
     const int reach = waveform::reachOf(kEach);
-    WCHECK(reach == 13);
+    WCHECK(reach == 7);
     WCHECK(waveform::reachOf(0.02) == 0 && waveform::reachOf(0.00002) == 0);  // far out, and close enough to see a cycle
     std::vector<qd_peak> c(std::size_t(kColumns + 2 * reach));
     for (int i = kFrom; i < kTo; ++i) {

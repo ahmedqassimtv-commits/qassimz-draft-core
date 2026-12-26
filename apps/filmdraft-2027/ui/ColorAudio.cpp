@@ -53,6 +53,22 @@ qd_id Editor::clipEffect(const std::string& type, bool create) {
     if (!create) return 0;
     const qd_id clip = idOf(m_clipInfo.at("id"));
     const qd_id e = qd_effect_add(m_project, m_seq, clip, type.c_str());
+    // The parts of a grade work in one order, whichever is touched first: the correction, the look, the curves, the wheels,
+    // one colour, the vignette.
+    static constexpr std::array<std::string_view, 6> kGrade{"fx.color.lumetri_basic", "fx.color.lumetri_creative", "fx.color.lumetri_curves", "fx.color.color_balance",
+                                                            "fx.color.hsl_secondary", "fx.color.lumetri_vignette"};
+    const auto part = std::find(kGrade.begin(), kGrade.end(), type);
+    if (e && part != kGrade.end()) {
+        int at = 0;
+        for (const auto& fx : m_clipInfo.at("effects").asArray()) {
+            const auto other = std::find(kGrade.begin(), kGrade.end(), fx.at("type").asString());
+            if (other != kGrade.end() && other > part) {
+                qd_clip_effect_edit(m_project, m_seq, clip, e, "move", at);
+                break;
+            }
+            ++at;
+        }
+    }
     reloadClip();
     return e;
 }
@@ -62,7 +78,7 @@ void Editor::reloadClip() {
     const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
                           std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
     m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");
-    if (m_pb) qd_playback_seek(m_pb, m_position);
+    if (m_pb) qd_playback_refresh(m_pb);
     m_scopeKey = -1;  // the scopes follow the control while it is dragged, not only when it is let go
     m_dirty = true;
 }

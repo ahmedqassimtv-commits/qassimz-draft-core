@@ -588,12 +588,25 @@ PTEST(playback_shown_size_growth_refreshes_resolution_immediately) {
     PCHECK(pe.waitForFrame(12, 5000));
     int64_t idx = -1;
     auto small = pe.frame(&idx);
-    PCHECK(small && idx == 12 && small->width() <= 160);
+    PCHECK(small && idx == 12 && small->width() == 320);  // standing still it is looked at: the whole frame, however small the monitor
+    PCHECK(pe.effectiveQuality() == 1.0f);
+}
+
+PTEST(playback_more_quality_while_playing_makes_larger_frames) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    PCHECK(fx.ok);
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.setQuality(0.5f);
+    pe.play();
+    PCHECK(pe.effectiveQuality() == 0.5f);
+    PCHECK(waitUntil([&] { auto f = pe.frame(); return f && f->width() == 160; }, 5000));
     const uint64_t picBefore = pe.picture();
-    pe.setShownSize(320, 180);  // full-size monitor
+    pe.setQuality(1);
     PCHECK(waitUntil([&] {
         int64_t now = -1;
         auto big = pe.frame(&now);
-        return pe.picture() > picBefore && big && now == 12 && big->width() == 320 && big->height() == 180;
+        return pe.picture() > picBefore && big && big->width() == 320 && big->height() == 180;
     }, 5000));
 }

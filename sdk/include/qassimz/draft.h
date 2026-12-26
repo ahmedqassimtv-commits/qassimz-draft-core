@@ -327,6 +327,10 @@ QD_API int qd_clip_cut_at(qd_project* p, qd_id seq, qd_id clip, const double* ti
  * (hold_filters = 1 also stops its effects and motion there); on = 0 releases it. Audio plays on. */
 QD_API int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double at, int hold_filters);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
+/* The same at the clip's start or its end (at_end), with `before` seconds of it before the cut when another clip ends
+ * there: 0 starts at the cut, half the duration is centred on it, all of it ends at it. Both clips play on under it.
+ * Sound clips take the "atrans." types. An empty type takes it off. */
+QD_API int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type, double duration, double before);
 
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
@@ -355,6 +359,16 @@ typedef struct qd_tone { double temperature, tint, exposure, contrast, highlight
 QD_API int qd_curve_samples(const char* points, int wrap, int flat, int count, float* out);
 QD_API int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint);
 QD_API int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out);
+/* The looks of the engine: [{id,name}]. An id, or the path of a .cube file, is the name of fx.color.lumetri_creative. */
+QD_API const char* qd_looks_json(void);
+/* A picture of the clip at a sequence time as it reaches its look, with this one on it by `intensity` percent: width x
+ * height of straight sRGB RGBA. "" for none. */
+QD_API int qd_clip_look_preview(qd_project* p, qd_id seq, qd_id clip, double time, const char* look, double intensity,
+                                unsigned char* rgba, int width, int height);
+/* What makes the picture at `time` look like the one at `reference`: nine tints and three lights as
+ * fx.color.color_balance takes them (shadowRed ... highlightBlue, shadowLuma ... highlightLuma), then a saturation in
+ * percent for fx.color.lumetri_creative. Nothing is changed. */
+QD_API int qd_clip_match(qd_project* p, qd_id seq, qd_id clip, double time, double reference, double out[13]);
 
 /* The grade of a whole sequence: a clip that every effect and mask function takes, over the finished frame. It is on no
  * track, and always there. 0 when there is no such sequence. */
@@ -415,12 +429,15 @@ QD_API void qd_playback_free(qd_playback* pb);
 QD_API void qd_playback_play(qd_playback* pb, double rate);   /* 1, 2, 4, -1, -2 ... (J/K/L) */
 QD_API void qd_playback_pause(qd_playback* pb);
 QD_API void qd_playback_seek(qd_playback* pb, double seconds);
+/* After an edit: the picture and the sound follow it and the playhead is left where it is, playing or not. */
+QD_API void qd_playback_refresh(qd_playback* pb);
 QD_API void qd_playback_step(qd_playback* pb, int frames);
 QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* negative = no in/out point */
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
-/* How large the picture stands on the screen, in its pixels: no more of it is made than can be seen (0, 0: all of it). */
+/* How large the picture stands on the screen, in its pixels: what is made when the asked quality cannot be made in time. */
 QD_API void qd_playback_set_shown_size(qd_playback* pb, int width, int height);
-QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
+QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* while it plays: 1, 0.5 ... 0.0625 */
+QD_API void qd_playback_set_paused_quality(qd_playback* pb, float quality); /* standing still; 0: as while it plays */
 QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
 QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
@@ -791,6 +808,7 @@ typedef struct qd_export_options {
     int audio_sample_rate; /* Hz; 0 = the sequence's */
     int audio_channels;  /* 1 or 2; 0 = the sequence's */
     int use_previews;    /* 1 = take the rendered previews where there are any */
+    int no_audio;        /* 1 = a video file with its picture and no sound */
 } qd_export_options;
 
 /* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format

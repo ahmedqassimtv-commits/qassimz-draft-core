@@ -41,6 +41,7 @@ void Editor::paintTooltip(float w, float h) {
     if (hov->id == "tl:clips") {
         const double at = xToTime(m_mouse.x);
         for (const auto& c : m_clips) {
+            if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it
             const TrackView& t = m_tracks[c.track];
             const float ty = m_tlArea.y + t.y;
             if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
@@ -66,15 +67,15 @@ void Editor::paintTooltip(float w, float h) {
     if (why.empty() && !prefBool("General", "Show tool tips", true)) return;
     // size: title + keys chip on one line; description lines wrapped at 280
     const float maxW = 280, pad = 9;
-    const float titleW = measure(title, 11.5f, 600) + (keys.empty() ? 0 : measure(keys, 10.5f) + 18);
+    const float titleW = measure(title, design::fontSize75, 600) + (keys.empty() ? 0 : measure(keys, design::fontSize50) + 18);
     float bw = titleW;
-    for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, 11.5f) + 1));
-    if (!why.empty()) bw = std::max(bw, measure(why, 11.5f));
+    for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, design::fontSize75) + 1));
+    if (!why.empty()) bw = std::max(bw, measure(why, design::fontSize75));
     bw = std::min(maxW - 2 * pad, bw) + 2 * pad;
     float bh = 27;
     std::vector<float> lineH;
     for (const auto& l : lines) {
-        const float lw = measure(l, 11.5f);
+        const float lw = measure(l, design::fontSize75);
         const float n = std::max(1.f, std::ceil(lw / (bw - 2 * pad)));
         lineH.push_back(n * 15);
         bh += n * 15;
@@ -82,28 +83,28 @@ void Editor::paintTooltip(float w, float h) {
     if (!why.empty()) bh += 18;
     if (m_mirrored != hov->mirrored) anchor.x = m_w - anchor.x - anchor.w;  // the tooltip is drawn with the rest of the screen
     float x = std::clamp(anchor.x, 4.f, w - bw - 4);
-    float y = anchor.bottom() + 6;
-    if (y + bh > h - 4) y = anchor.y - 6 - bh;
+    float y = anchor.bottom() + design::spacing75;
+    if (y + bh > h - 4) y = anchor.y - design::spacing75 - bh;
     const Rect box{x, y, bw, bh};
-    m_c->fillRoundRect(box, 4, T(rgb(0x333333)));
-    text(title, {x + pad, y + 6, bw - 2 * pad, 14}, 11.5f, why.empty() ? C::textStrong : C::textMuted, lines.empty() && why.empty() ? 400 : 600);
+    m_c->fillRoundRect(box, design::cornerRadius100, T(rgb(0x333333)));
+    text(title, {x + pad, y + 6, bw - 2 * pad, 14}, design::fontSize75, why.empty() ? C::textStrong : C::textMuted, lines.empty() && why.empty() ? 400 : 600);
     if (!keys.empty()) {
-        const float kx = x + pad + measure(title, 11.5f, 600) + 8, kw = measure(keys, 10.5f) + 10;
+        const float kx = x + pad + measure(title, design::fontSize75, 600) + 8, kw = measure(keys, design::fontSize50) + 10;
         m_c->fillRoundRect({kx, y + 6, kw, 16}, 3, T(C::panel));
         m_c->strokeRoundRect({kx, y + 6, kw, 16}, 3, 1, T(C::trackSplit));
-        text(keys, {kx, y + 6, kw, 16}, 10.5f, C::text, 400, 1);
+        text(keys, {kx, y + 6, kw, 16}, design::fontSize50, C::text, 400, 1);
     }
     float ly = y + 26;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         TextStyle st;
-        st.size = 11.5f;
+        st.size = design::fontSize75;
         st.color = T(C::textMuted);
         st.wrap = true;
         st.lineHeight = 15;
         (void)m_c->text(lines[i], {x + pad, ly, bw - 2 * pad, lineH[i]}, st);
         ly += lineH[i];
     }
-    if (!why.empty()) text(why, {x + pad, ly + 2, bw - 2 * pad, 14}, 11.5f, C::peak);
+    if (!why.empty()) text(why, {x + pad, ly + 2, bw - 2 * pad, 14}, design::fontSize75, C::peak);
 }
 
 }  // namespace fd

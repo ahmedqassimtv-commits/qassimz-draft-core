@@ -108,7 +108,7 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     const HMONITOR mon = MonitorFromPoint({x, y}, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(mon, &mi);
-    const Scale scale = Scale::fromDpi(GetDpiForWindow(lv->hwnd));
+    const Scale scale = run.opt->scale > 0 ? Scale(run.opt->scale) : Scale::fromDpi(GetDpiForWindow(lv->hwnd));
     lv->scale = scale.factor();
     auto c = Canvas::createForWindow(lv->hwnd, scale);
     if (!c) {

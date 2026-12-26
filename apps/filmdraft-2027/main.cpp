@@ -38,6 +38,7 @@
 #include <chrono>
 #include <cstdio>
 
+#include "../shared/StartWindow.h"
 #include "draftui/Assets.h"
 #include "Editor.h"
 #include "Version.h"
@@ -52,7 +53,8 @@ namespace {
 using namespace draftui;
 
 constexpr UINT kMsgPost = WM_APP + 10;
-constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3, kFrontTimer = 4, kSplashTimer = 5;
+constexpr ULONG_PTR kOpenHere = 0x46443237;  // WM_COPYDATA: a project path from a second start
+constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3, kFrontTimer = 4;
 
 std::wstring wide(std::string_view s) {
     if (s.empty()) return {};
@@ -363,6 +365,10 @@ struct FileAsk;  // one question of Windows' own file windows
 
 class AppShell final : public fd::Host {
 public:
+    ~AppShell() {
+        m_start.reset();  // its thread draws from the members below; it goes first
+        if (m_warmThread.joinable()) m_warmThread.join();
+    }
     bool init(HINSTANCE inst, const std::wstring& openPath);
     int run();
     // One frame into the window's target, the same path WM_PAINT takes.
@@ -381,6 +387,14 @@ public:
         if (m_painting) m_paintAgain = true;
         else repaintAll();
     }
+    void invalidateMoving() override {
+        if (m_painting) { m_paintAgain = true; return; }
+        m_moving = true;
+        if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
+        for (const auto& [panel, p] : m_panels) InvalidateRect(p->hwnd, nullptr, FALSE);
+    }
+    // What the next paint is for. A paint that nobody asked for (the window was uncovered, a menu went) is a whole one.
+    bool m_moving = false, m_whole = false;
     bool paintNow() override {
         if (!m_hwnd || !m_canvas || !m_editor) return false;
         paintFrame();
@@ -539,15 +553,14 @@ public:
 
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
-    static LRESULT CALLBACK splashProc(HWND h, UINT m, WPARAM w, LPARAM l);
     // The body, in a member so it can reach the class's own paint; the procedure above is the guarded entry point.
-    static LRESULT CALLBACK splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
-    void showSplash(HINSTANCE inst);
-    void splashStep(const std::string& text, float progress);
-    void splashName(const std::string& name);  // what the step is on now, by name
-    void paintSplash();
-    std::vector<std::string> m_splashNames;  // all that has been made ready, in its order
+    // Starting (apps/shared/StartWindow.h): the stages it really has, and the screen that shows them.
+    void openStartScreen();
+    bool stage(const char* id, const char* text);  // false: it was given up
+    void endStart();
+    std::unique_ptr<start::Progress> m_startProgress;
+    std::unique_ptr<start::Window> m_start;
     unsigned mods() const {
         return (GetKeyState(VK_SHIFT) < 0 ? fd::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? fd::ModCtrl : 0u) |
                (GetKeyState(VK_MENU) < 0 ? fd::ModAlt : 0u);
@@ -579,6 +592,7 @@ private:
     HWND activeWindow() { return m_active && (m_active == m_hwnd || panelWindow(m_active)) ? m_active : m_hwnd; }
     PanelWindow* panelWindow(HWND h);
     void repaintAll() {
+        m_whole = true;
         if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
         for (const auto& [panel, p] : m_panels) InvalidateRect(p->hwnd, nullptr, FALSE);
     }
@@ -597,7 +611,7 @@ private:
     void pointer(HWND from, UINT m, WPARAM w, LPARAM l);
     bool takeKey(UINT m, WPARAM w, LPARAM l);
 
-    HWND m_hwnd = nullptr, m_splash = nullptr;
+    HWND m_hwnd = nullptr;
     bool m_full = false;             // the picture over the whole screen, and what the window was before
     LONG_PTR m_styleBefore = 0;
     WINDOWPLACEMENT m_before{};
@@ -633,19 +647,14 @@ private:
     std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
     HINSTANCE m_inst = nullptr;
-    std::unique_ptr<Canvas> m_canvas, m_splashCanvas;
+    std::unique_ptr<Canvas> m_canvas;
     Scale m_scale;
     fd::Paths m_paths;
     std::unique_ptr<fd::Editor> m_editor;
     Board m_splashBoard;
-    std::mutex m_splashMutex;
-    std::string m_splashText = "Starting…", m_splashStage;
-    std::chrono::steady_clock::time_point m_splashStarted{}, m_splashDrawn{};
-    float m_splashProgress = 0, m_splashShownProgress = 0;
     std::thread m_warmThread;
     bool m_fileModal = false;
     std::atomic<HWND> m_fileDialogHwnd{nullptr};
-    void splashPumpUntil(const std::atomic<bool>& done);
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
     // The timeline's pointers, drawn once for each screen scale and kept (apps/shared/EditPointer.h).
     struct CursorCloser { void operator()(HCURSOR c) const { if (c) DestroyCursor(c); } };
@@ -674,154 +683,76 @@ void bringToFront(HWND hwnd) {
     if (GetForegroundWindow() != hwnd) SetTimer(hwnd, kFrontTimer, 120, nullptr);  // one retry, then let it be
 }
 
-// ---------------------------------------------------------------- splash: live while the interface loads first
-void AppShell::showSplash(HINSTANCE inst) {
-    WNDCLASSEXW wc{sizeof wc};
-    wc.lpfnWndProc = &AppShell::splashProc;
-    wc.hInstance = inst;
-    wc.lpszClassName = L"FilmDraftPro2027Splash";
-    RegisterClassExW(&wc);
-    POINT pt{};
-    GetCursorPos(&pt);
-    const HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-    UINT dx = 96, dy = 96;
-    using GetDpi = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
-    if (auto fn = reinterpret_cast<GetDpi>(GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor"))) fn(mon, 0, &dx, &dy);
-    const Scale s = Scale::fromDpi(dx);
-    MONITORINFO mi{sizeof mi};
-    GetMonitorInfoW(mon, &mi);
-    const int w = int(std::lround(m_splashBoard.w * s.factor())), h = int(std::lround(m_splashBoard.h * s.factor()));
-    const int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
-    m_splash = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, L"FilmDraft Pro", WS_POPUP, x, y, w, h, nullptr,
-                               nullptr, inst, nullptr);
-    SetWindowRgn(m_splash, CreateRoundRectRgn(0, 0, w + 1, h + 1, int(20 * s.factor()), int(20 * s.factor())), FALSE);
-    if (auto c = Canvas::createForWindow(m_splash, s)) {
-        m_splashCanvas = std::move(c.value());
-        (void)m_splashCanvas->loadFonts(m_paths.fonts);
-    }
-    m_splashStarted = std::chrono::steady_clock::now();
-    m_splashShownProgress = 0.02f;
-    ShowWindow(m_splash, SW_SHOWNOACTIVATE);
-    UpdateWindow(m_splash);
-    SetTimer(m_splash, kSplashTimer, 16, nullptr);
-}
+// ---------------------------------------------------------------- the start screen
+// Beside the settings: how long each stage took, so the bar's shares are this computer's own.
+static std::filesystem::path startTimes(const std::string& settings) { return std::filesystem::path(wide(settings)) / L"start-times.json"; }
 
-void AppShell::splashName(const std::string& name) {
-    if (name.empty()) return;
-    std::lock_guard lk(m_splashMutex);
-    m_splashNames.push_back(name);
-    if (!m_splashStage.empty()) m_splashText = m_splashStage + " " + name;
-}
-
-void AppShell::splashStep(const std::string& text, float progress) {
-    const std::string shown = m_editor ? m_editor->shownText(text) : text;
+void AppShell::openStartScreen() {
+    std::map<std::string, double> known;
     {
-        std::lock_guard lk(m_splashMutex);
-        m_splashText = m_splashStage = shown;
-        m_splashProgress = progress;
-        m_splashNames.push_back(m_splashStage);
+        std::ifstream in(startTimes(settingsDir()), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (const auto j = qd::Json::parse(text); j && j.value().isObject())
+            for (const auto& [id, v] : j.value().asObject()) known[id] = v.asNumber(-1);
     }
-    if (!m_splash) return;
-    if (GetCurrentThreadId() == GetWindowThreadProcessId(m_splash, nullptr)) {
-        paintSplash();
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    m_startProgress = std::make_unique<start::Progress>(
+        std::vector<start::Progress::Stage>{{"core", 0.2}, {"settings", 0.4}, {"effects", 0.4}, {"plugins", 0.6}, {"account", 0.1}, {"interface", 0.5}, {"project", 0.8}, {"workspace", 0.6}}, known);
+    m_startProgress->begin("core", "Starting FilmDraft Pro…");
+    start::Window::Look look;
+    look.title = L"FilmDraft Pro";
+    look.width = m_splashBoard.w;
+    look.height = m_splashBoard.h;
+    look.fonts = m_paths.fonts;
+    look.icon = LoadIconW(m_inst, MAKEINTRESOURCEW(1));
+    look.paint = [this](Canvas& c, const start::Progress::Now& now, double shown, double seconds, bool still) {
+        // The design as it is (board "Splash"); only its line of words and the filled part of its bar are the program's.
+        const BoardItem* status = m_splashBoard.findText("Loading audio plug-ins…");
+        c.begin();
+        c.clear(rgb(0x0D0B09));
+        drawBoard(c, m_splashBoard, 0, 0, 1, [&](const BoardItem& it) { return &it == status || (it.kind == BoardItem::Kind::Box && it.fill == kDark.accent && it.r.h <= 3); });
+        if (status) {
+            TextStyle t;
+            t.size = status->size;
+            t.color = status->color;
+            (void)c.text(now.slow ? now.text + "  (this is taking longer than usual)" : now.text, {status->r.x, status->r.y, 480, status->r.h}, t);
         }
-    }
-}
-
-void AppShell::splashPumpUntil(const std::atomic<bool>& done) {
-    while (!done.load(std::memory_order_acquire)) {
-        MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if (done.load(std::memory_order_acquire)) break;
-        MsgWaitForMultipleObjects(0, nullptr, FALSE, 16, QS_ALLINPUT);
-    }
-    paintSplash();
-}
-
-void AppShell::paintSplash() {
-    if (!m_splashCanvas) return;
-    std::string text;
-    std::vector<std::string> recentNames;
-    std::size_t totalCount = 0;
-    float targetProgress = 0;
-    {
-        std::lock_guard lk(m_splashMutex);
-        text = m_splashText;
-        totalCount = m_splashNames.size();
-        targetProgress = m_splashProgress;
-        constexpr std::size_t kLines = 7;
-        const std::size_t take = std::min(kLines, m_splashNames.size());
-        recentNames.assign(m_splashNames.end() - std::ptrdiff_t(take), m_splashNames.end());
-    }
-    BOOL animOn = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animOn, 0);
-    if (!animOn || targetProgress >= 0.99f) m_splashShownProgress = targetProgress;
-    else m_splashShownProgress += (targetProgress - m_splashShownProgress) * 0.25f;
-    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_splashStarted).count();
-
-    const BoardItem* status = m_splashBoard.findText("Loading audio plug-ins…");
-    m_splashCanvas->begin();
-    m_splashCanvas->clear(rgb(0x0D0B09));
-    drawBoard(*m_splashCanvas, m_splashBoard, 0, 0, 1, [&](const BoardItem& it) {
-        if (&it == status) return true;
-        return it.kind == BoardItem::Kind::Box && it.fill == kDark.accent && it.r.h <= 3;
-    });
-    if (status) {
-        TextStyle t;
-        t.size = status->size;
-        t.color = status->color;
-        (void)m_splashCanvas->text(text, {status->r.x, status->r.y, 400, status->r.h}, t);
-        // Live feed of what has been made ready, newest at the bottom, plus total count.
-        t.size = 11;
-        for (std::size_t i = 0; i < recentNames.size(); ++i) {
-            t.color = rgba(0xDBDBDB00u | std::uint32_t(0xC8 - int(i) * 0x18));
-            (void)m_splashCanvas->text(recentNames[recentNames.size() - 1 - i], {status->r.x, status->r.y - 24 - 16.f * float(i), 300, 14}, t);
-        }
-        t.color = rgb(0x8A8A8A);
-        t.align = draftui::Align::Trailing;
-        (void)m_splashCanvas->text(std::to_string(totalCount), {status->r.x + 260, status->r.y, 80, status->r.h}, t);
-    }
-    const float shown = std::clamp(m_splashShownProgress, 0.02f, 1.0f);
-    for (const auto& it : m_splashBoard.items)
-        if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200) {
-            const float fillW = it.r.w * shown;
-            m_splashCanvas->fillRect({it.r.x, it.r.y, fillW, it.r.h}, kDark.accent);
-            // Live moving sheen across the bar while loading so the splash visibly breathes even on slow steps.
-            if (animOn && shown < 0.99f && fillW > 24.f) {
-                const float sweep = float(std::fmod(secs * 0.9, 1.0));
-                const float sheenW = std::min(56.f, fillW * 0.45f);
-                const float sx = it.r.x + sweep * std::max(0.f, fillW - sheenW);
-                m_splashCanvas->fillRect({sx, it.r.y, sheenW, it.r.h}, rgba(0xFFF3DCAA));
+        for (const auto& it : m_splashBoard.items)
+            if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200) {
+                const float full = it.r.w * float(std::clamp(shown, 0.0, 1.0));
+                if (full >= 0.5f) c.fillRect({it.r.x, it.r.y, full, it.r.h}, kDark.accent);
+                // How much is left of a stage is not known. While one goes on, a light passes over the whole of the bar: it
+                // is at work, and nothing is said of how far it is.
+                if (!still && now.running > 1.5 && !now.ready) {
+                    const float wide = 60, x = float(std::fmod(seconds / 1.6, 1.0)) * (it.r.w + wide) - wide;
+                    const float a = std::max(0.f, x), z = std::min(it.r.w, x + wide);
+                    if (z > a) c.fillRect({it.r.x + a, it.r.y, z - a, it.r.h}, rgba(0xFFFFFF40));
+                }
             }
-        }
-    (void)m_splashCanvas->end();
-    m_splashDrawn = std::chrono::steady_clock::now();
+        (void)c.end();
+    };
+    m_start = std::make_unique<start::Window>(std::move(look), *m_startProgress);
 }
 
-LRESULT CALLBACK AppShell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    return guardedProc("splash", m, [&] { return splashProcInner(h, m, w, l); });
+bool AppShell::stage(const char* id, const char* text) {
+    if (m_start && m_start->givenUp()) return false;
+    m_startProgress->begin(id, m_editor ? m_editor->shownText(text) : text);
+    return true;
 }
-LRESULT CALLBACK AppShell::splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_TIMER && w == kSplashTimer && g_shell) {
-        g_shell->paintSplash();
-        return 0;
-    }
-    if (m == WM_PAINT && g_shell) {
-        PAINTSTRUCT ps;
-        BeginPaint(h, &ps);
-        g_shell->paintSplash();
-        EndPaint(h, &ps);
-        return 0;
-    }
-    if (m == WM_ERASEBKGND) return 1;
-    return DefWindowProcW(h, m, w, l);
+
+// The window is there and drawn: the bar is full, the screen goes, and what it took is kept for the next time.
+void AppShell::endStart() {
+    if (m_start)
+        if (const std::string held = m_start->close(true); !held.empty()) {
+            std::fprintf(stderr, "%s\n", held.c_str());
+            m_startProgress->note(held);
+        }
+    m_start.reset();
+    qd::Json took = qd::Json::object();
+    for (const auto& [id, seconds] : m_startProgress->took()) took[id] = seconds;
+    std::error_code ec;
+    std::filesystem::create_directories(startTimes(settingsDir()).parent_path(), ec);
+    std::ofstream(startTimes(settingsDir()), std::ios::binary) << took.dump(1);
+    for (const std::string& what : m_startProgress->notes()) fd::appendEventLine(settingsDir(), "Start", what);
 }
 
 bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
@@ -852,53 +783,52 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         return false;
     }
     m_splashBoard = std::move(sb.value());
-    showSplash(inst);
-
-    // Start GPU preparation immediately in the background; never block opening the window for up to 20 s waiting for
-    // every Vulkan shader to compile. Shaders finish in the background while the user is already in the app.
-    qd_gpu_prepare();
-
-    // Load the interface first on a worker thread while the splash stays live at 60 fps on the UI thread.
+    openStartScreen();
+    // Everything below runs here, one stage after the other; the screen lives on its own thread and is never held up.
+    // Something that cannot be done without closes it and says why. Something that can (one plug-in, one effect) is
+    // written down, and the program opens.
+    const auto stopped = [this](const std::string& why) {
+        m_start.reset();
+        if (!why.empty()) sayAndLog(L"FilmDraft Pro", why);
+        return false;
+    };
+    const auto tried = [this](const char* what, auto&& work) {
+        try {
+            work();
+        } catch (const std::exception& e) {
+            m_startProgress->note(std::string(what) + ": " + e.what());
+        } catch (...) {
+            m_startProgress->note(std::string(what) + ": an unknown failure");
+        }
+    };
+    qd_gpu_prepare();  // goes on in the background: no shader is waited for
     m_editor = std::make_unique<fd::Editor>(*this, m_paths);
-    std::string loadErr;
-    bool loadedOk = false;
-    std::atomic<bool> uiReady{false};
     const std::string settings = settingsDir();
     const std::string shippedEffects = utf8((dir / L"effects").wstring());
-    std::thread loader([&] {
-        const HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        splashStep("Loading the interface…", 0.15f);
-        loadedOk = m_editor->load(loadErr);
-        if (loadedOk) {
-            qd_on_loading([](const char* name, void* shell) { static_cast<AppShell*>(shell)->splashName(name); }, this);
-            splashStep("Loading effects…", 0.45f);
-            (void)qd_node_types_json();
-            splashStep("Loading plug-ins…", 0.72f);
-            {
-                const std::filesystem::path plugins = wide(settings + "\\Plugins");
-                std::error_code ec;
-                if (std::filesystem::is_directory(plugins, ec)) (void)qd_plugins_scan(utf8(plugins.wstring()).c_str());
-            }
-            {
-                const std::string userEffects = settings + "\\Effects";
-                if (const int accepted = qd_effects_scan(userEffects.c_str(), shippedEffects.c_str()); accepted < 0)
-                    std::fprintf(stderr, "effects: %s\n", qd_last_error());
-            }
-            qd_on_loading(nullptr, nullptr);
-        }
-        if (SUCCEEDED(comHr)) CoUninitialize();
-        uiReady.store(true, std::memory_order_release);
-    });
-    splashPumpUntil(uiReady);
-    loader.join();
-    if (!loadedOk) {
-        if (m_splash) { KillTimer(m_splash, kSplashTimer); DestroyWindow(m_splash); m_splash = nullptr; m_splashCanvas.reset(); }
-        sayAndLog(L"FilmDraft Pro", "The interface could not be loaded:\n" + loadErr);
-        return false;
+    if (!stage("settings", "Loading settings…")) return false;
+    std::string loadErr;
+    bool loaded = false;
+    try {
+        loaded = m_editor->load(loadErr);
+    } catch (const std::exception& e) {
+        loadErr = e.what();
     }
-    splashStep("Checking your account…", 0.85f);
-    m_editor->startAccount();
-    m_editor->startSandbox();
+    if (!loaded) return stopped("The interface could not be loaded:\n" + loadErr);
+    if (!stage("effects", "Loading effects…")) return false;
+    tried("Effects", [&] {
+        (void)qd_node_types_json();
+        if (qd_effects_scan((settings + "\\Effects").c_str(), shippedEffects.c_str()) < 0) m_startProgress->note(std::string("Effects: ") + qd_last_error());
+    });
+    if (!stage("plugins", "Loading plug-ins…")) return false;
+    tried("Plug-ins", [&] {
+        const std::filesystem::path plugins = wide(settings + "\\Plugins");
+        std::error_code ec;
+        if (std::filesystem::is_directory(plugins, ec) && qd_plugins_scan(utf8(plugins.wstring()).c_str()) < 0) m_startProgress->note(std::string("Plug-ins: ") + qd_last_error());
+    });
+    if (!stage("account", "Checking your account…")) return false;
+    tried("Account", [&] { m_editor->startAccount(); });
+    tried("File checking", [&] { m_editor->startSandbox(); });
+    if (!stage("interface", "Preparing the interface…")) return false;
 
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DBLCLKS;
@@ -933,19 +863,19 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, int(screen.rcWork.left) + std::max(0, (freeW - winW) / 2),
                              int(screen.rcWork.top) + std::max(0, (freeH - winH) / 2),
                              winW, winH, nullptr, nullptr, inst, nullptr);
-    if (!m_hwnd) return false;
+    if (!m_hwnd) return stopped("The program's window could not be opened (Windows error " + std::to_string(GetLastError()) + ").");
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
     m_scale = scaleFor(GetDpiForWindow(m_hwnd));
-    splashStep("Preparing the workspace…", 0.90f);
     auto c = Canvas::createForWindow(m_hwnd, m_scale);
-    if (!c) {
-        sayAndLog(L"FilmDraft Pro", c.error().message);
-        return false;
-    }
+    if (!c) return stopped(c.error().message);
     m_canvas = std::move(c.value());
     (void)m_canvas->loadFonts(m_paths.fonts);
-    if (!openPath.empty()) m_editor->openProject(utf8(openPath));
+    if (!openPath.empty()) {
+        if (!stage("project", "Opening the project…")) return false;
+        m_editor->openProject(utf8(openPath));
+    }
+    if (!stage("workspace", "Preparing the workspace…")) return false;
     if (const std::wstring theme = seamVar(L"FILMDRAFT_THEME"); !theme.empty()) m_editor->setTheme(utf8(theme));
     if (const std::wstring script = seamVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
         std::ifstream in(std::filesystem::path(script), std::ios::binary);
@@ -957,15 +887,19 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
                 if (!m_checkError.empty())
                     std::fprintf(stderr, "script: %s\n", m_checkError.c_str());
                 m_exitCode = m_checkError.empty() ? 0 : 2;
+                m_start.reset();  // its thread still draws: a process that leaves under it can hang on what it held
                 endScriptedRun(m_exitCode);
             }
         } else {
             m_scriptAfterPaint = text;
         }
     }
-    if (const std::wstring shot = seamVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
-        splashStep("Ready", 1.0f);
-        ExitProcess(saveWindowPng(m_splash, shot) ? 0 : 3);
+    if (const std::wstring shot = seamVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_start) {
+        for (int i = 0; i < 200 && !m_start->handle(); ++i) Sleep(25);
+        Sleep(400);  // it has come up by then
+        const bool saved = saveWindowPng(static_cast<HWND>(m_start->handle()), shot);
+        m_start.reset();
+        ExitProcess(saved ? 0 : 3);
     }
     // Warm up system fonts and audio device lists in the background after the workspace is ready to show.
     m_warmThread = std::thread([] {
@@ -973,17 +907,27 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         (void)qd_fonts_json();
         (void)qd_audio_devices_json();
         (void)qd_audio_capture_devices_json();
+        (void)qd_export_formats_json();  // tries every encoder of this computer, which takes seconds: the Export page finds it done
         if (SUCCEEDED(comHr)) CoUninitialize();
     });
     // The first frame is drawn while the start-up screen still stands, so the window opens already painted.
     paintFrame();
-    splashStep("Ready", 1.0f);
+    if (m_start && m_start->givenUp()) return false;
+    m_startProgress->ready(m_editor->shownText("Ready"));
+    if (m_start && m_start->handle())  // over the window that opens now, until it has faded
+        SetWindowPos(static_cast<HWND>(m_start->handle()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     if (seamVar(L"FILMDRAFT_SIZE").empty() && !IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_MAXIMIZE);
     UpdateWindow(m_hwnd);
-    if (m_splash) { KillTimer(m_splash, kSplashTimer); DestroyWindow(m_splash); }
-    m_splash = nullptr;
-    m_splashCanvas.reset();
+    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
+    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
+    {  // always: a window that stops says where, and the next version does not
+        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
+        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
+        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
+    }
+    paintFrame();  // at the size it has now, before anything over it goes
+    endStart();
     bringToFront(m_hwnd);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
@@ -993,13 +937,6 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_clickTarget = seamVar(L"FILMDRAFT_CLICK");
     m_shotMenu = seamVar(L"FILMDRAFT_SHOT_MENU");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
-    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
-    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
-    {  // always: a window that stops says where, and the next version does not
-        const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG");
-        const int seconds = wd.empty() ? 10 : std::max(5, std::atoi(utf8(wd).c_str()));
-        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
-    }
     return true;
 }
 
@@ -1012,10 +949,24 @@ static bool nextMessage(MSG& msg) {
 }
 
 int AppShell::run() {
+    // Windows hands out the clock and the painting only when no input is left, and a mouse that moves in a hand never
+    // stops asking: the monitor, the playhead and the meters stood still for as long as something was dragged. So once
+    // a sixtieth of a second has gone by without them, both have their turn before the next move is taken.
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kTurn = std::chrono::milliseconds(16);
+    auto ticked = Clock::now();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+        if (msg.message == WM_TIMER && msg.hwnd == m_hwnd && msg.wParam == kTimer) {
+            ticked = Clock::now();
+        } else if (msg.message == WM_MOUSEMOVE && Clock::now() - ticked >= kTurn && IsWindow(m_hwnd)) {
+            SendMessageW(m_hwnd, WM_TIMER, kTimer, 0);
+            if (IsWindow(m_hwnd)) UpdateWindow(m_hwnd);
+            for (const auto& [panel, p] : m_panels) UpdateWindow(p->hwnd);
+            ticked = Clock::now();
+        }
     }
     if (m_warmThread.joinable()) m_warmThread.join();
     // The watchdog is stopped after the editor is destroyed, not before: shutdown is where a hang hid - the picture
@@ -1035,6 +986,7 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
     ClientToScreen(owner, &pt);
     PopupOptions o;
     o.owner = owner;
+    o.scale = k;
     o.fontsDir = m_paths.fonts;
     o.iconsDir = m_paths.icons;
     o.toTheLeft = barIndex == fd::kMenuToTheLeft || (barIndex >= 0 && m_editor && m_editor->rtlLayout());
@@ -1667,8 +1619,10 @@ void AppShell::paintFrame() {
     GetClientRect(m_hwnd, &rc);
     m_canvas->begin();
     m_painting = true;
+    const bool moving = std::exchange(m_moving, false) && !m_whole;
+    m_whole = false;
     try {
-        m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+        m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f(), moving);
     } catch (const std::exception& e) {
         paintFailure(e.what());
     } catch (...) {
@@ -1680,6 +1634,7 @@ void AppShell::paintFrame() {
             m_canvas = std::move(c.value());
             (void)m_canvas->loadFonts(m_paths.fonts);
         }
+        repaintAll();  // a new target holds nothing yet
     }
 }
 
@@ -2077,6 +2032,20 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         m_editor->dropFiles(paths, p.x / f(), p.y / f());
         return 0;
     }
+    case WM_COPYDATA: {
+        // The program was started again: this one comes forward, with the project that was double-clicked.
+        const auto* sent = reinterpret_cast<const COPYDATASTRUCT*>(l);
+        if (!sent || sent->dwData != kOpenHere || sent->cbData > 65536 || sent->cbData % sizeof(wchar_t)) return FALSE;
+        const std::wstring path(static_cast<const wchar_t*>(sent->lpData), sent->cbData / sizeof(wchar_t));
+        ReplyMessage(TRUE);  // the other one need not wait for a question about unsaved changes
+        if (IsIconic(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
+        bringToFront(m_hwnd);
+        if (!path.empty() && !m_fileModal && IsWindowEnabled(m_hwnd)) {
+            m_editor->openProject(utf8(path));
+            invalidate();
+        }
+        return TRUE;
+    }
     case kMsgPost: {
         std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(l));
         if (*fn) (*fn)();
@@ -2096,6 +2065,28 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(m_hwnd, m, w, l);
 }
 }  // namespace
+
+// One program at a time: a second start hands its project to the first and ends, so there are never two main windows or
+// two start screens. True when that is done. A first one that does not answer is not waited for for ever.
+static bool handedOver(const std::wstring& path) {
+    for (int tries = 0; tries < 240; ++tries) {  // the first may still be starting: up to a minute
+        const HWND first = FindWindowW(L"FilmDraftPro2027", nullptr);
+        if (first && IsWindowVisible(first)) {
+            DWORD process = 0;
+            GetWindowThreadProcessId(first, &process);
+            AllowSetForegroundWindow(process);
+            COPYDATASTRUCT send{};
+            send.dwData = kOpenHere;
+            send.cbData = DWORD(path.size() * sizeof(wchar_t));
+            send.lpData = const_cast<wchar_t*>(path.data());
+            DWORD_PTR answer = 0;
+            return SendMessageTimeoutW(first, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&send), SMTO_ABORTIFHUNG, 5000, &answer) != 0 && answer != 0;
+        }
+        if (!first && !FindWindowW(start::kWindowClass, nullptr) && tries > 40) return false;  // it is closing, or stuck without a window
+        Sleep(250);
+    }
+    return false;
+}
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -2140,11 +2131,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     }
     std::wstring open = cmd ? cmd : L"";
     if (open.size() >= 2 && open.front() == L'"' && open.back() == L'"') open = open.substr(1, open.size() - 2);
+    const bool driven = !seamVar(L"FILMDRAFT_SHOT").empty() || !seamVar(L"FILMDRAFT_SCRIPT").empty() || !seamVar(L"FILMDRAFT_SPLASH_SHOT").empty() ||
+                        !seamVar(L"FILMDRAFT_ABOUT_SHOT").empty();
+    const HANDLE only = driven ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\EffectDraft.FilmDraftPro2027");
+    if (only && GetLastError() == ERROR_ALREADY_EXISTS && handedOver(open)) {
+        CloseHandle(only);
+        CoUninitialize();
+        return 0;
+    }
     int rc = 1;
     {
         AppShell shell;
         if (shell.init(inst, open)) rc = shell.run();
     }
+    if (only) CloseHandle(only);
     CoUninitialize();
     return rc;
 }

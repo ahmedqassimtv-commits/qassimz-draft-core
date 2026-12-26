@@ -405,10 +405,10 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
             return qd::Json();
         };
         ed.command("Apply Audio Transition");
-        FCHECK(transitionOf(vo).at("type").asString() == "transition.dissolve");
+        FCHECK(transitionOf(vo).at("type").asString() == "atrans.constant_power");
         FCHECK(transitionOf(vo).at("duration").asNumber() > 0);
         ed.command("Apply Default Transitions to Selection");
-        FCHECK(transitionOf(vo).at("type").asString() == "transition.dissolve");
+        FCHECK(transitionOf(vo).at("type").asString() == "atrans.constant_power");
     }
     // Playback quality, Enable and Reverse Match Frame: the three rows that were listed as not wired and now run.
     {

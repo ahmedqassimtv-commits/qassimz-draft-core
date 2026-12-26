@@ -79,10 +79,10 @@ inline void close(std::vector<float>& heights, int reach) {
     heights = best(best(heights, [](float a, float b) { return a > b; }), [](float a, float b) { return a < b; });
 }
 
-// How many columns of `seconds` each a valley may be and still be a swing of the sound: half a cycle at 40 Hz, the
-// lowest string of a bass. Once a cycle is wide enough to be looked at (under 0.05 ms a column) nothing is filled.
+// How many columns of `seconds` each a valley may be and still be a swing of the sound: half a cycle at 80 Hz, a deep
+// voice: more than that rounds off what is said between two words. Once a cycle is wide enough to be looked at (under 0.05 ms a column) nothing is filled.
 inline int reachOf(double seconds) {
-    constexpr double kHalfCycle = 1.0 / 80.0;
+    constexpr double kHalfCycle = 1.0 / 160.0;
     if (seconds <= 0.00005 || seconds >= kHalfCycle) return 0;
     return static_cast<int>(std::ceil(kHalfCycle / seconds / 2));
 }
@@ -96,7 +96,16 @@ inline void drawStanding(std::span<const qd_peak> columns, int reach, int rows, 
     out.assign(width * static_cast<std::size_t>(std::max(0, rows)) * 4, 0);
     if (rows < 2) return;
     for (std::size_t x = 0; x < width; ++x) {
-        const int tall = std::clamp(static_cast<int>(std::lround(heights[x + edge] * static_cast<float>(rows))), 1, rows);  // silence is the floor
+        // The top pixel is covered by as much of it as is reached, so a slow swell is a slope and not a stair.
+        const float reached = std::max(1.0f, heights[x + edge] * static_cast<float>(rows));  // silence is the floor
+        const int tall = std::clamp(static_cast<int>(reached), 1, rows);
+        if (const float part = reached - static_cast<float>(tall); tall < rows && part > 0.02f) {
+            std::uint8_t* px = out.data() + (static_cast<std::size_t>(rows - tall - 1) * width + x) * 4;
+            px[0] = colour.r();
+            px[1] = colour.g();
+            px[2] = colour.b();
+            px[3] = static_cast<std::uint8_t>(std::lround(part * colour.a()));
+        }
         for (int y = rows - tall; y < rows; ++y) {
             std::uint8_t* px = out.data() + (static_cast<std::size_t>(y) * width + x) * 4;
             px[0] = colour.r();

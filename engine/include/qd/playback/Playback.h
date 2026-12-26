@@ -75,12 +75,14 @@ public:
     void play(double rate = 1.0);   // 1 = normal; 2, 4 = fast forward; -1, -2 = reverse (J/K/L). Audio plays at 1x only.
     void pause();
     void seek(Time t);              // also used for scrubbing: that frame is rendered first
+    void refresh();                 // after an edit: the picture and the sound follow it, the clock goes on as it was
     void step(int frames);          // frame-by-frame (pauses)
     void setRange(std::optional<Time> in, std::optional<Time> out);  // in/out points
     void setLoop(bool loop);
     void setQuality(float quality); // drops buffered frames
-    // How large the picture stands on the screen, in its pixels: no more of it is made than can be seen there (a half, a
-    // quarter of the frame). 0, 0: all of it.
+    void setPausedQuality(float quality);  // standing still; 0: as while it plays
+    // How large the picture stands on the screen, in its pixels. What was asked for is what is made; only when this computer
+    // cannot make it in time while it plays is less made, and never less than can be seen there. 0, 0: always all of it.
     void setShownSize(int width, int height);
     float effectiveQuality() const;
     void setMuteEffects(bool on);   // the clips without their effects; drops buffered frames
@@ -120,6 +122,7 @@ public:
 private:
     void videoLoop(size_t worker);
     void audioLoop();
+    void scoutLoop();  // goes ahead to the next cuts, so the first picture after one is at hand
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
     size_t pullScrubLocked(float* out, size_t frames);
     double clockSecondsLocked();       // m_mutex held
@@ -148,7 +151,7 @@ private:
     Renderer m_audioRenderer;
 
     mutable std::mutex m_mutex;
-    std::condition_variable m_wakeVideo, m_wakeAudio, m_frameReady;
+    std::condition_variable m_wakeVideo, m_wakeAudio, m_wakeScout, m_frameReady;
     std::atomic<bool> m_quit{false};
 
     // transport (m_mutex)
@@ -179,6 +182,9 @@ private:
     std::map<int64_t, ConstImagePtr> m_frames;
     int m_shownW = 0, m_shownH = 0, m_frameW = 0, m_frameH = 0;  // on the screen; the sequence's own
     float qualityLocked() const;
+    float m_pausedQuality = 0;
+    int m_lateFrames = 0;          // made slower than they are shown, one after the other
+    bool m_eased = false;          // too slow at the size asked for: made at the size that is seen, until it plays again
     double m_recentMs = 0;          // what a frame has been taking lately
     uint64_t m_frameBytes = 0;      // what the last one takes in memory: how many are made ahead goes by it
     std::chrono::steady_clock::time_point m_lastRender{};
@@ -191,6 +197,9 @@ private:
     ConstImagePtr m_numbered;       // the picture m_pictureNumber was given to (held, so its address is not used again)
     uint64_t m_pictureNumber = 0;
     int64_t m_lastShownIndex = -1;
+    std::chrono::steady_clock::time_point m_audioQuietUntil{};
+    uint64_t m_shownRevision = 0;  // the edit m_lastShown was made of
+    void showWhatIsMadeLocked(int64_t index, const ConstImagePtr& picture, uint64_t revision);
     int64_t m_lastCountedIndex = -1;
 
     // audio ring (m_mutex)
@@ -208,7 +217,7 @@ private:
     double m_renderMsTotal = 0;
 
     std::vector<std::thread> m_videoThreads;
-    std::thread m_audioThread;
+    std::thread m_audioThread, m_scoutThread;
 };
 
 } // namespace qd

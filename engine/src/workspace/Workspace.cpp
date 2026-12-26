@@ -18,6 +18,7 @@ std::unique_ptr<Node> cloneNode(const Node& n) {
     c->ratios = n.ratios;
     c->panels = n.panels;
     c->active = n.active;
+    c->stripWidth = n.stripWidth;
     for (const auto& ch : n.children) c->children.push_back(cloneNode(*ch));
     return c;
 }
@@ -54,13 +55,16 @@ std::string childPath(const std::string& p, size_t i) { return p.empty() ? std::
 // largest minimum of its children - in both directions. A split does not ask for the sum along its axis, because that
 // made a group grow when a panel was docked inside it: Effects dropped under Properties pushed the whole top row down
 // and left the timeline a sliver. The place a panel is dropped on is the only place that gives it room.
+// A panel's own minimum is the room it asks for when it is put somewhere; a divider may go on past it, as far as these,
+// so that seven panels in one group do not nail it to the widest of them.
+
 std::pair<int, int> minSize(const Node& n) {
     if (n.type == Node::Type::Stack) {
         int w = 0, h = 0;
         for (const auto& p : n.panels) {
             const PanelType* t = findPanelType(p);
-            w = std::max(w, t ? t->minWidth : 120);
-            h = std::max(h, t ? t->minHeight : 80);
+            w = std::max(w, std::min(t ? t->minWidth : kNarrowest, kNarrowest));
+            h = std::max(h, std::min(t ? t->minHeight : kLowest, kLowest));
         }
         return {w, h};
     }
@@ -73,8 +77,7 @@ std::pair<int, int> minSize(const Node& n) {
     return {w, h};
 }
 
-// A strip of tools keeps its own width whatever the window's: it holds one column of buttons and nothing that could use
-// more room.
+// A strip of tools keeps its own width whatever the window's: one column of buttons, or as many as it has been pulled out to.
 bool isStrip(const Node& n) { return n.type == Node::Type::Stack && n.panels.size() == 1 && n.panels[0] == "tools"; }
 
 // Each child's length along a split of `total` px: its ratio, then raised to its minimum, the space taken from the
@@ -92,9 +95,10 @@ std::vector<int> childLengths(const Node& n, int total) {
     }
     if (n.horizontal && minSum <= total) {
         double strips = 0, others = 0;
-        for (size_t i = 0; i < count; ++i) (isStrip(*n.children[i]) ? strips : others) += isStrip(*n.children[i]) ? mins[i] : len[i];
+        const auto wide = [&](size_t i) { return std::clamp(double(n.children[i]->stripWidth), mins[i], std::max(mins[i], mins[i] + total - minSum)); };
+        for (size_t i = 0; i < count; ++i) (isStrip(*n.children[i]) ? strips : others) += isStrip(*n.children[i]) ? wide(i) : len[i];
         if (strips > 0 && others > 0)
-            for (size_t i = 0; i < count; ++i) len[i] = isStrip(*n.children[i]) ? mins[i] : len[i] * (total - strips) / others;
+            for (size_t i = 0; i < count; ++i) len[i] = isStrip(*n.children[i]) ? wide(i) : len[i] * (total - strips) / others;
     }
     if (minSum <= total) {
         for (int pass = 0; pass < 8; ++pass) {
@@ -205,6 +209,7 @@ Json nodeToJson(const Node& n) {
         j["stack"] = Json::array();
         for (const auto& p : n.panels) j["stack"].push(p);
         j["active"] = n.active;
+        if (n.stripWidth > 0) j["width"] = n.stripWidth;
     } else {
         j["split"] = n.horizontal ? "horizontal" : "vertical";
         Json r = Json::array(), c = Json::array();
@@ -222,6 +227,7 @@ Result<std::unique_ptr<Node>> nodeFromJson(const Json& j) {
         for (const auto& p : j.at("stack").asArray()) ps.push_back(p.asString());
         auto n = stack(ps);
         n->active = static_cast<int>(j.at("active").asInt());
+        n->stripWidth = float(std::clamp(j.at("width").asNumber(0), 0.0, 4000.0));
         return n;
     }
     if (!j.contains("split")) return makeError("workspace node needs 'stack' or 'split'");
@@ -463,14 +469,29 @@ bool Workspace::resizeTo(const std::string& splitPath, int index, int position, 
     const std::vector<int> lens = childLengths(*n, std::max(0, (n->horizontal ? area.w : area.h) - gutter * (count - 1)));
     int start = n->horizontal ? area.x : area.y;
     for (int i = 0; i < index; ++i) start += lens[static_cast<size_t>(i)] + gutter;
-    // An edge of the tool strip moves the strip: what changes size is the panel on its other side.
-    size_t a = static_cast<size_t>(index), b = a + 1;
-    if (n->horizontal && isStrip(*n->children[b]) && b + 1 < n->children.size()) {
-        ++b;
-    } else if (n->horizontal && isStrip(*n->children[a]) && a > 0) {
-        position -= lens[a] + gutter;
-        --a;
-        start -= lens[a] + gutter;
+    const size_t a = static_cast<size_t>(index), b = a + 1;
+    if (n->horizontal && (isStrip(*n->children[a]) || isStrip(*n->children[b]))) {
+        // An edge of the tool strip pulls it wider or narrower. At one column it cannot give any more, and the panel on
+        // its other side gives instead: the strip is pushed along.
+        std::vector<int> to = lens;
+        const int want = position - (start + lens[a]);
+        const size_t grows = want > 0 ? a : b;
+        int left = std::abs(want);
+        for (int k = 0; k < 2 && left > 0; ++k) {
+            const int at = want > 0 ? int(b) + k : int(a) - k;
+            if (at < 0 || at >= count || (k == 1 && !isStrip(*n->children[want > 0 ? b : a]))) break;
+            const int gives = std::min(left, std::max(0, to[size_t(at)] - minSize(*n->children[size_t(at)]).first));
+            to[size_t(at)] -= gives;
+            to[grows] += gives;
+            left -= gives;
+        }
+        double ratios = 0, others = 0;
+        for (size_t i = 0; i < to.size(); ++i)
+            if (!isStrip(*n->children[i])) ratios += n->ratios[i], others += to[i];
+        for (size_t i = 0; i < to.size(); ++i)
+            if (isStrip(*n->children[i])) n->children[i]->stripWidth = float(to[i]);
+            else if (others > 0) n->ratios[i] = float(ratios * to[i] / others);
+        return true;
     }
     const int span = lens[a] + lens[b];  // both children together
     if (span <= 0) return false;

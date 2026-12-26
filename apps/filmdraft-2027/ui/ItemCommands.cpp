@@ -172,7 +172,7 @@ bool Editor::acceptInterpret(const Dialog& d) {
     m_editText = nullptr;
     closeSource();
     edited();
-    if (m_pb) qd_playback_seek(m_pb, m_position);
+    if (m_pb) qd_playback_refresh(m_pb);
     return true;
 }
 
@@ -207,7 +207,7 @@ bool Editor::itemCommand(const std::string& cmd) {
     } else if (cmd == "Toggle Proxies") {
         qd_proxy_enable(m_project, !m_proxiesOn);
         refresh();
-        if (m_pb) qd_playback_seek(m_pb, m_position);
+        if (m_pb) qd_playback_refresh(m_pb);
         m_host.invalidate();
     } else if (cmd == "Adjustment Layer") {
         const auto clips = adjustable();

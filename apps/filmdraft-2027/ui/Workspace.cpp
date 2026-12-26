@@ -66,6 +66,14 @@ void Editor::carryPanels(std::vector<std::string> panels, const Mouse& m) {
             if (workspaceLocked()) return;
             m_dragging = true;
             findDrop(mm);
+            // Along its own row a tab goes with the hand: the others step aside as it passes them, and letting go leaves
+            // it where it is.
+            if (m_dropZone == "tabs" && m_dragGroup.size() == 1)
+                if (const Group* g = groupOf(m_dragPanel); g && g->stack == m_dropStack) {
+                    const auto at = std::find(g->panels.begin(), g->panels.end(), m_dragPanel);
+                    if (int(at - g->panels.begin()) != m_dropIndex)
+                        workspaceCall("workspace.moveTab", "\"panel\":\"" + m_dragPanel + "\",\"index\":" + std::to_string(m_dropIndex));
+                }
         },
         [this](const Mouse&) {
             if (m_dragging) dropCarried();
@@ -167,16 +175,17 @@ void Editor::paintCarried(docking::Clock::time_point now) {
         const bool side = !m_dropStack.empty();
         m_light.show(docking::place(side ? m_dropZone : "", m_dropPreview, m_dropPreview.w * 0.3f, m_dropPreview.h * 0.3f), now);
         const auto q = m_light.shape(now);
-        const Color c = T(C::accent);
-        m_c->fillPolygon({q[0], q[1], q[2], q[3]}, Color{(c.rgba & 0xFFFFFF00u) | std::uint32_t(82 * m_light.strength(now))});
-        if (m_dropZone == "tabs") {  // between which two tabs
+        const Color c = T(C::textStrong);  // a quiet light, never the accent: it is a place and not a warning
+        const bool own = m_dropZone == "tabs" && groupOf(m_dragPanel) && groupOf(m_dragPanel)->stack == m_dropStack;  // there the tabs themselves make room
+        if (m_dropZone != "tabs") m_c->fillPolygon({q[0], q[1], q[2], q[3]}, Color{(c.rgba & 0xFFFFFF00u) | std::uint32_t(38 * m_light.strength(now))});
+        if (m_dropZone == "tabs" && !own) {  // between which two tabs
             float x = m_dropPreview.x + S::tabX - S::tabGap / 2;
             int place = 0;
             for (const auto& t : m_tabs) {
                 if (t.stack != m_dropStack || std::find(m_dragGroup.begin(), m_dragGroup.end(), t.panel) != m_dragGroup.end()) continue;
                 if (place++ < m_dropIndex) x = t.r.right() + S::tabGap / 2 - 4;
             }
-            m_c->fillRoundRect({x - 1, m_dropPreview.y + 5, 2, S::tabRow - 10}, 1, T(C::accent));
+            m_c->fillRoundRect({x - 1, m_dropPreview.y + 5, 2, S::tabRow - 10}, 1, T(C::textStrong));
         }
         animatingFor(docking::kSlideMs);
     } else {
@@ -191,8 +200,9 @@ void Editor::paintCarried(docking::Clock::time_point now) {
     tab.y = std::min(tab.y, m_area.bottom() - tab.h - 4);
     for (int i = 3; i > 0; --i)
         m_c->fillRoundRect({tab.x - float(i), tab.y - float(i) + 2, tab.w + 2.f * float(i), tab.h + 2.f * float(i)}, 6 + float(i), rgba(0x00000028));
-    m_c->fillRoundRect(tab, 6, T(C::accent));
-    text(label, {tab.x + 10, tab.y, tw + 4, tab.h}, 12, C::onAccent, 600);
+    m_c->fillRoundRect(tab, 6, T(C::controlRaised));
+    m_c->strokeRoundRect(tab, 6, 1, T(C::pillRing));
+    text(label, {tab.x + 10, tab.y, tw + 4, tab.h}, 12, C::textStrong, 600);
 }
 
 // Where a divider that runs down meets one that runs across: both follow the pointer.

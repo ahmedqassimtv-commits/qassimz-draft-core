@@ -2,7 +2,7 @@
 # through the C API only (EffectDraftCore.dll). The JSON the API returns is read with the engine's JSON source,
 # compiled into the program (the DLL exports no C++).
 # The interface: drawing, input, commands, the workspace (no window system in it).
-add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/ArabicEffects.cpp ui/Panels.cpp ui/PropertiesPanel.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/LumetriPanel.cpp ui/ColorMode.cpp ui/ColorMasks.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/Workspace.cpp ui/TimelineEdit.cpp ui/TimelineClips.cpp ui/TimelineLines.cpp ui/TrackHeader.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/AcceptanceScript.cpp ui/EffectsSweep.cpp ui/TitleEdit.cpp ui/ViewCommands.cpp ui/ProjectTools.cpp ui/ItemCommands.cpp ui/Transcription.cpp ui/Sequences.cpp ui/FieldEdit.cpp ui/Floating.cpp ui/FxNames.cpp ui/ColourPicker.cpp ui/MonitorLook.cpp ui/TrackMixer.cpp ui/SoundWindow.cpp ui/EssentialSound.cpp)
+add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/ArabicEffects.cpp ui/Panels.cpp ui/PropertiesPanel.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/LumetriPanel.cpp ui/ColorMode.cpp ui/ColorMasks.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/Workspace.cpp ui/TimelineEdit.cpp ui/TimelineClips.cpp ui/TimelineLines.cpp ui/Transitions.cpp ui/TrackHeader.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/AcceptanceScript.cpp ui/EffectsSweep.cpp ui/TitleEdit.cpp ui/ViewCommands.cpp ui/ProjectTools.cpp ui/ItemCommands.cpp ui/Transcription.cpp ui/Sequences.cpp ui/FieldEdit.cpp ui/Floating.cpp ui/FxNames.cpp ui/ColourPicker.cpp ui/MonitorLook.cpp ui/TrackMixer.cpp ui/SoundWindow.cpp ui/EssentialSound.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(filmdraft2027_ui PUBLIC draftui EffectDraftCore)
@@ -87,6 +87,7 @@ endif()
 
 add_executable(FilmDraftPro2027 WIN32
   main.cpp
+  ../shared/StartWindow_win.cpp
   ${FILMDRAFT2027_RC}
   ${PROJECT_SOURCE_DIR}/engine/src/core/Json.cpp
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
@@ -101,13 +102,19 @@ target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
 target_compile_options(FilmDraftPro2027 PRIVATE /Zi)
 target_link_options(FilmDraftPro2027 PRIVATE /DEBUG)
 # The interface fonts beside the program (build and install).
+# Only what changed: a file that is the same is not written again, so a font some program holds open does not stop the build.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)
+  set(QD_COPY_TREE copy_directory_if_different)
+else()
+  set(QD_COPY_TREE copy_directory)
+endif()
 add_custom_command(TARGET FilmDraftPro2027 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_APP_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/boards $<TARGET_FILE_DIR:FilmDraftPro2027>/boards
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FilmDraftPro2027>/tokens
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/icons $<TARGET_FILE_DIR:FilmDraftPro2027>/icons
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/menus $<TARGET_FILE_DIR:FilmDraftPro2027>/menus
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/fx $<TARGET_FILE_DIR:FilmDraftPro2027>/fx)
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${DRAFTUI_APP_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/boards $<TARGET_FILE_DIR:FilmDraftPro2027>/boards
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FilmDraftPro2027>/tokens
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/icons $<TARGET_FILE_DIR:FilmDraftPro2027>/icons
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/menus $<TARGET_FILE_DIR:FilmDraftPro2027>/menus
+  COMMAND ${CMAKE_COMMAND} -E ${QD_COPY_TREE} ${PROJECT_SOURCE_DIR}/draftui/fx $<TARGET_FILE_DIR:FilmDraftPro2027>/fx)
 install(TARGETS FilmDraftPro2027 RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
 # The interface, sealed (owner, 20 Dec 2026: like Adobe, nothing of the interface is a loose file the user can open).
 # The screens (boards), sizes and themes (tokens), icons, menus, effect specs and fonts are packed by qd-pack into one

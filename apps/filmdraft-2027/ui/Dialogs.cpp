@@ -54,10 +54,11 @@ std::string aspect(int w, int h) {
 void Editor::textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder) {
     // C-Field: #111111, radius 4, 1 px #FFFFFF14; the field being typed in has a 1.5 px amber ring.
     const bool editing = m_editId == id;
+    const float in = r.h >= 30 ? 12.f : 8.f, y = r.h >= 30 ? r.y + (r.h - 14) / 2 : r.y + 5;
     m_c->fillRoundRect(r, 4, T(C::field));
     m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : hot(id) ? C::pillRing : C::fieldRing));
-    if (value.empty() && !editing) text(placeholder, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::textFaint);
-    fieldLine(id, value, {r.x + 8, r.y + 5, r.w - 16, 14}, r, 12, C::text);
+    if (value.empty() && !editing) text(placeholder, {r.x + in, y, r.w - 2 * in, 14}, 12, C::textFaint);
+    fieldLine(id, value, {r.x + in, y, r.w - 2 * in, 14}, r, 12, C::text);
 }
 
 namespace {
@@ -117,13 +118,13 @@ void Editor::numericField(const std::string& id, const Rect& r, std::string& val
 
 void Editor::checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled,
                       std::function<void(bool)> changed) {
-    // C-Toggle: 14 x 14, radius 3; on = amber with a dark check.
+    // 14 x 14, radius 3; on = light with a dark check, so it is read as a mark and not as a button.
     const Rect box{x, y, 14, 14};
     if (value) {
-        m_c->fillRoundRect(box, 3, T(enabled ? C::accent : C::controlRaised));
-        icon("check", {x + 2, y + 2, 10, 10}, C::onAccent);
+        m_c->fillRoundRect(box, 3, T(enabled ? C::text : C::textOff));
+        icon("check", {x + 1.5f, y + 1.5f, 11, 11}, C::bar);
     } else {
-        m_c->strokeRoundRect(box, 3, 1, T(enabled ? C::textMuted : C::textOff));
+        m_c->strokeRoundRect(box, 3, 1.5f, T(enabled ? C::text : C::textOff));
     }
     text(label, {x + 22, y, 400, 14}, 12, enabled ? C::text : C::textOff);
     if (!enabled) return;
@@ -133,11 +134,18 @@ void Editor::checkBox(const std::string& id, float x, float y, bool& value, std:
 
 void Editor::choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
                          std::function<void(int)> changed) {
-    m_c->fillRoundRect(r, 4, T(C::field));
+    // A tall one (30 and over) is a page's: on the page's own ground, with a wider margin and a larger arrow.
+    const bool tall = r.h >= 30;
+    m_c->fillRoundRect(r, 4, T(tall ? C::bar : C::field));
     m_c->strokeRoundRect(r, 4, 1, T(hot(id) ? C::pillRing : C::fieldRing));
     const std::string shown = value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string();
-    text(shown, {r.x + 8, r.y + 5, r.w - 30, 14}, 12, C::text);
-    icon("chevron-down", {r.right() - 18, r.y + 7, 10, 10}, C::textMuted);
+    if (tall) {
+        text(shown, {r.x + 12, r.y + (r.h - 15) / 2, r.w - 44, 15}, 12.5f, C::text);
+        icon("chevron-down", {r.right() - 25, r.y + (r.h - 14) / 2, 14, 14}, C::text);
+    } else {
+        text(shown, {r.x + 8, r.y + 5, r.w - 30, 14}, 12, C::text);
+        icon("chevron-down", {r.right() - 18, r.y + 7, 10, 10}, C::textMuted);
+    }
     // With `changed`, the choice is handed to it (the value may be a local of the paint); otherwise it is stored.
     int* target = changed ? nullptr : &value;
     hit(r, id).down = [this, r, options, target, cur = value, changed](const Mouse&) {
@@ -221,8 +229,13 @@ void Editor::openDialog(const std::string& kind) {
     if (kind == "new-project") {
         d.w = 560;
         d.h = 550;
-        d.text["name"] = "Untitled";
         d.text["location"] = u8s(u8p(m_host.documentsDir()) / "FilmDraft Pro");
+        // The first name nobody has used there: a name already taken only leads to a question about replacing a project.
+        std::error_code ec;
+        for (int n = 1; n < 1000; ++n) {
+            d.text["name"] = n == 1 ? std::string("Untitled") : "Untitled " + std::to_string(n);
+            if (!fs::exists(u8p(d.text["location"]) / u8p(d.text["name"] + ".fdproj"), ec)) break;
+        }
         d.choice["template"] = 0;
         for (std::size_t i = 0; i < std::size(kPresets); ++i)
             if (prefString("General", "Default sequence preset", "") == kPresets[i].name) d.choice["template"] = int(i);
@@ -590,6 +603,11 @@ void Editor::acceptNewProject() {
         rememberRecent(path);
         m_dirty = false;
     }
+    // A new project opens on the Import page: files are chosen first, and the first of them gives the sequence its frame.
+    m_mode = "import";
+    m_importChosen.clear();
+    m_importSearch.clear();
+    m_importFlags["sequence"] = true;
     refresh();
 }
 
@@ -648,6 +666,7 @@ void Editor::acceptDialog() {
         m_dialog.reset();
     } else if (m_dialog->kind == "preferences") {
         savePrefs();
+        m_soundChanged = m_soundName != prefString("Audio Hardware", "Default output", kWindowsSound);
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         applyAccent();          // and so does the accent colour
         m_dialog.reset();
@@ -683,6 +702,19 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
     m_dirty = true;
     refresh();
     startPlayback();
+}
+
+void Editor::fitToFirst(int width, int height, double fps) {
+    if (!m_project || !m_seq || width < 16 || height < 16 || !m_clips.empty()) return;
+    int w = 0, h = 0, num = 0, den = 1, rate = 0;
+    if (qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate) != 1 || den <= 0) return;
+    const auto [n, d] = rateOf(fps > 0 ? fps : double(num) / den);
+    if (w == width && h == height && std::fabs(double(n) / d - double(num) / den) < 0.01) return;
+    if (m_host.ask("Clip Mismatch Warning", "The clip's frame size or rate is not the one this sequence has. Should the sequence take the clip's?", 2,
+                   {"Change Sequence Settings", "Keep Existing Settings"}) != 0)
+        return;
+    qd_sequence_set_format(m_project, m_seq, width, height, n, d, rate, 0);
+    refresh();
 }
 
 // ---------------------------------------------------------------- New Sequence (board NewSequence)
