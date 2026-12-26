@@ -386,7 +386,7 @@
 | Convert for Smart Filters | `Convert for Smart Filters` | ناقص | - | 7 |
 | Neural Filters | - | مش عندنا | خدمة وموديلات Adobe. المقابل اللي ينفع على الجهاز في المرحلة 10 | 10 |
 | Filter Gallery | `Filter Gallery…` | ناقص | - | 6 |
-| Camera Raw Filter | `Raw Develop…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. وRemove وHeal وClone وRed Eye، والماسك من كذا جزء (Add وSubtract وIntersect)، والـ Profiles بقوتها (24 شكل بتوعنا)، وثلاث LUTs، وSnapshots، وقوة الـ Preset واستيراده وتصديره، والـ Upright Guided وConstrain Crop. الناقص: Lens Blur، وماسك Subject وSky وPeople، وHDR، والـ Denoise بالذكاء، وفتح ملفات RAW نفسها ومزامنة كذا صورة | 6 |
+| Camera Raw Filter | `Raw Develop…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. وRemove وHeal وClone وRed Eye، والماسك من كذا جزء (Add وSubtract وIntersect)، والـ Profiles بقوتها (24 شكل بتوعنا)، وثلاث LUTs، وSnapshots، وقوة الـ Preset واستيراده وتصديره، والـ Upright Guided وConstrain Crop. الناقص: Lens Blur، وماسك Subject وSky وPeople، وHDR، والـ Denoise بالذكاء، ومزامنة كذا صورة. ملفات الكاميرات بتتفتح فيها على طول: DNG وCR2 وNEF وARW وRW2 وORF وPEF، والحرارة بالكلفن، واللي فوق الأبيض بيرجع. لسه: CR3 وRAF وsRAW | 6 |
 | Liquify | `Liquify…` | ناقص | - | 6 |
 | Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
@@ -563,7 +563,7 @@
 | Light وRelight وColor and Vibrance وClarity and Dehaze وGrain كطبقات ضبط (درس 188–190) | - | ناقص | - | 6 |
 | Adjustment Brush (درس 191) | `tool:adjustBrush` | ناقص | - | 6 |
 | عرض HDR وتصديره (درس 201) | - | ناقص | - | 2 |
-| Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | `Raw Develop…` | جزئي | الناقص: مزامنة كذا صورة، وفتح ملفات RAW نفسها، وتصحيح العدسة من ملفها | 6 |
+| Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | `Raw Develop…` | جزئي | الناقص: مزامنة كذا صورة، وملفات CR3 وRAF، وتصحيح العدسة من ملفها | 6 |
 | Content-Aware Fill بنافذته وContent-Aware Scale (درس 224, 228) | - | ناقص | - | 5 |
 | Liquify على الوش: عين وأنف وبق (درس 238) | - | ناقص | - | 6 |
 | Split Warp (درس 245) | - | ناقص | - | 4 |

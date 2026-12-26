@@ -136,7 +136,7 @@ public:
         ShellExecuteW(m_window, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
     }
     std::string openFile() override {
-        const COMDLG_FILTERSPEC kinds[] = {{L"Pictures", L"*.ftd;*.psd;*.psb;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff;*.bmp;*.gif;*.exr;*.heic"}, {L"FotoDraft", L"*.ftd"}, {L"Photoshop", L"*.psd;*.psb"}, {L"Every file", L"*.*"}};
+        const COMDLG_FILTERSPEC kinds[] = {{L"Pictures", L"*.ftd;*.psd;*.psb;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff;*.bmp;*.gif;*.exr;*.heic;*.dng;*.cr2;*.nef;*.nrw;*.arw;*.rw2;*.orf;*.pef"}, {L"Files of cameras (raw)", L"*.dng;*.cr2;*.nef;*.nrw;*.arw;*.rw2;*.orf;*.pef"}, {L"FotoDraft", L"*.ftd"}, {L"Photoshop", L"*.psd;*.psb"}, {L"Every file", L"*.*"}};
         Com<IFileOpenDialog> d;
         if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
         d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);

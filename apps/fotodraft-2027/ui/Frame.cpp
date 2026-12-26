@@ -299,7 +299,7 @@ void Editor::paint(Canvas& c, float w, float h) {
         if (m_panels && m_dockOn && !home) drawFlyout();
     }
     if (home || m_docs.empty()) m_picker.reset();
-    if (m_docs.empty()) m_raw.reset();
+    if (m_docs.empty() && m_raw && m_raw->path.empty()) m_raw.reset();
     drawPicker();
     drawTabDrag();
     drawStyle();

@@ -196,7 +196,7 @@ std::array<int, 2> rawPlace(const RawFix& f, const RawSource& from) {
     if (p.at.empty()) return {};
     const Rect room = nearby(p.at, f, all);
     Raster on;
-    on.write(room, cut(from.pixels(), all, room).data());
+    on.write(room, cut(from.bytes(), all, room).data());
     return found(f, p, on, room);
 }
 const RawSource& RawFixed::of(const Raw& raw, const RawSource& from) {
@@ -205,10 +205,10 @@ const RawSource& RawFixed::of(const Raw& raw, const RawSource& from) {
     for (const RawFix& f : raw.fixes) { Raw one; one.fixes.push_back(f); want.push_back(rawToJson(one).dump(0)); }
     if (want == m_done && !m_source.empty()) return m_source;
     size_t go = m_done.size();
-    if (go == 0 || go > want.size() || !std::equal(m_done.begin(), m_done.end(), want.begin())) { go = 0; m_px.assign(from.pixels().begin(), from.pixels().end()); }
+    if (go == 0 || go > want.size() || !std::equal(m_done.begin(), m_done.end(), want.begin())) { go = 0; m_px = from.bytes(); }
     for (; go < want.size(); ++go) mended(raw.fixes[go], m_px, from.area());
     m_done = std::move(want);
-    m_source = RawSource(m_px, from.area());
+    m_source = from.with(m_px);
     return m_source;
 }
 

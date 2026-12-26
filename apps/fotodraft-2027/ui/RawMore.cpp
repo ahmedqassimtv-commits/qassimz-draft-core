@@ -2,12 +2,14 @@
 // presets, the versions one goes back to, and the lines that say what should stand up.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -326,10 +328,10 @@ void Editor::rawPresetsIn() {
 
 // ---------------------------------------------------------------- versions
 float Editor::rawVersions(float x, float y, float w) {
-    Json& all = m_rawVersions[doc() ? doc()->key : 0];
+    Json& all = m_rawVersions[rawKeyOf()];
     if (!all.isArray()) all = Json::array();
     button("raw:version.new", "Create Snapshot\u2026", {x, y, w, 28}, [this] {
-        const std::uint64_t key = doc() ? doc()->key : 0;
+        const std::uint64_t key = rawKeyOf();
         nameBrush("Create Snapshot", "Snapshot " + std::to_string(m_rawVersions[key].size() + 1), [this, key](const std::string& n) { m_rawVersions[key].push(object({{"name", Json(n)}, {"raw", m_raw->now}})); redraw(); });
     });
     y += 38;
@@ -347,7 +349,7 @@ float Editor::rawVersions(float x, float y, float w) {
             std::vector<Row> rows;
             for (const auto& [a, n] : std::initializer_list<std::pair<const char*, const char*>>{{"over", "Update with Current Settings"}, {"rename", "Rename\u2026"}, {"delete", "Delete"}}) { Row r; r.label = n; r.ui = a; rows.push_back(std::move(r)); }
             openMenu(std::move(rows), q.right() - 220, q.bottom() + 2, [this, i](const Row& r) {
-                const std::uint64_t key = doc() ? doc()->key : 0;
+                const std::uint64_t key = rawKeyOf();
                 auto& l = m_rawVersions[key].asArray();
                 if (i >= l.size()) return;
                 if (r.ui == "over") l[i]["raw"] = m_raw->now;
@@ -372,6 +374,75 @@ void Editor::rawGuideDraw() {
     for (const Json& g : w.now.at("guides").asArray()) { const auto& a = g.asArray(); const auto p = rawWhere("over", {a[0].asNumber(), a[1].asNumber(), a[2].asNumber(), a[3].asNumber()}); line(rawTo(p[0], p[1]), rawTo(p[2], p[3]), C::accent); }
     if (w.pull == "guide") line({w.pressX, w.pressY}, {m_mouse.x, m_mouse.y}, C::accent);
     m_c->popClip();
+}
+
+// ---------------------------------------------------------------- the file of a camera
+void Editor::openCamera(const std::string& path) {
+    if (m_raw) closeRaw(false);
+    if (m_cameraOpens.valid()) { say("One file is being opened already"); return; }
+    m_cameraPath = path;
+    m_cameraOpens = std::async(std::launch::async, [path] { qd_photo_raw* p = qd_photo_raw_open_file(path.c_str()); return std::pair{p, p ? std::string() : std::string(qd_photo_last_error())}; });
+    say("Opening " + fileOf(path) + "\u2026");
+}
+namespace {
+std::string besideOf(const std::string& path) { return path + ".fdraw"; }
+}  // namespace
+void Editor::placeCamera(bool wait) {
+    if (!m_cameraOpens.valid() || (!wait && m_cameraOpens.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
+    auto [p, why] = m_cameraOpens.get();
+    m_toastLeft = 1;  // it is open: nothing more to say
+    if (!p) { say(why); return; }
+    if (!m_rawTable.isObject()) if (auto j = Json::parse(qd_photo_raw_values_json())) m_rawTable = std::move(*j);
+    RawWork w;
+    w.from.reset(p);
+    w.path = m_cameraPath;
+    qd_photo_raw_area(p, w.area.data());
+    if (auto j = Json::parse(qd_photo_raw_camera_json(p))) w.camera = std::move(*j);
+    w.kelvinRow = object({{"id", Json("kelvin")}, {"label", Json("Temperature")}, {"min", Json(2000)}, {"max", Json(50000)}, {"start", w.camera.at("kelvin")}, {"unit", Json("")}, {"digits", Json(0)}});
+    w.tintRow = object({{"id", Json("whiteTint")}, {"label", Json("Tint")}, {"min", Json(-150)}, {"max", Json(150)}, {"start", w.camera.at("tint")}, {"unit", Json("")}, {"digits", Json(0)}});
+    w.now = object({{"values", object({{"sharpen", Json(40)}, {"colourNoise", Json(25)}})}});
+    std::ifstream in(pathOf(besideOf(w.path)), std::ios::binary);  // what was done to it the last time
+    if (in) if (auto j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {})); j && j->at("raw").isObject()) w.now = j->at("raw");
+    w.born = m_clock;
+    m_raw.emplace(std::move(w));
+    closeMenus();
+    m_flyout.clear();
+    if (m_rawKept.isNull()) recallRaw();
+    redraw();
+}
+void Editor::keepBeside() {  // the camera's file itself is never written to
+    const auto to = pathOf(besideOf(m_raw->path));
+    auto half = to;
+    half += ".new";
+    std::error_code e;
+    { std::ofstream out(half, std::ios::binary | std::ios::trunc); out << object({{"app", Json("FotoDraft")}, {"raw", m_raw->now}}).dump(1); if (!out.flush()) e = std::make_error_code(std::errc::io_error); }
+    if (!e) std::filesystem::rename(half, to, e);
+    if (e) say("The settings could not be kept beside the file");
+}
+float Editor::rawLightOf(float x, float y, float w) {
+    struct Light { const char* name; double kelvin, tint; };
+    static constexpr std::array<Light, 6> kLights{{{"Daylight", 5500, 10}, {"Cloudy", 6500, 10}, {"Shade", 7500, 10}, {"Tungsten", 2850, 0}, {"Fluorescent", 3800, 21}, {"Flash", 5500, 0}}};
+    const double kelvin = rawNumber("kelvin"), tint = rawNumber("whiteTint");
+    std::string now = m_raw->now.contains("white") ? "custom" : "shot";
+    std::vector<std::pair<std::string, std::string>> all{{"shot", "As Shot"}, {"auto", "Auto"}};
+    for (const Light& l : kLights) { all.emplace_back(l.name, l.name); if (now == "custom" && l.kelvin == kelvin && l.tint == tint) now = l.name; }
+    all.emplace_back("custom", "Custom");
+    const auto named = std::ranges::find(all, now, &std::pair<std::string, std::string>::first);
+    text("White balance", {x, y, 100, 26}, 12, C::textMuted);
+    const Rect box{x + 104, y, w - 104 - 34, 26};
+    dropdown("raw:balance", named->second, box, [this, all, now, box] {
+        std::vector<Row> rows;
+        for (const auto& [v, n] : all) { Row q; q.label = n; q.ui = v; q.check = v == now ? "on" : ""; rows.push_back(std::move(q)); }
+        openMenu(std::move(rows), box.x, box.bottom() + 4, [this](const Row& r) {
+            if (r.ui == "custom") return;
+            if (r.ui == "auto") { auto j = Json::parse(qd_photo_raw_ask(m_raw->from.get(), "grey", m_raw->now.dump(0).c_str(), "{}")); if (j && j->isObject()) rawChange([&](Json& n) { n = *j; }, false); else fails(); return; }
+            const auto l = std::ranges::find_if(kLights, [&](const Light& q) { return r.ui == q.name; });
+            rawChange([&](Json& n) { if (l == kLights.end()) n.asObject().erase("white"); else n["white"] = object({{"kelvin", Json(l->kelvin)}, {"tint", Json(l->tint)}}); }, false);
+        });
+    });
+    iconButton("raw:neutral", "eyedropper", {x + w - 28, y, 28, 26}, "Press something that should be grey (I)", [this] { m_raw->tool = m_raw->tool == "neutral" ? "" : "neutral"; redraw(); }, m_raw->tool == "neutral");
+    y = rawRow(m_raw->kelvinRow, x, y + 36, w);
+    return rawRow(m_raw->tintRow, x, y, w);
 }
 
 }  // namespace foto

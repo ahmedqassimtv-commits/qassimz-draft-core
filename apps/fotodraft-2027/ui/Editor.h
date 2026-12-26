@@ -596,6 +596,8 @@ private:
         std::vector<double> line;                // a place while it is painted
         bool dust = false;
         int only = 0;                            // while Alt is held on a slider: 1 what is pure white, 2 pure black, 3 what is sharpened
+        std::string path;                        // of a camera's file; empty: a layer is developed
+        qd::Json camera, kelvinRow, tintRow;     // what the file says, and the two controls of the light
         qd::Json presetFrom, presetTo;           // the settings before the last preset, and with it
         std::map<std::string, RawShot> tiles;    // the picture in every profile
         std::vector<std::string> shut;
@@ -618,6 +620,11 @@ private:
     float rawVersions(float x, float y, float w);
     void rawGuided();
     void rawGuideDraw();
+    void openCamera(const std::string& path);
+    void placeCamera(bool wait);
+    float rawLightOf(float x, float y, float w);  // the light a camera's file was taken in
+    void keepBeside();
+    std::uint64_t rawKeyOf() { return m_raw && !m_raw->path.empty() ? std::hash<std::string>{}(m_raw->path) | 1ull << 63 : doc() ? doc()->key : 0; }
     qd::Json* rawShape();  // of the mask that is chosen, or of its part
     void closeRaw(bool keep);
     void recallRaw();
@@ -882,6 +889,8 @@ private:
     PluginWork m_plugin;
     qd::Json m_plugins = qd::Json::array();
     std::future<std::string> m_pluginSearch;
+    std::future<std::pair<qd_photo_raw*, std::string>> m_cameraOpens;
+    std::string m_cameraPath;
     qd::Json m_rawTable, m_rawKept, m_rawLast, m_rawCopied, m_rawLiked = qd::Json::array();
     std::map<std::uint64_t, qd::Json> m_rawVersions;  // by document
     std::map<int, Pixels> m_rawWheels;
@@ -901,6 +910,7 @@ private:
 };
 
 inline bool inside(const Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.right() && y < r.bottom(); }
+inline std::string fileOf(const std::string& path) { return path.substr(path.find_last_of("/\\") + 1); }  // its name without the folders
 std::string hexOf(int r, int g, int b);
 std::string hexOfHsb(double hue, double saturation, double brightness);
 std::array<int, 3> rgbOf(const std::string& hex);

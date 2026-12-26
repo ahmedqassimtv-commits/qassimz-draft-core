@@ -81,6 +81,17 @@ Color hueColour(float h, float s = 1, float v = 1) {  // degrees
 }
 std::filesystem::path beside(const std::string& settings, const char* name) { return std::filesystem::path(std::u8string(settings.begin(), settings.end())).parent_path() / name; }
 bool same(const Json& a, const Json& b) { return a.dump(0) == b.dump(0); }
+std::string shotOf(const Json& c) {  // what the camera was, and how it was set
+    if (!c.isObject() || c.asObject().empty()) return {};
+    std::string s, dot = "  \u2022  ";
+    const std::string maker = c.at("maker").asString(), model = c.at("model").asString();
+    s = dot + (maker.empty() ? model : maker + " " + model);
+    if (const double v = c.at("iso").asNumber(); v > 0) s += dot + "ISO " + trimmed(v, 0);
+    if (const double v = c.at("shutter").asNumber(); v > 0) s += dot + (v < 0.4 ? "1/" + trimmed(std::round(1 / v), 0) : trimmed(v, 1)) + " s";
+    if (const double v = c.at("aperture").asNumber(); v > 0) s += dot + "f/" + trimmed(v, 1);
+    if (const double v = c.at("focal").asNumber(); v > 0) s += dot + trimmed(v, 0) + " mm";
+    return s;
+}
 }  // namespace
 
 void Editor::RawGone::operator()(qd_photo_raw* p) const { qd_photo_raw_close(p); }
@@ -106,6 +117,20 @@ void Editor::closeRaw(bool keep) {
     if (!m_raw) return;
     finishField(true);
     const Json now = m_raw->now;
+    if (!m_raw->path.empty()) {  // a new picture, which is saved under a name of its own
+        const std::string path = m_raw->path;
+        if (keep) {
+            keepBeside();
+            qd_photo* p = qd_photo_raw_make(m_raw->from.get(), now.dump(0).c_str(), "Background");
+            if (!p) { fails(); return; }
+            m_raw.reset();
+            addDoc(p, fileOf(path), {});
+            remember(path);
+        } else m_raw.reset();
+        m_stale = true;
+        redraw();
+        return;
+    }
     m_raw.reset();
     m_stale = true;
     redraw();
@@ -136,11 +161,14 @@ void Editor::keepRaw() {
 // ---------------------------------------------------------------- the settings
 const Json& Editor::rawEntry(std::string_view id, bool mask) const {
     static const Json none;
+    if (m_raw && !mask && id == "kelvin") return m_raw->kelvinRow;
+    if (m_raw && !mask && id == "whiteTint") return m_raw->tintRow;
     for (const Json& v : m_rawTable.at(mask ? "mask" : "whole").asArray()) if (v.at("id").asString() == id) return v;
     return none;
 }
 Json* Editor::rawMask() { return m_raw && m_raw->mask >= 0 && m_raw->now.contains("masks") && static_cast<std::size_t>(m_raw->mask) < m_raw->now.at("masks").size() ? &m_raw->now["masks"].asArray()[static_cast<std::size_t>(m_raw->mask)] : nullptr; }
 double Editor::rawNumber(const std::string& id, bool mask) {
+    if (!mask && (id == "kelvin" || id == "whiteTint")) return m_raw->now.at("white").at(id == "kelvin" ? "kelvin" : "tint").asNumber(rawEntry(id, false).at("start").asNumber());
     const Json* from = mask ? rawMask() : &m_raw->now;
     return from && from->at("values").contains(id) ? from->at("values").at(id).asNumber() : rawEntry(id, mask).at("start").asNumber();
 }
@@ -156,6 +184,11 @@ void Editor::rawChange(const std::function<void(Json&)>& change, bool live) {
 }
 void Editor::rawSet(const std::string& id, double v, bool live, bool mask) {
     const double start = rawEntry(id, mask).at("start").asNumber();
+    if (!mask && (id == "kelvin" || id == "whiteTint")) {
+        const double k = id == "kelvin" ? v : rawNumber("kelvin"), t = id == "whiteTint" ? v : rawNumber("whiteTint");
+        rawChange([&](Json& now) { if (k == m_raw->kelvinRow.at("start").asNumber() && t == m_raw->tintRow.at("start").asNumber()) now.asObject().erase("white"); else now["white"] = object({{"kelvin", Json(k)}, {"tint", Json(t)}}); }, live);
+        return;
+    }
     rawChange([&](Json& now) {
         Json* to = mask ? rawMask() : &now;
         if (!to) return;
@@ -574,8 +607,8 @@ float Editor::rawRow(const Json& v, float x, float y, float w, bool mask, const 
         const std::size_t dot = id.find('.');
         const std::string what = id.substr(0, dot), of = dot == std::string::npos ? "" : id.substr(dot + 1);
         const auto hue = std::ranges::find_if(kHues, [&](const auto& k) { return of == k.first; });
-        if (id == "temp") paint([&](float t) { return mixed(hueColour(215, 0.75f, 0.85f), grey, hueColour(45, 0.8f, 0.9f), t); });
-        else if (id == "tint") paint([&](float t) { return mixed(hueColour(120, 0.6f, 0.65f), grey, hueColour(305, 0.6f, 0.75f), t); });
+        if (id == "temp" || id == "kelvin") paint([&](float t) { return mixed(hueColour(215, 0.75f, 0.85f), grey, hueColour(45, 0.8f, 0.9f), t); });
+        else if (id == "tint" || id == "whiteTint") paint([&](float t) { return mixed(hueColour(120, 0.6f, 0.65f), grey, hueColour(305, 0.6f, 0.75f), t); });
         else if (id == "vibrance" || id == "saturation") paint([&](float t) { return hueColour(t * 300, t * 0.75f, 0.6f + 0.2f * t); });
         else if ((mask && id == "hue") || of == "hue") paint([&](float t) { return hueColour(mask ? t * 360 + 180 : t * 360, 0.75f, 0.8f); });
         else if (hue != kHues.end()) {
@@ -586,14 +619,15 @@ float Editor::rawRow(const Json& v, float x, float y, float w, bool mask, const 
             else paint([&](float t) { return hueColour(at, what == "grey" ? 0.35f : 0.75f, 0.15f + 0.8f * t); });
         } else m_c->fillRoundRect({track.x, track.y + 1, track.w, 2}, 1, m_painter.tone(C::sliderTrack));
     }
-    const auto at = [&](double k) { return track.x + 5 + static_cast<float>((k - lo) / (hi - lo)) * (track.w - 10); };
+    const bool heat = id == "kelvin";  // twice as warm is as far everywhere on it
+    const auto at = [&](double k) { return track.x + 5 + static_cast<float>(heat ? std::log(k / lo) / std::log(hi / lo) : (k - lo) / (hi - lo)) * (track.w - 10); };
     const float px = at(std::clamp(now, lo, hi)), zero = at(std::clamp(start, lo, hi));
     if (now != start) m_c->fillRect({std::min(px, zero), track.y + 1, std::fabs(px - zero), 2}, C::text);
     const Rect knob{px - 6, track.y - 4, 12, 12};
     m_c->fillRoundRect(knob, 6, C::knobFill);
     m_c->strokeRoundRect(knob, 6, 2, hot(key + ".s") ? C::textStrong : C::text);
     Hit& h = hit({x - 4, y + 20, w + 8, 18}, key + ".s");
-    const auto from = [=](const Mouse& m) { const double k = lo + std::clamp((m.x - track.x - 5) / (track.w - 10), 0.0f, 1.0f) * (hi - lo), s = digits == 2 ? 100 : digits ? 10 : 1; return std::round(k * s) / s; };
+    const auto from = [=](const Mouse& m) { const double t = std::clamp((m.x - track.x - 5) / (track.w - 10), 0.0f, 1.0f), k = heat ? std::round(lo * std::pow(hi / lo, t) / 50) * 50 : lo + t * (hi - lo), s = digits == 2 ? 100 : digits ? 10 : 1; return std::round(k * s) / s; };
     const int only = mask ? 0 : id == "whites" || id == "exposure" || id == "highlights" ? 1 : id == "blacks" || id == "shadows" ? 2 : id.starts_with("sharpen") ? 3 : 0;
     h.down = [=, this](const Mouse& m) { if (m.mods & ModAlt) m_raw->only = only; if (m.twice) rawSet(id, start, false, mask); else rawSet(id, from(m), true, mask); };
     h.drag = [=, this](const Mouse& m) { m_raw->only = m.mods & ModAlt ? only : 0; if (!m_twice) rawSet(id, from(m), true, mask); };
@@ -706,6 +740,7 @@ float Editor::rawPanel(std::string_view id, float x, float y, float w) {
         return open;
     };
     if (id == "light") return rawGroup("light", "", x, y, w);
+    if (id == "color" && !k.path.empty()) { y = rawLightOf(x, y, w); return rawGroup("color", "", x, y, w); }
     if (id == "color") {
         const bool plain = rawNumber("temp") == 0 && rawNumber("tint") == 0;
         text("White balance", {x, y, 100, 26}, 12, C::textMuted);
@@ -1136,7 +1171,7 @@ void Editor::drawRaw() {
     const Rect top{2, 2, m_w - 4, kTop};
     m_c->fillRoundRect(top, S::panelRadius, C::bar);
     text("Raw Develop", {top.x + 14, top.y, 110, top.h}, 13, C::textStrong, 600);
-    text((doc() ? doc()->name : std::string()) + "  \u2022  " + std::to_string(w.area[2]) + " \u00D7 " + std::to_string(w.area[3]) + "  \u2022  sRGB, 8 bit", {top.x + 124, top.y, side - 140, top.h}, 12, C::textFaint);
+    text((!w.path.empty() ? fileOf(w.path) : doc() ? doc()->name : std::string()) + "  \u2022  " + std::to_string(w.area[2]) + " \u00D7 " + std::to_string(w.area[3]) + "  \u2022  sRGB, 8 bit" + shotOf(w.camera), {top.x + 124, top.y, side - 140, top.h}, 12, C::textFaint);
     const float body = kTop + 4, high = m_h - body - kFoot - 4;
     rawView({2, body, side, high});
 
@@ -1293,12 +1328,13 @@ void Editor::drawRaw() {
         openMenu(std::move(rows), zb.x, zb.y - 170, [this](const Row& q) { const double v = std::atof(q.ui.c_str()); if (v <= 0) m_raw->zoom = 0; else rawZoom(v / m_c->scale().factor(), m_raw->view.w / 2, m_raw->view.h / 2); redraw(); });
     });
     constexpr std::array<const char*, 4> ways{"After", "Before / After", "Side by Side", "Before"};
-    const float mid = side - 200;
+    const float mid = side - (w.path.empty() ? 200.0f : 260.0f);
     iconButton("raw:compare", "compare", {mid, foot.y + 9, 32, 30}, "Before and after (Q)", [this] { m_raw->compare = (m_raw->compare + 1) % 4; redraw(); }, w.compare != 0, {}, 18);
     text(ways[static_cast<std::size_t>(w.compare)], {mid + 38, foot.y + 9, 100, 30}, 12, C::textMuted);
     iconButton("raw:whole", w.whole ? "eye" : "eye-off", {mid + 150, foot.y + 9, 32, 30}, "All the settings on or off (P)", [this] { m_raw->whole = !m_raw->whole; redraw(); }, false, {}, 18);
+    if (!w.path.empty()) button("raw:done", "Done", {foot.right() - 292, foot.y + 9, 86, 30}, [this] { keepBeside(); closeRaw(false); });
     button("raw:cancel", "Cancel", {foot.right() - 196, foot.y + 9, 86, 30}, [this] { closeRaw(false); });
-    button("raw:ok", "OK", {foot.right() - 100, foot.y + 9, 86, 30}, [this] { closeRaw(true); }, true);
+    button("raw:ok", w.path.empty() ? "OK" : "Open", {foot.right() - 100, foot.y + 9, 86, 30}, [this] { closeRaw(true); }, true);
     m_painter.place(1, 0);
 }
 

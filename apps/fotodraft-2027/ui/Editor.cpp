@@ -80,7 +80,7 @@ std::string utf8(std::uint32_t c) {
 }  // namespace
 
 Editor::Editor(Host& host, Paths paths) : m_host(host), m_paths(std::move(paths)) {}
-Editor::~Editor() = default;
+Editor::~Editor() { if (m_cameraOpens.valid()) qd_photo_raw_close(m_cameraOpens.get().first); }
 
 bool Editor::load(std::string& error) {
     auto s = Spec::load(m_paths.spec);
@@ -147,6 +147,7 @@ bool Editor::open(const std::string& path) {
     finishTool(true);
     for (std::size_t i = 0; i < m_docs.size(); ++i)
         if (m_docs[i].path == path) { land(); m_at = i; refresh(); return true; }
+    if (qd_photo_is_raw(path.c_str())) { openCamera(path); return true; }
     qd_photo* p = qd_photo_open(path.c_str());
     if (!p) return fails();
     const std::string notes = qd_photo_notes_json(p);
@@ -1002,6 +1003,7 @@ void Editor::tick(double ms) {
     if (m_sheetLeaving && m_clock - m_sheetLeft > motion::closeMs) { m_sheetLeaving.reset(); redraw(); }
     if (!m_jobs.empty()) { finishJobs(false); redraw(); }
     if (m_pluginSearch.valid()) { placePlugins(); redraw(); }
+    if (m_cameraOpens.valid()) { placeCamera(false); redraw(); }
     watchPlugin();
     if (m_about && m_motion) redraw();
     if (std::exchange(m_again, false)) redraw();
@@ -1077,7 +1079,7 @@ std::string Editor::script(const Json& steps) {
         bool ok = true;
         const auto frame = [&] { if (m_c) paint(m_painter.canvas(), m_w, m_h); };  // so the next click meets what is on screen now
         if (what == "new") ok = newDocument(static_cast<int>(num(1)), static_cast<int>(num(2)), text(3), "");
-        else if (what == "open") ok = open(text(1));
+        else if (what == "open") { ok = open(text(1)); if (m_cameraOpens.valid()) { placeCamera(true); ok = m_raw.has_value(); } }
         else if (what == "do") ok = run(text(1), args(2));
         else if (what == "act") act(text(1), args(2));
         else if (what == "tool") { setTool(text(1)); ok = m_tool == text(1); }

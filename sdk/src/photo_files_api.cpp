@@ -21,6 +21,7 @@
 #include "qd/photo/Card.h"
 #include "qd/photo/Files.h"
 #include "qd/photo/Plugins.h"
+#include "qd/photo/RawFile.h"
 #include "qd/photo/Type.h"
 #include "qd/text/Text.h"
 
@@ -29,6 +30,7 @@ using namespace qd::photo;
 using namespace qd::photo::api;
 
 namespace {
+Json parsed(const char* text) { auto j = Json::parse(text && *text ? text : "{}"); return j ? std::move(*j) : Json::object(); }
 std::string listOf(const std::vector<std::string>& notes) {
     Json a = Json::array();
     for (const std::string& n : notes) a.push(Json(n));
@@ -93,6 +95,7 @@ int qd_photo_brushes_write(const char* path, const char* json) {
 struct qd_photo_raw {
     RawSource from;
     RawFixed fixed;  // with its places mended
+    std::string about = "{}";  // of the camera
 };
 const char* qd_photo_raw_values_json(void) {
     return guarded([&]() -> const char* {
@@ -115,8 +118,44 @@ qd_photo_raw* qd_photo_raw_open(qd_photo* doc) {
     return guarded([&]() -> qd_photo_raw* {
         auto from = doc->doc.rawSource();
         if (!from) { failed(from.error().message); return nullptr; }
-        return new qd_photo_raw{std::move(*from), {}};
+        return new qd_photo_raw{std::move(*from), {}, "{}"};
     }, static_cast<qd_photo_raw*>(nullptr));
+}
+int qd_photo_is_raw(const char* path) { return path && isCameraFile(path) ? 1 : 0; }
+qd_photo_raw* qd_photo_raw_open_file(const char* path) {
+    return guarded([&]() -> qd_photo_raw* {
+        SensorPicture p;
+        auto from = openCamera(path ? path : "", &p);
+        if (!from) { failed(from.error().message); return nullptr; }
+        Json j = Json::object();
+        j["maker"] = Json(p.maker); j["model"] = Json(p.model); j["lens"] = Json(p.lens); j["taken"] = Json(p.taken);
+        j["iso"] = Json(p.iso); j["shutter"] = Json(p.shutter); j["aperture"] = Json(p.aperture); j["focal"] = Json(p.focal);
+        const auto light = from->camera()->seen;
+        j["kelvin"] = Json(std::round(light[0] / 50) * 50); j["tint"] = Json(std::round(light[1]));
+        return new qd_photo_raw{std::move(*from), {}, j.dump(0)};
+    }, static_cast<qd_photo_raw*>(nullptr));
+}
+const char* qd_photo_raw_camera_json(const qd_photo_raw* raw) { return raw ? raw->about.c_str() : "{}"; }
+qd_photo* qd_photo_raw_make(qd_photo_raw* raw, const char* settings, const char* name) {
+    if (!raw) { failed("nothing is open"); return nullptr; }
+    return guarded([&]() -> qd_photo* {
+        const Raw r = rawFromJson(parsed(settings));
+        const Rect a = raw->from.area();
+        const std::vector<uint8_t> px = develop(r, raw->fixed.of(r, raw->from), {static_cast<double>(a.x), static_cast<double>(a.y), 1, a.w, a.h});
+        if (px.empty()) { failed("there is nothing to develop"); return nullptr; }
+        State s;
+        s.width = a.w;
+        s.height = a.h;
+        auto ink = std::make_shared<Raster>();
+        ink->write({0, 0, a.w, a.h}, px.data());
+        Layer l;
+        l.name = name && *name ? name : "Background";
+        l.pixels = std::move(ink);
+        s.layers.push_back(std::move(l));
+        auto doc = std::make_unique<qd_photo>(Document(std::move(s), "Open"));
+        setPlatformText(doc->doc);
+        return doc.release();
+    }, static_cast<qd_photo*>(nullptr));
 }
 void qd_photo_raw_close(qd_photo_raw* raw) { delete raw; }
 void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]) {
@@ -124,9 +163,6 @@ void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]) {
     const Rect r = raw->from.area();
     at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h;
 }
-namespace {
-Json parsed(const char* text) { auto j = Json::parse(text && *text ? text : "{}"); return j ? std::move(*j) : Json::object(); }
-}  // namespace
 struct qd_photo_plugin {
     std::unique_ptr<PluginRun> run;
     Rect may;
@@ -257,6 +293,25 @@ const char* qd_photo_raw_ask(qd_photo_raw* raw, const char* what, const char* se
             before.fixes.resize(i);
             const auto by = rawPlace(r.fixes[i], raw->fixed.of(before, raw->from));
             return keep(Json(Json::Array{Json(by[0]), Json(by[1])}).dump(0));
+        } else if (ask == "neutral" && raw->from.camera()) {
+            std::array<float, 3> v{};
+            RawMap map(r, raw->from.area());
+            double px = a.at("x").asNumber(), py = a.at("y").asNumber();
+            if (map.moves()) (void)map.under(px, py);
+            for (int i = -2; i <= 2; ++i) for (int k = -2; k <= 2; ++k) { const auto s = raw->from.at(px + k, py + i, 1); for (size_t c = 0; c < 3; ++c) v[c] += s[c] / 25; }
+            const auto light = rawNeutralLight(*raw->from.camera(), v);
+            r.white = {std::round(light[0] / 10) * 10, std::round(light[1])};
+        } else if (ask == "grey") {  // all of it together, most of the way to grey
+            if (!raw->from.camera()) { failed("only for the file of a camera"); return ""; }
+            const Rect at = raw->from.area();
+            const double step = std::max(at.w, at.h) / 48.0;
+            std::array<double, 3> s{};
+            for (double y = at.y + step / 2; y < at.bottom(); y += step) for (double x = at.x + step / 2; x < at.right(); x += step) { const auto p = raw->from.at(x, y, step); const double hi = std::max({p[0], p[1], p[2]}), lo = std::min({p[0], p[1], p[2]}); if (hi < 0.05 || hi > 1.1) continue; const double k = std::pow(lo / hi, 2.0); for (size_t c = 0; c < 3; ++c) s[c] += p[c] * k; }
+            const double most = std::max({s[0], s[1], s[2]});
+            if (most <= 0) { failed("there is nothing to go by"); return ""; }
+            const auto light = rawNeutralLight(*raw->from.camera(), {static_cast<float>(s[0] / most * 0.6), static_cast<float>(s[1] / most * 0.6), static_cast<float>(s[2] / most * 0.6)});
+            const auto was = raw->from.camera()->seen;
+            r.white = {static_cast<float>(std::round(std::exp(std::log(was[0]) + (std::log(light[0]) - std::log(was[0])) * 0.75) / 50) * 50), std::round(was[1] + (light[1] - was[1]) * 0.75f)};
         } else if (ask == "neutral") { const auto [temp, tint] = rawNeutral(colour(Raw{})); r.set("temp", temp); r.set("tint", tint); }
         else if (ask == "colour") {
             const auto v = colour(r);

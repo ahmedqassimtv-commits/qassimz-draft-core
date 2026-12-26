@@ -178,7 +178,13 @@ QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process to
  * "raw": {"values": {"exposure": 0.5, ...}, "curves", "masks", "fixes", "look", "tables", "guides", "fit", ...}. */
 typedef struct qd_photo_raw qd_photo_raw;
 QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...], "looks": [{"group", "name"}]} */
-QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_error says why */
+QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_last_error says why */
+/* The file of a camera: DNG, CR2, NEF, ARW, RW2, ORF, PEF. Its light is kept as the sensor saw it, so what was over white
+ * and what was in the dark can be brought back; "white": {"kelvin", "tint"} among the settings is the light it was taken in. */
+QD_API int qd_photo_is_raw(const char* path);                     /* by its name */
+QD_API qd_photo_raw* qd_photo_raw_open_file(const char* path);    /* takes a second or more; any thread. NULL: qd_photo_last_error says why */
+QD_API const char* qd_photo_raw_camera_json(const qd_photo_raw* raw);  /* {"maker", "model", "lens", "taken", "iso", "shutter", "aperture", "focal", "kelvin", "tint"}; {} for a layer */
+QD_API qd_photo* qd_photo_raw_make(qd_photo_raw* raw, const char* settings, const char* name);  /* a document of what the settings make of it */
 QD_API void qd_photo_raw_close(qd_photo_raw* raw);
 QD_API void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]);  /* x, y, w, h in the document */
 /* `w` x `h` pixels of it from x, y of the document, `scale` of them to one of the document's: straight RGBA. `show`: 1 + the

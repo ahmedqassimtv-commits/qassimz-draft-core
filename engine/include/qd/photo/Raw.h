@@ -1,11 +1,13 @@
 #pragma once
 // Draft Core engine - developing a photograph as a darkroom does: light, colour, the detail in it and the lens it came
 // through, all of it said by one list of values and worked out in one pass from the pixels as they were.
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -79,6 +81,7 @@ struct Raw {
     RawLook look;                                        // the profile
     std::vector<RawLook> tables;                         // up to three, after the grading
     std::vector<std::array<float, 4>> guides;            // up to four lines that should stand or lie, x y x y, of the picture before it was leaned
+    std::optional<std::array<float, 2>> white;           // of a camera's file: the light it was taken in, kelvin and tint; none: as the camera saw it
     bool fit = false;                                    // as much larger as it takes to have no empty corner
 
     double number(std::string_view id) const;
@@ -107,19 +110,37 @@ private:
 };
 
 // The pixels of a layer with smaller copies of them, so that a small picture of it is quick and does not flicker.
+// How the numbers of a sensor become a picture. Their light is as it was, with white brighter than the page can be.
+struct RawCamera {
+    std::array<float, 9> toPicture{1, 0, 0, 0, 1, 0, 0, 0, 1};  // from the sensor's colours, balanced as the camera chose
+    std::array<float, 9> fromXyz{};                             // the sensor's colours of a light, before they are balanced
+    std::array<float, 3> balance{1, 1, 1};
+    std::array<float, 2> seen{5500, 0};                         // kelvin and tint of the light it was taken in
+    std::vector<float> bend;                                    // the look of film, from encoded 0..kRawTop to encoded 0..1
+    float bent(float v) const noexcept { const float t = std::clamp(v / 2.0f, 0.0f, 1.0f) * static_cast<float>(bend.size() - 1); const auto i = std::min(bend.size() - 2, static_cast<size_t>(t)); return bend[i] + (bend[i + 1] - bend[i]) * (t - static_cast<float>(i)); }
+};
+inline constexpr float kRawTop = 2;  // the brightest that is kept of a camera's file, encoded: more than two stops over white
+std::array<float, 3> rawBalance(const RawCamera& camera, std::array<float, 2> light);         // what makes grey grey under it
+std::array<float, 2> rawLight(const RawCamera& camera, const std::array<float, 3>& balance);  // kelvin and tint
+
 class RawSource {
 public:
     RawSource() = default;
     RawSource(std::vector<uint8_t> rgba, const Rect& at);
+    RawSource(std::vector<uint16_t> rgba, const Rect& at, std::shared_ptr<const RawCamera> camera);  // 65535 is kRawTop
+    const std::shared_ptr<const RawCamera>& camera() const noexcept { return m_camera; }
+    std::vector<uint8_t> bytes() const;                       // of the full size, eight bits each
+    RawSource with(const std::vector<uint8_t>& bytes) const;  // the same picture where they are the same, and else these
     const Rect& area() const noexcept { return m_at; }
     bool empty() const noexcept { return m_levels.empty(); }
-    std::span<const uint8_t> pixels() const noexcept { return m_levels.empty() ? std::span<const uint8_t>{} : std::span<const uint8_t>(m_levels.front().px); }
     // Premultiplied 0..1, at a point in document pixels; `step`: how many of them one pixel of the result covers.
     std::array<float, 4> at(double x, double y, double step) const;
     const std::array<float, 3>& air() const noexcept { return m_air; }  // the colour of what is far away, for haze: of all of it, whatever is seen
 
 private:
-    struct Level { int w = 0, h = 0; std::vector<uint8_t> px; };
+    struct Level { int w = 0, h = 0; std::vector<uint8_t> px; std::vector<uint16_t> deep; };  // one of the two
+    void levels();
+    std::shared_ptr<const RawCamera> m_camera;
     std::vector<Level> m_levels;
     Rect m_at;
     std::array<float, 3> m_air{1, 1, 1};
@@ -150,6 +171,7 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
 
 // ---- what the picture says by itself
 void rawAuto(const RawSource& from, Raw& raw);  // the Light and Color sliders from how its tones lie
+std::array<float, 2> rawNeutralLight(const RawCamera& camera, std::array<float, 3> rgb);  // the light that makes this colour grey; as it was, encoded, before it is bent
 std::pair<double, double> rawNeutral(std::array<float, 3> rgb);  // temperature and tint that make this colour grey; 0..1, as encoded
 enum class Upright : uint8_t { Off, Auto, Level, Vertical, Full, Guided };  // guided: by raw.guides, two of them at least
 void rawUpright(const RawSource& from, Upright how, Raw& raw);   // turns and leans the picture until its edges stand

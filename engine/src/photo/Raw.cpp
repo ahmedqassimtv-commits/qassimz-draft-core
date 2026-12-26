@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -243,7 +244,7 @@ std::span<const RawValue> rawLocalValues() { return locals(); }
 double Raw::number(std::string_view id) const { return read(numbers, table(), id); }
 void Raw::set(std::string_view id, double v) { keep(numbers, table(), id, v); }
 bool Raw::plain() const {
-    return numbers.empty() && !grey && spots.empty() && fixes.empty() && (look.name.empty() || look.amount <= 0) && std::ranges::all_of(tables, [](const RawLook& k) { return k.amount <= 0; }) && std::ranges::all_of(curves, [](const Curve& c) { return c.size() < 2 || std::ranges::all_of(c, [](const auto& p) { return p.first == p.second; }); }) &&
+    return numbers.empty() && !white && !grey && spots.empty() && fixes.empty() && (look.name.empty() || look.amount <= 0) && std::ranges::all_of(tables, [](const RawLook& k) { return k.amount <= 0; }) && std::ranges::all_of(curves, [](const Curve& c) { return c.size() < 2 || std::ranges::all_of(c, [](const auto& p) { return p.first == p.second; }); }) &&
            std::ranges::all_of(masks, [](const RawMask& m) { return !m.on || m.values.empty() || m.amount <= 0; });
 }
 
@@ -299,6 +300,7 @@ Json rawToJson(const Raw& raw) {
     if (!raw.look.name.empty()) j["look"] = table(raw.look);
     if (!raw.tables.empty()) { Json l = Json::array(); for (const RawLook& k : raw.tables) l.push(table(k)); j["tables"] = std::move(l); }
     if (!raw.guides.empty()) { Json l = Json::array(); for (const auto& g : raw.guides) l.push(Json(Json::Array{Json(g[0]), Json(g[1]), Json(g[2]), Json(g[3])})); j["guides"] = std::move(l); }
+    if (raw.white) { Json l = Json::object(); l["kelvin"] = Json((*raw.white)[0]); l["tint"] = Json((*raw.white)[1]); j["white"] = std::move(l); }
     if (raw.fit) j["fit"] = Json(true);
     return j;
 }
@@ -361,6 +363,7 @@ Raw rawFromJson(const Json& j) {
     if (j.at("look").isObject()) raw.look = table(j.at("look"));
     for (const Json& o : j.at("tables").asArray()) if (raw.tables.size() < 3) raw.tables.push_back(table(o));
     for (const Json& o : j.at("guides").asArray()) if (const auto& a = o.asArray(); a.size() == 4 && raw.guides.size() < 4) { std::array<float, 4> g{}; for (size_t i = 0; i < 4; ++i) g[i] = static_cast<float>(std::clamp(a[i].asNumber(), -1e6, 1e6)); raw.guides.push_back(g); }
+    if (const Json& l = j.at("white"); l.isObject()) raw.white = {num(l, "kelvin", 5500, 2000, 50000), num(l, "tint", 0, -150, 150)};
     raw.fit = j.at("fit").asBool();
     return raw;
 }
@@ -376,29 +379,105 @@ Plane lowest(Plane p, int w, int h, int rad) {  // the least within `rad` each w
     return p;
 }
 }  // namespace
+namespace {
+std::array<float, 9> times(const std::array<float, 9>& a, const std::array<float, 9>& b) { std::array<float, 9> o{}; for (size_t i = 0; i < 3; ++i) for (size_t j = 0; j < 3; ++j) for (size_t k = 0; k < 3; ++k) o[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]; return o; }
+std::array<float, 9> inverse(const std::array<float, 9>& m) {
+    const float a = m[4] * m[8] - m[5] * m[7], b = m[5] * m[6] - m[3] * m[8], c = m[3] * m[7] - m[4] * m[6], d = m[0] * a + m[1] * b + m[2] * c;
+    if (std::fabs(d) < 1e-9f) return {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    return {a / d, (m[2] * m[7] - m[1] * m[8]) / d, (m[1] * m[5] - m[2] * m[4]) / d, b / d, (m[0] * m[8] - m[2] * m[6]) / d, (m[2] * m[3] - m[0] * m[5]) / d, c / d, (m[1] * m[6] - m[0] * m[7]) / d, (m[0] * m[4] - m[1] * m[3]) / d};
+}
+// Where the light of a glowing body lies (Krystek 1985), and beside it by the tint.
+std::array<double, 3> xyzOf(std::array<float, 2> light) {
+    const auto at = [](double t) { return std::array{(0.860117757 + 1.54118254e-4 * t + 1.28641212e-7 * t * t) / (1 + 8.42420235e-4 * t + 7.08145163e-7 * t * t), (0.317398726 + 4.22806245e-5 * t + 4.20481691e-8 * t * t) / (1 - 2.89741816e-5 * t + 1.61456053e-7 * t * t)}; };
+    const double t = std::clamp(static_cast<double>(light[0]), 1500.0, 60000.0);
+    const auto a = at(t), b = at(t * 1.001);
+    double du = b[0] - a[0], dv = b[1] - a[1];
+    const double len = std::hypot(du, dv);
+    du /= len; dv /= len;
+    const double off = -light[1] / 3000.0, u = a[0] + dv * off, v = a[1] - du * off;  // up from the curve is green
+    const double d = 2 * u - 8 * v + 4, X = 3 * u / d, Y = 2 * v / d;
+    return {X / Y, 1, (1 - X - Y) / Y};
+}
+}  // namespace
+std::array<float, 3> rawBalance(const RawCamera& c, std::array<float, 2> light) {
+    const auto l = xyzOf(light);
+    std::array<float, 3> k{};
+    for (size_t i = 0; i < 3; ++i) k[i] = 1 / std::max(0.01f, static_cast<float>(c.fromXyz[i * 3] * l[0] + c.fromXyz[i * 3 + 1] * l[1] + c.fromXyz[i * 3 + 2] * l[2]));
+    return {k[0] / k[1], 1, k[2] / k[1]};
+}
+std::array<float, 2> rawLight(const RawCamera& c, const std::array<float, 3>& balance) {
+    // The kelvin by blue against red, which the tint hardly moves; then the tint by green; and once more round.
+    const float blueRed = std::log2(balance[2] / balance[0]), green = std::log2(balance[0] * balance[2]);
+    std::array<float, 2> l{5500, 0};
+    for (int n = 0; n < 12; ++n) {
+        float lo = std::log(2000.0f), hi = std::log(50000.0f);
+        for (int i = 0; i < 30; ++i) { const float m = (lo + hi) / 2; const auto k = rawBalance(c, {std::exp(m), l[1]}); if (std::log2(k[2] / k[0]) > blueRed) lo = m; else hi = m; }
+        l[0] = std::exp((lo + hi) / 2);
+        float a = -150, b = 150;
+        const auto of = [&](float t) { const auto k = rawBalance(c, {l[0], t}); return std::log2(k[0] * k[2]); };
+        const bool up = of(150) > of(-150);
+        for (int i = 0; i < 24; ++i) { const float m = (a + b) / 2; if ((of(m) < green) == up) a = m; else b = m; }
+        l[1] = (a + b) / 2;
+    }
+    return l;
+}
+std::array<float, 2> rawNeutralLight(const RawCamera& c, std::array<float, 3> rgb) {
+    const auto back = inverse(c.toPicture);
+    std::array<float, 3> k{};
+    for (size_t i = 0; i < 3; ++i) k[i] = c.balance[i] / std::max(1e-4f, back[i * 3] * linear(rgb[0]) + back[i * 3 + 1] * linear(rgb[1]) + back[i * 3 + 2] * linear(rgb[2]));
+    return rawLight(c, {k[0] / k[1], 1, k[2] / k[1]});
+}
+
 RawSource::RawSource(std::vector<uint8_t> rgba, const Rect& at_) : m_at(at_) {
     if (at_.empty() || rgba.size() < static_cast<size_t>(at_.w) * at_.h * 4) { m_at = {}; return; }
-    m_levels.push_back({at_.w, at_.h, std::move(rgba)});
-    while (m_levels.back().w > 64 && m_levels.back().h > 64) {
-        const Level& a = m_levels.back();
-        Level b{a.w / 2, a.h / 2, {}};
-        b.px.resize(static_cast<size_t>(b.w) * b.h * 4);
-        rows(b.h, [&](int y) {
-            const uint8_t *p = a.px.data() + static_cast<size_t>(y) * 2 * a.w * 4, *q = p + static_cast<size_t>(a.w) * 4;
-            uint8_t* o = b.px.data() + static_cast<size_t>(y) * b.w * 4;
-            for (int x = 0; x < b.w; ++x, p += 8, q += 8, o += 4) {
-                const int alpha = p[3] + p[7] + q[3] + q[7];
-                for (int c = 0; c < 3; ++c) o[c] = alpha ? static_cast<uint8_t>((p[c] * p[3] + p[c + 4] * p[7] + q[c] * q[3] + q[c + 4] * q[7] + alpha / 2) / alpha) : uint8_t{0};
-                o[3] = static_cast<uint8_t>((alpha + 2) / 4);
+    m_levels.push_back({at_.w, at_.h, std::move(rgba), {}});
+    levels();
+}
+RawSource::RawSource(std::vector<uint16_t> rgba, const Rect& at_, std::shared_ptr<const RawCamera> camera) : m_camera(std::move(camera)), m_at(at_) {
+    if (at_.empty() || !m_camera || m_camera->bend.size() < 2 || rgba.size() < static_cast<size_t>(at_.w) * at_.h * 4) { m_at = {}; m_camera.reset(); return; }
+    m_levels.push_back({at_.w, at_.h, {}, std::move(rgba)});
+    levels();
+}
+std::vector<uint8_t> RawSource::bytes() const {
+    if (m_levels.empty()) return {};
+    const Level& l = m_levels.front();
+    if (l.deep.empty()) return l.px;
+    std::vector<uint8_t> out(l.deep.size());
+    rows(l.h, [&](int y) { for (size_t i = static_cast<size_t>(y) * l.w * 4, e = i + static_cast<size_t>(l.w) * 4; i < e; ++i) out[i] = static_cast<uint8_t>((l.deep[i] + 128) / 257); });
+    return out;
+}
+RawSource RawSource::with(const std::vector<uint8_t>& now) const {
+    if (m_levels.empty() || m_levels.front().deep.empty()) return RawSource(now, m_at);
+    std::vector<uint16_t> to = m_levels.front().deep;
+    for (size_t i = 0; i < to.size() && i < now.size(); ++i) if (now[i] != (to[i] + 128) / 257) to[i] = static_cast<uint16_t>(std::clamp(now[i] * 257 + static_cast<int>(hash(static_cast<int>(i), 3, 5) & 255) - 128, 0, 65535));  // no steps where it was smooth
+    return RawSource(std::move(to), m_at, m_camera);
+}
+void RawSource::levels() {
+    const auto half = []<typename T>(const std::vector<T>& from, int w, std::vector<T>& to, int nw, int nh) {
+        to.resize(static_cast<size_t>(nw) * nh * 4);
+        rows(nh, [&](int y) {
+            const T *p = from.data() + static_cast<size_t>(y) * 2 * w * 4, *q = p + static_cast<size_t>(w) * 4;
+            T* o = to.data() + static_cast<size_t>(y) * nw * 4;
+            for (int x = 0; x < nw; ++x, p += 8, q += 8, o += 4) {
+                using Wide = std::conditional_t<sizeof(T) == 1, int, int64_t>;
+                const Wide alpha = Wide{p[3]} + p[7] + q[3] + q[7];
+                for (int c = 0; c < 3; ++c) o[c] = alpha ? static_cast<T>((Wide{p[c]} * p[3] + Wide{p[c + 4]} * p[7] + Wide{q[c]} * q[3] + Wide{q[c + 4]} * q[7] + alpha / 2) / alpha) : T{0};
+                o[3] = static_cast<T>((alpha + 2) / 4);
             }
         });
+    };
+    while (m_levels.back().w > 64 && m_levels.back().h > 64) {
+        const Level& a = m_levels.back();
+        Level b{a.w / 2, a.h / 2, {}, {}};
+        if (a.deep.empty()) half(a.px, a.w, b.px, b.w, b.h); else half(a.deep, a.w, b.deep, b.w, b.h);
         m_levels.push_back(std::move(b));
     }
     // Far away is where even the least of the three colours is high.
     const Level& l = *std::ranges::find_if(m_levels, [&](const Level& q) { return std::max(q.w, q.h) <= 512 || &q == &m_levels.back(); });
-    const int rad = std::max(1, static_cast<int>(std::hypot(l.w, l.h) * 0.007));
+    const int rad = std::clamp(static_cast<int>(std::hypot(l.w, l.h) * 0.007), 1, 6);  // more only where a picture is a long strip
     Plane least(static_cast<size_t>(l.w) * l.h);
-    for (size_t i = 0; i < least.size(); ++i) { const uint8_t* q = l.px.data() + i * 4; least[i] = q[3] ? static_cast<float>(std::min({q[0], q[1], q[2]})) / 255 : 0.0f; }
+    const auto of = [&](size_t i) { return l.deep.empty() ? static_cast<float>(l.px[i]) / 255 : static_cast<float>(l.deep[i]) / 65535 * kRawTop; };
+    for (size_t i = 0; i < least.size(); ++i) least[i] = of(i * 4 + 3) > 0 ? std::min({of(i * 4), of(i * 4 + 1), of(i * 4 + 2)}) : 0.0f;
     least = lowest(std::move(least), l.w, l.h, rad);
     std::vector<float> order = least;
     const size_t top = order.size() - 1 - order.size() / 200;
@@ -406,7 +485,7 @@ RawSource::RawSource(std::vector<uint8_t> rgba, const Rect& at_) : m_at(at_) {
     const float thick = std::max(0.02f, order[top]);
     std::array<double, 3> sum{};
     double hits = 0;
-    for (size_t i = 0; i < least.size(); ++i) if (least[i] >= thick) { for (size_t c = 0; c < 3; ++c) sum[c] += l.px[i * 4 + c] / 255.0; ++hits; }
+    for (size_t i = 0; i < least.size(); ++i) if (least[i] >= thick) { for (size_t c = 0; c < 3; ++c) sum[c] += of(i * 4 + c); ++hits; }
     if (hits <= 0) return;
     for (size_t c = 0; c < 3; ++c) m_air[c] = std::clamp(static_cast<float>(sum[c] / hits), 0.35f, 1.0f);
     const float grey = (m_air[0] + m_air[1] + m_air[2]) / 3;
@@ -427,7 +506,15 @@ std::array<float, 4> RawSource::at(double x, double y, double step) const {
     const auto kx = static_cast<float>(fx - x0), ky = static_cast<float>(fy - y0);
     const auto take = [&](int i, int j, float w) {
         if (w <= 0) return;
-        const uint8_t* p = l.px.data() + (static_cast<size_t>(std::clamp(j, 0, l.h - 1)) * l.w + std::clamp(i, 0, l.w - 1)) * 4;
+        const size_t n_ = (static_cast<size_t>(std::clamp(j, 0, l.h - 1)) * l.w + std::clamp(i, 0, l.w - 1)) * 4;
+        if (!l.deep.empty()) {
+            const uint16_t* p = l.deep.data() + n_;
+            const float a = p[3] / 65535.0f * w;
+            for (size_t c = 0; c < 3; ++c) s[c] += p[c] * (kRawTop / 65535.0f) * a;
+            s[3] += a;
+            return;
+        }
+        const uint8_t* p = l.px.data() + n_;
         const float a = p[3] / 255.0f * w;
         for (size_t c = 0; c < 3; ++c) s[c] += p[c] / 255.0f * a;
         s[3] += a;
@@ -479,6 +566,22 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
         }
     });
 
+    // A camera's file: its light is kept as it was until everything that needs it is done, and only then bent.
+    const RawCamera* camera = from.camera().get();
+    const float top = camera ? kRawTop : 1;
+    std::array<float, 9> relit{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    if (camera && raw.white) {
+        const auto k = rawBalance(*camera, *raw.white);
+        relit = times(camera->toPicture, times({k[0] / camera->balance[0], 0, 0, 0, k[1] / camera->balance[1], 0, 0, 0, k[2] / camera->balance[2]}, inverse(camera->toPicture)));
+        rows(h, [&](int y) {
+            for (size_t i = static_cast<size_t>(y) * w, e = i + static_cast<size_t>(w); i < e; ++i) {
+                const float a = linear(r[i]), q = linear(g[i]), u = linear(b[i]);
+                r[i] = std::min(top, encoded(relit[0] * a + relit[1] * q + relit[2] * u)); g[i] = std::min(top, encoded(relit[3] * a + relit[4] * q + relit[5] * u)); b[i] = std::min(top, encoded(relit[6] * a + relit[7] * q + relit[8] * u));
+            }
+        });
+    }
+    const auto page = [&](float v) { return camera ? camera->bent(v) : v; };  // as it is seen with nothing done to it
+
     // ---- masks: how much of each pixel they hold
     std::vector<const RawMask*> masks;
     for (const RawMask& m : raw.masks) if (m.on && ((!m.values.empty() && m.amount > 0) || &m - raw.masks.data() == show - 1)) masks.push_back(&m);
@@ -523,9 +626,9 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
                         to[i] = 1 - smooth(1 - m.feather, 1.0f + 0.002f, d);
                     } else if (m.kind == "light") {
                         const float s = std::max(0.002f, m.soft);
-                        to[i] = smooth(m.low - s, m.low, lum[i] + 1e-4f) * (1 - smooth(m.high, m.high + s, lum[i] - 1e-4f));
+                        to[i] = smooth(m.low - s, m.low, page(lum[i]) + 1e-4f) * (1 - smooth(m.high, m.high + s, page(lum[i]) - 1e-4f));
                     } else {
-                        const Hsl q = hslOf(r[i], g[i], b[i]);
+                        const Hsl q = hslOf(page(r[i]), page(g[i]), page(b[i]));
                         float dh = std::fabs(q.h - want.h);
                         dh = std::min(dh, 360 - dh) / 180 * std::min(q.s, want.s) * 2.2f;
                         const float d = std::sqrt(dh * dh * 4 + (q.s - want.s) * (q.s - want.s) * 0.4f + (q.l - want.l) * (q.l - want.l));
@@ -586,7 +689,7 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
         rows(h, [&](int y) {
             for (size_t i = static_cast<size_t>(y) * w, e = i + static_cast<size_t>(w); i < e; ++i) {
                 const float green = -(0.2126f * cr[i] + 0.0722f * cb[i]) / 0.7152f;
-                r[i] = std::clamp(calm[i] + cr[i], 0.0f, 1.0f); g[i] = std::clamp(calm[i] + green, 0.0f, 1.0f); b[i] = std::clamp(calm[i] + cb[i], 0.0f, 1.0f);
+                r[i] = std::clamp(calm[i] + cr[i], 0.0f, top); g[i] = std::clamp(calm[i] + green, 0.0f, top); b[i] = std::clamp(calm[i] + cb[i], 0.0f, top);
                 lum[i] = luma(r[i], g[i], b[i]);
             }
         });
@@ -609,7 +712,12 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
 
     // ---- the picture without its detail, at three sizes
     Plane base, mid, fine, coarse, haze;
-    if (uses(&Local::highlights) || uses(&Local::shadows)) base = guided(lum, lum, w, h, std::max(2.0f, across * 0.018f), 0.012f);
+    if (camera) {  // what is dark and what is light goes by the page; how light a place was, by the light
+        if (uses(&Local::highlights) || uses(&Local::shadows)) base = guided(lum, lum, w, h, std::max(2.0f, across * 0.018f), 0.012f);
+        if (uses(&Local::dehaze)) haze = lum;
+        rows(h, [&](int y) { for (size_t i = static_cast<size_t>(y) * w, e = i + static_cast<size_t>(w); i < e; ++i) lum[i] = page(lum[i]); });
+    }
+    if (!camera && (uses(&Local::highlights) || uses(&Local::shadows))) base = guided(lum, lum, w, h, std::max(2.0f, across * 0.018f), 0.012f);
     if (uses(&Local::clarity)) mid = guided(lum, lum, w, h, std::max(2.0f, across * 0.011f), 0.03f);
     if (uses(&Local::texture)) { fine = guided(lum, lum, w, h, std::max(1.0f, 1.2f * px), 0.0004f); coarse = guided(lum, lum, w, h, std::max(1.5f, 7 * px), 0.006f); }
     const std::array<float, 3> air = from.air();
@@ -622,7 +730,7 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
         s.p = lowest(std::move(s.p), s.w, s.h, rad);
         Plane whole_(count);
         rows(h, [&](int y) { for (int x = 0; x < w; ++x) whole_[static_cast<size_t>(y) * w + x] = between(s, (static_cast<float>(x) + 0.5f) / static_cast<float>(by) - 0.5f, (static_cast<float>(y) + 0.5f) / static_cast<float>(by) - 0.5f); });
-        haze = guided(lum, whole_, w, h, std::max(2.0f, across * 0.02f), 0.0015f);
+        haze = guided(camera ? haze : lum, whole_, w, h, std::max(2.0f, across * 0.02f), 0.0015f);
     }
 
     // ---- everything a pixel can do by itself
@@ -704,23 +812,40 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
                 const float before = luma(R, G, B);
                 for (size_t k = 0; k < 3; ++k) *ch[k] = std::max(0.0f, (*ch[k] - air[k]) / t + air[k]);
                 const float lift = 1 + 0.12f * p.dehaze * (1 - much);  // it would come out too dark
-                for (float* v : ch) *v = std::min(1.0f, *v * lift);
+                for (float* v : ch) *v = std::min(top, *v * lift);
                 if (!base.empty() && before > 1e-4f) bl *= luma(R, G, B) / before;
             } else for (size_t k = 0; k < 3; ++k) *ch[k] = mixed(*ch[k], air[k] * 0.92f, -p.dehaze * (0.35f + 0.35f * much));
         }
+        const auto fall = [&] {  // the lens lets less through at its edge
+            const double u = (f.x + (x + 0.5) * step - midX) / half, v = (f.y + (y + 0.5) * step - midY) / half;
+            const auto d = static_cast<float>(std::hypot(u, v) / std::hypot(whole.w / 2.0 / half, whole.h / 2.0 / half));
+            return std::exp2(lens * 2 * std::pow(std::clamp(d, 0.0f, 1.5f), 1.2f + lensMid * 4));
+        };
+        if (camera) {
+            float gain = std::exp2(p.exposure);
+            if (lens != 0) gain *= fall();
+            if (p.highlights != 0 || p.shadows != 0) {  // by the place, and before the light is bent: what was over white comes back
+                bl = page(encoded(linear(bl) * gain));
+                const float hiW = smooth(0.35f, 0.95f, bl), loW = (1 - smooth(0.05f, 0.6f, bl)) * (0.35f + 0.65f * smooth(0.0f, 0.12f, bl));
+                gain *= std::exp2(p.highlights * hiW * (p.highlights < 0 ? 1.7f : 0.7f) + p.shadows * loW * (p.shadows > 0 ? 1.5f : 1.1f));
+            }
+            std::array<float, 3> tinted{gain, gain, gain};
+            if (p.temp != 0 || p.tint != 0) {
+                const float a = std::exp2(p.temp * 0.55f), q = std::exp2(-p.temp * 0.75f), m = std::exp2(-p.tint * 0.4f), y1 = luma(a, m, q);
+                tinted = {gain * a / y1, gain * m / y1, gain * q / y1};
+            }
+            const bool same = tinted[0] == 1 && tinted[1] == 1 && tinted[2] == 1;
+            R = page(same ? R : encoded(linear(R) * tinted[0])); G = page(same ? G : encoded(linear(G) * tinted[1])); B = page(same ? B : encoded(linear(B) * tinted[2]));
+        }
         // Light as it was before it was encoded.
-        if (!plainLook) {
+        if (!plainLook && !camera) {
             float lr = linear(R), lg = linear(G), lb = linear(B);
             if (p.temp != 0 || p.tint != 0) {
                 const float a = std::exp2(p.temp * 0.55f), q = std::exp2(-p.temp * 0.75f), m = std::exp2(-p.tint * 0.4f), y0 = luma(1, 1, 1), y1 = luma(a, m, q);
                 lr *= a * y0 / y1; lg *= m * y0 / y1; lb *= q * y0 / y1;
             }
             float gain = std::exp2(p.exposure);
-            if (lens != 0) {
-                const double u = (f.x + (x + 0.5) * step - midX) / half, v = (f.y + (y + 0.5) * step - midY) / half;
-                const auto d = static_cast<float>(std::hypot(u, v) / std::hypot(whole.w / 2.0 / half, whole.h / 2.0 / half));
-                gain *= std::exp2(lens * 2 * std::pow(std::clamp(d, 0.0f, 1.5f), 1.2f + lensMid * 4));
-            }
+            if (lens != 0) gain *= fall();
             if (gain != 1) {
                 const float hi = std::max({lr, lg, lb});
                 if (hi > 0) {
@@ -732,7 +857,7 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
             }
             R = encoded(lr); G = encoded(lg); B = encoded(lb);
         }
-        if (p.highlights != 0 || p.shadows != 0) {  // by the place a pixel is in, not by the pixel: so its detail stays
+        if (!camera && (p.highlights != 0 || p.shadows != 0)) {  // by the place a pixel is in, not by the pixel: so its detail stays
             const float hiW = smooth(0.35f, 0.95f, bl), loW = (1 - smooth(0.05f, 0.6f, bl)) * (0.35f + 0.65f * smooth(0.0f, 0.12f, bl));
             const float ev = p.highlights * hiW * (p.highlights < 0 ? 0.85f : 0.55f) + p.shadows * loW * (p.shadows > 0 ? 0.85f : 0.7f), k = std::exp2(ev);
             const float hi = std::max({R, G, B}), to = k > 1 && hi > 0.5f ? exposed(hi, k) / std::max(hi, 1e-4f) : k;

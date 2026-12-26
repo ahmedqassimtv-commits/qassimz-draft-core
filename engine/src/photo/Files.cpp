@@ -29,6 +29,7 @@
 #include "qd/photo/CubeProfile.h"
 #include "qd/photo/EffectsPsd.h"
 #include "qd/photo/Pattern.h"
+#include "qd/photo/RawFile.h"
 #include "qd/project/Package.h"
 #include "qd/text/Text.h"
 
@@ -936,6 +937,24 @@ Result<Opened> openFile(const std::string& path) {
     const std::string e = extensionOf(path);
     if (e == ".ftd") return openFtd(path);
     if (e == ".psd" || e == ".psb") return openPsd(path);
+    if (isCameraFile(path)) {  // as the Raw window opens it, with nothing changed there
+        auto from = openCamera(path);
+        if (!from) return from.error();
+        const Rect a = from->area();
+        Raw raw;
+        raw.set("sharpen", kRawSharpen);
+        raw.set("colourNoise", kRawColourNoise);
+        auto ink = std::make_shared<Raster>();
+        ink->write(a, develop(raw, *from, {0, 0, 1, a.w, a.h}).data());
+        Opened out;
+        out.state.width = a.w;
+        out.state.height = a.h;
+        Layer l;
+        l.name = stemOf(path);
+        l.pixels = std::move(ink);
+        out.state.layers.push_back(std::move(l));
+        return out;
+    }
     auto reader = openMediaReader(path);
     if (!reader) return reader.error();
     auto frame = (*reader)->videoFrame(Rational(0, 1));

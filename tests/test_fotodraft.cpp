@@ -23,6 +23,7 @@
 #include "draftui/Assets.h"
 #include "draftui/Motion.h"
 #include "plugin_file.h"
+#include "raw_file.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -781,6 +782,29 @@ FTEST(fotodraft_raw_mends_masks_in_parts_and_has_profiles) {
     FCHECK(s.run(R"([["press","raw:page:presets"],["press","raw:presets:Color"],["press","raw:ready:5"],["pull","raw:presets.amount",-30,0],["press","raw:page:crop"],["press","raw:up:guided"]])").empty());
     FCHECK(drag(0.2, 0.2, 0.18, 0.8) && drag(0.8, 0.2, 0.83, 0.8) && s.run(R"([["press","raw:fit"],["press","raw:guides.none"],["press","raw:page:versions"],["press","raw:version:0"],["press","raw:ok"]])").empty());
     FCHECK(e.info().at("history").asArray().back().asString() == "Raw Develop" && s.run(R"([["act","filter.raw"],["press","raw:page:versions"],["press","raw:version:0"],["key","Escape"]])").empty());
+}
+FTEST(fotodraft_a_cameras_file_opens_in_the_raw_window) {
+    const Folder f("fotodraft-raw-file");
+    const std::string at = f.file("shot.dng"), beside = at + ".fdraw";
+    { const auto b = raw_file::dng(raw_file::sensor(240, 160, [](int x, int y) { return std::array{x / 160.0, y / 160.0, 0.3}; }), raw_file::How::Jpeg); std::ofstream(at, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size())); }
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    const std::string open = "[[\"open\",\"" + Json(at).dump(0).substr(1, Json(at).dump(0).size() - 2) + "\"]]";
+    // With nothing else open: the window is there, with its light in kelvin, and Cancel leaves nothing behind.
+    FCHECK(s.run(open.c_str()).empty() && e.offers("raw:kelvin.s") && e.offers("raw:done") && !e.offers("raw:temp.s"));
+    FCHECK(s.run(R"([["pull","raw:kelvin.s",40,0],["press","raw:cancel"]])").empty() && !e.offers("raw:kelvin.s") && !std::filesystem::exists(beside));
+    // Done keeps what was done beside the file; Open makes a picture of it.
+    FCHECK(s.run(open.c_str()).empty() && s.run(R"([["press","raw:balance"],["press","menu:0:2"],["pull","raw:exposure.s",30,0],["press","raw:done"]])").empty() && std::filesystem::exists(beside));
+    std::ifstream in(beside, std::ios::binary);
+    auto kept = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+    FCHECK(kept.ok() && kept->at("raw").at("white").at("kelvin").asNumber() == 5500 && kept->at("raw").at("values").at("exposure").asNumber() > 0.2);
+    FCHECK(s.run(open.c_str()).empty() && s.run(R"([["press","raw:page:versions"],["press","raw:page:edit"],["key","I"],["press","raw:auto"],["press","raw:ok"]])").empty());
+    FCHECK(e.info().at("width").asNumber() == 240 && e.info().at("layers").asArray()[0].at("name").asString() == "Background" && e.info().at("history").size() == 1);
+    // One that cannot be read says so.
+    const std::string bad = f.file("bad.nef");
+    { std::ofstream out(bad, std::ios::binary); out << std::string(4000, 'x'); }
+    FCHECK(!s.run(("[[\"open\",\"" + Json(bad).dump(0).substr(1, Json(bad).dump(0).size() - 2) + "\"]]").c_str()).empty() && !e.offers("raw:ok"));
 }
 FTEST(fotodraft_plugins_stand_in_the_filter_menu) {
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / "fotodraft-plugin-test";
