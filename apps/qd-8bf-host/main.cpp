@@ -117,13 +117,13 @@ void prepare(const Json& j) {
     const Mem parameters = r.parameters;  // the plug-in's own, from the last time
     r = {};
     r.parameters = parameters;
-    const auto small = [](int v) { return static_cast<std::int16_t>(std::clamp(v, -32768, 32767)); };
+    const auto short_ = [](int v) { return static_cast<std::int16_t>(std::clamp(v, -32768, 32767)); };
     const auto& f = j.at("filter").asArray();
     const auto n = [](const Json& v) { return static_cast<int>(v.asNumber()); };
     r.aborted = aborted;
     r.progress = progress;
-    r.imageSize = r.wholeSize = {small(g_work.h), small(g_work.w)};
-    if (f.size() == 4) r.filterRect = {small(n(f[1])), small(n(f[0])), small(n(f[1]) + n(f[3])), small(n(f[0]) + n(f[2]))};
+    r.imageSize = r.wholeSize = {short_(g_work.h), short_(g_work.w)};
+    if (f.size() == 4) r.filterRect = {short_(n(f[1])), short_(n(f[0])), short_(n(f[1]) + n(f[3])), short_(n(f[0]) + n(f[2]))};
     r.maxSpace = r.bufferSpace = space();
     const Shown& s = shown();
     for (int i = 0; i < 3; ++i) { r.foreColour[i] = s.fore[i]; r.backColour[i] = s.back[i]; }
@@ -166,8 +166,8 @@ void prepare(const Json& j) {
     r.inPlaneBytes = r.outPlaneBytes = 1;
     r.images = &kImages;
     r.properties = &kProperties;
-    r.inTileHeight = r.absTileHeight = r.outTileHeight = r.maskTileHeight = small(std::min(g_work.h, 1024));
-    r.inTileWidth = r.absTileWidth = r.outTileWidth = r.maskTileWidth = small(std::min(g_work.w, 1024));
+    r.inTileHeight = r.absTileHeight = r.outTileHeight = r.maskTileHeight = short_(std::min(g_work.h, 1024));
+    r.inTileWidth = r.absTileWidth = r.outTileWidth = r.maskTileWidth = short_(std::min(g_work.w, 1024));
     const bool silent = j.at("silent").asBool();
     g_recorded.play = silent ? 0 : 1;
     g_recorded.record = silent ? 2 : 0;
