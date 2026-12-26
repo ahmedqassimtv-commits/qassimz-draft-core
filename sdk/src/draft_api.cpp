@@ -5402,6 +5402,11 @@ void qd_set_ripple_markers(qd_project* p, int on) {
     if (p) p->editor->setRippleMarkers(on != 0);
 }
 
+void qd_set_ripple_overlap(qd_project* p, int how) {
+    using How = Editor::RippleOverlap;
+    if (p) p->editor->setRippleOverlap(how == 1 ? How::Shift : how == 2 ? How::Cut : How::Keep);
+}
+
 void qd_set_linked_selection(qd_project* p, int on) {
     try {
     if (p) p->editor->setLinkedSelection(on != 0);

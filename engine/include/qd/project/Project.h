@@ -369,6 +369,12 @@ public:
     void setNativeSize(bool on) { m_nativeSize = on; }
     void setRippleMarkers(bool on) { m_rippleMarkers = on; }
     bool rippleMarkers() const { return m_rippleMarkers; }
+    // What a ripple trim does to a clip that lies across the trim on a track that only follows for sync: Keep leaves it
+    // whole (a trim that would pull it out of sync is refused, one that makes room cuts it there); Shift moves it whole
+    // with what comes after; Cut gives it an edit at the trim and trims it there by as much, so both sides stay in sync.
+    enum class RippleOverlap { Keep, Shift, Cut };
+    void setRippleOverlap(RippleOverlap how) { m_rippleOverlap = how; }
+    RippleOverlap rippleOverlap() const { return m_rippleOverlap; }
     // Linked selection (Premiere's toggle, on by default): linked clips move, trim, split and delete together.
     void setLinkedSelection(bool on) { m_linkedSelection = on; }
     bool linkedSelection() const { return m_linkedSelection; }
@@ -537,6 +543,7 @@ private:
     UndoStack m_history;
     bool m_linkedSelection = true;
     bool m_rippleMarkers = false;
+    RippleOverlap m_rippleOverlap = RippleOverlap::Keep;
     bool m_nativeSize = false;
     void sizeNew(const Sequence& seq, Clip& clip);
 };

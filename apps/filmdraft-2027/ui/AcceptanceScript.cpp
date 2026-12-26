@@ -240,7 +240,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const double frames = nump(prm, "frames", 0);
         if (frames == 0) return "clip.trim: frames is 0";
         const int edge = int(nump(prm, "side", 1));
-        if (qd_clip_ripple_trim(m_project, m_seq, clip, edge, frames / std::max(1.0, m_fps)) != 1)
+        if (rippleClip(clip, edge, frames / std::max(1.0, m_fps)) != 1)
             return "clip.trim: " + std::string(qd_last_error());
         edited();
     } else if (name == "transition.add") {

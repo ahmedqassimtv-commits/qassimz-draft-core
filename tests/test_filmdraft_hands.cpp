@@ -3656,6 +3656,58 @@ FTEST(filmdraft_panels_have_their_own_options) {
     d.paint();
 }
 
+// Preferences > Trim: what a ripple trim does to a title that lies across it, how far the outer buttons go, and what the
+// loop goes round.
+FTEST(filmdraft_trim_preferences_do_what_they_say) {
+    Desk d("fd_hand_trimPrefs");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto prefs = [&](const std::string& text) {
+        std::ofstream(fs::path(d.host.settingsDir()) / "preferences.json") << "{\"General/First run\": \"done\"" << text << "}";
+        d.ed.reloadPrefsForTests();
+        d.paint();
+    };
+    const char* g = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+    const qd_id over = qd_track_add(p, d.seq, QD_TRACK_VIDEO), title = qd_clip_add_generator(p, d.seq, over, g, 1.0, 2.0, "Title");
+    FCHECK(over && title);
+    prefs("");
+    d.ed.refreshForTests();
+    d.ed.seekForTests(2);
+    d.ed.command("Trim Edit");
+    d.paint();
+    FCHECK(d.ed.trimModeOn());
+    d.ed.trimForTests(-5, 0);  // nothing chosen: the trim would pull the title out of sync
+    FCHECK(is(d.at(d.a), 0, 2) && is(d.at(title), 1, 2));
+    prefs(R"(, "Trim/Shift clips that overlap the trim point during ripple trimming": true)");
+    d.ed.trimForTests(-5, 0);
+    FCHECK(is(d.at(d.a), 0, 1.8) && is(d.at(d.b), 1.8, 2) && is(d.at(title), 0.8, 2));
+    d.ed.key('Z', kCtrl);
+    prefs(R"(, "Trim/Ripple trim adds edits to keep both sides of the trim in sync": true)");
+    d.ed.trimForTests(-5, 0);
+    FCHECK(is(d.at(d.a), 0, 1.8) && is(d.at(d.b), 1.8, 2) && is(d.at(title), 1, 0.8));  // the rest of it is a clip of its own
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK(is(d.at(d.a), 0, 2) && is(d.at(title), 1, 2));
+
+    // the outer buttons go by the large trim offset
+    prefs(R"(, "Trim/Large trim offset": "10", "Trim/Shift clips that overlap the trim point during ripple trimming": true)");
+    const auto [x, y] = d.spot("trim:+10");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    FCHECK(is(d.at(d.a), 0, 2.4) && is(d.at(title), 1.4, 2));
+    d.ed.key('Z', kCtrl);
+    d.paint();
+
+    // the loop goes round the edit, or round the playhead
+    d.ed.seekForTests(3.5);
+    const std::string rolls = R"(, "Playback/Preroll": "1", "Playback/Postroll": "1")";
+    prefs(rolls);
+    FCHECK(near(d.ed.trimLoopForTests().first, 1) && near(d.ed.trimLoopForTests().second, 3));
+    prefs(rolls + R"(, "Trim/Playhead position determines Trim Monitor loop playback": true)");
+    FCHECK(near(d.ed.trimLoopForTests().first, 2.5) && near(d.ed.trimLoopForTests().second, 4.5));
+}
+
 // Shift on a track's lock, sync lock, eye or mute does it for every track of its kind, in one step.
 FTEST(filmdraft_shift_sets_every_track_of_a_kind) {
     Desk d("fd_hand_allTracks");

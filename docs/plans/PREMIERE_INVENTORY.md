@@ -16,8 +16,8 @@
 | 3 | Extract كان بيسيب علامات الجزء المقصوص ويزحلقها على مكان القص | اتصلح |
 | 4 | `Ctrl+Alt+R` و`Ctrl+Alt+E` مكتوبين في القائمة ومش شغالين، ومفاتيح ترتيب الطبقات والترجمة ناقصة | اتصلح |
 | 5 | Multi-camera: كان بيطلع من غير صوت، والكليب بصوته بيتعد زاويتين، والزوايا بتبدأ مع بعض بس | اتصلح: مزامنة بالبداية والنهاية والعلامة والصوت، وصوت الكاميرا الأولى أو كله |
-| 6 | تلات اختيارات ناقصة في تفضيلات القص (تحت) | الجاي |
-| 7 | مفاتيح لوحة لوحدها (نفس المفتاح بمعنى تاني حسب اللوحة) | |
+| 6 | تلات اختيارات ناقصة في تفضيلات القص، وزراير Trim Mode كانت ثابتة على 5 إطارات أيًا كان Large Trim Offset | اتصلح |
+| 7 | مفاتيح لوحة لوحدها (نفس المفتاح بمعنى تاني حسب اللوحة) | الجاي |
 | 8 | Render and Replace، وExtract Audio، وفك الستيريو لمونو | |
 | 9 | عناصر جاهزة: Black Video، وColor Matte، وBars and Tone، وعدّ البداية، وفيديو شفاف | |
 | 10 | بحث واستبدال في النص المفرّغ والترجمة | |
@@ -26,7 +26,7 @@
 
 | الصفحة | السلوك | عندنا |
 |---|---|---|
-| `work-with-clips-on-the-timeline-using-track-targeting/using-track-targeting-to-control-timeline-edits` | Match Frame من أعلى تراك مستهدف | ≠ ← ✔ اتأكد بـ `edit_replace_relink_snap_match_frame` و`filmdraft2027_keyboard_shortcuts_are_one_table` |
+| `work-with-clips-on-the-timeline-using-track-targeting/using-track-targeting-to-control-timeline-edits` | Match Frame من أعلى تراك مستهدف (درس 54 في الكورس بيقول نفس الكلام: المتحدد الأول وبعده أعلى تراك مستهدف) | ≠ ← ✔ اتأكد بـ `edit_replace_relink_snap_match_frame` و`filmdraft2027_keyboard_shortcuts_are_one_table` |
 | نفس الصفحة | اللصق على أوطى تراك مستهدف | ✔ اتأكد بـ `Editor::pasteClips` |
 | `edit-projects/change-clip-sequence/sync-lock-to-prevent-changes`، `.../track-lock-to-prevent-changes`، `.../edit-track-appearance/exclude-tracks-in-a-sequence` | Shift مع الزر لكل تراكات النوع | ≠ ← ✔ اتأكد بـ `filmdraft_shift_sets_every_track_of_a_kind` |
 | `edit-projects/trim-clips/perform-ripple-edits/control-how-sequence-markers-behave-during-ripple-edits` | Extract بيمسح علامات الجزء المقصوص، أيًا كان Ripple Sequence Markers | ≠ ← ✔ اتأكد بـ `edit_extract_takes_the_markers_of_its_range` |
@@ -39,7 +39,8 @@
 | `about-trim-mode/*` | Trim Mode بصورتين وعدّادين | ✔؛ ؟ مدة ما قبل وما بعد القطع في التشغيل المتكرر |
 | `perform-j-k-l-dynamic-trimming-in-trim-mode/jkl-dynamic-trimming` | القص بـ J وK وL | ؟ |
 | `trim-preferences/trim-preferences-in-adobe-premiere` | Large Trim Offset، واختيار Roll وRipple بأداة التحديد | ✔ في التفضيلات |
-| نفس الصفحة | Shift clips that overlap، وRipple trim adds edits، وتشغيل حسب رأس التشغيل | ○ التلاتة |
+| نفس الصفحة | Shift clips that overlap، وRipple trim adds edits، وتشغيل حسب رأس التشغيل | ○ ← ✔ التلاتة، اتأكد بـ `edit_ripple_trim_moves_or_cuts_what_lies_across_it` و`filmdraft_trim_preferences_do_what_they_say`. الصفحة ما بتقولش إيه اللي يحصل لو الاتنين الأولانيين متعلّمين مع بعض: عندنا القطع بيكسب |
+| نفس الصفحة | الزرار الكبير في Trim Mode بيتحرك بعدد الإطارات المكتوب في التفضيلات | ≠ ← ✔ اتأكد بـ `filmdraft_trim_preferences_do_what_they_say` |
 | `edit-projects/change-clip-sequence/find-clips-in-a-sequence` | أماكن استخدام الكليب من لوحة المشروع | ؟ |
 | `edit-projects/trim-clips/track-trimming-actions-in-the-history-panel` | كل قص خطوة لوحدها في History | ؟ |
 
@@ -108,6 +109,7 @@
 | `edit-projects/set-up-multi-camera-sequences-for-editing/create-a-multi-camera-source-sequence` | المزامنة بـ In أو Out أو التايم كود أو الصوت أو علامة | ≠ ← ✔ اتأكد بـ `filmdraft2027_multicam_lines_up_by_sound_and_is_heard`؛ ○ التايم كود |
 | نفس الصفحة | صوت الكاميرا الأولى، أو كله، أو يتبدل مع الصورة؛ وتقديم الصوت بإطارات | ≠ ← ✔ الأولى أو كله؛ ○ يتبدل مع الصورة، وتقديم الصوت |
 | نفس الصفحة | أسماء الكاميرات بالعد أو التراك أو الكليب | ✔ |
+| نفس الصفحة، وصورة حوار الإنشاء في درس 61 من الكورس | في الحوار نفسه: التايم كود (بتجاهل الساعات أو من غيره)، وتقديم الصوت بإطارات، وإعداد التسلسل، ونقل المصادر لصندوق لوحدهم | ○ الأربعة |
 | `edit-projects/set-up-multi-camera-sequences-for-editing/create-and-edit-a-multi-camera-target-sequence` | التبديل بالأرقام وقت التشغيل | ✔ |
 | `edit-projects/set-up-multi-camera-sequences-for-editing/change-the-order-of-cameras-in-source-and-program-monitors` | Edit Cameras: ترتيب وإيقاف | ○ |
 

@@ -591,6 +591,9 @@ QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
 QD_API void qd_set_linked_selection(qd_project* p, int on);
 /* Ripple Sequence Markers (off by default): an edit that moves what comes after it moves the sequence markers too. */
 QD_API void qd_set_ripple_markers(qd_project* p, int on);
+/* A clip that lies across a ripple trim on another sync-locked track: 0 stays whole, and a trim that would pull it out of
+ * sync is refused (the default); 1 moves whole with what comes after; 2 gets an edit there and is trimmed by as much. */
+QD_API void qd_set_ripple_overlap(qd_project* p, int how);
 /* Pictures put on the timeline from now on: fitted to the frame (0), or in their own size (1). */
 /* Responsive Design: the seconds at a graphic's start and end that keep their time when its length changes; the keyframes
  * between them are stretched. clip.get gives them as "intro" and "outro". */
