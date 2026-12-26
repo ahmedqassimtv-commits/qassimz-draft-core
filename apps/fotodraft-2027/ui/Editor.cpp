@@ -96,6 +96,7 @@ bool Editor::load(std::string& error) {
     }
     workspace("Essentials");
     recall();
+    recallBrushes();
     customise();
     setTheme(setting("interface.theme"), setting("interface.accent"));
     qd_photo_use_card(turnedOn("performance.card"));
@@ -643,6 +644,7 @@ void Editor::act(const std::string& ui, const Json& args) {
         if (m_flyout == panel) m_flyout.clear();
         remind();
     }
+    else if (ui.rfind("brush.", 0) == 0) brushAct(ui.substr(6));
     else if (ui.rfind("panel.", 0) == 0) {
         show(ui.substr(6), true);
     }
@@ -713,6 +715,11 @@ void Editor::mouseDown(const Mouse& m) {
     if (!m_popups.empty() && (!h || h->id.rfind("menu", 0) != 0)) {
         closeMenus();
         return;  // the click only closes the menu
+    }
+    if (m_picker && (!h || (!h->id.starts_with("picker") && h->id != "opt:tip"))) {  // a press beside it closes it, and on the picture does no more
+        m_picker.reset();
+        redraw();
+        if (!h || h->id == "view") return;
     }
     if (!h) return;
     m_held = *h;
@@ -875,7 +882,8 @@ bool Editor::key(int vk, unsigned mods) {
     }
     if (vk == kEnter && (m_box || m_crop || !m_polygon.empty())) { finishTool(true); return true; }
     if (vk == kEsc) {
-        if (m_box || m_crop || !m_polygon.empty()) finishTool(false);
+        if (m_picker) m_picker.reset();
+        else if (m_box || m_crop || !m_polygon.empty()) finishTool(false);
         else if (m_drag.on) m_drag = {};
         else if (m_screen) setScreen(0);
         redraw();
@@ -912,6 +920,7 @@ bool Editor::key(int vk, unsigned mods) {
         redraw();
         return true;
     }
+    if ((vk == 0xBC || vk == 0xBE) && brushes(m_tool)) { brushAct(vk == 0xBC ? "previous" : "next"); return true; }  // , and .
     if (vk >= '0' && vk <= '9') {
         const float v = vk == '0' ? 100.0f : static_cast<float>(vk - '0') * 10;
         const Tool* t = m_spec.tool(m_tool);
@@ -1001,6 +1010,7 @@ void Editor::tick(double ms) {
 
 void Editor::beat() {
     ++m_ticks;
+    if (m_drag.on && m_ticks % 2 == 0 && brushes(m_drag.tool) && photo() && brushAt("buildUp").asBool()) { qd_photo_stroke_hold(photo()); m_stale = true; redraw(); }
     if (m_keepIn > 0 && --m_keepIn == 0) keep();
     if (const double every = settingNumber("file.recovery") * 60000; every > 0 && m_clock - m_safeAt > every && !m_drag.on && !m_box && !m_form && !m_style) { m_safeAt = m_clock; keepSafe(); }
     if (m_toastLeft > 0 && --m_toastLeft == 0) {

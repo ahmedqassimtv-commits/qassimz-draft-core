@@ -139,6 +139,7 @@ std::vector<BrushTipPtr> ours() {
         const float t = std::clamp((0.95f - v) / 1.9f, 0.0f, 1.0f), mid = -0.35f + 0.75f * t * t, half = 0.085f * std::pow(1 - t, 0.7f);
         return v > 0.95f || v < -0.95f ? 0.0f : std::clamp((half - std::fabs(u - mid)) * 60 + 0.5f, 0.0f, 1.0f) * (0.7f + 0.3f * t);
     });
+    add("block", "Block", 16, [](float, float, int, int) { return 1.0f; });
     add("flat", "Flat", 128, [&](float u, float v, int, int) { return std::clamp((0.96f - std::fabs(u)) * 60, 0.0f, 1.0f) * std::clamp((0.2f - std::fabs(v)) * 60, 0.0f, 1.0f); });
     return list;
 }

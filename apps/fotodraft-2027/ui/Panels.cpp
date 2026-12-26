@@ -600,6 +600,23 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         Row k;
         k.label = "History Options\u2026"; k.ui = "app.preferences"; k.args = object({{"page", Json("Performance")}});
         rows.push_back(k);
+    } else if (panel == "brushes" || panel == "brushSettings") {
+        const auto one = [&](const char* label, const char* ui, bool chosen = false, const char* check = "") { Row k; k.label = label; k.ui = ui; k.check = check; if (chosen && m_brushAt < 0) k.later = "Choose a brush first"; rows.push_back(k); };
+        one("New Brush Preset\u2026", "brush.new");
+        one("New Brush Group\u2026", "brush.group", true);
+        line();
+        one("Rename Brush\u2026", "brush.rename", true);
+        one("Delete Brush\u2026", "brush.delete", true);
+        line();
+        one("Brush Stroke", "brush.preview", false, turnedOn("brushes.stroke") ? "on" : "");
+        line();
+        one("Restore Default Brushes\u2026", "brush.restore");
+        one("Import Brushes\u2026", "brush.import");
+        one("Export Brushes\u2026", "brush.export");
+        line();
+        Row k;
+        k.label = panel == "brushes" ? "Brush Settings" : "Brushes"; k.ui = panel == "brushes" ? "panel.brushSettings" : "panel.brushes";
+        rows.push_back(k);
     } else if (panel == "color") {
         const bool numbers = turnedOn("color.fields");
         Row cube, fields;

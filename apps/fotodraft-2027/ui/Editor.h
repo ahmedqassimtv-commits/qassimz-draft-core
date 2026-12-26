@@ -48,6 +48,7 @@ struct Mouse {
     int button = 0;  // 0 left, 1 right, 2 middle
     bool twice = false;
     float pressure = 1;
+    float tilt = 0, leaning = 0, turn = 0;  // of a pen: 0 upright .. 1 lying, which way it leans, round its own axis
 };
 struct Pixels {
     int width = 0, height = 0;
@@ -63,6 +64,7 @@ public:
     virtual void setTitle(const std::string& title) = 0;
     virtual std::string openFile() = 0;                                                            // "" = cancelled
     virtual std::string openTable() { return {}; }  // a .cube file
+    virtual std::string openBrushes() { return {}; }  // an .abr file
     virtual std::string saveFile(const std::string& name, const std::string& extension) = 0;       // extension: "ftd"
     virtual int ask(const std::string& text, const std::vector<std::string>& answers) = 0;         // the answer's index, -1 = closed
     virtual void setClipboard(const Pixels& p) = 0;
@@ -511,7 +513,29 @@ private:
     int handleAt(float x, float y) const;  // 0..7 round the box from the top left, 8 inside, 9 near outside, -1 away
     std::array<std::array<float, 2>, 4> boxOnScreen() const;
     void pick(double x, double y, bool back);
-    std::string brushJson() const;
+    // ---- brushes (Brushes.cpp)
+    static bool brushes(std::string_view tool);     // the tools that paint with the chosen brush
+    qd::Json brushNow(std::string_view tool) const;  // the brush as it paints now, for the engine
+    void brushSet(const std::string& key, qd::Json value);  // "sizes.jitter" is one inside another
+    const qd::Json& brushAt(const std::string& key) const;
+    void takeBrush(std::size_t i);
+    void recallBrushes();
+    void keepBrushes();
+    bool importBrushes(const std::string& path);
+    void nameBrush(const std::string& title, const std::string& now, std::function<void(const std::string&)> done);
+    void brushAct(const std::string& what);
+    void brushPicture(const qd::Json& brush, bool mark, const Rect& r);
+    void brushList(const Rect& r, const std::string& id, float& at);
+    void brushSize(const Rect& r, const std::string& id);
+    void drawBrushes(const Rect& r);
+    void angleBox(const std::string& id, const Rect& r, double angle, double round, std::function<void(double, double, bool)> set);
+    void drawBrushSettings(const Rect& r);
+    void openPicker(float x, float y);
+    void drawPicker();
+    void foldMenu(float x, float y);
+    void smoothMenu(float x, float y);
+    void drawFolds();
+    bool drawTip(float mx, float my);
 
     Host& m_host;
     Paths m_paths;
@@ -551,6 +575,7 @@ private:
     qd::Json m_info;
     std::vector<LayerRow> m_rows;
     std::uint64_t m_serial = 0;
+    struct BrushRow { std::string name, group; qd::Json brush; };
     struct Thumb { std::uint64_t serial = 0; Pixels px; };
     std::map<std::pair<std::uint32_t, bool>, Thumb> m_thumbs;
     std::vector<Recent> m_recent;
@@ -619,6 +644,16 @@ private:
     std::map<std::string, std::string> m_adjustPart;  // which range or channel of an adjustment the panel shows
     float m_layerScroll = 0, m_propScroll = 0, m_historyScroll = 0;
 
+    qd::Json m_brush;                    // the brush in the hand, but for its size, hardness, opacity and flow (m_opt)
+    std::vector<BrushRow> m_brushes;
+    int m_brushAt = -1, m_brushMade = 0;
+    std::string m_brushFind, m_brushPage, m_outlineOf;
+    std::vector<std::string> m_brushFolded;
+    float m_brushScroll = 0, m_pickScroll = 0, m_brushPageScroll = 0, m_tipScroll = 0;
+    std::map<std::string, Pixels> m_brushPictures;  // one byte a pixel: how much it covers
+    Pixels m_outline;
+    std::optional<Rect> m_picker;
+
     std::string m_tool = "move";
     std::map<int, std::string> m_groupTool;  // the tool each group shows
     bool m_space = false;
@@ -634,6 +669,7 @@ private:
         float across = 1, down = 1;
         float cropW = 1080, cropH = 1080, cropPpi = 72;  // Crop to a size
         std::string cropFill = "clear";                  // what the page gets where it grows: clear | back
+        std::string eraser = "brush";  // brush | pencil | block
         std::string mode = "new", family = "Vazirmatn", align = "start";
         int weight = 400;
     } m_opt;

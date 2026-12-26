@@ -280,7 +280,9 @@ void Editor::paint(Canvas& c, float w, float h) {
         if (std::ranges::any_of(m_groups, [](const Group& k) { return k.open && k.icons; })) {
             drawStrip({right - S::strip, y, S::strip, bottom});
             right -= S::strip + g;
-            m_flyRect = {right - m_dockW, y, m_dockW, std::min(bottom, 420.0f)};
+            const bool brush = m_flyout.starts_with("brush");
+            const float wide = brush ? std::max(m_dockW, 392.0f) : m_dockW;
+            m_flyRect = {right - wide, y, wide, std::min(bottom, brush ? 640.0f : 420.0f)};
         } else m_flyout.clear();
     }
     if (alone) {
@@ -296,6 +298,8 @@ void Editor::paint(Canvas& c, float w, float h) {
         m_painter.place(1, 0);
         if (m_panels && m_dockOn && !home) drawFlyout();
     }
+    if (home || m_docs.empty()) m_picker.reset();
+    drawPicker();
     drawTabDrag();
     drawStyle();
     drawForm();
@@ -517,7 +521,7 @@ void Editor::drawOptions(const Rect& r) {
         return;
     }
     const std::string& id = m_tool;
-    const bool brush = id == "brush" || id == "eraser" || id == "stamp", local = id == "blur" || id == "sharpen" || id == "dodge" || id == "burn" || id == "sponge";
+    const bool brush = brushes(id), local = id == "blur" || id == "sharpen" || id == "dodge" || id == "burn" || id == "sponge";
     if (id == "marquee" || id == "ellipseMarquee" || id == "lasso" || id == "polygonLasso" || id == "wand") {
         for (const auto& [mode, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"new", "sel-new", "New selection"}, {"add", "sel-add", "Add to the selection (Shift)"}, {"subtract", "sel-sub", "Take away from it (Alt)"}, {"intersect", "sel-int", "Keep only what both hold (Shift+Alt)"}})
             ic(std::string("mode.") + mode, name, tip, [this, m = std::string(mode)] { m_opt.mode = m; }, m_opt.mode == mode);
@@ -562,33 +566,79 @@ void Editor::drawOptions(const Rect& r) {
         rule();
         btn("transform", "Free Transform", [this] { act("edit.transform"); });
     } else if (brush || local) {
-        if (fits(44)) {  // the tip as it is, and the ones people reach for
-            const Rect b{x, y, 40, h};
-            lit(b, kSmall.radius, "opt:tip");
-            const float d = std::clamp(m_opt.size / 6, 4.0f, 16.0f);
-            for (int i = 0; i < 4; ++i) { const float k = 1 - (1 - m_opt.hardness / 100) * 0.22f * static_cast<float>(i); Color c = m_painter.tone(C::text); c.rgba = (c.rgba & ~0xFFu) | (i ? 0x50u : 0x70u); const Painter::Plain plain(m_painter); m_c->fillRoundRect({b.x + 12 - d * k / 2, b.y + h / 2 - d * k / 2, d * k, d * k}, d * k / 2, c); }
-            icon("chevron-down", {b.x + 26, b.y + 9, 8, 8}, C::textMuted);
+        if (fits(54)) {  // the tip and its size; pressed, every brush there is
+            const Rect b{x, y, 50, h};
+            const bool open = m_picker.has_value();
+            if (open) m_c->fillRoundRect(b, kSmall.radius, ControlInk::groundOver); else lit(b, kSmall.radius, "opt:tip");
+            qd::Json shown = m_brush.isObject() ? m_brush : object({{"size", Json(1)}});
+            shown["size"] = Json(std::clamp(m_opt.size / 5, 5.0f, 16.0f));
+            shown["hardness"] = Json(local ? 0.0 : m_opt.hardness / 100.0);
+            if (local) shown["tip"] = Json("");
+            m_brushMade = 0;
+            brushPicture(shown, true, {b.x + 8, b.y + 1, 16, 16});
+            text(std::to_string(static_cast<int>(std::lround(m_opt.size))), {b.x + 1, b.y + 16, 30, 11}, 10, C::textMuted, 400, 1);
+            icon("chevron-down", {b.right() - 14, b.y + 9, 8, 8}, C::textMuted);
             Hit& tip = hit(b, "opt:tip");
-            tip.tip = "Brush presets";
-            tip.down = [this, b](const Mouse&) {
-                std::vector<Row> rows;
-                for (const auto& [n, size, hard] : std::initializer_list<std::tuple<const char*, int, int>>{{"Soft Round", 0, 0}, {"Hard Round", 0, 100}, {"", 0, 0}, {"Soft 13", 13, 0}, {"Soft 30", 30, 0}, {"Soft 100", 100, 0}, {"Soft 300", 300, 0}, {"", 0, 0}, {"Hard 5", 5, 100}, {"Hard 13", 13, 100}, {"Hard 30", 30, 100}, {"Hard 100", 100, 100}}) {
-                    Row k;
-                    if (!*n) k.separator = true;
-                    k.label = n;
-                    k.args = object({{"size", Json(size)}, {"hard", Json(hard)}});
-                    rows.push_back(k);
-                }
-                openMenu(rows, b.x, b.bottom() + 4, [this](const Row& k) { if (const double s = k.args.at("size").asNumber(); s > 0) m_opt.size = static_cast<float>(s); m_opt.hardness = static_cast<float>(k.args.at("hard").asNumber()); redraw(); });
-            };
-            x += 46;
+            tip.tip = "Brush presets, size and hardness";
+            tip.down = [this, b](const Mouse&) { if (m_picker) { m_picker.reset(); redraw(); } else openPicker(b.x, b.bottom() + 6); };
+            x += 54;
         }
-        num("size", "Size", 66, m_opt.size, 1, 5000, "px");
-        if (brush) num("hard", "Hardness", 56, m_opt.hardness, 0, 100, "%");
-        if (local) num("strength", "Strength", 56, m_opt.strength, 1, 100, "%");
-        if (brush) num("opacity", "Opacity", 56, m_opt.opacity, 1, 100, "%");
-        num("flow", "Flow", 56, m_opt.flow, 1, 100, "%");
-        chk("pressure", "Pen pressure sets the size", m_opt.pressure);
+        if (brush) ic("settings", "brush-settings", "Brush Settings (F5)", [this] { show("brushSettings", true); }, shown("brushSettings"));
+        rule();
+        if (id == "eraser") pickOne("eraser", "Mode:", 84, {{"brush", "Brush"}, {"pencil", "Pencil"}, {"block", "Block"}}, m_opt.eraser, [this](const std::string& k) { m_opt.eraser = k; });
+        else if (id == "brush" || id == "pencil") {
+            const std::string now = brushAt("under").asString() == "behind" ? "behind" : brushAt("under").asString() == "clear" ? "clear" : brushAt("mode").isString() ? brushAt("mode").asString() : "norm";
+            const float lw = measure("Mode:", 13) + 7;
+            if (fits(lw + 108)) {
+                (void)label("Mode:");
+                const Rect b{x, y, 108, h};
+                dropdown("opt:mode", now == "behind" ? "Behind" : now == "clear" ? "Clear" : blendName(now), b, [this, b, now] {
+                    std::vector<Row> rows = blendRows(now, false);
+                    for (Row& k : rows) if (!k.separator && k.ui.empty()) k.ui = k.args.at("blend").asString();
+                    std::vector<Row> under(2);
+                    under[0].label = "Behind"; under[0].ui = "behind"; under[0].check = now == "behind" ? "on" : "";
+                    under[1].label = "Clear"; under[1].ui = "clear"; under[1].check = now == "clear" ? "on" : "";
+                    rows.insert(rows.begin() + std::min<std::ptrdiff_t>(2, static_cast<std::ptrdiff_t>(rows.size())), under.begin(), under.end());
+                    openMenu(rows, b.x, b.bottom() + 4, [this](const Row& q) {
+                        const bool own = q.ui == "behind" || q.ui == "clear";
+                        brushSet("under", Json(own ? q.ui : "no"));
+                        if (!own) brushSet("mode", Json(q.ui));
+                    });
+                });
+                x += 118;
+            } else x = end;
+        }
+        if (brush) {
+            num("opacity", "Opacity:", 54, m_opt.opacity, 1, 100, "%");
+            const bool by = brushAt("transfers").asBool() && brushAt("opacities.by").asString() == "pressure";
+            ic("presses", "pressure", "The pen's pressure sets the opacity", [this, by] { brushSet("transfers", Json(true)); brushSet("opacities.by", Json(by ? "off" : "pressure")); }, by);
+        } else num("strength", id == "sponge" ? "Flow:" : id == "dodge" || id == "burn" ? "Exposure:" : "Strength:", 54, m_opt.strength, 1, 100, "%");
+        if (brush && id != "pencil") {
+            num("flow", "Flow:", 54, m_opt.flow, 1, 100, "%");
+            ic("airbrush", "airbrush", "Airbrush: paint goes on coming while the pointer stands still", [this] { brushSet("buildUp", Json(!brushAt("buildUp").asBool())); }, brushAt("buildUp").asBool());
+        }
+        if (brush) {
+            rule();
+            const float lw = measure("Smoothing:", 13) + 7;
+            if (fits(lw + 54)) {
+                (void)label("Smoothing:");
+                number("opt:smoothing", "", {x, y, 54, h}, brushAt("smoothing").asNumber() * 100, 0, 100, 1, "%", [this](double v, bool) { brushSet("smooth", Json(true)); brushSet("smoothing", Json(v / 100)); });
+                x += 60;
+                ic("smooth", "gear", "How the line is smoothed", [this, mx = x - 26, y, h] { smoothMenu(mx, y + h + 4); });
+            } else x = end;
+            if (fits(22 + 50)) {
+                icon("angle", {x, y + 5, 16, 16}, C::textMuted);
+                x += 20;
+                number("opt:angle", "", {x, y, 48, h}, brushAt("angle").asNumber(), -180, 180, 1, "\u00B0", [this](double v, bool) { brushSet("angle", Json(v)); });
+                x += 56;
+            } else x = end;
+        }
+        rule();
+        ic("pressure", "pressure-size", "The pen's pressure sets the size, whatever the brush says", [this] { m_opt.pressure = !m_opt.pressure; redraw(); }, m_opt.pressure);
+        if (id == "brush" || id == "pencil" || id == "eraser") {
+            const bool folded = brushAt("fold").isString() && brushAt("fold").asString() != "off";
+            ic("fold", "symmetry", "Symmetry", [this, mx = x, y, h] { foldMenu(mx, y + h + 4); }, folded);
+        }
     } else if (id == "gradient") {
         if (fits(96)) {
             const Rect b{x, y + 3, 90, 20};
@@ -989,13 +1039,14 @@ void Editor::drawOver() {
         const auto a = toScreen(m_typing->x, m_typing->y), z = toScreen(m_typing->x, m_typing->y + m_opt.textSize * 1.1);
         if (m_ticks / 32 % 2 == 0) two({P(a), P(z)});
     }
+    drawFolds();
     // The brush as large as it paints.
     const std::string t = toolNow(m_mouse.mods);
-    if (m_inside && (m_hot == "view" || (m_held && m_held->id == "view")) && (t == "brush" || t == "eraser" || t == "stamp" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge")) {
+    if (m_inside && (m_hot == "view" || (m_held && m_held->id == "view")) && (brushes(t) || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge")) {
         const float r = std::max(1.0f, static_cast<float>(m_opt.size / 2 * m_docs[m_at].zoom));
         const std::string how = setting("cursors.brush");
         if (how == "tip" && r >= 3) {
-            two(round(m_mouse.x, m_mouse.y, r, r));
+            if (!brushes(t) || !drawTip(m_mouse.x, m_mouse.y)) two(round(m_mouse.x, m_mouse.y, r, r));
             if (turnedOn("cursors.cross") && r > 8) { two({{m_mouse.x - 4, m_mouse.y}, {m_mouse.x + 4, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 4}, {m_mouse.x, m_mouse.y + 4}}); }
         } else { two({{m_mouse.x - 6, m_mouse.y}, {m_mouse.x + 6, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 6}, {m_mouse.x, m_mouse.y + 6}}); }
         if (t == "stamp" && m_cloneFrom) {

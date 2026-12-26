@@ -16,7 +16,7 @@ using qd::Json;
 
 namespace {
 bool paints(const std::string& t) {
-    return t == "brush" || t == "eraser" || t == "stamp" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge";
+    return t == "brush" || t == "pencil" || t == "eraser" || t == "stamp" || t == "patternStamp" || t == "historyBrush" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge";
 }
 bool selects(const std::string& t) { return t == "marquee" || t == "ellipseMarquee" || t == "lasso" || t == "polygonLasso"; }
 bool draws(const std::string& t) { return t == "rectangle" || t == "ellipse" || t == "line"; }
@@ -137,7 +137,7 @@ void Editor::resetTool(bool all) {
     const std::string& t = m_tool;
     if (t == "move") { m_opt.autoSelect = fresh.autoSelect; m_opt.groups = fresh.groups; m_opt.controls = fresh.controls; }
     else if (selects(t) || t == "polygonLasso" || t == "wand") { m_opt.mode = fresh.mode; m_opt.feather = fresh.feather; m_opt.antialias = fresh.antialias; m_opt.tolerance = fresh.tolerance; m_opt.contiguous = fresh.contiguous; m_opt.allLayers = fresh.allLayers; m_opt.style = fresh.style; m_opt.across = fresh.across; m_opt.down = fresh.down; }
-    else if (paints(t)) { m_opt.size = fresh.size; m_opt.hardness = fresh.hardness; m_opt.opacity = fresh.opacity; m_opt.flow = fresh.flow; m_opt.strength = fresh.strength; m_opt.pressure = fresh.pressure; }
+    else if (paints(t)) { m_brush = Json(); m_brushAt = -1; m_opt.eraser = fresh.eraser; m_opt.size = fresh.size; m_opt.hardness = fresh.hardness; m_opt.opacity = fresh.opacity; m_opt.flow = fresh.flow; m_opt.strength = fresh.strength; m_opt.pressure = fresh.pressure; }
     else if (t == "type") { m_opt.family = fresh.family; m_opt.textSize = fresh.textSize; m_opt.weight = fresh.weight; m_opt.align = fresh.align; }
     else if (draws(t)) { m_opt.filled = fresh.filled; m_opt.strokeWidth = fresh.strokeWidth; m_opt.radius = fresh.radius; }
     else if (t == "crop") { m_opt.ratio = fresh.ratio; m_opt.deleteCropped = fresh.deleteCropped; }
@@ -243,6 +243,7 @@ void Editor::viewDown(const Mouse& m) {
     m_stale = true;
     const auto [x, y] = toDoc(m.x, m.y);
     const std::string tool = m.button == 2 ? "hand" : toolNow(m.mods);
+    if (m.button == 1 && brushes(tool)) { openPicker(m.x + 6, m.y + 6); return; }  // the brushes, beside the pointer
     if (m.button == 1) {  // the layers under the pointer
         std::vector<Row> rows;
         if (const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y)))
@@ -342,15 +343,16 @@ void Editor::viewDown(const Mouse& m) {
             say("Copying from here. Paint where it should go.");
             return;
         }
-        if (tool == "brush" && turnedOn("general.brushLayer") && !m_info.at("onMask").asBool())
+        if ((tool == "brush" || tool == "pencil") && turnedOn("general.brushLayer") && !m_info.at("onMask").asBool())
             if (const Json* a = activeLayer(); a && a->at("kind").asString() != "pixel") run("layer.new");
         if (tool == "stamp" && !m_cloneFrom) { m_drag.on = false; say("Alt+click where to copy from first"); return; }
         if (tool == "stamp" && !m_cloneOffset) m_cloneOffset = {{(*m_cloneFrom)[0] - x, (*m_cloneFrom)[1] - y}};
-        const bool local = tool != "brush" && tool != "eraser" && tool != "stamp";
-        const int ink = tool == "brush" ? QD_INK_PAINT : tool == "eraser" ? QD_INK_ERASE : tool == "stamp" ? QD_INK_CLONE : tool == "blur" ? QD_INK_BLUR : tool == "sharpen" ? QD_INK_SHARPEN
+        const bool local = !brushes(tool);
+        const int ink = tool == "brush" || tool == "pencil" ? QD_INK_PAINT : tool == "eraser" ? QD_INK_ERASE : tool == "stamp" ? QD_INK_CLONE : tool == "blur" ? QD_INK_BLUR : tool == "sharpen" ? QD_INK_SHARPEN
                       : tool == "dodge" ? QD_INK_DODGE : tool == "burn" ? QD_INK_BURN : m.mods & ModAlt ? QD_INK_SATURATE : QD_INK_DESATURATE;
-        const qd_photo_brush b{m_opt.size, local ? 0.0f : m_opt.hardness / 100, (local ? m_opt.strength : m_opt.opacity) / 100, m_opt.flow / 100, 0, m_opt.pressure, 0};
-        if (!qd_photo_stroke_begin(photo(), ink, &b, m_front.c_str(), static_cast<float>(x), static_cast<float>(y), m.pressure,
+        const Json b = local ? object({{"size", Json(m_opt.size)}, {"hardness", Json(0)}, {"opacity", Json(m_opt.strength / 100)}, {"pressureSize", Json(m_opt.pressure)}, {"smooth", Json(true)}}) : brushNow(tool);
+        const qd_photo_pen pen{m.pressure, m.tilt, m.leaning, m.turn, 1};
+        if (!qd_photo_stroke_start(photo(), ink, b.dump(0).c_str(), m_front.c_str(), static_cast<float>(x), static_cast<float>(y), &pen,
                                    m_cloneOffset ? static_cast<float>((*m_cloneOffset)[0]) : 0, m_cloneOffset ? static_cast<float>((*m_cloneOffset)[1]) : 0)) {
             fails();
             m_drag.on = false;
@@ -399,7 +401,8 @@ void Editor::viewDrag(const Mouse& m) {
     } else if (tool == "eyedropper") {
         pick(x, y, false);
     } else if (paints(tool)) {
-        qd_photo_stroke_to(photo(), static_cast<float>(x), static_cast<float>(y), m.pressure);
+        const qd_photo_pen pen{m.pressure, m.tilt, m.leaning, m.turn, 1};
+        qd_photo_stroke_pen(photo(), static_cast<float>(x), static_cast<float>(y), &pen);
     } else if (tool == "move") {
         if (first) {
             if ((m.mods & ModAlt) && !run("layer.duplicate", object({{"live", Json(true)}}))) { m_drag.on = false; return; }

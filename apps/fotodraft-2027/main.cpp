@@ -148,9 +148,16 @@ public:
         d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);
         return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
     }
+    std::string openBrushes() override {
+        const COMDLG_FILTERSPEC kinds[] = {{L"Brushes", L"*.abr"}, {L"Every file", L"*.*"}};
+        Com<IFileOpenDialog> d;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
+        d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);
+        return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
+    }
     std::string saveFile(const std::string& name, const std::string& ext) override {
         struct Kind { const char* ext; const wchar_t *name, *pattern; };
-        constexpr Kind all[] = {{"ftd", L"FotoDraft (.ftd)", L"*.ftd"}, {"psd", L"Photoshop (.psd)", L"*.psd"}, {"png", L"PNG", L"*.png"}, {"jpg", L"JPEG", L"*.jpg"}, {"webp", L"WebP", L"*.webp"}, {"tif", L"TIFF", L"*.tif"}};
+        constexpr Kind all[] = {{"ftd", L"FotoDraft (.ftd)", L"*.ftd"}, {"psd", L"Photoshop (.psd)", L"*.psd"}, {"png", L"PNG", L"*.png"}, {"jpg", L"JPEG", L"*.jpg"}, {"webp", L"WebP", L"*.webp"}, {"tif", L"TIFF", L"*.tif"}, {"abr", L"Brushes (.abr)", L"*.abr"}};
         std::vector<COMDLG_FILTERSPEC> kinds;
         for (const Kind& k : all)
             if (k.ext == ext || (ext == "ftd" && std::strcmp(k.ext, "psd") == 0)) kinds.push_back({k.name, k.pattern});
@@ -261,7 +268,7 @@ private:
         return (GetKeyState(VK_SHIFT) < 0 ? foto::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? foto::ModCtrl : 0u) | (GetKeyState(VK_MENU) < 0 ? foto::ModAlt : 0u);
     }
     foto::Mouse mouse(LPARAM l, int button = 0, bool twice = false) const {
-        return {static_cast<float>(GET_X_LPARAM(l)) / f(), static_cast<float>(GET_Y_LPARAM(l)) / f(), mods(), button, twice, m_pressure};
+        return {static_cast<float>(GET_X_LPARAM(l)) / f(), static_cast<float>(GET_Y_LPARAM(l)) / f(), mods(), button, twice, m_pressure, m_tilt, m_leaning, m_turn};
     }
     static std::string resultOf(IFileDialog* d) {
         Com<IShellItem> item;
@@ -312,7 +319,7 @@ private:
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
     std::wstring m_shot, m_script;
     int m_exit = 0, m_frames = 0;
-    float m_pressure = 1;
+    float m_pressure = 1, m_tilt = 0, m_leaning = 0, m_turn = 0;  // of the pen, where there is one
     bool m_tracking = false;
     std::chrono::steady_clock::time_point m_ticked = std::chrono::steady_clock::now();
 };
@@ -606,10 +613,19 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
         // The pen's pressure; the message then goes on and becomes the ordinary mouse message the tools read.
-        if (POINTER_PEN_INFO pen{}; GetPointerPenInfo(GET_POINTERID_WPARAM(w), &pen)) m_pressure = pen.penMask & PEN_MASK_PRESSURE ? static_cast<float>(pen.pressure) / 1024 : 1.0f;
-        else m_pressure = 1;
+        m_pressure = 1;
+        m_tilt = m_leaning = m_turn = 0;
+        if (POINTER_PEN_INFO pen{}; GetPointerPenInfo(GET_POINTERID_WPARAM(w), &pen)) {
+            if (pen.penMask & PEN_MASK_PRESSURE) m_pressure = static_cast<float>(pen.pressure) / 1024;
+            if (pen.penMask & (PEN_MASK_TILT_X | PEN_MASK_TILT_Y)) {
+                const float across = static_cast<float>(pen.tiltX) / 90, down = static_cast<float>(pen.tiltY) / 90;
+                m_tilt = std::min(1.0f, std::hypot(across, down));
+                m_leaning = std::atan2(-down, across) * 57.29578f;
+            }
+            if (pen.penMask & PEN_MASK_ROTATION) m_turn = -static_cast<float>(pen.rotation);  // Windows counts with the clock
+        }
         break;
-    case WM_POINTERUP: m_pressure = 1; break;
+    case WM_POINTERUP: m_pressure = 1; m_tilt = m_leaning = m_turn = 0; break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: SetFocus(m_window); m_editor->mouseDown(mouse(l, 0, m == WM_LBUTTONDBLCLK)); return 0;
     case WM_RBUTTONDOWN: SetFocus(m_window); m_editor->mouseDown(mouse(l, 1)); return 0;

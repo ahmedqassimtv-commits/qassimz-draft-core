@@ -67,7 +67,7 @@
   ],
   [
    {"id": "brush", "en": "Brush", "ar": "فرشة", "key": "B", "icon": "brush"},
-   {"id": "pencil", "en": "Pencil", "ar": "قلم رصاص", "key": "B", "icon": "pencil", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
+   {"id": "pencil", "en": "Pencil", "ar": "قلم رصاص", "key": "B", "icon": "pencil"},
    {"id": "mixer", "en": "Mixer Brush", "ar": "فرشة خلط", "key": "B", "icon": "mixer", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
   ],
   [
@@ -273,7 +273,7 @@
     {"en": "Auto-Blend Layers…", "ar": "دمج الطبقات تلقائي…", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Sky Replacement…", "ar": "تغيير السما…", "later": "Not yet", "laterAr": "لسه"},
     "-",
-    {"en": "Define Brush Preset…", "ar": "تعريف فرشة…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Define Brush Preset…", "ar": "تعريف فرشة…", "ui": "brush.define", "needs": "doc"},
     {"en": "Define Pattern…", "ar": "تعريف باترن…", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Define Custom Shape…", "ar": "تعريف شكل…", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Purge", "ar": "تفريغ الذاكرة", "later": "Not yet", "laterAr": "لسه"},
@@ -952,8 +952,8 @@
     "-",
     {"en": "Actions", "ar": "الأكشنز", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Adjustments", "ar": "التعديلات", "ui": "panel.adjustments", "check": "panel.adjustments"},
-    {"en": "Brush Settings", "ar": "إعدادات الفرشة", "later": "Not yet", "laterAr": "لسه", "key": "F5"},
-    {"en": "Brushes", "ar": "الفرش", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Brush Settings", "ar": "إعدادات الفرشة", "ui": "panel.brushSettings", "key": "F5", "check": "panel.brushSettings"},
+    {"en": "Brushes", "ar": "الفرش", "ui": "panel.brushes", "check": "panel.brushes"},
     {"en": "Channels", "ar": "القنوات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Character", "ar": "الحروف", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Clone Source", "ar": "مصدر النسخ", "later": "Not yet", "laterAr": "لسه"},

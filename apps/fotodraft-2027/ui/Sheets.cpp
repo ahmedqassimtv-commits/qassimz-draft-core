@@ -38,6 +38,7 @@ const std::vector<Pref>& prefs() {
         {"Tools", "tools.spring", "Holding a tool's letter lends the tool until it is let go", "1"},
         {"Tools", "tools.hover", "Show a tool's group when the pointer rests on it", "0"},
         {"Tools", "tools.columns", "The tools stand in two columns", "0"},
+        {"Tools", "brushes.stroke", "The Brushes panel shows how each brush paints", "1"},
         {"Interface", "color.fields", "Show the numbers of a colour in the Color panel", "0"},
         {"Tools", "tools.wheelZoom", "Zoom with the scroll wheel", "0"},
         {"Tools", "tools.animatedZoom", "Animated zoom", "1"},
