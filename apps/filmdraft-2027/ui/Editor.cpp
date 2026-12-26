@@ -631,6 +631,9 @@ void Editor::refresh() {
         m.bin = idOf(it.at("bin"));
         m.sub = it.at("subclip").asBool();
         m.held = it.at("held").asBool(false);
+        m.soundOnly = it.at("soundOnly").asBool(false);
+        m.side = int(it.at("side").asInt(0));
+        m.channels = int(it.at("channels").asInt(0));
         m.in = it.at("in").asNumber(0);
         m.x = float(it.at("x").asNumber(-1));
         m.y = float(it.at("y").asNumber(-1));
@@ -1272,9 +1275,10 @@ void Editor::openInSource(int index) {
         s.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
         s.base = m.sub ? m.in : 0;
         s.held = m.sub && m.held;
+        s.side = m.side;
         if (m.assumedFps > 0) s.duration = m.duration;  // Interpret Footage: as the project reads it
         s.fps = m.assumedFps > 0 ? m.assumedFps : info.fps > 0 ? info.fps : 25;
-        s.hasVideo = info.has_video != 0;
+        s.hasVideo = info.has_video != 0 && !m.soundOnly;
         s.hasAudio = info.has_audio != 0;
         if (info.width > 0 && info.height > 0) s.wide = info.width, s.high = info.height;
         // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
@@ -1286,7 +1290,8 @@ void Editor::openInSource(int index) {
         }
         const qd_id v = qd_track_add(s.project, s.seq, QD_TRACK_VIDEO), a = qd_track_add(s.project, s.seq, QD_TRACK_AUDIO);
         qd_id ids[4];
-        qd_clip_add_media_linked(s.project, s.seq, s.hasVideo ? v : 0, s.hasAudio ? a : 0, m.path.c_str(), 0, s.base, s.duration, ids, 4);
+        const int n = qd_clip_add_media_linked(s.project, s.seq, s.hasVideo ? v : 0, s.hasAudio ? a : 0, m.path.c_str(), 0, s.base, s.duration, ids, 4);
+        for (int i = 0; s.side && i < n; ++i) qd_clip_set_channels(s.project, s.seq, ids[i], s.side);
         s.pb = qd_playback_create(s.project, s.seq, quality);
         if (s.pb) {
             qd_playback_set_loop(s.pb, loop ? 1 : 0);
@@ -1316,10 +1321,15 @@ void Editor::sourceOpened(bool wait) {
     // In and out points put on it while it opened are kept.
     o->made.in = m_src.in, o->made.out = m_src.out;
     m_src = std::move(o->made);
+    if (o->at) sourceSeek(*o->at);
     m_host.invalidate();
 }
 
 void Editor::sourceSeek(double t) {
+    if (m_opening) {  // its length is not known yet
+        m_opening->at = std::max(0.0, t);
+        return;
+    }
     const double was = m_src.position;
     m_src.position = std::clamp(t, 0.0, std::max(0.0, m_src.duration));
     if (m_src.pb) qd_playback_seek(m_src.pb, m_src.position);
@@ -1355,7 +1365,7 @@ void Editor::edit(bool insert) {
                                              m_src.hasAudio ? a : 0, ids, 8);
     if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + lastError(), 1);
     else {
-        if (m_src.held) qd_clips_keep_within(m_project, m_seq, ids, n, m_src.base, m_src.base + m_src.duration);
+        tellClips(ids, n, m_src.held, m_src.base, m_src.base + m_src.duration, m_src.side);
         m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
         if (prefBool("Timeline", kFocusEdits, false)) m_focus = "timeline", m_sourceActive = false;
     }
@@ -1726,7 +1736,7 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return c.group && m_selected.count(c.id); });
     if (cmd == "Delete Tracks…") return idle && m_seq != 0;
     if (cmd == "Selection Follows Playhead" || cmd == "Show Through Edits") return true;
-    if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
+    if (cmd == "Create Multi-Camera Source Sequence…") return idle && multicamTakes().size() >= 2;
     if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
     if (cmd == "Remix Tool") return idle && m_seq != 0;
     if (cmd == "Remix Properties…" || cmd == "Revert Remix")
@@ -2182,13 +2192,30 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Match Frame") {
-        const Json mf = parse(qd_match_frame_json(m_project, m_seq, m_position));
+        // The picture of a clip that is selected there, or of the highest targeted track; with none targeted, of the top one.
+        std::vector<qd_id> on;
+        const auto here = [this](const ClipView& c) { return m_position >= c.start && m_position < c.start + c.duration; };
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id) && here(c) && c.track < m_tracks.size()) on.push_back(m_tracks[c.track].id);
+        if (on.empty())
+            for (const auto& t : m_tracks)
+                if (t.target) on.push_back(t.id);
+        const Json mf = parse(qd_match_frame_on_json(m_project, m_seq, m_position, on.data(), int(on.size())));
+        if (!mf.isObject()) say(shownText("There is no clip there on a targeted track"));
         if (mf.isObject() && mf.contains("path")) {
-            for (std::size_t i = 0; i < m_media.size(); ++i)
-                if (m_media[i].path == mf.at("path").asString()) {
-                    openInSource(int(i));
-                    sourceSeek(mf.at("sourceTime").asNumber());
-                }
+            const std::string path = mf.at("path").asString();
+            const double at = mf.at("sourceTime").asNumber();
+            int item = -1;  // the whole file, or a subclip of it that holds the frame
+            for (std::size_t i = 0; i < m_media.size(); ++i) {
+                const MediaView& one = m_media[i];
+                if (one.path != path) continue;
+                if (!one.sub) { item = int(i); break; }
+                if (item < 0 && at >= one.in && at < one.in + one.duration) item = int(i);
+            }
+            if (item >= 0) {
+                openInSource(item);
+                sourceSeek(at - (m_media[std::size_t(item)].sub ? m_media[std::size_t(item)].in : 0));
+            }
         }
         return;
     }

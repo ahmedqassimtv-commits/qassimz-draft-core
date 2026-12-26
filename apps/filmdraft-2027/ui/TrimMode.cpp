@@ -1,6 +1,6 @@
 // FilmDraft Pro 2027 - Trim Mode in the Program monitor (board TrimMode): the edit nearest the playhead on the
 // targeted video track, the outgoing clip's last frame on the left (amber) and the incoming clip's first frame on
-// the right (teal), each with its timecode and how far it has moved; -5 / -1 / +1 / +5 frames and Roll or Ripple.
+// the right (teal), each with its timecode and how far it has moved; one frame or the large offset either way and Roll or Ripple.
 // Dragging the left picture trims the outgoing clip, the right the incoming one, between them rolls the edit.
 // The trims are the engine's ripple and roll edits (undoable). Esc or Trim Edit again leaves.
 #include <algorithm>
@@ -40,13 +40,20 @@ bool Editor::findTrimEdit() {
     return m_trim.out != 0;
 }
 
-// The seconds before the edit and after it, again and again, while it is trimmed.
+// The seconds before the edit and after it, or before and after the playhead when Preferences > Trim says so.
+std::pair<double, double> Editor::trimLoopRange() const {
+    const double before = std::max(0.5, std::atof(prefString("Playback", "Preroll", "2").c_str())), after = std::max(0.5, std::atof(prefString("Playback", "Postroll", "2").c_str()));
+    const double at = prefBool("Trim", kLoopAtPlayhead, false) ? (m_trim.loops ? m_trim.loopAt : m_position) : m_trim.edit;
+    return {std::max(0.0, at - before), std::min(m_duration, at + after)};
+}
+
+// That stretch again and again, while the edit is trimmed.
 void Editor::loopTrim(bool on) {
     if (!m_pb || m_trim.loops == on) return;
+    if (on) m_trim.loopAt = m_position;
     m_trim.loops = on;
     if (on) {
-        const double before = std::max(0.5, std::atof(prefString("Playback", "Preroll", "2").c_str())), after = std::max(0.5, std::atof(prefString("Playback", "Postroll", "2").c_str()));
-        const double from = std::max(0.0, m_trim.edit - before), to = std::min(m_duration, m_trim.edit + after);
+        const auto [from, to] = trimLoopRange();
         qd_playback_set_range(m_pb, from, to);
         qd_playback_set_loop(m_pb, 1);
         seek(from);
@@ -77,6 +84,12 @@ void Editor::toggleTrimMode() {
     m_host.invalidate();
 }
 
+// A ripple trim, with what lies across it on the other sync-locked tracks as Preferences > Trim says.
+int Editor::rippleClip(qd_id clip, int edge, double delta) {
+    qd_set_ripple_overlap(m_project, prefBool("Trim", kRippleCuts, false) ? 2 : prefBool("Trim", kRippleShifts, false) ? 1 : 0);
+    return qd_clip_ripple_trim(m_project, m_seq, clip, edge, delta);
+}
+
 // Moves the edit by `frames`: the side chosen (outgoing, incoming) rippled, or both rolled.
 void Editor::trimBy(int frames, int side) {
     if (!m_trim.active || frames == 0) return;
@@ -86,15 +99,20 @@ void Editor::trimBy(int frames, int side) {
         ok = qd_clip_roll(m_project, m_seq, m_trim.out, 1, d);
         if (ok) { m_trim.shiftOut += frames; m_trim.shiftIn += frames; m_trim.edit += d; }
     } else if (side == 0) {
-        ok = qd_clip_ripple_trim(m_project, m_seq, m_trim.out, 1, d);
+        ok = rippleClip(m_trim.out, 1, d);
         if (ok) { m_trim.shiftOut += frames; m_trim.edit += d; }
     } else {
-        ok = qd_clip_ripple_trim(m_project, m_seq, m_trim.in, 0, d);
+        ok = rippleClip(m_trim.in, 0, d);
         if (ok) m_trim.shiftIn += frames;
     }
     if (!ok) return say(shownText("Trim media limit reached"));  // no media beyond the clip's end: the edit stays
     edited();
-    if (m_trim.loops) m_trim.loops = false, loopTrim(true);  // the edit is elsewhere now, and so is the stretch round it
+    if (m_trim.loops) {  // the edit is elsewhere now, and so is the stretch round it; one round the playhead stays
+        const auto [from, to] = trimLoopRange();
+        qd_playback_set_range(m_pb, from, to);
+        seek(from);
+        qd_playback_play(m_pb, 1.0);
+    }
     else seek(m_trim.edit);
 }
 
@@ -166,13 +184,14 @@ void Editor::paintTrimMode(const Rect& b) {
     hit(left, "trim:out", Cursor::SizeWE).down = drag(0);
     hit(right, "trim:in", Cursor::SizeWE).down = drag(1);
     hit({left.right() - 4, left.y, right.x - left.right() + 8, left.h}, "trim:roll", Cursor::SizeWE).down = drag(2);
-    // the buttons: -5 -1 +1 +5, then Roll and Ripple (which edit the buttons make)
+    // the buttons: a frame or many, back and forth, then Roll and Ripple (which edit the buttons make)
     const float by = pic.bottom() + 6;
     struct Btn {
-        const char* label;
+        std::string label;
         int frames;
     };
-    const Btn btns[] = {{"\xE2\x88\x92" "5", -5}, {"\xE2\x88\x92" "1", -1}, {"+1", 1}, {"+5", 5}};
+    const int many = manyFrames("Trim", "Large trim offset");  // the outer two go by as many as Preferences > Trim says
+    const Btn btns[] = {{"\xE2\x88\x92" + std::to_string(many), -many}, {"\xE2\x88\x92" "1", -1}, {"+1", 1}, {"+" + std::to_string(many), many}};
     float bx = b.x + b.w / 2 - 206;
     for (const auto& bt : btns) {
         const Rect r{bx, by, 40, 22};

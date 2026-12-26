@@ -211,13 +211,16 @@ QD_API int qd_track_write_levels(qd_project* p, qd_id seq, qd_id track, const ch
 QD_API qd_id qd_submix_add(qd_project* p, qd_id seq, const char* name /* NULL: "Submix 1"... */);
 QD_API int qd_submix_remove(qd_project* p, qd_id seq, qd_id submix); /* what played into it plays into the mix */
 QD_API int qd_track_set_output(qd_project* p, qd_id seq, qd_id track, qd_id submix /* 0: the mix */);
+/* Track Output Channel Assignments: the channels of the mix a strip's left and right are heard on: 1 left, 2 right, 3 both,
+ * 0 none (as made: 1 and 2). They count where the strip plays into the mix itself; the mix has none of its own. */
+QD_API int qd_track_set_outs(qd_project* p, qd_id seq, qd_id track, int left, int right);
 /* Send number index (0..4): a copy of the strip's sound to a submix; the number after the last adds one, submix 0
  * removes it. */
 QD_API int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, qd_id submix, double volume_db, double pan,
                              int muted, int pre_fader);
 /* The strips from left to right, with their levels at `time`: [{"id","kind":"track"|"submix"|"mix","name","label","muted",
  * "solo","volumeDb","pan","stillVolumeDb","stillPan" (without keyframes),"volumeAnimated","panAnimated","automation":0 off,1 read,2 latch,3 touch,4 write,"output",
- * "sends":[{"to","volumeDb","pan","muted","preFader"}],"effects":[as clip.get's audioEffects]}] */
+ * "outs":[left,right] (see qd_track_set_outs),"sends":[{"to","volumeDb","pan","muted","preFader"}],"effects":[as clip.get's audioEffects]}] */
 QD_API const char* qd_mixer_json(qd_project* p, qd_id seq, double time);
 
 /* ---- clips (every call is undoable) */
@@ -588,6 +591,9 @@ QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
 QD_API void qd_set_linked_selection(qd_project* p, int on);
 /* Ripple Sequence Markers (off by default): an edit that moves what comes after it moves the sequence markers too. */
 QD_API void qd_set_ripple_markers(qd_project* p, int on);
+/* A clip that lies across a ripple trim on another sync-locked track: 0 stays whole, and a trim that would pull it out of
+ * sync is refused (the default); 1 moves whole with what comes after; 2 gets an edit there and is trimmed by as much. */
+QD_API void qd_set_ripple_overlap(qd_project* p, int how);
 /* Pictures put on the timeline from now on: fitted to the frame (0), or in their own size (1). */
 /* Responsive Design: the seconds at a graphic's start and end that keep their time when its length changes; the keyframes
  * between them are stretched. clip.get gives them as "intro" and "outro". */
@@ -660,6 +666,9 @@ QD_API int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double 
 QD_API int qd_snap_moving(qd_project* p, qd_id seq, double t, double tolerance, double playhead, const qd_id* moving, int count, double* snapped);
 /* Match Frame: {"track": "...", "clip": "...", "path": "...", "sourceTime": 2.52} or "null". */
 QD_API const char* qd_match_frame_json(qd_project* p, qd_id seq, double t);
+/* The same on some of the tracks: the highest video track among them that shows a clip there, else the first audio track
+ * that sounds one. count 0: every video track. */
+QD_API const char* qd_match_frame_on_json(qd_project* p, qd_id seq, double t, const qd_id* tracks, int count);
 /* Reverse Match Frame: [{"clip": "...", "time": 1.52}] where the sequence shows that source frame. */
 QD_API const char* qd_reverse_match_frame_json(qd_project* p, qd_id seq, const char* path, double source_time);
 
@@ -742,6 +751,10 @@ QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double i
 /* Restrict Trims to Subclip ("held"): clips made of the item are told so with qd_clips_keep_within - in and out in seconds of
  * the file, out 0 = free again - and then their edges go no further. */
 QD_API int qd_subclip_hold(qd_project* p, qd_id item, int on);
+/* New items with the sound alone of these: apart 0 one each, apart 1 two for a stereo sound, its left and its right. They
+ * are parts of the same files ("soundOnly": true, "hasVideo": false, and "side" 0..2, which a clip made of one is told with
+ * qd_clip_set_channels). One undo step; returns how many were made, 0 with the reason in qd_last_error. */
+QD_API int qd_sound_items(qd_project* p, const qd_id* items, int count, int apart, qd_id* out, int max);
 QD_API int qd_clips_keep_within(qd_project* p, qd_id seq, const qd_id* clips, int count, double in, double out);
 /* Make Offline (offline 1) and back (0): the files are not read although they may be there; clips keep everything done to
  * them. qd_media_relink brings a file back too. One undo step. */

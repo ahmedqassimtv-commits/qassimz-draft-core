@@ -140,6 +140,16 @@ MTEST(edit_replace_relink_snap_match_frame) {
     auto mf = matchFrame(*tl.seq, T(38, 25));
     MCHECK(mf && mf->clip == v && mf->path == src && mf->sourceTime == T(63, 25));
     MCHECK(!matchFrame(*tl.seq, T(5)));  // nothing there
+    // Another clip above it: the one on top, or the one on the highest of the tracks that are asked for.
+    const TrackPtr above = tl.ed.addTrack(*tl.seq, TrackType::Video).value();
+    auto over = tl.ed.addMediaClip(*tl.seq, above->id, other, T(1), T(0), T(2));
+    MCHECK(over.ok());
+    MCHECK(matchFrame(*tl.seq, T(38, 25)) && matchFrame(*tl.seq, T(38, 25))->path == other);
+    MCHECK(matchFrame(*tl.seq, T(38, 25), {tl.v1->id}) && matchFrame(*tl.seq, T(38, 25), {tl.v1->id})->clip == v);
+    MCHECK(matchFrame(*tl.seq, T(38, 25), {tl.v1->id, above->id}) && matchFrame(*tl.seq, T(38, 25), {tl.v1->id, above->id})->path == other);
+    MCHECK(!matchFrame(*tl.seq, T(5), {tl.v1->id}));
+    MCHECK(matchFrame(*tl.seq, T(38, 25), {tl.a1->id}) && matchFrame(*tl.seq, T(38, 25), {tl.a1->id})->clip == pair.value()[1]->id);
+    MCHECK(tl.ed.undo() && tl.ed.undo());
     auto rev = reverseMatchFrame(*tl.seq, src, T(63, 25));
     MCHECK(rev.size() == 2 && rev[0].second == T(38, 25));  // video and audio both show it
     // Snapping: clip edges, markers and the playhead.

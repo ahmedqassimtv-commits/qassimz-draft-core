@@ -1172,6 +1172,21 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             }
         if (metered) levels.push_back({strip.id, MixMeters::peaksOf(out)});
         AudioBuffer* submix = strip.output ? entry(strip.output) : nullptr;
+        if (!submix && strip.outs != Track::Outs{} && fmt.channels >= 2) {  // each side to the channels of the mix it was given
+            using O = Track::Outs;
+            const auto on = [](std::uint8_t given, std::uint8_t channel) { return given & channel ? 1.0f : 0.0f; };
+            const float ll = on(strip.outs.left, O::kLeft), lr = on(strip.outs.left, O::kRight);
+            const float rl = on(strip.outs.right, O::kLeft), rr = on(strip.outs.right, O::kRight);
+            const std::size_t ch = static_cast<std::size_t>(fmt.channels);
+            const float* s = out.data();
+            float* m = mix.data();
+            for (std::size_t k = 0; k < frames; ++k, s += ch, m += ch) {
+                m[0] += s[0] * ll + s[1] * rl;
+                m[1] += s[0] * lr + s[1] * rr;
+                for (std::size_t c = 2; c < ch; ++c) m[c] += s[c];
+            }
+            return;
+        }
         float* d = submix ? submix->data() : mix.data();
         for (std::size_t k = 0; k < out.samples().size(); ++k) d[k] += out.samples()[k];
     };

@@ -1273,7 +1273,7 @@ bool Editor::createSequenceForMedia(const std::vector<int>& items) {
             qd_id made[8];
             const int n = qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in, md.sub || md.still ? len : 0, made, 8);
             if (n < 1) continue;
-            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, made, n, md.in, md.in + len);
+            tellClips(made, n, md.sub && md.held, md.in, md.in + len, md.side);
             at += len;
         }
     }
@@ -1317,7 +1317,7 @@ void Editor::placeMediaOnTimeline(const std::vector<int>& items, const Drop& dro
                 anyFailed = true;
                 continue;
             }
-            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, ids, n, md.in, md.in + len);
+            tellClips(ids, n, md.sub && md.held, md.in, md.in + len, md.side);
             at += len;
         }
     }
@@ -1519,7 +1519,9 @@ void Editor::carrySource(int mode, const Mouse& m0) {
                 const auto [num, den] = rateOf(m_src.fps > 0 ? m_src.fps : m_fps);
                 const int w = m_src.wide > 0 ? m_src.wide : 1920, h = m_src.high > 0 ? m_src.high : 1080;
                 const std::string path = m_src.path, name = m_src.name;
-                const double base = m_src.base;
+                const double base = m_src.base, length = m_src.duration;
+                const bool held = m_src.held;
+                const int side = m_src.side;
                 const qd_id before = m_seq;
                 createSequence(name, w, h, num, den);
                 if (m_seq == before || !m_seq) return;
@@ -1529,7 +1531,7 @@ void Editor::carrySource(int mode, const Mouse& m0) {
                     if (t.label == "A1") a = t.id;
                 }
                 qd_id ids[8];
-                qd_edit_overwrite(m_project, m_seq, path.c_str(), base + in, base + out, 0, wantV ? v : 0, wantA ? a : 0, ids, 8);
+                tellClips(ids, qd_edit_overwrite(m_project, m_seq, path.c_str(), base + in, base + out, 0, wantV ? v : 0, wantA ? a : 0, ids, 8), held, base, base + length, side);
                 edited();
                 return;
             }
@@ -1546,6 +1548,7 @@ void Editor::carrySource(int mode, const Mouse& m0) {
                 qd_id ids[8];
                 const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
                 n = put(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, d.at, wantV ? d.video : 0, wantA ? d.audio : 0, ids, 8);
+                tellClips(ids, n, m_src.held, m_src.base, m_src.base + m_src.duration, m_src.side);
             }
             if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
             edited();
@@ -1852,11 +1855,7 @@ void Editor::paintTimeline(const Rect& b) {
         const auto line = [&](int row) { return cy + (float(row) - float(rows - 1) / 2) * 20; };
         const auto step = [&](int i) { return Rect{b.x + S::headerStep(i), (i > 2 ? line(0) : cy) - (rows > 1 ? 10 : S::control / 2), S::control, rows > 1 ? 20 : S::control}; };
         if (headerShows("Toggle Track Lock")) iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", step(1), S::smallIcon, t.locked ? C::accent : C::textMuted,
-                   [this, ti] {
-                       TrackView& tt = m_tracks[ti];
-                       qd_track_set(m_project, m_seq, tt.id, "locked", tt.locked ? 0 : 1);
-                       edited();
-                   });
+                   [this, ti] { flipTrack(ti, "locked"); });
         const Rect tb{b.x + S::headerStep(2), ry, S::control, t.h};
         if (t.target) m_c->fillRoundRect(tb, 3, T(C::accent));
         text(t.label, {tb.x, cy - 6.5f, tb.w, 13}, 10.5f, t.target ? C::onAccent : C::textMuted, t.target ? 600 : 400, 1, true);
@@ -1881,10 +1880,7 @@ void Editor::paintTimeline(const Rect& b) {
             };
         }
         if (rows > 2 && headerShows("Keyframe Navigator")) paintTrackKeys(ti, b.x, line(2));
-        const auto sync = [this, ti] {
-            qd_track_set(m_project, m_seq, m_tracks[ti].id, "syncLocked", m_tracks[ti].synced ? 0 : 1);
-            edited();
-        };
+        const auto sync = [this, ti] { flipTrack(ti, "syncLocked"); };
         if (t.video) {
             if (headerShows("Toggle Sync Lock")) {
                 iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
@@ -1892,10 +1888,7 @@ void Editor::paintTimeline(const Rect& b) {
             }
             if (headerShows("Toggle Track Output"))
                 iconButton("trk:eye:" + t.label, t.muted ? "eye-off" : "eye", step(4), S::smallIcon, t.muted ? C::textOff : C::textMuted,
-                       [this, ti] {
-                           qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
-                           edited();
-                       });
+                       [this, ti] { flipTrack(ti, "muted"); });
         } else {
             if (headerShows("Toggle Sync Lock")) {
                 iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
@@ -1905,10 +1898,7 @@ void Editor::paintTimeline(const Rect& b) {
             if (headerShows("Toggle Track Output")) {
                 if (t.muted) m_c->fillRoundRect(mb, 3, T(C::accent));
                 text("M", mb, 10, t.muted ? C::onAccent : C::textMuted, 600, 1);
-                hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) {
-                    qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
-                    edited();
-                };
+                hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) { flipTrack(ti, "muted"); };
             }
             if (headerShows("Solo Track")) {
                 if (t.solo) m_c->fillRoundRect(sb, 3, T(C::peak));

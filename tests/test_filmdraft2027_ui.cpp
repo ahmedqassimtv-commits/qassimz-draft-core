@@ -19,6 +19,9 @@
 #include "qd/gpu/Gpu.h"
 #include "qd/graph/Node.h"
 #include "Editor.h"
+#include "qd/audio/AudioBuffer.h"
+#include "qd/image/ImageOps.h"
+#include "qd/media/Media.h"
 #include "Style.h"  // S::panelGutter and C::gutter, the layout constants the checks below measure against
 #include "Version.h"
 
@@ -437,6 +440,20 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         ed.command("Reverse Match Frame");
         const double back = ed.positionForTests();
         FCHECK(std::fabs(back - (s0 + d0 * 0.25)) < 0.2);
+        // Match Frame reads the clip that is selected there, although a title lies over it on a track above.
+        const qd_id over = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        const char* solid = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+        const qd_id title = qd_clip_add_generator(p, seq, over, solid, s0, d0, "Over");
+        FCHECK(title != 0);
+        ed.refreshForTests();
+        ed.selectForTests({vo});
+        ed.sourceSeekForTests(0.0);
+        ed.seekForTests(s0 + d0 * 0.5);
+        ed.command("Match Frame");
+        ed.settleForTests();  // the file opens beside the interface
+        FCHECK(std::fabs(ed.sourcePositionForTests() - (srcIn + d0 * 0.5)) < 0.1);
+        FCHECK(qd_undo(p) == 1 && qd_undo(p) == 1);
+        ed.refreshForTests();
     }
     }
     // Markers (board Markers): Mark Selection is one marker spanning In to Out, the marker it makes is the selected
@@ -1920,6 +1937,79 @@ FTEST(filmdraft2027_multicam_sequence_has_one_track_per_angle) {
     FCHECK(ed.activeAngleForTests() == 1);
     FCHECK(ed.key('1', 0));
     FCHECK(ed.activeAngleForTests() == 0);
+}
+
+// Takes with sound: a picture and its sound are one angle, the cameras line up by what they hear, and the sequence is
+// heard: the first camera alone, or all of them.
+FTEST(filmdraft2027_multicam_lines_up_by_sound_and_is_heard) {
+    const auto take = [](const char* name, int delayMs) {  // 6 s of 64 x 36 and five clicks of noise at uneven times
+        const std::string path = (std::filesystem::temp_directory_path() / name).string();
+        qd::EncodeSettings es;
+        es.width = 64, es.height = 36, es.frameRate.fps = qd::Rational(25);
+        es.videoCodec = "mpeg4";
+        es.withAudio = true;
+        es.audioCodec = "pcm_s16le";
+        es.audioFormat = qd::AudioFormat{48000, 2};
+        auto w = qd::createMediaWriter(path, es);
+        if (!w) return std::string();
+        const qd::Image picture = qd::ops::solid(64, 36, qd::Color(0.4f, 0.4f, 0.4f, 1));
+        unsigned seed = 7;
+        for (int f = 0; f < 150; ++f) {
+            if (!w.value()->writeVideo(picture)) return std::string();
+            qd::AudioBuffer a(1920, 2);
+            for (std::size_t i = 0; i < a.frames(); ++i) {
+                const int ms = int((std::size_t(f) * 1920 + i) / 48) - delayMs;
+                float v = 0;
+                for (const int at : {800, 1400, 2150, 2600, 3550})
+                    if (ms >= at && ms < at + 50) seed = seed * 1103515245u + 12345u, v = float((seed >> 16) % 2000) / 2500.f - 0.4f;
+                a.data()[i * 2] = a.data()[i * 2 + 1] = v;
+            }
+            if (!w.value()->writeAudio(a)) return std::string();
+        }
+        return w.value()->finish() ? path : std::string();
+    };
+    const std::string one = take("fd2027_cam1.avi", 0), two = take("fd2027_cam2.avi", 600);
+    FCHECK(!one.empty() && !two.empty());
+    if (one.empty() || two.empty()) return;
+    for (const int sound : {0, 1}) {
+        FakeHost host(freshDir("fd2027_multicam_sound"));
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err) && ed.newProject());
+        qd_project* p = ed.projectForTests();
+        const qd_id seq = qd_sequence_at(p, 0);
+        const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO), a = qd_track_add(p, seq, QD_TRACK_AUDIO);
+        qd_id first[4]{}, second[4]{};
+        FCHECK(qd_clip_add_media_linked(p, seq, v, a, one.c_str(), 0, 0, 0, first, 4) == 2);
+        FCHECK(qd_clip_add_media_linked(p, seq, v, a, two.c_str(), 10, 0, 0, second, 4) == 2);
+        ed.refreshForTests();
+        ed.selectForTests({first[0], first[1]});
+        FCHECK(!ed.enabledForTests("Create Multi-Camera Source Sequence…"));  // one take, although it is two clips
+        ed.selectForTests({first[0], first[1], second[0], second[1]});
+        ed.command("Create Multi-Camera Source Sequence…");
+        FCHECK(ed.dialogOpen() == "multicam");
+        if (ed.dialogOpen() != "multicam") return;
+        (*ed.dialogChoiceForTests())["by"] = 3;
+        (*ed.dialogChoiceForTests())["sound"] = sound;
+        FCHECK(ed.acceptClipDialogForTests());
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(ed.sequenceForTests()) + "\"}}";
+        const qd::Json tl = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+        const auto& pictures = tl.at("videoTracks").asArray();
+        const auto& sounds = tl.at("audioTracks").asArray();
+        FCHECK(pictures.size() == 2 && sounds.size() == 2);
+        if (pictures.size() != 2 || sounds.size() != 2) continue;
+        double at[2][2]{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            FCHECK(pictures[i].at("clips").size() == 1 && sounds[i].at("clips").size() == 1);
+            if (pictures[i].at("clips").size() != 1 || sounds[i].at("clips").size() != 1) return;
+            at[0][i] = pictures[i].at("clips").asArray()[0].at("start").asNumber();
+            at[1][i] = sounds[i].at("clips").asArray()[0].at("start").asNumber();
+            FCHECK(std::fabs(pictures[i].at("clips").asArray()[0].at("duration").asNumber() - 6) < 0.05);  // whole, not cut to the overlap
+        }
+        FCHECK(std::fabs(at[0][0] - at[0][1] - 0.6) < 0.02);  // the second began to record 0.6 s earlier
+        FCHECK(std::fabs(at[0][0] - at[1][0]) < 1e-6 && std::fabs(at[0][1] - at[1][1]) < 1e-6);  // the sound stays with its picture
+        FCHECK(!sounds[0].at("muted").asBool() && sounds[1].at("muted").asBool() == (sound == 0));
+    }
 }
 
 // Effect Controls draws each effect's rows from its board (fx_specs.json): the board's order, and a row the engine
