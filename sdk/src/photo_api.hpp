@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "qassimz/draft_photo.h"
+#include "qd/core/Json.h"
 #include "qd/photo/Document.h"
 
 struct qd_photo {
@@ -16,6 +17,7 @@ struct qd_photo {
 namespace qd::photo::api {
 int failed(std::string why);
 void setPlatformText(Document& doc);
+inline qd::Json parsed(const char* text) { auto j = qd::Json::parse(text && *text ? text : "{}"); return j ? std::move(*j) : qd::Json::object(); }
 const char* keep(std::string text);  // valid until the next call on this thread
 
 // Nothing thrown inside the engine may cross into the program that called it. The browser build has no exceptions.

@@ -294,6 +294,33 @@ Spot Bend::operator()(Spot p) const {
     return {at.a * q.x + at.c * q.y + at.e, at.b * q.x + at.d * q.y + at.f};
 }
 
+Spot Bend::back(Spot p) const {
+    if (const auto m = plain()) { const Affine k = m->inverse(); return {k.a * p.x + k.c * p.y + k.e, k.b * p.x + k.d * p.y + k.f}; }
+    constexpr int kLook = 24;
+    const auto far_ = [&](Spot q) { const Spot f = (*this)(q); return (f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y); };
+    Spot best{x + w / 2, y + h / 2};
+    double least = far_(best);
+    for (int j = 0; j <= kLook; ++j)
+        for (int i = 0; i <= kLook; ++i)
+            if (const Spot q{x + w * i / kLook, y + h * j / kLook}; far_(q) < least) { least = far_(q); best = q; }
+    const double e = std::max(w, h) * 1e-4;
+    for (int n = 0; n < 20 && least > 1e-8; ++n) {  // and from the nearest of them on, by halves when a step is too long
+        const Spot f = (*this)(best), fu = (*this)({best.x + e, best.y}), fv = (*this)({best.x, best.y + e});
+        const double a = (fu.x - f.x) / e, c = (fv.x - f.x) / e, b = (fu.y - f.y) / e, d = (fv.y - f.y) / e, det = a * d - b * c, dx = p.x - f.x, dy = p.y - f.y;
+        if (std::fabs(det) < 1e-12) break;
+        double step = 1;
+        Spot q = best;
+        for (; step > 0.01; step /= 2) {
+            q = {best.x + step * (d * dx - c * dy) / det, best.y + step * (a * dy - b * dx) / det};
+            if (far_(q) < least) break;
+        }
+        if (step <= 0.01) break;
+        best = q;
+        least = far_(q);
+    }
+    return best;
+}
+
 std::vector<Spot> flatMesh(std::span<const double> across, std::span<const double> down) {
     const auto line = [](std::span<const double> splits) {
         std::vector<double> v{0};

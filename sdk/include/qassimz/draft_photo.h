@@ -133,6 +133,22 @@ QD_API const char* qd_photo_brush_define(qd_photo* doc, const char* name);
 QD_API int qd_photo_transform_begin(qd_photo* doc);
 QD_API int qd_photo_transform_to(qd_photo* doc, double a, double b, double c, double d, double e, double f);
 QD_API int qd_photo_transform_end(qd_photo* doc, int keep, const char* label);
+/* With something selected on one layer of pixels only that is moved. how: 0 so; 1 and it stays where it was as well;
+ * 2 the selection itself and no pixel. The box is what is moved, as it was: x, y, width, height. */
+QD_API int qd_photo_transform_begin_as(qd_photo* doc, int how);
+QD_API int qd_photo_transform_box(const qd_photo* doc, double box[4]);
+/* Moves it in ways a matrix has no place for. `bend`: {"box": [x, y, w, h], "at": [a..f], "corners": [8 numbers, in the box
+ * from 0 to 1: left top, right top, right bottom, left bottom], "warp": {"style", "bend", "across", "down", "upright"} or
+ * "across": [splits], "down": [splits], "mesh": [points, (3 * parts + 1) each way]}. First the warp, then the corners, then "at". */
+QD_API int qd_photo_transform_bend(qd_photo* doc, const char* bend);
+/* `count` places through such a bend, or with back the way they came from; x and y after one another. */
+QD_API int qd_photo_bend_at(const char* bend, int back, const double* from, int count, double* to);
+/* The bend with its mesh changed: {"split": "upright" | "level" | "both", "x", "y"} at a place of the box from 0 to 1;
+ * {"join": "upright" | "level", "which"}; {"parts": [across, down]}, a new one that keeps the look of the old. */
+QD_API const char* qd_photo_bend_mesh(const char* bend, const char* how);
+/* The net the last Puppet Warp or Perspective Warp of this document went through: {"cols", "rows", "to": [x, y ...],
+ * "cells": [0 or 1 ...]}; "" when there was none. */
+QD_API const char* qd_photo_net(const qd_photo* doc);
 
 /* The graphics card helps with drawing and with the filters that take long, wherever that pays and there is one: ask for
  * the device first (qd_gpu_prepare, which returns at once). 0: the processor alone. The pixels of a saved or exported

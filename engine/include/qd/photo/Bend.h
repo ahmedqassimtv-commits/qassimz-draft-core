@@ -47,6 +47,7 @@ struct Bend {
     int rows() const noexcept { return static_cast<int>(down.size()) + 1; }
     std::optional<Affine> plain() const;  // when a matrix does all of it
     Spot operator()(Spot p) const;
+    Spot back(Spot p) const;              // what comes to this place, or as near to it as there is
 };
 constexpr int kMeshParts = 50;                                        // each way
 std::vector<Spot> flatMesh(std::span<const double> across, std::span<const double> down);  // one that bends nothing yet
@@ -76,9 +77,9 @@ Puppet puppetFromJson(const Json& j);
 Result<Net> puppetNet(const Raster& from, int dx, int dy, const Puppet& p);  // coarse: what the user sees
 
 // Planes that stand at an angle: four corners each, as they were and as they are.
-struct Plane { std::array<Spot, 4> from, to; };
-std::vector<Plane> planesFromJson(const Json& j);
-Result<Net> planesNet(const Rect& picture, std::span<const Plane> planes);
+struct Slab { std::array<Spot, 4> from, to; };
+std::vector<Slab> planesFromJson(const Json& j);
+Result<Net> planesNet(const Rect& picture, std::span<const Slab> planes);
 
 Net finer(const Net& net, int times);  // the same net, smooth between its corners
 

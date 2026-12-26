@@ -703,6 +703,48 @@ void Document::moveLayer(Layer& l, const Affine& m) {
         }
     }
 }
+void Document::bendLayer(Layer& l, const Bend& b) {
+    const auto through = [&](const Raster& px, int x, int y) {
+        const Rect in = px.inked(), at{in.x + x, in.y + y, in.w, in.h};
+        return in.empty() ? px : throughNet(px, x, y, netOf(at, b), round(at));
+    };
+    for (auto* k : {&l.mask, &l.outline})
+        if (*k && (*k)->linked) { (*k)->grey = std::make_shared<Raster>(through(*(*k)->grey, (*k)->x, (*k)->y)); (*k)->x = (*k)->y = 0; }
+    for (Layer& c : l.children) bendLayer(c, b);
+    if (l.kind == Kind::Smart) {
+        Smart s = *l.smart;
+        s.bends.push_back({std::exchange(l.at, Affine{}), b});
+        if (s.mask) { s.mask = std::make_shared<Raster>(through(*s.mask, s.maskX, s.maskY)); s.maskX = s.maskY = 0; }
+        const bool later = m_before.has_value() && !s.filters.empty();
+        l.smart = std::make_shared<const Smart>(std::move(s));
+        (void)repaintSmart(l, !later);
+        if (later) m_unfiltered.push_back(l.id);
+    } else if (l.kind == Kind::Shape) {  // its outline is bent and not its pixels: it is a path from then on
+        ShapeSpec& s = l.shape;
+        std::vector<Contour> from = s.type == ShapeSpec::Type::Path ? s.path : s.type == ShapeSpec::Type::Line ? std::vector<Contour>{outline({{0, 0}, {s.w, s.h}}, std::max(1.0f, s.strokeWidth), false)} : std::vector<Contour>{s.type == ShapeSpec::Type::Ellipse ? ellipse(0, 0, s.w, s.h) : rectangle(0, 0, s.w, s.h, s.radius)};
+        if (s.type == ShapeSpec::Type::Line) { s.fill = s.stroke; s.filled = true; s.strokeWidth = 0; }
+        for (Contour& c : from) {
+            Contour fine;
+            for (size_t i = 0; i < c.size(); ++i) {  // a straight side may come out round
+                const Point p = l.at.at(c[i]), q = l.at.at(c[(i + 1) % c.size()]);
+                const int n = std::clamp(static_cast<int>(std::ceil(std::hypot(q.x - p.x, q.y - p.y) / 4)), 1, 500);
+                for (int k = 0; k < n; ++k) {
+                    const float t = static_cast<float>(k) / static_cast<float>(n);
+                    const Spot o = b({p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t});
+                    fine.push_back({static_cast<float>(o.x), static_cast<float>(o.y)});
+                }
+            }
+            c = std::move(fine);
+        }
+        s.type = ShapeSpec::Type::Path;
+        s.path = std::move(from);
+        l.at = Affine{};
+        (void)repaint(l);
+    } else if (l.pixels) {
+        l.pixels = std::make_shared<const Raster>(through(*l.pixels, l.x, l.y));
+        l.x = l.y = 0;
+    }
+}
 void Document::transformAll(std::vector<Layer>& layers, const Affine& m) {
     for (Layer& l : layers) moveLayer(l, m);
 }
@@ -1599,8 +1641,63 @@ bool Document::strokeEnd() {
 
 // ---------------------------------------------------------------- moving pixels
 
-Result<void> Document::transformBegin() {
+Rect Document::round(const Rect& r) const {
+    const Rect page{-2 * m_now.width - 2000, -2 * m_now.height - 2000, 5 * m_now.width + 4000, 5 * m_now.height + 4000};
+    return unite(page, r);
+}
+namespace {
+// What the selection holds of a picture, or what it leaves of it.
+Raster partOf(const Raster& px, int dx, int dy, const Raster& selection, const Rect& box, bool held) {
+    Raster out(4);
+    if (!held) out = dx == 0 && dy == 0 ? px : transformed(px, Affine::move(dx, dy));
+    if (held) {
+        std::vector<uint8_t> all = px.read({box.x - dx, box.y - dy, box.w, box.h});
+        const std::vector<uint8_t> sel = selection.read(box);
+        for (size_t i = 0; i < sel.size(); ++i) { all[i * 4 + 3] = static_cast<uint8_t>((all[i * 4 + 3] * sel[i] + 127) / 255); if (!all[i * 4 + 3]) all[i * 4] = all[i * 4 + 1] = all[i * 4 + 2] = 0; }
+        out.write(box, all.data());
+    } else {
+        out.edit(box, [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> sel(static_cast<size_t>(part.w));
+            for (int y = 0; y < part.h; ++y) {
+                selection.readRow(part.x, part.y + y, part.w, sel.data());
+                uint8_t* o = p + static_cast<size_t>(y) * static_cast<size_t>(stride) + 3;
+                for (const uint8_t s : sel) { *o = static_cast<uint8_t>(*o - (*o * s + 127) / 255); o += 4; }
+            }
+        });
+    }
+    out.prune();
+    return out;
+}
+void layOver(Raster& on, const Raster& top) {
+    const Rect r = top.inked();
+    if (r.empty()) return;
+    on.edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+        std::vector<uint8_t> row(static_cast<size_t>(part.w) * 4);
+        for (int y = 0; y < part.h; ++y) {
+            if (!top.readRow(part.x, part.y + y, part.w, row.data())) continue;
+            uint8_t* o = p + static_cast<size_t>(y) * static_cast<size_t>(stride);
+            for (size_t x = 0; x < static_cast<size_t>(part.w); ++x, o += 4) {
+                const int a = row[x * 4 + 3], under = o[3] * (255 - a), all = a * 255 + under;
+                if (a == 0) continue;
+                for (size_t c = 0; c < 3; ++c) o[c] = static_cast<uint8_t>((row[x * 4 + c] * a * 255 + o[c] * under + all / 2) / all);
+                o[3] = static_cast<uint8_t>((all + 127) / 255);
+            }
+        }
+    });
+}
+}  // namespace
+
+Result<void> Document::transformBegin(Moves what) {
     if (m_before) return error("a transform is already open");
+    m_moves = what;
+    m_part.reset();
+    if (what == Moves::Selection) {
+        if (!m_now.selection) return error("nothing is selected");
+        m_moving = m_now.selection->inked();
+        if (m_moving.empty()) return error("nothing is selected");
+        m_before = m_now;
+        return {};
+    }
     const std::vector<LayerId> ids = tops();
     if (ids.empty()) return error("no layer is selected");
     Rect r;
@@ -1609,13 +1706,60 @@ Result<void> Document::transformBegin() {
         r = unite(r, bounds(id));
     }
     if (r.empty()) return error("there is nothing on this layer yet");
+    if (const Layer* a = find(ids.front()); m_now.selection && ids.size() == 1 && a->kind == Kind::Pixel && a->pixels) {
+        r = intersect(r, m_now.selection->inked());
+        if (r.empty()) return error("the selection holds nothing of this layer");
+        Part p{a->id, partOf(*a->pixels, a->x, a->y, *m_now.selection, r, true), what == Moves::Copy ? transformed(*a->pixels, Affine::move(a->x, a->y)) : partOf(*a->pixels, a->x, a->y, *m_now.selection, r, false)};
+        r = p.cut.inked();
+        if (r.empty()) return error("the selection holds nothing of this layer");
+        m_part = std::move(p);
+    }
+    m_moving = r;
     m_before = m_now;
+    return {};
+}
+Result<void> Document::movePart(const std::function<Raster(const Raster&, int, int)>& moved) {
+    if (m_part) {
+        Layer& l = *findNow(m_part->id);
+        auto px = std::make_shared<Raster>(m_part->rest);
+        layOver(*px, moved(m_part->cut, 0, 0));
+        l.pixels = std::move(px);
+        l.x = l.y = 0;
+    }
+    if (m_before->selection) m_now.selection = std::make_shared<const Raster>(moved(*m_before->selection, 0, 0));
+    touchAll();
+    return {};
+}
+Result<void> Document::transformBend(const Bend& given) {
+    if (!m_before) return error("no transform is open");
+    Bend b = given;
+    if (!(b.w > 0) || !(b.h > 0)) { b.x = m_moving.x; b.y = m_moving.y; b.w = m_moving.w; b.h = m_moving.h; }
+    if (const auto m = b.plain()) return transformTo(*m);
+    const std::function<Result<void>(const Layer&)> may = [&](const Layer& l) -> Result<void> {
+        if (l.kind == Kind::Text) return error("text is only turned, sized and slanted: make it a shape or a smart object first, or use Warp Text");
+        if (l.kind == Kind::Smart && l.smart->bends.size() >= 8) return error("this smart object was bent too many times: convert it to a smart object again");
+        for (const Layer& c : l.children) if (auto r = may(c); !r) return r;
+        return {};
+    };
+    if (m_moves != Moves::Selection) for (const LayerId id : tops()) if (auto r = may(*find(id)); !r) return r;
+    m_now.layers = m_before->layers;
+    m_now.selection = m_before->selection;
+    m_unfiltered.clear();
+    if (m_part || m_moves == Moves::Selection) return movePart([&](const Raster& px, int, int) { const Rect in = px.inked(); return in.empty() ? px : throughNet(px, 0, 0, netOf(in, b), round(in)); });
+    for (const LayerId id : tops()) bendLayer(*findNow(id), b);
+    touchAll();
     return {};
 }
 Result<void> Document::transformTo(const Affine& m) {
     if (!m_before) return error("no transform is open");
     if (std::fabs(m.det()) < 1e-9) return error("the size cannot be zero");
     m_now.layers = m_before->layers;
+    m_now.selection = m_before->selection;
+    if (m_part || m_moves == Moves::Selection) {
+        if (m == Affine{}) { touchAll(); return {}; }
+        const Affine whole = m.onlyMoves() ? Affine::move(std::round(m.e), std::round(m.f)) : m;
+        return movePart([&](const Raster& px, int, int) { return transformed(px, whole); });
+    }
     m_unfiltered.clear();
     for (const LayerId id : tops()) moveLayer(*findNow(id), m);
     touchAll();
@@ -1632,6 +1776,48 @@ void Document::transformEnd(bool keep) {
     }
     m_unfiltered.clear();
     m_before.reset();
+    m_part.reset();
+}
+
+// The pixels of the active layer, or what is selected of them, through a net that is made for them.
+Result<void> Document::throughOwnNet(const std::function<Result<Net>(const Raster&, int, int)>& make) {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the picture of the layer, not its mask");
+    Layer& l = *t->layer;
+    const Rect ink = l.pixels->inked();
+    if (ink.empty()) return error("there is nothing on this layer yet");
+    const auto bends = [&](const Raster& px, int dx, int dy) -> Result<Raster> {
+        auto net = make(px, dx, dy);
+        if (!net) return net.error();
+        const Rect in = px.inked();
+        Raster out = throughNet(px, dx, dy, finer(*net, 4), round({in.x + dx, in.y + dy, in.w, in.h}));
+        m_net = std::make_shared<const Net>(std::move(*net));
+        return out;
+    };
+    if (!m_now.selection) {
+        auto out = bends(*l.pixels, l.x, l.y);
+        if (!out) return out.error();
+        l.pixels = std::make_shared<const Raster>(std::move(*out));
+    } else {
+        const Rect r = intersect({ink.x + l.x, ink.y + l.y, ink.w, ink.h}, m_now.selection->inked());
+        if (r.empty()) return error("the selection holds nothing of this layer");
+        const Raster cut = partOf(*l.pixels, l.x, l.y, *m_now.selection, r, true);
+        auto out = bends(cut, 0, 0);
+        if (!out) return out.error();
+        auto px = std::make_shared<Raster>(partOf(*l.pixels, l.x, l.y, *m_now.selection, r, false));
+        layOver(*px, *out);
+        l.pixels = std::move(px);
+    }
+    l.x = l.y = 0;
+    touchAll();
+    return {};
+}
+Result<void> Document::applyPuppet(const Puppet& p) {
+    return throughOwnNet([&](const Raster& px, int dx, int dy) { return puppetNet(px, dx, dy, p); });
+}
+Result<void> Document::applyPlanes(std::span<const Slab> planes) {
+    return throughOwnNet([&](const Raster& px, int dx, int dy) { const Rect in = px.inked(); return planesNet({in.x + dx, in.y + dy, in.w, in.h}, planes); });
 }
 
 // ---------------------------------------------------------------- the whole picture

@@ -24,6 +24,7 @@
 #include "qd/photo/Geometry.h"
 #include "qd/photo/Paint.h"
 #include "qd/photo/Raster.h"
+#include "qd/photo/Bend.h"
 #include "qd/photo/Liquify.h"
 #include "qd/photo/Raw.h"
 #include "qd/photo/Type.h"
@@ -81,6 +82,8 @@ struct Smart {
     bool filtersOn = true;
     std::shared_ptr<const Raster> mask;  // where the filters are seen; null: everywhere
     int maskX = 0, maskY = 0;
+    struct Bent { Affine before; Bend by; };
+    std::vector<Bent> bends;             // done to the look one after another, before the layer's own `at`
 };
 
 struct Layer {
@@ -247,6 +250,9 @@ public:
     // The layer developed: `made` is given its pixels, all of them, and writes those of an area inside them.
     Result<void> applyRaw(const Raw& raw);
     Result<void> applyLiquify(std::span<const LiquidStroke> strokes);
+    Result<void> applyPuppet(const Puppet& p);
+    Result<void> applyPlanes(std::span<const Slab> planes);
+    const std::shared_ptr<const Net>& net() const noexcept { return m_net; }  // the one the last of those two went through, for showing it
     // For a filter plug-in: this layer as large as the document, what is chosen of it (empty: all), where it may change.
     struct Whole { int w = 0, h = 0; std::vector<uint8_t> rgba, selection; Rect may; };
     Result<Whole> wholeLayer();
@@ -264,8 +270,13 @@ public:
     bool stroking() const noexcept { return m_stroke != nullptr; }
 
     // ---- moving pixels: every call starts again from the picture as it was at begin
-    Result<void> transformBegin();
+    // Of a layer of pixels only what is selected is moved. Copy: it stays where it was as well. Selection: only the
+    // selection itself is moved, and no pixel.
+    enum class Moves : uint8_t { Picture, Copy, Selection };
+    Result<void> transformBegin(Moves what = Moves::Picture);
     Result<void> transformTo(const Affine& m);
+    Result<void> transformBend(const Bend& b);  // its box is the one below when it has none
+    const Rect& transformBox() const noexcept { return m_moving; }  // what is being moved, as it was
     void transformEnd(bool keep);
     bool transforming() const noexcept { return m_before.has_value(); }
 
@@ -351,6 +362,10 @@ private:
     Result<void> repaint(Layer& layer);  // text and shapes from their description
     void transformAll(std::vector<Layer>& layers, const Affine& m);
     void moveLayer(Layer& layer, const Affine& m);
+    void bendLayer(Layer& layer, const Bend& b);
+    Rect round(const Rect& r) const;  // as far from the page as a bent picture may go
+    Result<void> throughOwnNet(const std::function<Result<Net>(const Raster&, int, int)>& make);
+    Result<void> movePart(const std::function<Raster(const Raster&, int, int)>& moved);
     void touch(const Rect& r);
     void touchAll();
     std::vector<Layer*> chainTo(LayerId id);  // from the top level down to the layer
@@ -375,6 +390,11 @@ private:
     void strokeGrew(const Rect& r);
     Rect m_strokeBox;
     std::optional<State> m_before;  // while transforming
+    Moves m_moves = Moves::Picture;
+    Rect m_moving;
+    struct Part { LayerId id = 0; Raster cut{4}, rest{4}; };
+    std::optional<Part> m_part;  // what is selected of a layer, and what stays, in the document's places
+    mutable std::shared_ptr<const Net> m_net;  // smart filters are done where nothing else changes
 
     struct ViewTile {
         std::vector<uint8_t> pixels;
