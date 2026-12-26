@@ -456,6 +456,27 @@ void remakeCovers(EffectCovers& c, const ShapeReader& shape, const Rect& changed
     }
 }
 
+Raster painted(const GradientFill& g, const Rect& box, const Rect& area) {
+    // An effect over everything, drawn by the compositor itself: one way to lay a gradient, not two.
+    Effects fx;
+    fx.list.push_back(effectOf(Type::GradientOverlay));
+    fx.list[0].gradient = g;
+    fx.list[0].opacity = 1;
+    auto covers = makeCovers(std::make_shared<const Effects>(fx), [](const Rect& r, uint8_t* grey) { std::fill_n(grey, static_cast<size_t>(r.w) * r.h, uint8_t{255}); }, box);
+    Paint p = paintsOf(*covers, {}, 0).front();
+    p.place = Paint::Place::Under;
+    Node n;
+    n.paints.push_back(p);
+    Raster out(4);
+    for (int y = 0; y < area.h; y += 256) {
+        const Rect part{area.x, area.y + y, area.w, std::min(256, area.h - y)};
+        std::vector<uint8_t> px(static_cast<size_t>(part.w) * part.h * 4);
+        flatten({n}, part, px.data());
+        out.write(part, px.data());
+    }
+    return out;
+}
+
 std::vector<Paint> paintsOf(const EffectCovers& c, Rect at, int level) {
     std::vector<Paint> out;
     size_t i = 0;

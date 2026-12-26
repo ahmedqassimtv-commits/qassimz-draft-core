@@ -551,10 +551,11 @@ Json settings(const Layer& l, bool whole) {
     if (l.kind == Kind::Text) j["text"] = textJson(l.text);
     if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape, whole);
     if (l.effects) j["effects"] = effectsJson(*l.effects);
-    if (l.mask) {
+    for (const auto& [key, from] : {std::pair{"mask", &l.mask}, std::pair{"outline", &l.outline}}) {
+        if (!*from || (!whole && from == &l.outline)) continue;
         Json m = Json::object();
-        m["enabled"] = Json(l.mask->enabled); m["linked"] = Json(l.mask->linked); m["density"] = Json(l.mask->density); m["feather"] = Json(l.mask->feather);
-        j["mask"] = std::move(m);
+        m["enabled"] = Json((*from)->enabled); m["linked"] = Json((*from)->linked); m["density"] = Json((*from)->density); m["feather"] = Json((*from)->feather);
+        j[key] = std::move(m);
     }
     return j;
 }
@@ -698,10 +699,11 @@ Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& 
             j["pixels"] = number(l.pixels);
             j["x"] = Json(l.x);
             j["y"] = Json(l.y);
-            if (l.mask) {
-                j["mask"]["pixels"] = number(l.mask->grey);
-                j["mask"]["x"] = Json(l.mask->x);
-                j["mask"]["y"] = Json(l.mask->y);
+            for (const auto& [key, from] : {std::pair{"mask", &l.mask}, std::pair{"outline", &l.outline}}) {
+                if (!*from) continue;
+                j[key]["pixels"] = number((*from)->grey);
+                j[key]["x"] = Json((*from)->x);
+                j[key]["y"] = Json((*from)->y);
             }
             if (l.kind == Kind::Text || l.kind == Kind::Shape) j["at"] = Json(Json::Array{Json(l.at.a), Json(l.at.b), Json(l.at.c), Json(l.at.d), Json(l.at.e), Json(l.at.f)});
             if (l.kind == Kind::Group) j["children"] = self(self, l.children);
@@ -755,8 +757,9 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
                 l.pixels = raster(e.at("pixels"), 4);
                 if (!l.pixels) l.pixels = std::make_shared<const Raster>(4);
             }
-            if (e.at("mask").isObject()) {
-                const Json& m = e.at("mask");
+            for (const auto& [key, into] : {std::pair{"mask", &l.mask}, std::pair{"outline", &l.outline}}) {
+                if (!e.at(key).isObject()) continue;
+                const Json& m = e.at(key);
                 const Args k{m};
                 LayerMask mask;
                 mask.grey = raster(m.at("pixels"), 1);
@@ -764,7 +767,7 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
                 mask.enabled = k.flag("enabled", true); mask.linked = k.flag("linked", true);
                 mask.density = std::clamp(k.f("density", 1), 0.0f, 1.0f);
                 mask.feather = std::clamp(k.f("feather", 0), 0.0f, 1000.0f);
-                if (mask.grey) l.mask = std::move(mask);
+                if (mask.grey) *into = std::move(mask);
             }
             if (e.at("at").isArray() && e.at("at").asArray().size() == 6) {
                 const Json::Array& v = e.at("at").asArray();

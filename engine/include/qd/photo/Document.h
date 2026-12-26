@@ -82,6 +82,7 @@ struct Layer {
     std::shared_ptr<const Raster> pixels;  // null for groups and adjustments
     int x = 0, y = 0;                      // where the raster's (0, 0) is in the document
     std::optional<LayerMask> mask;
+    std::optional<LayerMask> outline;      // a second one, from a vector outline, of a layer that has both
     std::shared_ptr<const Adjuster> adjuster;
     Adjustment adjust;
     ShapeSpec shape;

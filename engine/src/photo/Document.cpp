@@ -77,6 +77,8 @@ void stampOf(const Layer& l, const Layer& from, std::vector<int64_t>& stamp, std
     add(group ? l.x : 0); add(group ? l.y : 0);
     add(l.mask && l.mask->enabled);
     if (l.mask) { raster(l.mask->grey); add(l.mask->x - (group ? 0 : from.x)); add(l.mask->y - (group ? 0 : from.y)); real(l.mask->density); real(l.mask->feather); }
+    add(l.outline && l.outline->enabled);
+    if (l.outline) { raster(l.outline->grey); add(l.outline->x - (group ? 0 : from.x)); add(l.outline->y - (group ? 0 : from.y)); real(l.outline->density); real(l.outline->feather); }
     if (!group) return;
     for (const Layer& c : l.children) {
         add(c.visible); add(c.clipped); add(c.clipsTogether); add(static_cast<int>(c.blend)); real(c.opacity); real(c.fill);
@@ -101,17 +103,17 @@ ShapeReader shapeOf(const Layer& l, const Rect& needed) {
         }
         px = std::move(flat);
     }
-    std::optional<LayerMask> mask;
-    if (l.mask && l.mask->enabled) mask.emplace(*l.mask);
-    if (mask && !group) { mask->x -= l.x; mask->y -= l.y; }
-    return [px, mask](const Rect& r, uint8_t* grey) {
+    std::vector<LayerMask> masks;
+    for (const auto* m : {&l.mask, &l.outline}) if (*m && (*m)->enabled) { masks.push_back(**m); if (!group) { masks.back().x -= l.x; masks.back().y -= l.y; } }
+    return [px, masks](const Rect& r, uint8_t* grey) {
         std::vector<uint8_t> row(static_cast<size_t>(r.w) * 4), veil(static_cast<size_t>(r.w));
         for (int y = 0; y < r.h; ++y, grey += r.w) {
             if (!px || !px->readRow(r.x, r.y + y, r.w, row.data())) { std::fill_n(grey, r.w, uint8_t{0}); continue; }
             for (int x = 0; x < r.w; ++x) grey[x] = row[static_cast<size_t>(x) * 4 + 3];
-            if (!mask) continue;
-            mask->seen()->readRow(r.x - mask->x, r.y + y - mask->y, r.w, veil.data());
-            for (int x = 0; x < r.w; ++x) grey[x] = static_cast<uint8_t>(static_cast<float>(grey[x]) * (1 - mask->density + mask->density * static_cast<float>(veil[static_cast<size_t>(x)]) / 255) + 0.5f);
+            for (const LayerMask& mask : masks) {
+                mask.seen()->readRow(r.x - mask.x, r.y + y - mask.y, r.w, veil.data());
+                for (int x = 0; x < r.w; ++x) grey[x] = static_cast<uint8_t>(static_cast<float>(grey[x]) * (1 - mask.density + mask.density * static_cast<float>(veil[static_cast<size_t>(x)]) / 255) + 0.5f);
+            }
         }
     };
 }
@@ -156,7 +158,8 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
         n.at = {halved(l.x, level), halved(l.y, level), 0, 0};
         if (!l.shapes && l.pixels && hasEffects(l)) { const Rect r = l.pixels->inked(); n.at.w = halved(r.right(), level); n.at.h = halved(r.bottom(), level); }  // its rectangle is its shape then
         n.adjust = l.kind == Kind::Adjustment ? l.adjuster.get() : nullptr;
-        n.visible = l.visible;
+        // An empty layer is nothing, also when it is clipped: what it is clipped to stays as it was.
+        n.visible = l.visible && !(l.clipped && l.kind == Kind::Pixel && l.pixels && l.pixels->tiles().empty());
         n.clipped = l.clipped;
         n.clipsBlendTogether = l.clipsTogether;
         n.knockout = l.knockout;
@@ -165,12 +168,14 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
         n.opacity = l.opacity;
         n.fill = l.fill;
         n.blend = l.blend;
-        if (l.mask) {
-            n.mask.raster = l.mask->seen();
-            n.mask.at = {halved(l.mask->x, level), halved(l.mask->y, level), 0, 0};
-            n.mask.outside = l.mask->grey->outside();
-            n.mask.density = l.mask->density;
-            n.mask.enabled = l.mask->enabled;
+        for (const auto& [from, to] : {std::pair{&l.mask, &n.mask}, std::pair{&l.outline, &n.vectorMask}}) {
+            if (!*from) continue;
+            const LayerMask& m = **from;
+            to->raster = m.seen();
+            to->at = {halved(m.x, level), halved(m.y, level), 0, 0};
+            to->outside = m.grey->outside();
+            to->density = m.density;
+            to->enabled = m.enabled;
         }
         if (n.group) n.children = nodesOf(l.children, level);
         if (l.visible && hasEffects(l)) {
@@ -627,17 +632,18 @@ void Document::moveLayer(Layer& l, const Affine& m) {
         const Rect in = from.inked();
         return resized(from, x, y, m.a, m.d, m_resample, in.x + x <= 0 && in.y + y <= 0 && in.right() + x >= m_now.width && in.bottom() + y >= m_now.height);
     };
-    const auto moveMask = [&] {
-        if (!l.mask || !l.mask->linked) return;
+    const auto moveMask = [&](std::optional<LayerMask>& k) {
+        if (!k || !k->linked) return;
         if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
-            l.mask->x += static_cast<int>(m.e);
-            l.mask->y += static_cast<int>(m.f);
+            k->x += static_cast<int>(m.e);
+            k->y += static_cast<int>(m.f);
             return;
         }
-        l.mask->grey = std::make_shared<Raster>(moved(*l.mask->grey, l.mask->x, l.mask->y));
-        l.mask->x = l.mask->y = 0;
+        k->grey = std::make_shared<Raster>(moved(*k->grey, k->x, k->y));
+        k->x = k->y = 0;
     };
-    moveMask();
+    moveMask(l.mask);
+    moveMask(l.outline);
     for (Layer& c : l.children) moveLayer(c, m);
     if (l.kind == Kind::Text || l.kind == Kind::Shape) {
         l.at = m * l.at;

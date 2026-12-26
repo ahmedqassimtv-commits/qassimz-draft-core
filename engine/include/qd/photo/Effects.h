@@ -83,6 +83,9 @@ void remakeCovers(EffectCovers& covers, const ShapeReader& shape, const Rect& ch
 // How the compositor draws them. `at` is the layer's place at that level. The result points into `covers`.
 std::vector<Paint> paintsOf(const EffectCovers& covers, Rect at, int level);
 
+// `area` painted with a gradient that lies over `box`.
+Raster painted(const GradientFill& gradient, const Rect& box, const Rect& area);
+
 // ---- as text: what commands, documents and the interface use
 std::string_view effectId(Effect::Type t);
 Effect effectOf(Effect::Type t);                    // as a new one comes

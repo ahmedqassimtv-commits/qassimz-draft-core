@@ -144,7 +144,8 @@ bool adjustFromPsd(const std::string& key, const std::vector<uint8_t>& data, Adj
     if (key == "blwh") {
         const Json j = described(4);
         a.type = "bw";
-        for (const auto& [name, k] : std::initializer_list<std::pair<const char*, const char*>>{{"reds", "Rd"}, {"yellows", "Yllw"}, {"greens", "Grn"}, {"cyans", "Cyn"}, {"blues", "Bl"}, {"magentas", "Mgnt"}}) a.set(name, j.at(k).asNumber());
+        // As the file says, also past where the sliders end.
+        for (const auto& [name, k] : std::initializer_list<std::pair<const char*, const char*>>{{"reds", "Rd"}, {"yellows", "Yllw"}, {"greens", "Grn"}, {"cyans", "Cyn"}, {"blues", "Bl"}, {"magentas", "Mgnt"}}) if (const double v = j.at(k).asNumber(); std::isfinite(v)) a.values.emplace_back(name, std::clamp(v, -10000.0, 10000.0));
         a.set("tint", j.at("useTint").asBool() ? 1 : 0);
         if (const Json& c = j.at("tintColor"); c.isObject()) a.light = three(c.at("Rd").asNumber(), c.at("Grn").asNumber(), c.at("Bl").asNumber());
         return j.isObject();
@@ -496,7 +497,36 @@ Json descriptorOf(const psd::Layer& l, const char* key, size_t skip) {
 bool shapeFromPsd(const psd::Layer& in, const std::shared_ptr<const Raster>& pixels, int w, int h, Layer& l) {
     std::optional<Colour> fill = colourIn(descriptorOf(in, "SoCo", 4));
     if (!fill) fill = colourIn(descriptorOf(in, "vscg", 8));
-    if (!fill) return false;
+    if (!fill) {
+        // A gradient or a pattern: the file has the pixels, or only says what they are.
+        if (pixels) return false;
+        Json how = descriptorOf(in, "GdFl", 4);
+        if (!how.isObject()) how = descriptorOf(in, "PtFl", 4);
+        if (!how.isObject()) how = descriptorOf(in, "vscg", 8);
+        if (!how.contains("Grad") && !how.contains("Ptrn")) return false;
+        const auto path = outlineOf(in, w, h);
+        std::optional<Raster> body;
+        if (path && path->enabled) body = path->simple ? cover(path->paths, {-w, -h, 3 * w, 3 * h}, path->evenOdd ? Rule::EvenOdd : Rule::NonZero) : *path->grey;
+        const Rect box = body ? body->inked() : Rect{0, 0, w, h}, area = body ? box : Rect{0, 0, w, h};
+        if (box.empty()) return false;
+        Raster px(4);
+        if (how.contains("Grad")) px = painted(gradientFromPsd(how), box, area);
+        else if (const PatternPtr p = patternOf(how.at("Ptrn").at("Idnt").asString())) {
+            const auto n = [&](const Json& j, const char* k, double d) { const double v = j.at(k).asNumber(d); return std::isfinite(v) ? v : d; };
+            px = tiled(*p, area, box.x + n(how.at("phase"), "Hrzn", 0), box.y + n(how.at("phase"), "Vrtc", 0), static_cast<float>(n(how, "Scl", 100) / 100), static_cast<float>(n(how, "Angl", 0)));
+        } else return false;
+        if (body)
+            px.edit(area, [&](const Rect& part, uint8_t* o, int stride) {
+                std::vector<uint8_t> grey(static_cast<size_t>(part.w));
+                for (int y = 0; y < part.h; ++y) {
+                    body->readRow(part.x, part.y + y, part.w, grey.data());
+                    for (int x = 0; x < part.w; ++x) { uint8_t& a = o[(static_cast<size_t>(y) * stride + x) * 4 + 3]; a = static_cast<uint8_t>((a * grey[static_cast<size_t>(x)] + 127) / 255); }
+                }
+            });
+        l.pixels = std::make_shared<const Raster>(std::move(px));
+        l.x = l.y = 0;
+        return true;
+    }
     ShapeSpec s;
     s.fill = s.stroke = *fill;
     s.type = ShapeSpec::Type::Path;
@@ -666,22 +696,9 @@ Result<Opened> openPsd(const std::string& path) {
                     });
                     g = std::move(faded);
                 }
-                if (l.mask && l.mask->enabled && l.mask->feather <= 0 && l.mask->density >= 1) {
-                    const LayerMask old = *l.mask;
-                    g.edit(g.tiles(), [&](const Rect& part, uint8_t* p, int stride) {
-                        std::vector<uint8_t> row(static_cast<size_t>(part.w));
-                        for (int y = 0; y < part.h; ++y) {
-                            old.grey->readRow(part.x - old.x, part.y + y - old.y, part.w, row.data());
-                            for (int x = 0; x < part.w; ++x) {
-                                uint8_t& v = p[static_cast<size_t>(y) * stride + x];
-                                v = static_cast<uint8_t>((v * row[static_cast<size_t>(x)] + 127) / 255);
-                            }
-                        }
-                    });
-                }
                 LayerMask m;
                 m.grey = std::make_shared<const Raster>(std::move(g));
-                l.mask = std::move(m);
+                (l.mask ? l.outline : l.mask) = std::move(m);
                 addNote(out.notes, "Vector masks were opened as pixel masks.");
             }
         if (l.kind != Kind::Adjustment) {
@@ -725,6 +742,10 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
     for (const Guide& g : doc.state().guides) out.guides.push_back({g.vertical, g.at});
     out.height = doc.height();
     std::vector<std::string> notes;
+    const auto uses = [&](const std::string& id) {
+        if (id.empty() || std::ranges::any_of(out.patterns, [&](const auto& p) { return p.id == id; })) return;
+        if (const PatternPtr p = patternOf(id)) out.patterns.push_back({p->id, p->name, p->width, p->height, p->rgba});
+    };
     const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> void {
         for (const Layer& l : layers) {
             psd::Layer p;
@@ -764,22 +785,50 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
             if (l.effects && !l.effects->list.empty()) {
                 std::string key;
                 std::vector<uint8_t> block = effectsToPsd(*l.effects, key);
+                for (const Effect& e : l.effects->list) uses(e.pattern);
                 if (l.kind == Kind::Group) key = "lfxs";
                 p.blocks[key] = std::move(block);
                 p.blocks["infx"] = {static_cast<uint8_t>(l.effects->asGroup), 0, 0, 0};
             }
-            if (l.mask) {
-                const Rect r = l.mask->grey->inked();
+            p.shapes = l.shapes;
+            p.knockout = l.knockout == Node::Knockout::Deep ? psd::Layer::Knockout::Deep : l.knockout == Node::Knockout::Shallow ? psd::Layer::Knockout::Shallow : psd::Layer::Knockout::None;
+            std::optional<LayerMask> mask = l.mask;
+            if (l.outline && l.outline->enabled) {  // the file gets the two as one, as they look
+                const LayerMask& o = *l.outline;
+                if (!mask || !mask->enabled) mask = o;
+                else {
+                    const Raster &a = *mask->seen(), &b = *o.seen();
+                    const auto much = [](float d, uint8_t v) { return 1 - d + d * static_cast<float>(v) / 255; };
+                    Raster both(1, static_cast<uint8_t>(std::lround(255 * much(mask->density, a.outside()) * much(o.density, b.outside()))));
+                    const auto at = [](Rect r, const LayerMask& m) { r.x += m.x; r.y += m.y; return r; };
+                    both.edit(unite(at(a.tiles(), *mask), at(b.tiles(), o)), [&](const Rect& part, uint8_t* to, int stride) {
+                        std::vector<uint8_t> x(static_cast<size_t>(part.w)), y(x.size());
+                        for (int row = 0; row < part.h; ++row) {
+                            a.readRow(part.x - mask->x, part.y + row - mask->y, part.w, x.data());
+                            b.readRow(part.x - o.x, part.y + row - o.y, part.w, y.data());
+                            for (size_t i = 0; i < x.size(); ++i) to[static_cast<size_t>(row) * stride + i] = static_cast<uint8_t>(std::lround(255 * much(mask->density, x[i]) * much(o.density, y[i])));
+                        }
+                    });
+                    LayerMask one;
+                    one.grey = std::make_shared<const Raster>(std::move(both));
+                    one.linked = mask->linked;
+                    mask = std::move(one);
+                }
+                addNote(notes, "A layer's vector mask and its layer mask were saved as one.");
+            }
+            if (mask) {
+                const Rect r = mask->grey->inked();
                 p.mask.present = true;
-                p.mask.outside = l.mask->grey->outside();
-                p.mask.enabled = l.mask->enabled;
-                p.mask.linked = l.mask->linked;
-                p.mask.left = l.mask->x + r.x;
-                p.mask.top = l.mask->y + r.y;
+                p.mask.outside = mask->grey->outside();
+                p.mask.enabled = mask->enabled;
+                p.mask.linked = mask->linked;
+                p.mask.left = mask->x + r.x;
+                p.mask.top = mask->y + r.y;
                 p.mask.width = r.w;
                 p.mask.height = r.h;
-                p.mask.rows = rowsFrom(l.mask->grey, r);
-                if (l.mask->density < 1) addNote(notes, "Mask density is not kept in .psd yet.");
+                p.mask.rows = rowsFrom(mask->grey, r);
+                p.mask.density = mask->density;
+                p.mask.feather = mask->feather;
             }
             out.layers.push_back(std::move(p));
         }

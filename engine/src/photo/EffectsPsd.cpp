@@ -61,7 +61,7 @@ bool colourOf(const Json& c, Colour& out) {
     else return false;
     return true;
 }
-GradientFill gradientOf(const Json& e, std::vector<std::string>& notes) {
+GradientFill gradientOf(const Json& e, std::vector<std::string>& notes, bool fill = false) {
     GradientFill g;
     const std::string t = e.at("Type").asString();
     using S = GradientFill::Style;
@@ -73,7 +73,7 @@ GradientFill gradientOf(const Json& e, std::vector<std::string>& notes) {
     g.down = number(e.at("Ofst"), "Vrtc", 0, -1000, 1000) / 100;
     using M = GradientFill::Method;
     // An overlay says how colours mix under one name and a stroke or a fill under another. Without either: the classic way.
-    const Json& how = e.contains("PntT") ? e.at("gradientsInterpolationMethod") : e.at("gs99");
+    const Json& how = fill || e.contains("PntT") ? e.at("gradientsInterpolationMethod") : e.at("gs99");
     const std::string m = how.isString() ? how.asString() : "Gcls";
     g.method = m == "Gcls" ? M::Classic : m == "Perc" ? M::Perceptual : m == "Lnr" ? M::Linear : m == "Smoo" ? M::Smooth : M::Plain;
     const Json& d = e.at("Grad");
@@ -280,6 +280,8 @@ void effectOut(Out& o, const Effect& e, const std::string& cls, const char* key)
 }
 
 } // namespace
+
+GradientFill gradientFromPsd(const Json& fill) { std::vector<std::string> notes; return gradientOf(fill, notes, true); }
 
 Effects effectsFromPsd(std::span<const uint8_t> block, float lightAngle, float lightAltitude, std::vector<std::string>& notes, Point corner, Point page) {
     Effects out;

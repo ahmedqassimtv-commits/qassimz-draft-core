@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -936,12 +937,21 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
         o.u8(0);
         const size_t extra = o.mark();
         if (m.present) {
-            o.u32(20);
+            const bool more = m.density < 1 || m.feather > 0;
+            const size_t block = o.mark();
             o.i32(m.top); o.i32(m.left);
             o.i32(m.top + (maskPixels ? m.height : 0)); o.i32(m.left + (maskPixels ? m.width : 0));
             o.u8(m.outside);
-            o.u8(uint8_t((m.linked ? 0 : 1) | (m.enabled ? 0 : 2)));
-            o.u16(0);
+            o.u8(uint8_t((m.linked ? 0 : 1) | (m.enabled ? 0 : 2) | (more ? 16 : 0)));
+            if (more) {
+                o.u8(uint8_t((m.density < 1 ? 1 : 0) | (m.feather > 0 ? 2 : 0)));
+                if (m.density < 1) o.u8(uint8_t(std::lround(std::clamp(m.density, 0.0f, 1.0f) * 255)));
+                if (m.feather > 0) { const auto bits = std::bit_cast<uint64_t>(static_cast<double>(m.feather)); o.u32(uint32_t(bits >> 32)); o.u32(uint32_t(bits)); }
+                if ((o.b.size() - block) % 2) o.u8(0);
+            } else {
+                o.u16(0);
+            }
+            o.patch(block);
         } else {
             o.u32(0);
         }
@@ -974,6 +984,8 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
             o.u8(uint8_t(std::lround(std::clamp(l.fill, 0.0f, 1.0f) * 255.0f)));
             o.u8(0); o.u16(0);
         }
+        if (!l.shapes) { o.str("8BIM"); o.str("tsly"); o.u32(4); o.u32(0); }
+        if (l.knockout != Layer::Knockout::None) { o.str("8BIM"); o.str("knko"); o.u32(4); o.u8(l.knockout == Layer::Knockout::Deep ? 2 : 1); o.u8(0); o.u16(0); }
         if (!l.clipsTogether) {
             o.str("8BIM"); o.str("clbl");
             o.u32(4);
@@ -1011,11 +1023,47 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
     if (!composite.good()) return makeError("PSD save: the picture could not be flattened");
 
     const uint64_t info = o.b.size() - liStart + channelData, pad = (4 - info % 4) % 4;
-    uint64_t total = o.b.size() + channelData + pad + 6 + 4 * uint64_t{2} * static_cast<uint64_t>(doc.height);
+    // The patterns the layers name, for whoever opens it: each three planes and its opacity, as they are.
+    Out besides;
+    if (!doc.patterns.empty()) {
+        besides.str("8BIM"); besides.str("Patt");
+        const size_t block = besides.mark();
+        for (const Document::Pattern& p : doc.patterns) {
+            const size_t n = static_cast<size_t>(p.width) * p.height;
+            if (p.width < 1 || p.height < 1 || p.rgba.size() != n * 4 || p.id.size() > 255) continue;
+            const size_t from = besides.mark();
+            besides.u32(1); besides.u32(3);
+            besides.i16(static_cast<int16_t>(p.height)); besides.i16(static_cast<int16_t>(p.width));
+            const std::u16string name = utf8ToUtf16(p.name);
+            besides.u32(uint32_t(name.size() + 1));
+            for (const char16_t c : name) besides.u16(uint16_t(c));
+            besides.u16(0);
+            besides.u8(uint8_t(p.id.size())); besides.str(p.id.c_str());
+            besides.u32(3);
+            const size_t list = besides.mark();
+            besides.i32(0); besides.i32(0); besides.i32(p.height); besides.i32(p.width);
+            besides.u32(24);
+            for (int k = 0; k < 26; ++k) {
+                const int plane = k < 3 ? k : k == 25 ? 3 : -1;
+                besides.u32(plane >= 0 ? 1 : 0);
+                if (plane < 0) continue;
+                besides.u32(uint32_t(23 + n));
+                besides.u32(8);
+                besides.i32(0); besides.i32(0); besides.i32(p.height); besides.i32(p.width);
+                besides.u16(8); besides.u8(0);
+                for (size_t i = 0; i < n; ++i) besides.b.push_back(p.rgba[i * 4 + static_cast<size_t>(plane)]);
+            }
+            besides.patch(list);
+            besides.patch(from);
+            besides.padTo(from, 4);
+        }
+        besides.patch(block);
+    }
+    uint64_t total = o.b.size() + besides.b.size() + channelData + pad + 6 + 4 * uint64_t{2} * static_cast<uint64_t>(doc.height);
     for (size_t c = 0; c < 4; ++c) total += composite.dataBytes(c);
     if (total > uint64_t{1} << 31) return makeError("the file would be over 2 GB, the most a .psd can be; save it as .ftd");
     o.patch(li, uint32_t(info + pad));
-    o.patch(lmi, uint32_t(4 + info + pad + 4));  // the layers' length and theirs, and the global mask's
+    o.patch(lmi, uint32_t(4 + info + pad + 4 + besides.b.size()));  // the layers' length and theirs, the global mask's, the patterns
 
     return writeFileAtomic(path, [&](const FileSink& sink) -> Result<void> {
         const auto put = [&sink](const Out& part) { return sink(part.b.data(), part.b.size()); };
@@ -1036,6 +1084,7 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
         Out rest;
         for (uint64_t i = 0; i < pad; ++i) rest.u8(0);
         rest.u32(0);  // global layer mask info
+        rest.b.insert(rest.b.end(), besides.b.begin(), besides.b.end());
         rest.u16(1);
         for (size_t c = 0; c < 4; ++c) composite.sizes(c, rest);
         if (auto r = put(rest); !r) return r;
