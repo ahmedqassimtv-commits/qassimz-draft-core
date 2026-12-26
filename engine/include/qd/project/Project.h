@@ -144,7 +144,7 @@ struct MatchedFrame {
     std::string path;
     Time sourceTime;
 };
-std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t);
+std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t, const std::vector<ObjectId>& tracks = {});
 // Reverse Match Frame: where the sequence shows this source frame (clip id and timeline time), earliest first.
 std::vector<std::pair<ObjectId, Time>> reverseMatchFrame(const Sequence& seq, const std::string& path, Time sourceTime);
 

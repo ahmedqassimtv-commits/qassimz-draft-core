@@ -1161,6 +1161,8 @@ Result<void> Editor::extractRange(Sequence& seq, Time in, Time out, const std::v
         for (Track* t : ripple)
             if (!edited.count(t)) clearRange(*t, in, out);
         if (auto r = shiftAfter(ripple, out, in - out); !r) return r;
+        // The markers of what is taken out go with it, whether or not the others follow the clips.
+        std::erase_if(seq.markers, [&](const Marker& m) { return m.time >= in && m.time < out; });
         shiftMarkers(seq, m_rippleMarkers, out, in - out);
         return checkTimeline(seq, m_project->media);
     });
@@ -1521,14 +1523,20 @@ std::optional<Time> snapTime(const Sequence& seq, Time t, Time tolerance, const 
     return best;
 }
 
-std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t) {
+std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t, const std::vector<ObjectId>& tracks) {
     for (auto it = seq.videoTracks.rbegin(); it != seq.videoTracks.rend(); ++it) {  // top track first
         const Track& tr = **it;
-        if (tr.muted) continue;
+        if (tr.muted || (!tracks.empty() && std::ranges::find(tracks, tr.id) == tracks.end())) continue;
         ClipPtr c = tr.clipAt(t);
         if (!c || !c->enabled || !c->useVideo) continue;
         if (c->kind != Clip::Kind::Media) return std::nullopt;  // a title or nest on top: nothing to match
         return MatchedFrame{tr.id, c->id, c->mediaPath, c->sourceFrameTime(t, seq.frameRate.frameDuration())};
+    }
+    if (tracks.empty()) return std::nullopt;
+    for (const auto& tr : seq.audioTracks) {  // sound that was asked for, where none of the pictures is
+        if (std::ranges::find(tracks, tr->id) == tracks.end()) continue;
+        if (const ClipPtr c = tr->clipAt(t); c && c->kind == Clip::Kind::Media && c->useAudio)
+            return MatchedFrame{tr->id, c->id, c->mediaPath, c->sourceFrameTime(t, seq.frameRate.frameDuration())};
     }
     return std::nullopt;
 }

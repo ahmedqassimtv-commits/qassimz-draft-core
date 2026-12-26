@@ -663,6 +663,9 @@ QD_API int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double 
 QD_API int qd_snap_moving(qd_project* p, qd_id seq, double t, double tolerance, double playhead, const qd_id* moving, int count, double* snapped);
 /* Match Frame: {"track": "...", "clip": "...", "path": "...", "sourceTime": 2.52} or "null". */
 QD_API const char* qd_match_frame_json(qd_project* p, qd_id seq, double t);
+/* The same on some of the tracks: the highest video track among them that shows a clip there, else the first audio track
+ * that sounds one. count 0: every video track. */
+QD_API const char* qd_match_frame_on_json(qd_project* p, qd_id seq, double t, const qd_id* tracks, int count);
 /* Reverse Match Frame: [{"clip": "...", "time": 1.52}] where the sequence shows that source frame. */
 QD_API const char* qd_reverse_match_frame_json(qd_project* p, qd_id seq, const char* path, double source_time);
 

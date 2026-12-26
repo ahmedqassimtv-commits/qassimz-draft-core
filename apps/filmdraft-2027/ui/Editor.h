@@ -491,6 +491,7 @@ public:
         return false;
     }
     void sourceSeekForTests(double t) { sourceSeek(t); }
+    double sourcePositionForTests() const { return m_src.position; }
     void setInOutForTests(double in, double out) { m_in = in; m_out = out; }
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }
@@ -1735,6 +1736,7 @@ private:
     static bool isOptionDialog(std::string_view kind);
     bool canAssignOuts(qd_id strip) const;  // it plays into the mix itself; what plays into a submix is sent on by that
     void askTrackOuts(qd_id strip);
+    void flipTrack(std::size_t track, const char* what);  // a switch of its header; with Shift, of every track of its kind
     void paintTrackOuts(const Rect& card);
     void paintOptionDialog(const Rect& card);
     int m_channel = 0, m_channelIs = 0;  // the program's picture: 0 as it is, 1..3 one channel, 4 its brightness
@@ -2347,6 +2349,7 @@ private:
     // monitor are made on a thread of their own, and put in place by tick(). What it showed before is taken down the same way.
     struct SourceOpening {
         SourceMonitor made;
+        std::optional<double> at;  // where it is to stand when it is open; asked for while it opened
         std::string error;
         std::atomic<bool> done{false};
         std::thread thread;

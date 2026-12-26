@@ -1316,10 +1316,15 @@ void Editor::sourceOpened(bool wait) {
     // In and out points put on it while it opened are kept.
     o->made.in = m_src.in, o->made.out = m_src.out;
     m_src = std::move(o->made);
+    if (o->at) sourceSeek(*o->at);
     m_host.invalidate();
 }
 
 void Editor::sourceSeek(double t) {
+    if (m_opening) {  // its length is not known yet
+        m_opening->at = std::max(0.0, t);
+        return;
+    }
     const double was = m_src.position;
     m_src.position = std::clamp(t, 0.0, std::max(0.0, m_src.duration));
     if (m_src.pb) qd_playback_seek(m_src.pb, m_src.position);
@@ -2182,13 +2187,30 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Match Frame") {
-        const Json mf = parse(qd_match_frame_json(m_project, m_seq, m_position));
+        // The picture of a clip that is selected there, or of the highest targeted track; with none targeted, of the top one.
+        std::vector<qd_id> on;
+        const auto here = [this](const ClipView& c) { return m_position >= c.start && m_position < c.start + c.duration; };
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id) && here(c) && c.track < m_tracks.size()) on.push_back(m_tracks[c.track].id);
+        if (on.empty())
+            for (const auto& t : m_tracks)
+                if (t.target) on.push_back(t.id);
+        const Json mf = parse(qd_match_frame_on_json(m_project, m_seq, m_position, on.data(), int(on.size())));
+        if (!mf.isObject()) say(shownText("There is no clip there on a targeted track"));
         if (mf.isObject() && mf.contains("path")) {
-            for (std::size_t i = 0; i < m_media.size(); ++i)
-                if (m_media[i].path == mf.at("path").asString()) {
-                    openInSource(int(i));
-                    sourceSeek(mf.at("sourceTime").asNumber());
-                }
+            const std::string path = mf.at("path").asString();
+            const double at = mf.at("sourceTime").asNumber();
+            int item = -1;  // the whole file, or a subclip of it that holds the frame
+            for (std::size_t i = 0; i < m_media.size(); ++i) {
+                const MediaView& one = m_media[i];
+                if (one.path != path) continue;
+                if (!one.sub) { item = int(i); break; }
+                if (item < 0 && at >= one.in && at < one.in + one.duration) item = int(i);
+            }
+            if (item >= 0) {
+                openInSource(item);
+                sourceSeek(at - (m_media[std::size_t(item)].sub ? m_media[std::size_t(item)].in : 0));
+            }
         }
         return;
     }

@@ -270,6 +270,26 @@ ETEST(edit_insert_overwrite_lift_extract) {
     ECHECK(tl.v1->clips.size() == 1 && tl.a1->clips.size() == 1 && tl.on(tl.v1, 0)->duration == T(4));
 }
 
+// What is taken out of the sequence takes its markers with it, whatever Ripple Sequence Markers says.
+ETEST(edit_extract_takes_the_markers_of_its_range) {
+    if (media().empty()) return;
+    for (const bool ripple : {false, true}) {
+        TL tl;
+        tl.pair(T(0), T(0), T(6));
+        for (const Time at : {T(1), T(2), T(5, 2), T(3), T(5)}) {
+            Marker m;
+            m.time = at;
+            ECHECK(tl.ed.addMarker(*tl.seq, 0, m).ok());
+        }
+        tl.ed.setRippleMarkers(ripple);
+        ECHECK(tl.ed.extractRange(*tl.seq, T(2), T(3), {tl.v1->id, tl.a1->id}).ok());
+        std::vector<Time> left;
+        for (const Marker& m : tl.seq->markers) left.push_back(m.time);
+        ECHECK((left == (ripple ? std::vector<Time>{T(1), T(2), T(4)} : std::vector<Time>{T(1), T(3), T(5)})));
+        ECHECK(tl.ed.undo() && tl.seq->markers.size() == 5);
+    }
+}
+
 ETEST(edit_ripple_markers_follow_the_clips_when_they_are_asked_to) {
     if (media().empty()) return;
     for (const bool on : {false, true}) {

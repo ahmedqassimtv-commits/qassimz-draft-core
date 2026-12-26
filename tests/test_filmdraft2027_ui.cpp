@@ -437,6 +437,20 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         ed.command("Reverse Match Frame");
         const double back = ed.positionForTests();
         FCHECK(std::fabs(back - (s0 + d0 * 0.25)) < 0.2);
+        // Match Frame reads the clip that is selected there, although a title lies over it on a track above.
+        const qd_id over = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        const char* solid = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+        const qd_id title = qd_clip_add_generator(p, seq, over, solid, s0, d0, "Over");
+        FCHECK(title != 0);
+        ed.refreshForTests();
+        ed.selectForTests({vo});
+        ed.sourceSeekForTests(0.0);
+        ed.seekForTests(s0 + d0 * 0.5);
+        ed.command("Match Frame");
+        ed.settleForTests();  // the file opens beside the interface
+        FCHECK(std::fabs(ed.sourcePositionForTests() - (srcIn + d0 * 0.5)) < 0.1);
+        FCHECK(qd_undo(p) == 1 && qd_undo(p) == 1);
+        ed.refreshForTests();
     }
     }
     // Markers (board Markers): Mark Selection is one marker spanning In to Out, the marker it makes is the selected
