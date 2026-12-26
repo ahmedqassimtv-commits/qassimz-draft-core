@@ -563,6 +563,36 @@ private:
     void warpForm();
     bool typeAct(const std::string& ui, const qd::Json& args);
     bool typeChecked(const Row& k) const;
+    // ---- the Filter Gallery (Gallery.cpp)
+    struct GalleryWork {
+        std::array<int, 4> area{};
+        std::vector<qd::Json> types, effects;     // the filters there are; those that are on it, the first undermost
+        std::size_t chosen = 0;
+        std::string folder = "Artistic", key;
+        double seed = 1, zoom = 1, panX = 0, panY = 0, born = 0;  // zoom 0: all of it
+        std::array<double, 2> panFrom{};
+        float pressX = 0, pressY = 0, shelf = 0;  // how far the shelf is scrolled
+        bool shelved = false, slow = false;
+        std::map<std::string, Pixels> thumbs;
+        Rect view{}, at{};                        // at: the pixels of the page in `shot`
+        Pixels shot;
+    };
+    void openGallery();
+    void closeGallery(bool keep);
+    qd::Json galleryArgs() const;
+    const qd::Json* galleryType(const std::string& id) const;
+    void galleryPick(const std::string& id);
+    double galleryFit() const;
+    double galleryScale() const;
+    std::array<double, 2> galleryCorner() const;
+    void galleryZoom(double to, float x, float y);
+    bool galleryKey(int vk, unsigned mods);
+    void galleryView(const Rect& r);
+    void galleryShelf(const Rect& r);
+    void galleryValues(const Rect& r);
+    void drawGallery();
+    std::optional<GalleryWork> m_gallery;
+    qd::Json m_galleryLast;
     // ---- the Liquify window (Liquify.cpp)
     struct LiquidGone { void operator()(qd_photo_liquid* p) const; };
     struct LiquidWork {

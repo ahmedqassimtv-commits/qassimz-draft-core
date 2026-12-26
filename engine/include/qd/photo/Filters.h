@@ -18,13 +18,14 @@ struct FilterValue {
     double min = 0, max = 0, start = 0;
     std::string_view unit;
     struct Choice { std::string_view id, label; };
-    std::vector<Choice> choices;  // when there are any the value is one of these ids, the first unless said
+    std::vector<Choice> choices;  // when there are any the value is one of these ids, the one numbered `start` unless said
 };
 struct FilterType {
     std::string_view id, label;
     std::vector<FilterValue> values;  // none: it runs at once, with nothing to ask
     // Over the whole page (or the selection's box) and round its middle, and not only where the layer has something.
     bool page = false;
+    std::string_view group = {};  // of the Filter Gallery: the folder it is in there
 };
 std::span<const FilterType> filterTypes();
 const FilterType* filterType(std::string_view id);
@@ -35,6 +36,7 @@ struct Filter {
     std::map<std::string, double, std::less<>> numbers;
     std::map<std::string, std::string, std::less<>> words;
     Colour front{0, 0, 0, 255}, back{255, 255, 255, 255};
+    Rect page{};  // all that is being filtered, when only a part of it is asked for
     uint32_t seed = 1;  // the same picture every time for the same number
 
     double number(std::string_view name) const;

@@ -1,7 +1,7 @@
 # FotoDraft 2027 - the photo editor on DraftUI (Win32 + Direct2D + DirectWrite), talking to the engine through the C API
 # only (sdk/include/qassimz/draft_photo.h). The interface is a library, built and tested on every platform; the program
 # around it is Windows only. interface.json holds the menus, tools and shortcuts, and the web page reads the same file.
-add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Brushes.cpp ui/Type.cpp ui/Liquify.cpp ui/Raw.cpp ui/RawMore.cpp ui/Plugins.cpp ui/Dialogs.cpp
+add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Brushes.cpp ui/Type.cpp ui/Gallery.cpp ui/Liquify.cpp ui/Raw.cpp ui/RawMore.cpp ui/Plugins.cpp ui/Dialogs.cpp
   ui/Dock.cpp ui/Home.cpp ui/Jobs.cpp ui/Motion.cpp ui/Sheets.cpp ui/Style.cpp ui/Views.cpp ../shared/Opening.cpp)
 target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${CMAKE_CURRENT_SOURCE_DIR}/../shared ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)

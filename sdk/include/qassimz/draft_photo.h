@@ -179,6 +179,10 @@ QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process to
 typedef struct qd_photo_raw qd_photo_raw;
 QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...], "looks": [{"group", "name"}]} */
 QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_last_error says why */
+/* The Filter Gallery: `effects` is what the command "filter.gallery" takes: {"effects": [{"type", its values, "on"}], "front",
+ * "back", "seed"}, the first of them on the layer and each on the one before. Draws a part of the layer as they leave it. */
+QD_API int qd_photo_gallery_area(qd_photo* doc, int at[4]);  /* 0: qd_photo_last_error says why */
+QD_API int qd_photo_gallery_draw(qd_photo* doc, const char* effects, int x, int y, int w, int h, uint8_t* rgba);
 /* The Liquify window: the picture of a layer read through a net that every stroke bends. `stroke` is one of what the command
  * "filter.liquify" takes as "strokes": {"tool", "size", "density", "pressure", "rate", "pin", "points": [x, y, seconds, ...]}. */
 typedef struct qd_photo_liquid qd_photo_liquid;

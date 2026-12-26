@@ -206,6 +206,9 @@ public:
     Result<void> drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b);
     Result<void> applyAdjustment(const Adjustment& a);
     Result<void> applyFilter(const Filter& f);
+    Result<void> applyFilters(std::span<const Filter> all);  // one on the other, the first of them first; one step
+    Result<Rect> galleryArea();                              // of the layer, what they would change
+    Result<std::vector<uint8_t>> galleryLook(std::span<const Filter> all, const Rect& part);  // a part of it as they would leave it
     // The layer developed: `made` is given its pixels, all of them, and writes those of an area inside them.
     Result<void> applyRaw(const Raw& raw);
     Result<void> applyLiquify(std::span<const LiquidStroke> strokes);
@@ -299,6 +302,9 @@ private:
 
     Layer* findNow(LayerId id);
     Result<Target> target();
+    Rect inkOf(const Target& t) const;
+    Result<Rect> filterBox(const Target& t, std::span<const Filter> all) const;
+    std::vector<uint8_t> filtered(const Target& t, std::span<const Filter> all, const Rect& whole, const Rect& part) const;
     void putFiltered(Target& t, const Rect& r, const std::vector<uint8_t>& out);  // inside the selection, as it covers
     Result<void> recolour(const Adjuster& run);  // the active layer's pixels, inside the selection
     Result<std::array<std::array<uint64_t, 256>, 3>> histogram() const;
