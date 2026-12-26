@@ -26,6 +26,7 @@
 #include FT_FREETYPE_H
 #include FT_MULTIPLE_MASTERS_H
 #include FT_OUTLINE_H
+#include FT_TRUETYPE_TABLES_H
 #include <hb-ot.h>
 #include <hb.h>
 
@@ -235,9 +236,17 @@ public:
         }
         out.bottom = out.lines.empty() ? 0 : out.lines.back().bottom;
         if (m_spec.boxWidth > 0) { out.left = 0; out.right = m_spec.boxWidth * scale; if (m_spec.boxHeight > 0) { out.more = out.bottom > m_spec.boxHeight * scale + 0.5f; out.bottom = m_spec.boxHeight * scale; } }
+        if (m_spec.vertical) stand(out);
+        else if (m_spec.boxWidth > 0 && m_spec.boxHeight > 0) {  // a line that does not stand in the box is not shown
+            size_t kept = 0;
+            for (size_t i = 0; i < m_glyphs.size(); ++i) if (out.lines[m_lineOf[i]].baseline <= m_spec.boxHeight * scale + 0.5f) { m_glyphs[kept] = m_glyphs[i]; m_lineOf[kept++] = m_lineOf[i]; }
+            m_glyphs.resize(kept);
+            m_lineOf.resize(kept);
+        }
         if (outlines) draw(out);
         return out;
     }
+    unsigned glyphOf(size_t letter) const { const auto it = std::ranges::find(m_glyphs, letter, &Glyph::letter); return it == m_glyphs.end() ? 0 : it->id; }
 
 private:
     int faceFor(const TextLook& l, char32_t c) {
@@ -245,7 +254,7 @@ private:
         auto it = m_first.find(key);
         if (it == m_first.end()) it = m_first.emplace(key, index(text::resolveFont(l.family, l.weight, l.italic), l.weight)).first;
         const int own = it->second;
-        if (own >= 0 && (c < 32 || FT_Get_Char_Index(m_faces[static_cast<size_t>(own)]->ft, c))) return own;
+        if (own >= 0 && (l.glyph || c < 32 || FT_Get_Char_Index(m_faces[static_cast<size_t>(own)]->ft, c))) return own;
         const auto other = m_other.find({c, l.weight, l.italic});
         if (other != m_other.end()) return other->second >= 0 ? other->second : own;
         const int f = index(text::fallbackFont(c, l.weight, l.italic), l.weight);
@@ -307,6 +316,7 @@ private:
                     const bool joined = next < v.size() && joinsNext(v[c].c) && joinsBefore(v[next].c);
                     if (!joined) { const float em = look.size * m_scale / 1000; const float more = look.tracking * em + look.kern * em + optical(v, c, next); g.advance += more; if (rtl) g.x += more; }  // letters that hold hands are not pulled apart
                 }
+                if (look.glyph && !isMark(v[c].c)) { const float was = static_cast<float>(pos[i].x_advance) * w; g.id = look.glyph; g.advance += static_cast<float>(hb_font_get_glyph_h_advance(f.hb, look.glyph)) * w - was; }
                 x += g.advance;
                 out.push_back(g);
             }
@@ -428,7 +438,7 @@ private:
             // Point text hangs from where it was put; text in a box keeps to its edges.
             const float edge = p.left * m_scale + (rtl ? 0 : indent);
             const float x0 = box > 0 ? edge + (right ? room - width : middle ? (room - width) / 2 : 0) : right ? -width - (rtl ? indent : 0) : middle ? -width / 2 : indent;
-            TextLine t{from + a, from + told, baseline - up, baseline + down, baseline, x0, x0 + width, rtl, {}};
+            TextLine t{from + a, from + told, baseline - up, baseline + down, baseline, x0, x0 + width, rtl, {}, {}};
             places(t, glyphs, x0, from + b);
             if (!out.lines.empty() || !glyphs.empty()) { out.left = out.lines.empty() ? t.left : std::min(out.left, t.left); out.right = out.lines.empty() ? t.right : std::max(out.right, t.right); }
             for (Glyph& g : glyphs) { g.x += x0; g.y += baseline; m_glyphs.push_back(g); m_lineOf.push_back(out.lines.size()); }
@@ -506,12 +516,12 @@ private:
             } else { const float end = t.rtl ? t.left : t.right; l[i] = r[i] = end; }
         }
         t.places.resize(n + 1);
+        for (size_t i = 0; i < n; ++i) t.cells.push_back({l[i], r[i]});
         for (size_t i = 0; i < n; ++i) t.places[i] = rtl[i] ? r[i] : l[i];
         t.places[n] = n ? (rtl[n - 1] ? l[n - 1] : r[n - 1]) : t.rtl ? t.right : t.left;
     }
 
     void draw(TextSet& out) {
-        if (m_spec.vertical) stand(out);
         const float bw = std::max(1.0f, out.right - out.left), bh = std::max(1.0f, out.bottom - out.top);
         const bool bends = m_spec.warp.style != "none";
         const auto put = [&](const Colour& c) -> std::vector<Contour>& { if (out.shapes.empty() || out.shapes.back().colour != c) out.shapes.push_back({c, {}}); return out.shapes.back().contours; };
@@ -576,11 +586,12 @@ private:
             std::ranges::stable_sort(line, {}, &Glyph::letter);
             const float pitch = line.empty() ? m_spec.size * m_spec.leading * m_scale : line.front().look->size * line.front().look->leading * m_scale;
             std::ranges::fill(t.places, 0.0f);
+            std::ranges::fill(t.cells, std::array<float, 2>{0, 0});
             for (size_t i = 0; i < line.size(); ++i) {
                 Glyph g = line[i];
                 const float step = g.size * 1.0f + g.look->tracking / 1000 * g.size;
                 if (i > 0 && line[i - 1].letter == g.letter) { g.x = x - g.advance / 2; g.y = y - step + g.size * 0.86f; }
-                else { if (g.letter >= t.begin && g.letter - t.begin < t.places.size()) t.places[g.letter - t.begin] = y; g.x = x - g.advance / 2; g.y = y + g.size * 0.86f; y += step; }
+                else { if (g.letter >= t.begin && g.letter - t.begin < t.places.size()) { t.places[g.letter - t.begin] = y; t.cells[g.letter - t.begin] = {y, y + step}; } g.x = x - g.advance / 2; g.y = y + g.size * 0.86f; y += step; }
                 m_glyphs[from + i] = g;
             }
             t.left = x - pitch / 2;
@@ -588,6 +599,7 @@ private:
             t.top = 0;
             t.bottom = y;
             if (!t.places.empty()) t.places.back() = y;
+            for (size_t i = 1; i < t.cells.size(); ++i) if (t.cells[i][1] <= 0) { t.cells[i] = {t.cells[i - 1][1], t.cells[i - 1][1]}; t.places[i] = t.cells[i][0]; }  // joined with the one before
             bottom = std::max(bottom, y);
             x -= pitch;
         }
@@ -622,6 +634,82 @@ Result<Raster> textRaster(const TextSpec& spec, float scale) {
         const Raster in = cover(s.contours, {-60000, -60000, 120000, 120000}, Rule::NonZero, !spec.sharp, 16);
         paintThrough(out, in, s.colour, {});
     }
+    return out;
+}
+
+std::vector<FontStyle> stylesOf(const std::string& family) {
+    std::vector<FontStyle> out;
+    std::set<std::string> seen;
+    constexpr std::array<const char*, 9> names{"Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"};
+    const auto called = [&](int weight, bool italic) { const std::string n = names[static_cast<size_t>(std::clamp((weight + 50) / 100, 1, 9) - 1)]; return !italic ? n : weight >= 350 && weight < 450 ? std::string("Italic") : n + " Italic"; };
+    for (const bool italic : {false, true})
+        for (int w = 100; w <= 900; w += 100) {
+            const std::string path = text::resolveFont(family, w, italic);
+            if (path.empty() || !seen.insert(path).second) continue;
+            const std::lock_guard lock(g_mutex);
+            FT_Face f = nullptr;
+            if (FT_New_Face(faces().lib, path.c_str(), 0, &f) != 0) continue;
+            const bool leans = f->style_flags & FT_STYLE_FLAG_ITALIC;
+            const auto* os2 = static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(f, FT_SFNT_OS2));
+            const int own = os2 && os2->usWeightClass >= 1 && os2->usWeightClass <= 1000 ? os2->usWeightClass : f->style_flags & FT_STYLE_FLAG_BOLD ? 700 : 400;
+            FT_MM_Var* var = nullptr;
+            bool varies = false;
+            if (FT_HAS_MULTIPLE_MASTERS(f) && FT_Get_MM_Var(f, &var) == 0) {
+                for (FT_UInt i = 0; i < var->num_axis; ++i)
+                    if (var->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't')) { varies = true; for (int k = 100; k <= 900; k += 100) if (k * 65536L >= var->axis[i].minimum && k * 65536L <= var->axis[i].maximum) out.push_back({called(k, leans), k, leans}); }
+                FT_Done_MM_Var(faces().lib, var);
+            }
+            if (!varies) out.push_back({called(own, leans), own, leans});
+            FT_Done_Face(f);
+        }
+    std::ranges::stable_sort(out, {}, [](const FontStyle& s) { return std::pair(s.weight, s.italic); });
+    const auto again = std::ranges::unique(out, {}, [](const FontStyle& s) { return std::pair(s.weight, s.italic); });
+    out.erase(again.begin(), again.end());
+    return out;
+}
+
+std::vector<Alternate> alternatesOf(const TextSpec& spec, size_t letter) {
+    // Only the line it is in, so that a long text is not set again and again.
+    TextSpec s = spec;
+    const std::u32string all = lettersIn(spec.text);
+    std::vector<Alternate> out;
+    if (letter >= all.size()) return out;
+    size_t a = letter, b = letter;
+    while (a > 0 && all[a - 1] != U'\n' && letter - a < 40) --a;
+    while (b < all.size() && all[b] != U'\n' && b - letter < 40) ++b;
+    typeOver(s, b, all.size(), "");
+    typeOver(s, 0, a, "");
+    s.boxWidth = 0;
+    s.vertical = false;
+    s.paras.clear();
+    const size_t at = letter - a;
+    dress(s, at, at + 1, [](TextLook& l) { l.glyph = 0; });
+    const std::lock_guard lock(g_mutex);
+    const auto shown = [&](const TextSpec& t) { Setter k(t); return k.set(1, false).ok() ? k.glyphOf(at) : 0u; };
+    const TextLook& look = lookAt(s, at);
+    Face* f = faces().at(text::resolveFont(look.family, look.weight, look.italic), look.weight);
+    if (!f) return out;
+    std::array<hb_tag_t, 256> tags{};
+    unsigned n = static_cast<unsigned>(tags.size());
+    hb_ot_layout_table_get_feature_tags(hb_font_get_face(f->hb), HB_OT_TAG_GSUB, 0, &n, tags.data());
+    std::set<std::string> offered;
+    for (unsigned i = 0; i < n; ++i) {
+        std::array<char, 5> name{};
+        hb_tag_to_string(tags[i], name.data());
+        const std::string tag(name.data(), 4);
+        for (const std::string_view kind : {"ss", "cv", "salt", "swsh", "cswh", "titl", "hist", "ornm", "aalt", "zero", "ordn", "case", "onum", "lnum", "pnum", "tnum", "frac", "calt", "dlig", "smcp", "c2sc", "jalt"}) if (tag.starts_with(kind)) offered.insert(tag);
+    }
+    out.push_back({"", shown(s)});
+    std::set<unsigned> seen{out.front().glyph};
+    for (const std::string& tag : offered)
+        for (int v = 1; v <= (tag == "salt" || tag == "aalt" || tag == "swsh" ? 9 : 1); ++v) {
+            TextSpec t = s;
+            const std::string f_ = v > 1 ? tag + "=" + std::to_string(v) : tag;
+            dress(t, at, at + 1, [&](TextLook& l) { l.features += (l.features.empty() ? "" : " ") + f_; });
+            const unsigned g = shown(t);
+            if (!g || !seen.insert(g).second) { if (v > 1) break; continue; }
+            out.push_back({f_, g});
+        }
     return out;
 }
 

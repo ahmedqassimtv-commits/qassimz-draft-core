@@ -61,8 +61,9 @@ void Editor::finishTool(bool keep) {
     if (m_typing) {
         const Typing t = std::exchange(m_typing, std::nullopt).value();
         if (t.made && !keep) run("history.revert");
-        else if (t.made && t.text.empty()) { run("history.revert"); }
-        else if (t.made) run("text.set", object({{"id", Json(static_cast<double>(t.id))}, {"text", Json(t.text)}, {"label", Json("Edit Text")}}));
+        else if (t.made && t.text.empty() && t.was.empty()) run("history.revert");
+        else if (t.made && t.before.empty() && t.was == t.text) {}  // it was only looked at
+        else if (t.made) run("text.set", object({{"id", Json(static_cast<double>(t.id))}, {"text", Json(t.text)}, {"label", Json(t.was.empty() ? "Type Tool" : "Edit Text")}}));
     }
     if (m_box) {
         const Box& k = *m_box;
@@ -138,7 +139,7 @@ void Editor::resetTool(bool all) {
     if (t == "move") { m_opt.autoSelect = fresh.autoSelect; m_opt.groups = fresh.groups; m_opt.controls = fresh.controls; }
     else if (selects(t) || t == "polygonLasso" || t == "wand") { m_opt.mode = fresh.mode; m_opt.feather = fresh.feather; m_opt.antialias = fresh.antialias; m_opt.tolerance = fresh.tolerance; m_opt.contiguous = fresh.contiguous; m_opt.allLayers = fresh.allLayers; m_opt.style = fresh.style; m_opt.across = fresh.across; m_opt.down = fresh.down; }
     else if (paints(t)) { m_brush = Json(); m_brushAt = -1; m_opt.eraser = fresh.eraser; m_opt.size = fresh.size; m_opt.hardness = fresh.hardness; m_opt.opacity = fresh.opacity; m_opt.flow = fresh.flow; m_opt.strength = fresh.strength; m_opt.pressure = fresh.pressure; }
-    else if (t == "type") { m_opt.family = fresh.family; m_opt.textSize = fresh.textSize; m_opt.weight = fresh.weight; m_opt.align = fresh.align; }
+    else if (types(t)) m_type = startType();
     else if (draws(t)) { m_opt.filled = fresh.filled; m_opt.strokeWidth = fresh.strokeWidth; m_opt.radius = fresh.radius; }
     else if (t == "crop") { m_opt.ratio = fresh.ratio; m_opt.deleteCropped = fresh.deleteCropped; }
     redraw();
@@ -215,21 +216,6 @@ int Editor::handleAt(float x, float y) const {
 }
 
 // ---------------------------------------------------------------- text
-void Editor::typeText(const std::string& t, bool) {
-    if (!m_typing || !photo()) return;
-    Typing& k = *m_typing;
-    k.text = t;
-    if (!k.made) {
-        if (t.empty()) return;
-        Json a = object({{"text", Json(t)}, {"x", Json(k.x)}, {"y", Json(k.y)}, {"boxWidth", Json(k.width)}, {"family", Json(m_opt.family)}, {"weight", Json(m_opt.weight)}, {"size", Json(m_opt.textSize)}, {"align", Json(m_opt.align)}, {"colour", Json(m_front)}, {"live", Json(true)}});
-        if (!run("text.new", a)) { m_typing.reset(); return; }
-        k.id = static_cast<std::uint32_t>(m_info.at("active").asNumber());
-        k.made = true;
-        return;
-    }
-    run("text.set", object({{"id", Json(static_cast<double>(k.id))}, {"text", Json(t)}, {"live", Json(true)}}));
-}
-
 void Editor::pick(double x, double y, bool back) {
     std::uint8_t px[4] = {};
     if (x < 0 || y < 0 || x >= m_info.at("width").asNumber() || y >= m_info.at("height").asNumber()) return;
@@ -298,13 +284,14 @@ void Editor::viewDown(const Mouse& m) {
         return;
     }
     if (m_typing) {
-        const bool again = tool == "type";
-        finishTool(true);
-        m_drag.on = again;
+        if (typeDown(m, x, y)) return;
+        const bool made = m_typing->made;
+        finishTool(true);  // away from it: it is done
+        if (made || !types(tool)) { m_drag.on = false; return; }
+        m_drag.on = true;
         m_drag.tool = tool;
         m_drag.x0 = m_drag.x1 = x;
         m_drag.y0 = m_drag.y1 = y;
-        if (!again) return;
     }
     if (tool == "eyedropper") { pick(x, y, (m.mods & ModAlt) && m_tool == "eyedropper"); return; }
     if (tool == "move") {
@@ -313,6 +300,12 @@ void Editor::viewDown(const Mouse& m) {
             if (m_opt.groups)  // the outermost group it is in
                 for (bool up = id != 0; up;) { up = false; for (const LayerRow& r : m_rows) if (r.id == id && r.parent) { id = r.parent; up = true; break; } }
             if (id && id != static_cast<std::uint32_t>(m_info.at("active").asNumber())) run("layer.select", object({{"id", Json(static_cast<double>(id))}, {"add", Json((m.mods & ModShift) != 0)}}));
+        }
+        if (const Json* l = typeLayer(); l && m.twice && m_tool == "move") {  // twice on a text: write in it
+            const auto id = static_cast<std::uint32_t>(l->at("id").asNumber());
+            m_drag.on = false;
+            setTool("type");
+            typeBegin(id, ~std::size_t{0}, 0);
         }
         return;  // the layer moves once the pointer does
     }
@@ -379,20 +372,15 @@ void Editor::viewDown(const Mouse& m) {
         }
         return;
     }
-    if (tool == "type") {
-        // On a text: go on writing it.
-        const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y));
-        for (const LayerRow& r : m_rows)
-            if (r.id == id && r.j->at("kind").asString() == "text") {
-                Typing t;
-                t.id = id;
-                t.text = r.j->at("text").at("text").asString();
-                t.made = true;
-                run("layer.select", object({{"id", Json(static_cast<double>(id))}}));
-                m_typing = std::move(t);
-                m_drag.on = false;
-                return;
-            }
+    if (types(tool)) {
+        // On a text: go on writing it, where it was pressed.
+        std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y));
+        if (typeLayer() && typePart(m.x, m.y) == 8) id = static_cast<std::uint32_t>(typeLayer()->at("id").asNumber());
+        if (const Json* l = id ? layerById(id) : nullptr; l && l->at("kind").asString() == "text") {
+            typeBegin(id, 0, 0);
+            if (m_typing) (void)typeDown(m, x, y); else m_drag.on = false;
+            return;
+        }
     }
 }
 
@@ -402,6 +390,13 @@ void Editor::viewDrag(const Mouse& m) {
     m_stale = true;
     auto [x, y] = toDoc(m.x, m.y);
     const std::string& tool = m_drag.tool;
+    if (tool == "typing") {
+        if (!m_drag.moved && std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) < 3) return;
+        m_drag.moved = true;
+        typeDrag(m, x, y);
+        redraw();
+        return;
+    }
     if (!m_drag.moved && std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) < 3 && !paints(tool)) return;
     const bool first = !std::exchange(m_drag.moved, true);
     const bool even = (m.mods & ModShift) != 0;
@@ -563,6 +558,10 @@ void Editor::viewUp(const Mouse& m) {
     m_drag.mode = d.mode;  // a polygon keeps the way it began
     const std::string& tool = d.tool;
     const double x = std::min(d.x0, d.x1), y = std::min(d.y0, d.y1), w = std::fabs(d.x1 - d.x0), h = std::fabs(d.y1 - d.y0);
+    if (tool == "typing") {
+        if (!d.moved && d.handle == 9) finishTool(true);  // a press beside it ends the writing, a pull moves it
+        return;
+    }
     if (tool == "level") {
         m_levelling = false;
         if (std::hypot(d.x1 - d.x0, d.y1 - d.y0) < 2) { redraw(); return; }
@@ -615,11 +614,14 @@ void Editor::viewUp(const Mouse& m) {
         const bool line = tool == "line";
         run("shape.new", object({{"shape", Json(tool)}, {"x", Json(line ? d.x0 : x)}, {"y", Json(line ? d.y0 : y)}, {"w", Json(line ? d.x1 - d.x0 : w)}, {"h", Json(line ? d.y1 - d.y0 : h)}, {"radius", Json(m_opt.radius)}, {"filled", Json(m_opt.filled)}, {"fillColour", Json(m_front)},
                                  {"stroke", Json(line ? m_front : m_back)}, {"strokeWidth", Json(line ? std::max(2.0f, m_opt.strokeWidth) : m_opt.strokeWidth)}}));
-    } else if (tool == "type") {
+    } else if (types(tool)) {
         Typing t;
-        t.x = x;
-        t.y = d.moved ? y : d.y0 - m_opt.textSize * 0.9;  // a click is where the letters stand
+        t.x = d.moved ? x : d.x0;
+        t.y = d.moved ? y : d.y0;
         t.width = d.moved ? w : 0;
+        t.height = d.moved ? h : 0;
+        t.next = object({{"vertical", Json(tool == "verticalType")}});
+        t.moved = m_ticks;
         m_typing = std::move(t);
         redraw();
     }
@@ -639,7 +641,14 @@ Cursor Editor::viewCursor(const Mouse& m) const {
         if (const int g = guideAt(m.x, m.y); g >= 0) return m_info.at("guides").asArray()[static_cast<std::size_t>(g)].at("way").asString() != "horizontal" ? Cursor::SizeWE : Cursor::SizeNS;
         return Cursor::Move;
     }
-    if (t == "type") return Cursor::Text;
+    if (m_typing && m_typing->made) {
+        const auto me = const_cast<Editor*>(this);  // it may ask where the letters lie
+        const int part = me->typePart(m.x, m.y);
+        constexpr std::array<Cursor, 8> c{Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE};
+        if (part >= 0 && part < 8) return c[static_cast<std::size_t>(part)];
+        if (part == 9 || (part == 8 && (m.mods & ModCtrl))) return Cursor::Move;
+    }
+    if (types(t)) return Cursor::Text;
     if (paints(t)) return Cursor::None;  // the brush's own outline is drawn
     return Cursor::Cross;
 }

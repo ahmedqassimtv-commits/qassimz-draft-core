@@ -37,5 +37,9 @@
   "brushPicker": [["new", 1200, 800, "#FFFFFF"], ["press", "tool:brush"], ["press", "opt:fold"], ["press", "menu:0:1"], ["drag", 300, 300, 500, 480], ["press", "opt:tip"]],
   "mending": [["open", "{photo}"], ["press", "tool:heal"], ["drag", 876, 530, 884, 536], ["tool", "historyBrush"], ["act", "panel.history"]],
   "mixer": [["open", "{photo}"], ["tool", "mixer"], ["drag", 300, 300, 800, 380], ["tool", "smudge"], ["drag", 300, 500, 800, 560], ["tool", "replace"]],
-  "menus": [["open", "{photo}"], ["act", "app.menus"], ["press", "menus.page:Layer"]]
+  "menus": [["open", "{photo}"], ["act", "app.menus"], ["press", "menus.page:Layer"]],
+  "typing": [["open", "{photo}"], ["press", "tool:type"], ["click", 500, 300], ["type", "Golden light 2027"], ["key", "Shift+Ctrl+Left"], ["act", "panel.character"]],
+  "paragraph": [["new", 1400, 900, "#FFFFFF"], ["act", "panel.paragraph"], ["do", "text.new", {"text": "بسم الله الرحمن الرحيم، هذا نص عربي طويل يملأ السطر حتى حافتيه، ونرى كيف تمتد الحروف بالكشيدة في مواضعها الصحيحة دون أن ينكسر الاتصال بينها. And a few words of English 123 in the middle of it.", "size": 44, "boxWidth": 860, "boxHeight": 420, "x": 240, "y": 160, "fill": "start", "kashida": 0.7}], ["act", "type.select"]],
+  "glyphs": [["new", 1400, 900, "#FFFFFF"], ["act", "panel.glyphs"], ["do", "text.new", {"text": "fi 1/2 Rgfl", "family": "EB Garamond", "size": 160, "x": 200, "y": 240}], ["press", "tool:type"]],
+  "warpText": [["open", "{photo}"], ["do", "text.new", {"text": "FotoDraft", "weight": 700, "size": 220, "colour": "#FFFFFF", "x": 360, "y": 300}], ["act", "type.warp"]]
 }

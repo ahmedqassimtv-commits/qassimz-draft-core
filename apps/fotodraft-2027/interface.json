@@ -108,7 +108,7 @@
   ],
   [
    {"id": "type", "en": "Horizontal Type", "ar": "نص أفقي", "key": "T", "icon": "type"},
-   {"id": "verticalType", "en": "Vertical Type", "ar": "نص رأسي", "key": "T", "icon": "type", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "verticalType", "en": "Vertical Type", "ar": "نص رأسي", "key": "T", "icon": "type-turn"}
   ],
   [
    {"id": "pathSelect", "en": "Path Selection", "ar": "تحديد المسار", "key": "A", "icon": "path-select", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
@@ -606,29 +606,86 @@
      "en": "Panels",
      "ar": "لوحات",
      "items": [
-      {"en": "Character Panel", "ar": "لوحة الحروف", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Paragraph Panel", "ar": "لوحة الفقرات", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Glyphs Panel", "ar": "لوحة الرموز", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Character Styles Panel", "ar": "ستايلات الحروف", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Paragraph Styles Panel", "ar": "ستايلات الفقرات", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Character Panel", "ar": "لوحة الحروف", "ui": "panel.character", "check": "panel.character"},
+      {"en": "Paragraph Panel", "ar": "لوحة الفقرات", "ui": "panel.paragraph", "check": "panel.paragraph"},
+      {"en": "Glyphs Panel", "ar": "لوحة الرموز", "ui": "panel.glyphs", "check": "panel.glyphs"},
+      {"en": "Character Styles Panel", "ar": "ستايلات الحروف", "ui": "panel.characterStyles", "check": "panel.characterStyles"},
+      {"en": "Paragraph Styles Panel", "ar": "ستايلات الفقرات", "ui": "panel.paragraphStyles", "check": "panel.paragraphStyles"}
      ]
     },
     "-",
-    {"en": "Anti-Alias", "ar": "تنعيم الحواف", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Orientation", "ar": "الاتجاه", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "OpenType", "ar": "OpenType", "later": "Not yet", "laterAr": "لسه"},
+    {
+     "en": "Anti-Alias",
+     "ar": "تنعيم الحواف",
+     "items": [
+      {"en": "None", "ar": "من غير", "ui": "type.set", "needs": "text", "check": "type", "args": {"sharp": true}},
+      {"en": "Smooth", "ar": "ناعم", "ui": "type.set", "needs": "text", "check": "type", "args": {"sharp": false}}
+     ]
+    },
+    {
+     "en": "Orientation",
+     "ar": "الاتجاه",
+     "items": [
+      {"en": "Horizontal", "ar": "أفقي", "ui": "type.set", "needs": "text", "check": "type", "args": {"vertical": false}},
+      {"en": "Vertical", "ar": "رأسي", "ui": "type.set", "needs": "text", "check": "type", "args": {"vertical": true}}
+     ]
+    },
+    {
+     "en": "OpenType",
+     "ar": "OpenType",
+     "items": [
+      {"en": "Standard Ligatures", "ar": "الحروف المدمجة", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "liga"}},
+      {"en": "Contextual Alternates", "ar": "البدائل حسب السياق", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "calt"}},
+      {"en": "Discretionary Ligatures", "ar": "الدمج الاختياري", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "dlig"}},
+      {"en": "Swash", "ar": "ذيول الحروف", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "swsh"}},
+      {"en": "Oldstyle", "ar": "أرقام قديمة", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "onum"}},
+      {"en": "Stylistic Alternates", "ar": "الأشكال البديلة", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "salt"}},
+      {"en": "Titling Alternates", "ar": "أشكال العناوين", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "titl"}},
+      {"en": "Ornaments", "ar": "زخارف", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ornm"}},
+      {"en": "Ordinals", "ar": "أرقام الترتيب", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ordn"}},
+      {"en": "Fractions", "ar": "الكسور", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "frac"}},
+      {"en": "Tabular Figures", "ar": "أرقام متساوية العرض", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "tnum"}},
+      {"en": "Slashed Zero", "ar": "صفر مشطوب", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "zero"}},
+      "-",
+      {"en": "Stylistic Set 1", "ar": "مجموعة أشكال 1", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss01"}},
+      {"en": "Stylistic Set 2", "ar": "مجموعة أشكال 2", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss02"}},
+      {"en": "Stylistic Set 3", "ar": "مجموعة أشكال 3", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss03"}},
+      {"en": "Stylistic Set 4", "ar": "مجموعة أشكال 4", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss04"}},
+      {"en": "Stylistic Set 5", "ar": "مجموعة أشكال 5", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss05"}},
+      {"en": "Stylistic Set 6", "ar": "مجموعة أشكال 6", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss06"}},
+      {"en": "Stylistic Set 7", "ar": "مجموعة أشكال 7", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss07"}},
+      {"en": "Stylistic Set 8", "ar": "مجموعة أشكال 8", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss08"}},
+      {"en": "Stylistic Set 9", "ar": "مجموعة أشكال 9", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss09"}},
+      {"en": "Stylistic Set 10", "ar": "مجموعة أشكال 10", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "ss10"}},
+      "-",
+      {"en": "Justification Alternates", "ar": "بدائل المحاذاة", "ui": "type.feature", "needs": "text", "check": "type", "args": {"tag": "jalt"}}
+     ]
+    },
     "-",
     {"en": "Create Work Path", "ar": "عمل مسار", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Convert to Shape", "ar": "تحويل لشكل", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Convert to Shape", "ar": "تحويل لشكل", "do": "text.shape", "needs": "text"},
     {"en": "Rasterize Type Layer", "ar": "تحويل النص لبكسلات", "do": "layer.rasterize", "needs": "text"},
     {"en": "Convert to Paragraph Text", "ar": "تحويل لفقرة", "ui": "text.box", "needs": "pointText"},
     {"en": "Convert to Point Text", "ar": "تحويل لسطر حر", "ui": "text.unbox", "needs": "boxText"},
     {"en": "Convert to Dynamic Text", "ar": "تحويل لنص متغير المقاس", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Warp Text…", "ar": "لوي النص…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Warp Text…", "ar": "لوي النص…", "ui": "type.warp", "needs": "text"},
     {"en": "Match Font…", "ar": "معرفة الخط…", "later": "Not yet", "laterAr": "لسه"},
     "-",
     {"en": "Font Preview Size", "ar": "مقاس معاينة الخط", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Language Options", "ar": "خيارات اللغة", "later": "Not yet", "laterAr": "لسه"},
+    {
+     "en": "Language Options",
+     "ar": "خيارات اللغة",
+     "items": [
+      {"en": "Automatic Direction", "ar": "اتجاه تلقائي", "ui": "type.set", "needs": "text", "check": "type", "args": {"way": "auto"}},
+      {"en": "Left-to-Right", "ar": "من الشمال لليمين", "ui": "type.set", "needs": "text", "check": "type", "args": {"way": "ltr"}},
+      {"en": "Right-to-Left", "ar": "من اليمين للشمال", "ui": "type.set", "needs": "text", "check": "type", "args": {"way": "rtl"}},
+      "-",
+      {"en": "Digits as Typed", "ar": "الأرقام زي ما اتكتبت", "ui": "type.set", "needs": "text", "check": "type", "args": {"digits": "asis"}},
+      {"en": "Western Digits", "ar": "أرقام 123", "ui": "type.set", "needs": "text", "check": "type", "args": {"digits": "western"}},
+      {"en": "Arabic Digits", "ar": "أرقام ١٢٣", "ui": "type.set", "needs": "text", "check": "type", "args": {"digits": "arabic"}},
+      {"en": "Persian Digits", "ar": "أرقام فارسية", "ui": "type.set", "needs": "text", "check": "type", "args": {"digits": "persian"}}
+     ]
+    },
     {"en": "Update All Text Layers", "ar": "تحديث كل النصوص", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Manage Missing Fonts", "ar": "الخطوط الناقصة", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Paste Placeholder Text", "ar": "نص مؤقت", "ui": "text.placeholder", "needs": "text"},
@@ -956,10 +1013,10 @@
     {"en": "Brush Settings", "ar": "إعدادات الفرشة", "ui": "panel.brushSettings", "key": "F5", "check": "panel.brushSettings"},
     {"en": "Brushes", "ar": "الفرش", "ui": "panel.brushes", "check": "panel.brushes"},
     {"en": "Channels", "ar": "القنوات", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Character", "ar": "الحروف", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Character", "ar": "الحروف", "ui": "panel.character", "check": "panel.character"},
     {"en": "Clone Source", "ar": "مصدر النسخ", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Color", "ar": "اللون", "ui": "panel.color", "key": "F6", "check": "panel.color"},
-    {"en": "Glyphs", "ar": "الرموز", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Glyphs", "ar": "الرموز", "ui": "panel.glyphs", "check": "panel.glyphs"},
     {"en": "Gradients", "ar": "التدرّجات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Histogram", "ar": "الهيستوجرام", "ui": "panel.histogram", "check": "panel.histogram"},
     {"en": "History", "ar": "السجل", "ui": "panel.history", "check": "panel.history"},
@@ -969,7 +1026,7 @@
     {"en": "Libraries", "ar": "المكتبات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Navigator", "ar": "الملاح", "ui": "panel.navigator", "check": "panel.navigator"},
     {"en": "Notes", "ar": "ملاحظات", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Paragraph", "ar": "الفقرات", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Paragraph", "ar": "الفقرات", "ui": "panel.paragraph", "check": "panel.paragraph"},
     {"en": "Paths", "ar": "المسارات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Patterns", "ar": "الباترن", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Properties", "ar": "الخصائص", "ui": "panel.properties", "check": "panel.properties"},

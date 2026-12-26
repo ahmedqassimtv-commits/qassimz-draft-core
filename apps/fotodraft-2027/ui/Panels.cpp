@@ -228,7 +228,7 @@ void Editor::curveBox(const std::string& id, const Rect& r, const std::vector<st
 void Editor::fontMenu(float x, float y, std::function<void(const std::string&)> pick) {
     std::vector<Row> rows;
     if (auto f = Json::parse(qd_fonts_json()); f && f->isArray())
-        for (const Json& n : f->asArray()) { Row k; k.label = n.asString(); k.check = k.label == m_opt.family ? "on" : ""; rows.push_back(std::move(k)); }
+        for (const Json& n : f->asArray()) { Row k; k.label = n.asString(); k.check = k.label == typeNow().at("family").asString() ? "on" : ""; rows.push_back(std::move(k)); }
     openMenu(std::move(rows), x, y, [pick = std::move(pick)](const Row& k) { pick(k.label); });
 }
 
@@ -391,32 +391,24 @@ void Editor::drawProperties(const Rect& r) {
         });
         y += 40;
     } else if (kind == "text") {
-        title("type", "Type");
-        const Json& t = a->at("text");
-        const auto send = [this, id](const std::string& key, Json v, bool live) { Json j = object({{"id", Json(id)}}); j[key] = std::move(v); if (live) j["live"] = Json(true); run("text.set", j); };
-        textField("text.words", {x, y, w, 28}, t.at("text").asString(), [this, send](const std::string& s, bool done) { if (m_typing) m_typing->text = s; send("text", Json(s), !done); });
-        y += 36;
-        dropdown("text.family", t.at("family").asString(), {x, y, w, 26}, [this, x, y, send] {
-            fontMenu(x, y + 30, [this, send](const std::string& f) { m_opt.family = f; send("family", Json(f), false); });
-        });
-        y += 33;
-        pair([&](const Rect& b) { number("text.size", "Size", b, t.at("size").asNumber(), 1, 5000, 1, "px", [this, send](double v, bool live) { m_opt.textSize = static_cast<float>(v); send("size", Json(v), live); }, 1); },
-             [&](const Rect& b) { number("text.weight", "Weight", b, t.at("weight").asNumber(), 100, 900, 100, "", [this, send](double v, bool live) { m_opt.weight = static_cast<int>(v); send("weight", Json(v), live); }); });
-        pair([&](const Rect& b) { number("text.leading", "Leading", b, t.at("leading").asNumber() * 100, 10, 1000, 5, "%", [send](double v, bool live) { send("leading", Json(v / 100), live); }); },
-             [&](const Rect& b) { number("text.tracking", "Tracking", b, t.at("tracking").asNumber(), -1000, 10000, 10, "", [send](double v, bool live) { send("tracking", Json(v), live); }); });
-        const std::string al = t.at("align").asString();
-        float ix = x;
-        for (const auto& [to, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}}) {
-            iconButton(std::string("talign:") + to, name, {ix, y, 28, 26}, tip, [send, k = std::string(to)] { send("align", Json(k), false); }, al == to);
-            ix += 31;
+        title("type", "Type Layer");
+        const auto section = [&](const char* key, const char* name) {
+            const bool open = std::ranges::find(m_folded, key) == m_folded.end();
+            lit({x - 6, y, w + 12, 24}, kSmall.radius, key);
+            icon(open ? "chevron-down" : "chevron-right", {x, y + 7, 10, 10}, C::textMuted);
+            text(name, {x + 18, y, w - 18, 24}, 12.5f, C::text, 600);
+            hit({x - 6, y, w + 12, 24}, key).down = [this, key = std::string(key), open](const Mouse&) { if (open) m_folded.push_back(key); else std::erase(m_folded, key); redraw(); };
+            y += 30;
+            return open;
+        };
+        if (section("text.letters", "Character")) y = typeLetters("text.", x, y, w) + 4;
+        if (section("text.lines", "Paragraph")) y = typeParagraph("text.", x, y, w) + 4;
+        if (section("text.more", "Type Options")) {
+            button("text.shape", "Convert to Shape", {x, y, w, 26}, [this] { finishTool(true); run("text.shape"); });
+            y += 32;
+            button("text.warp", "Warp Text\u2026", {x, y, w, 26}, [this] { act("type.warp"); });
+            y += 34;
         }
-        iconButton("text.italic", "italic", {ix + 6, y, 28, 26}, "Italic", [send, on = t.at("italic").asBool()] { send("italic", Json(!on), false); }, t.at("italic").asBool());
-        const Rect sw{x + w - 34, y + 2, 34, 22};
-        swatch(sw, t.at("colour").asString(), 4);
-        Hit& h = hit(sw, "text.colour");
-        h.tip = "Give the text the foreground colour";
-        h.down = [this, send](const Mouse&) { send("colour", Json(m_front), false); };
-        y += 36;
     } else if (kind == "shape") {
         const Json& s = a->at("shape");
         const std::string what = s.at("shape").asString();
@@ -630,6 +622,10 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         Row k;
         k.label = panel == "brushes" ? "Brush Settings" : "Brushes"; k.ui = panel == "brushes" ? "panel.brushSettings" : "panel.brushes";
         rows.push_back(k);
+    } else if (panel == "character" || panel == "paragraph" || panel == "glyphs") {  // the rows of the Type menu that go with it
+        for (const Menu& m : m_spec.menus)
+            for (const Row& k : m.items)
+                if (k.ui == "type.warp" || k.command == "text.shape" || (panel != "glyphs" && k.items.size() > 1 && std::ranges::any_of(k.items, [](const Row& q) { return q.ui == "type.set" || q.ui == "type.feature"; }))) rows.push_back(k);
     } else if (panel == "color") {
         const bool numbers = turnedOn("color.fields");
         Row cube, fields;
@@ -744,7 +740,8 @@ void Editor::drawLayers(const Rect& r) {
         else if (m_hot == id || m_hot.starts_with(id + ".")) m_c->fillRoundRect(b, kSmall.radius, C::hoverFill);  // its eye, mask and name are the row too
 
         Hit& h = hit(b, id);
-        h.down = [this, k = q.id](const Mouse& m) {
+        h.down = [this, k = q.id, sign = l.at("kind").asString() == "text" ? b.x + 74 + static_cast<float>(q.depth) * 14 + (l.at("clipped").asBool() ? 18 : 0) : 0](const Mouse& m) {
+            if (m.twice && m.x < sign) { act("type.select"); return; }  // the T of a text: all of it, to be written over
             if (m.twice) { openStyle({}); return; }  // anywhere on the row but its name
             finishTool(true);
             if (m.mods & ModShift) {  // everything between the active layer and this one

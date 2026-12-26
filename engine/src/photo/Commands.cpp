@@ -219,6 +219,7 @@ void lookFrom(const Args& a, TextLook& t) {
     yes("italic", t.italic); yes("bolder", t.bolder); yes("slanted", t.slanted); yes("underline", t.underline); yes("struck", t.struck);
     chosen(a, "kerning", t.kerning, kKerning); chosen(a, "caps", t.caps, kCaps); chosen(a, "script", t.script, kScript); chosen(a, "digits", t.digits, kDigits);
     if (a.has("features")) t.features = a.text("features").substr(0, 400);
+    if (a.has("glyph")) t.glyph = static_cast<unsigned>(std::clamp(a.i("glyph"), 0, 65535));
     if (a.has("language")) t.language = a.text("language").substr(0, 20);
     if (a.has("feature")) {  // one of them, put on, off, or left to the font: "+dlig", "-liga", "dlig"
         std::string f = a.text("feature"), rest;
@@ -249,6 +250,7 @@ Json lookJson(const TextLook& t) {
     j["bolder"] = Json(t.bolder); j["slanted"] = Json(t.slanted); j["underline"] = Json(t.underline); j["struck"] = Json(t.struck);
     j["caps"] = Json(std::string(kCaps[static_cast<size_t>(t.caps)])); j["script"] = Json(std::string(kScript[static_cast<size_t>(t.script)])); j["digits"] = Json(std::string(kDigits[static_cast<size_t>(t.digits)]));
     j["features"] = Json(t.features); j["language"] = Json(t.language);
+    if (t.glyph) j["glyph"] = Json(static_cast<double>(t.glyph));
     return j;
 }
 Json paraJson(const TextPara& p) {
@@ -473,7 +475,10 @@ const std::vector<Command>& table() {
              const Layer* l = d.find(idOf(d, a));
              if (!l || l->kind != Kind::Text) return makeError("the layer is not text");
              TextSpec t = l->text;
-             typeOver(t, static_cast<size_t>(std::max(0, a.i("from"))), static_cast<size_t>(std::max(0, a.i("to"))), a.text("insert"));
+             const auto from = static_cast<size_t>(std::max(0, a.i("from")));
+             const std::string in = a.text("insert");
+             typeOver(t, from, static_cast<size_t>(std::max(0, a.i("to"))), in);
+             if (!in.empty()) dress(t, from, from + lettersOf(in), [&](TextLook& l) { lookFrom(a, l); });  // what was chosen for it before it was typed
              return d.setText(l->id, t);
          }},
         {{"text.shape", "Convert to Shape"}, [](D d, A) { return d.textToShape(); }},

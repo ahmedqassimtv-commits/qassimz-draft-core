@@ -1,5 +1,6 @@
 // EffectDraft Suite - C API of photo documents: files (desktop only).
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -91,20 +92,42 @@ const char* qd_photo_text_json(qd_photo* doc, uint32_t layer) {
     return guarded([&]() -> const char* {
         auto set = doc->doc.textPlaces(layer);
         if (!set) { failed(set.error().message); return ""; }
-        const Affine m = doc->doc.find(layer)->at;
-        Json j = Json::object(), lines = Json::array();
-        j["at"] = Json(Json::Array{Json(m.a), Json(m.b), Json(m.c), Json(m.d), Json(m.e), Json(m.f)});
-        j["left"] = Json(set->left); j["top"] = Json(set->top); j["right"] = Json(set->right); j["bottom"] = Json(set->bottom); j["more"] = Json(set->more);
-        for (const TextLine& l : set->lines) {
-            Json one = Json::object(), places = Json::array();
-            one["begin"] = Json(static_cast<double>(l.begin)); one["end"] = Json(static_cast<double>(l.end)); one["top"] = Json(l.top); one["bottom"] = Json(l.bottom); one["baseline"] = Json(l.baseline); one["left"] = Json(l.left); one["right"] = Json(l.right); one["rtl"] = Json(l.rtl);
-            for (const float x : l.places) places.push(Json(x));
-            one["places"] = std::move(places);
+        const Layer& l = *doc->doc.find(layer);
+        const bool stands = l.text.vertical;
+        const float bw = std::max(1.0f, set->right - set->left), bh = std::max(1.0f, set->bottom - set->top);
+        const auto put = [&](Json& to, float x, float y) {
+            const Point p = l.at.at(bent(l.text.warp, {x, y}, set->left, set->top, bw, bh));
+            to.push(Json(std::round(p.x * 100) / 100));
+            to.push(Json(std::round(p.y * 100) / 100));
+        };
+        Json j = Json::object(), frame = Json::array(), lines = Json::array();
+        put(frame, set->left, set->top); put(frame, set->right, set->top); put(frame, set->right, set->bottom); put(frame, set->left, set->bottom);
+        j["frame"] = std::move(frame);
+        j["more"] = Json(set->more);
+        j["vertical"] = Json(stands);
+        for (const TextLine& t : set->lines) {
+            Json one = Json::object(), carets = Json::array(), cells = Json::array(), base = Json::array();
+            one["begin"] = Json(static_cast<double>(t.begin)); one["end"] = Json(static_cast<double>(t.end)); one["rtl"] = Json(t.rtl);
+            if (stands) { put(base, t.right, t.top); put(base, t.right, t.bottom); } else { put(base, t.left, t.baseline); put(base, t.right, t.baseline); }
+            for (const float p : t.places) if (stands) { put(carets, t.left, p); put(carets, t.right, p); } else { put(carets, p, t.top); put(carets, p, t.bottom); }
+            for (const auto& [from, to] : t.cells)
+                if (stands) { put(cells, t.left, from); put(cells, t.right, from); put(cells, t.right, to); put(cells, t.left, to); }
+                else { put(cells, from, t.top); put(cells, to, t.top); put(cells, to, t.bottom); put(cells, from, t.bottom); }
+            one["base"] = std::move(base);
+            one["carets"] = std::move(carets);
+            one["cells"] = std::move(cells);
             lines.push(std::move(one));
         }
         j["lines"] = std::move(lines);
         return keep(j.dump(0));
     }, "");
+}
+const char* qd_photo_font_styles_json(const char* family) {
+    return guarded([&]() -> const char* {
+        Json all = Json::array();
+        for (const FontStyle& s : stylesOf(family ? family : "")) all.push(Json(Json::Array{Json(s.name), Json(s.weight), Json(s.italic ? 1 : 0)}));
+        return keep(all.dump(0));
+    }, "[]");
 }
 const char* qd_photo_font_json(const char* family, int weight, int italic) {
     return guarded([&]() -> const char* {
@@ -116,6 +139,16 @@ const char* qd_photo_font_json(const char* family, int weight, int italic) {
         j["features"] = std::move(features);
         return keep(j.dump(0));
     }, "{}");
+}
+const char* qd_photo_alternates_json(qd_photo* doc, uint32_t layer, unsigned letter) {
+    if (!doc) { failed("no document"); return "[]"; }
+    return guarded([&]() -> const char* {
+        const Layer* l = doc->doc.find(layer);
+        if (!l || l->kind != Kind::Text) { failed("the layer is not text"); return "[]"; }
+        Json all = Json::array();
+        for (const Alternate& a : alternatesOf(l->text, letter)) { Json one = Json::object(); one["feature"] = Json(a.feature); one["glyph"] = Json(static_cast<double>(a.glyph)); all.push(std::move(one)); }
+        return keep(all.dump(0));
+    }, "[]");
 }
 int qd_photo_glyph(const char* family, int weight, int italic, unsigned glyph, int w, int h, uint8_t* cover) {
     if (!cover || w < 1 || h < 1 || w > 2048 || h > 2048) return failed("not a size");

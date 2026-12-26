@@ -97,6 +97,7 @@ bool Editor::load(std::string& error) {
     workspace("Essentials");
     recall();
     recallBrushes();
+    recallTypeStyles();
     customise();
     setTheme(setting("interface.theme"), setting("interface.accent"));
     qd_photo_use_card(turnedOn("performance.card"));
@@ -460,8 +461,9 @@ void Editor::choose(const Row& r) {
 void Editor::act(const std::string& ui, const Json& args) {
     const auto is = [&](const char* s) { return ui == s; };
     const auto arg = [&](const char* k) { return args.isObject() && args.contains(k) ? args.at(k).asString() : std::string(); };
-    if (ui.rfind("view.", 0) != 0 && ui.rfind("panel.", 0) != 0 && ui != "app.toggle" && ui != "crop.opacity") finishTool(true);
-    if (is("file.new")) newSheet();
+    if (ui.rfind("view.", 0) != 0 && ui.rfind("panel.", 0) != 0 && ui.rfind("type.", 0) != 0 && ui != "app.toggle" && ui != "crop.opacity") finishTool(true);
+    if (ui.rfind("type.", 0) == 0) (void)typeAct(ui, args);
+    else if (is("file.new")) newSheet();
     else if (is("file.open")) open(m_host.openFile());
     else if (is("file.recent")) open(arg("path"));
     else if (is("file.close")) closeDoc(m_at);
@@ -862,11 +864,7 @@ bool Editor::key(int vk, unsigned mods) {
         return true;
     }
     if (m_typing) {
-        Typing& t = *m_typing;
-        if (vk == kEsc || (vk == kEnter && (mods & ModCtrl))) { finishTool(vk != kEsc); return true; }
-        if (vk == kEnter) { typeText(t.text + "\n", false); return true; }
-        if (vk == kBack) { typeText(t.text.substr(0, before(t.text, t.text.size())), false); return true; }
-        if (!(mods & ModCtrl)) return true;
+        if (typeKey(vk, mods)) return true;
     }
     if (vk == kSpace) { m_space = true; redraw(); return true; }
     if (m_crop && !(mods & (ModCtrl | ModAlt)) && !m_form && !m_sheet) {  // the crop's own letters, while there is one
@@ -975,7 +973,8 @@ void Editor::character(std::uint32_t c) {
         if (apply) apply(t, false);
         redraw();
     } else if (m_typing && !m_form && !m_style) {
-        typeText(m_typing->text + utf8(c), false);
+        const auto [from, to] = chosen();
+        typeIn(utf8(c), from, to);
     }
 }
 

@@ -51,7 +51,10 @@ struct TestHost final : foto::Host {
     int ask(const std::string&, const std::vector<std::string>&) override { return answer; }
     void setClipboard(const foto::Pixels& p) override { clip = p; }
     std::optional<foto::Pixels> clipboard() override { return clip; }
+    void setWords(const std::string& s) override { written = s; }
+    std::string words() override { return written; }
     void quit() override {}
+    std::string written;
 };
 // COM for as long as the test runs, as in the program. A Canvas that starts COM itself also ends it before it lets go
 // of the pictures it decoded (Canvas_win.cpp, ~Impl), which the interface's logo turns into a crash.
@@ -123,6 +126,57 @@ FTEST(fotodraft_keys_do_what_the_menus_say) {
     // The letter of a group goes round its tools.
     FCHECK(steps(e, R"([["key","B"],["key","M"],["key","M"]])").empty());
     FCHECK(!steps(e, R"([["tool","quickSelect"]])").empty());  // not made yet, and it says so
+}
+
+FTEST(fotodraft_text_is_written_chosen_and_dressed) {
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",800,600,"#FFFFFF"],["tool","type"],["click",600,400],["type","Hello wide world"]])").empty());
+    const auto text = [&] { return e.info().at("layers").asArray()[0].at("text"); };
+    const auto word = [&](unsigned mods, std::initializer_list<int> keys) { for (const int k : keys) (void)e.key(k, mods); };
+    constexpr int kLeft = 37, kRight = 39, kHome = 36, kEnd = 35, kDelete = 46, kBack = 8;
+    using namespace foto;
+    FCHECK(text().at("text").asString() == "Hello wide world" && text().at("size").asNumber() == 72);
+    // The caret goes among the letters, and what is typed goes in where it stands.
+    word(ModCtrl, {kLeft, kLeft});
+    e.character('x');
+    FCHECK(text().at("text").asString() == "Hello xwide world");
+    word(0, {kBack, kHome});
+    word(ModShift, {kRight, kRight});
+    e.character('Y');
+    FCHECK(text().at("text").asString() == "Yllo wide world");
+    word(ModCtrl, {'Z', 'Z'});
+    FCHECK(text().at("text").asString() == "Hello xwide world");
+    word(ModCtrl, {'Z'});
+    word(0, {kEnd, kLeft, kDelete});
+    FCHECK(text().at("text").asString() == "Hello wide worl");
+    // Some of it is chosen, and only that changes.
+    word(0, {kHome});
+    word(ModCtrl | ModShift, {kRight});
+    word(ModCtrl | ModShift, {'B', 'U'});
+    word(ModCtrl | ModShift, {0xBE});
+    FCHECK(text().at("spans").size() == 1 && text().at("spans").asArray()[0].at("to").asNumber() == 5 && text().at("spans").asArray()[0].at("look").at("bolder").asBool() && text().at("spans").asArray()[0].at("look").at("size").asNumber() == 74 && text().at("size").asNumber() == 72);
+    // Copied and put in again at the end; a look chosen at the caret is for what is typed next.
+    word(ModCtrl, {'C'});
+    FCHECK(host.written == "Hello");
+    word(ModCtrl, {kEnd, 'V'});
+    FCHECK(text().at("text").asString() == "Hello wide worlHello");
+    word(ModCtrl | ModShift, {'I'});
+    e.character('!');
+    FCHECK(text().at("spans").asArray().back().at("look").at("slanted").asBool() && text().at("spans").asArray().back().at("from").asNumber() == 20);
+    // One step for all of it, and Escape leaves it as it was.
+    FCHECK(e.key(13, ModCtrl) && e.info().at("history").size() == 2);
+    FCHECK(steps(e, R"([["act","type.select"],["type","gone"]])").empty() && text().at("text").asString() == "gone" && e.key(27, 0) && text().at("text").asString() == "Hello wide worlHello!");
+    // The menus and the panels reach the whole layer when nothing is being written.
+    FCHECK(steps(e, R"([["act","type.feature",{"tag":"dlig"}],["act","type.set",{"way":"rtl"}],["act","type.set",{"vertical":true}],["act","panel.character"],["press","char:caps"],["press","tab.paragraph"],["press","para:align:center"]])").empty());
+    FCHECK(text().at("features").asString() == "dlig" && text().at("way").asString() == "rtl" && text().at("vertical").asBool() && text().at("caps").asString() == "all" && text().at("align").asString() == "center");
+    FCHECK(steps(e, R"([["act","type.feature",{"tag":"dlig"}],["act","type.feature",{"tag":"liga"}],["act","type.turn"],["act","type.warp"]])").empty() && text().at("features").asString() == "-liga" && e.key(13, 0));
+    FCHECK(text().at("warp").at("style").asString() == "arc" && e.info().at("history").asArray().back().asString() == "Warp Text");
+    FCHECK(steps(e, R"([["do","text.shape"]])").empty() && e.info().at("layers").asArray()[0].at("kind").asString() == "shape");
+    // A box pulled on the page breaks the lines inside it; a press beside it ends the writing.
+    FCHECK(steps(e, R"([["tool","type"],["drag",300,300,560,420],["type","one two three four five six seven eight nine ten"]])").empty() && text().at("boxWidth").asNumber() > 100 && text().at("boxHeight").asNumber() > 50);
+    FCHECK(steps(e, R"([["press","opt:done"],["act","panel.glyphs"]])").empty());
 }
 
 FTEST(fotodraft_brushes_are_chosen_made_and_kept) {

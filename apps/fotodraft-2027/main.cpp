@@ -224,6 +224,30 @@ public:
         CloseClipboard();
         return out;
     }
+    void setWords(const std::string& s) override {
+        const std::wstring w = wide(s);
+        const HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
+        if (!mem) return;
+        if (void* to = GlobalLock(mem)) { std::memcpy(to, w.c_str(), (w.size() + 1) * sizeof(wchar_t)); GlobalUnlock(mem); }
+        if (!OpenClipboard(m_window)) { GlobalFree(mem); return; }
+        EmptyClipboard();
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        CloseClipboard();
+    }
+    std::string words() override {
+        if (!OpenClipboard(m_window)) return {};
+        std::wstring w;
+        if (const HANDLE mem = GetClipboardData(CF_UNICODETEXT)) {
+            const std::size_t most = GlobalSize(mem) / sizeof(wchar_t);
+            if (const auto* from = static_cast<const wchar_t*>(GlobalLock(mem))) { w.assign(from, wcsnlen(from, most)); GlobalUnlock(mem); }
+        }
+        CloseClipboard();
+        if (w.empty()) return {};
+        const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+        std::string s(static_cast<std::size_t>(std::max(0, n)), 0);
+        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+        return s;
+    }
     void quit() override { PostMessageW(m_window, WM_CLOSE, 0, 0); }
     int number() override { return static_cast<int>(GetCurrentProcessId()); }
     bool running(int id) override {

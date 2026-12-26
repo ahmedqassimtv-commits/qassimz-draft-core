@@ -749,16 +749,28 @@ void Editor::drawOptions(const Rect& r) {
         if (id != "line") chk("filled", "Fill", m_opt.filled);
         num("stroke", "Stroke", 62, m_opt.strokeWidth, 0, 1000, "px");
         if (id == "rectangle") num("radius", "Radius", 62, m_opt.radius, 0, 2000, "px");
-    } else if (id == "type") {
-        if (fits(150)) {
-            const Rect b{x, y, 144, h};
-            dropdown("opt:family", m_opt.family, b, [this, b] { fontMenu(b.x, b.bottom() + 4, [this](const std::string& f) { m_opt.family = f; if (m_typing && m_typing->made) run("text.set", object({{"family", Json(f)}, {"live", Json(true)}})); }); });
-            x += 152;
+    } else if (types(id)) {
+        const Json now = typeNow();
+        ic("turn", "type-turn", "Turn the text upright or level", [this] { act("type.turn"); }, now.at("vertical").asBool());
+        x += 4;
+        if (fits(150)) { typeFamily("opt:", {x, y, 144, h}); x += 150; }
+        if (fits(110)) { typeStyle("opt:", {x, y, 104, h}); x += 112; }
+        if (fits(98)) { dial("opt:text", "type-size", "Font size", {x, y, 98, h}, now.at("size").asNumber(), 1, 5000, 1, "px", [this](double v, bool live) { typeSet(object({{"size", Json(v)}}), live); }, 1); x += 104; }
+        pickOne("soft", "", 84, {{"smooth", "Smooth"}, {"none", "None"}}, now.at("sharp").asBool() ? "none" : "smooth", [this](const std::string& k) { typeSet(object({{"sharp", Json(k == "none")}}), false); });
+        const std::string al = now.at("align").asString();
+        for (const auto& [to, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"left", "align-l", "Left align text"}, {"center", "align-c", "Center text"}, {"right", "align-r", "Right align text"}})
+            ic(std::string("text.") + to, name, tip, [this, k = std::string(to)] { typeSet(object({{"align", Json(k)}}), false); }, al == to || (al == "start" && typeSide() == to));
+        x += 6;
+        if (fits(34)) {
+            const Rect sw{x, y + 3, 28, h - 6};
+            swatch(sw, now.at("colour").asString(), 4);
+            Hit& s = hit(sw, "opt:colour");
+            s.tip = "Text color";
+            s.down = [this, c = now.at("colour").asString()](const Mouse&) { typeColour(c); };
+            x += 36;
         }
-        pickOne("weight", "", 92, {{"300", "Light"}, {"400", "Regular"}, {"500", "Medium"}, {"600", "Semibold"}, {"700", "Bold"}, {"900", "Black"}}, std::to_string(m_opt.weight), [this](const std::string& k) { m_opt.weight = std::atoi(k.c_str()); if (m_typing && m_typing->made) run("text.set", object({{"weight", Json(m_opt.weight)}, {"live", Json(true)}})); });
-        num("text", "Size", 70, m_opt.textSize, 1, 5000, "px");
-        for (const auto& [al, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}})
-            ic(std::string("text.") + al, name, tip, [this, k = std::string(al)] { m_opt.align = k; if (m_typing && m_typing->made) run("text.set", object({{"align", Json(k)}, {"live", Json(true)}})); }, m_opt.align == al);
+        ic("warp", "type-warp", typeLayer() ? "Warp Text" : m_spec.needs.at("text").c_str(), [this] { if (typeLayer()) act("type.warp"); else say(m_spec.needs.at("text")); });
+        ic("panels", "properties", "Character and Paragraph panels", [this] { act("type.panels"); }, shown("character") || shown("paragraph"));
         x += 6;
         if (m_typing) {
             rule();
@@ -1091,17 +1103,7 @@ void Editor::drawOver() {
             m_c->fillRoundRect({x - 3.5f, y - 3.5f, 7, 7}, 1, C::white);
         }
     }
-    if (m_typing && m_typing->made && m_info.contains("bounds")) {
-        const Json& b = m_info.at("bounds");
-        const auto n = [&](std::size_t i) { return b.asArray()[i].asNumber(); };
-        if (n(2) > 0) {
-            const auto a = toScreen(n(0) - 4, n(1) - 4), z = toScreen(n(0) + n(2) + 4, n(1) + n(3) + 4);
-            m_c->strokeRect({a[0], a[1], z[0] - a[0], z[1] - a[1]}, 1, accentLine);
-        }
-    } else if (m_typing) {
-        const auto a = toScreen(m_typing->x, m_typing->y), z = toScreen(m_typing->x, m_typing->y + m_opt.textSize * 1.1);
-        if (m_ticks / 32 % 2 == 0) two({P(a), P(z)});
-    }
+    if (m_typing) drawTyping();
     drawFolds();
     // The brush as large as it paints.
     const std::string t = toolNow(m_mouse.mods);
@@ -1427,7 +1429,7 @@ void Editor::drawPopup(std::size_t at) {
             it.submenu = !k.items.empty();
             it.checked = k.check == "on" || (k.check == "extras" && m_extras) || (k.check == "guides" && m_guidesOn) || (k.check == "compare" && m_compare) || (k.check.starts_with("set:") && turnedOn(k.check.substr(4))) || (k.check.starts_with("tiles:") && !m_tiling.empty() && k.check.substr(6) == m_tiling) || (k.check == "rulers" && m_rulers) || (k.check == "edges" && m_edges) || (k.check == "ants" && m_antsOn) || (k.check == "grid" && m_grid) || (k.check == "pixelGrid" && m_pixelGrid) ||
                          (k.check == "options" && m_optionsOn) || (k.check == "tools" && m_toolsOn) || (k.check == "taskbar" && m_barOn) || k.check == "screen." + std::to_string(m_screen) || k.check == "space." + m_workspace || (k.check == "lock" && turnedOn("workspace.lock")) || k.check == "theme." + m_theme || k.check == "accent." + m_accent ||
-                         (k.check.rfind("panel.", 0) == 0 && shown(std::string_view(k.check).substr(6)));
+                         (k.check.rfind("panel.", 0) == 0 && shown(std::string_view(k.check).substr(6))) || (k.check == "type" && typeChecked(k));
             p.items.push_back(std::move(it));
         }
         p.layout = layoutMenu(m_painter.canvas(), p.items, MenuStyle::minWidth, m_h - 12);

@@ -69,6 +69,8 @@ public:
     virtual int ask(const std::string& text, const std::vector<std::string>& answers) = 0;         // the answer's index, -1 = closed
     virtual void setClipboard(const Pixels& p) = 0;
     virtual std::optional<Pixels> clipboard() = 0;
+    virtual void setWords(const std::string&) {}   // the clipboard, for text
+    virtual std::string words() { return {}; }
     virtual void quit() = 0;
     virtual bool running(int) { return false; }  // whether the program with this number is alive
     virtual int number() { return 0; }           // this one's
@@ -509,11 +511,54 @@ private:
     void fitCrop();                          // the crop's frame in the proportion that was chosen
     double cropRatio() const;                // width over height; 0: any
     void sendTransform();
-    void typeText(const std::string& t, bool done);
     Cursor viewCursor(const Mouse& m) const;
     int handleAt(float x, float y) const;  // 0..7 round the box from the top left, 8 inside, 9 near outside, -1 away
     std::array<std::array<float, 2>, 4> boxOnScreen() const;
     void pick(double x, double y, bool back);
+    // ---- type (Type.cpp)
+    static bool types(std::string_view tool) { return tool == "type" || tool == "verticalType"; }
+    static qd::Json startType();
+    const qd::Json* typeLayer() const;               // the text that is written, or the active layer when it is one
+    qd::Json typeNow() const;                        // the look a change would reach, paragraph included
+    void typeSet(qd::Json change, bool live);        // for what is chosen, else all of the layer; and for what is written next
+    std::pair<std::size_t, std::size_t> chosen() const;
+    void keepWriting();
+    void typeIn(const std::string& s, std::size_t from, std::size_t to);
+    void typeBegin(std::uint32_t id, std::size_t caret, std::size_t anchor);
+    const qd::Json& typePlaces();
+    std::size_t lineOf(std::size_t caret);
+    std::array<double, 4> caretAt(std::size_t caret);
+    std::size_t nearestIn(std::size_t line, double x, double y);
+    std::size_t typeAt(double x, double y);
+    void caretTo(std::size_t to, bool choose);
+    std::pair<std::size_t, std::size_t> wordAt(std::size_t i) const;
+    bool typeKey(int vk, unsigned mods);
+    std::array<std::array<double, 2>, 4> typeFrame();
+    int typePart(float sx, float sy);
+    bool typeDown(const Mouse& m, double x, double y);
+    void typeDrag(const Mouse& m, double x, double y);
+    void drawTyping();
+    const qd::Json& stylesOf(const std::string& family);
+    void typeFamily(const std::string& id, const Rect& r);
+    void typeStyle(const std::string& id, const Rect& r);
+    void dial(const std::string& id, std::string_view sign, const std::string& tip, const Rect& r, double value, double lo, double hi, double step, std::string_view unit, std::function<void(double, bool)> set, int digits = 0);
+    float typeLetters(const std::string& id, float x, float y, float w);    // where it ended
+    std::string_view typeSide();                                            // "left" or "right"
+    float typeParagraph(const std::string& id, float x, float y, float w);
+    static bool featureOn(const qd::Json& now, std::string_view tag, bool own);
+    bool fontHas(const qd::Json& now, std::string_view tag);
+    void typeColour(const std::string& now);
+    void drawCharacter(const Rect& r);
+    void drawParagraph(const Rect& r);
+    void drawGlyphs(const Rect& r);
+    void glyphCell(const std::string& id, const Rect& r, const qd::Json& now, unsigned glyph, char32_t letter, const std::string& name, const std::string& feature);
+    void putGlyph(unsigned glyph, char32_t letter, const std::string& feature);
+    void recallTypeStyles();
+    void keepTypeStyles();
+    void drawTypeStyles(const Rect& r, bool paragraphs);
+    void warpForm();
+    bool typeAct(const std::string& ui, const qd::Json& args);
+    bool typeChecked(const Row& k) const;
     // ---- brushes (Brushes.cpp)
     static bool brushes(std::string_view tool);     // the tools that paint with the chosen brush
     qd::Json brushNow(std::string_view tool) const;  // the brush as it paints now, for the engine
@@ -663,7 +708,7 @@ private:
     struct {
         float size = 60, hardness = 80, opacity = 100, flow = 100, strength = 50;
         bool pressure = true;
-        float feather = 0, tolerance = 32, radius = 0, strokeWidth = 0, textSize = 72;
+        float feather = 0, tolerance = 32, radius = 0, strokeWidth = 0;
         bool antialias = true, contiguous = true, allLayers = true, scrubby = true, autoSelect = true, radial = false, filled = true, deleteCropped = false;
         bool groups = false, controls = false;   // Move: whole groups; the box round the layer before it is asked for
         std::string style = "normal", ratio = "free";  // Marquee: normal | ratio | size; Crop: free | original | "4:5"
@@ -674,8 +719,7 @@ private:
         float pupil = 50, darken = 50;                                // Red Eye
         std::string pattern = "effectdraft-paper";                    // Pattern Stamp
         std::string eraser = "brush";  // brush | pencil | block
-        std::string mode = "new", family = "Vazirmatn", align = "start";
-        int weight = 400;
+        std::string mode = "new";
     } m_opt;
     decltype(m_opt) m_optAsItComes;
 
@@ -699,13 +743,29 @@ private:
     std::optional<std::array<double, 4>> m_crop;  // x, y, w, h
     bool m_cropTurned = false, m_levelling = false;  // the picture was turned for it, which is no step yet; a line is to be drawn
     bool m_cropFlip = false;                         // the triangle and the spiral the other way
+    struct Typed { qd::Json text; std::size_t caret = 0, anchor = 0; };  // the text as it was, to go back to
     struct Typing {
         std::uint32_t id = 0;
-        double x = 0, y = 0, width = 0;
-        std::string text;
+        double x = 0, y = 0, width = 0, height = 0;
+        std::string text, was;             // was: when it was opened
         bool made = false;
+        std::size_t caret = 0, anchor = 0;  // letters; what is between them is chosen
+        qd::Json next = qd::Json::object();  // a look for what is typed at the caret
+        std::vector<Typed> before;
+        std::optional<std::array<double, 2>> along;  // where up and down keep going to
+        int moved = 0, pressed = -1000, presses = 0;
+        std::size_t pressedAt = 0;
     };
     std::optional<Typing> m_typing;
+    qd::Json m_type = startType();          // the next text
+    qd::Json m_places, m_shapes, m_typeStyles;
+    std::pair<std::uint64_t, std::uint32_t> m_placesOf{~0ull, 0};
+    std::map<std::string, qd::Json> m_fontStyles, m_fontFeatures;
+    std::map<std::string, Pixels> m_glyphPictures;  // one byte a pixel
+    std::vector<std::pair<unsigned, char32_t>> m_glyphsUsed;
+    std::string m_glyphsOnly, m_shapesOf;
+    int m_glyphsMade = 0, m_charStyle = -1, m_paraStyle = -1;
+    float m_glyphSize = 44, m_glyphScroll = 0, m_characterScroll = 0, m_paragraphScroll = 0, m_charStyleScroll = 0, m_paraStyleScroll = 0;
 
     std::optional<Field> m_field;
     std::optional<opening::Opening> m_about;  // open while it holds one

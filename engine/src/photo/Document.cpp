@@ -882,7 +882,7 @@ Result<void> Document::textToShape() {
     return repaint(l);
 }
 Result<LayerId> Document::addText(const TextSpec& spec, Point at, bool onBaseline) {
-    if (onBaseline && m_set) if (auto set = m_set(spec, 1, false); set.ok() && !set->lines.empty()) at.y -= set->lines.front().baseline;
+    if (onBaseline && m_set && !spec.vertical) if (auto set = m_set(spec, 1, false); set.ok() && !set->lines.empty()) at.y -= set->lines.front().baseline;
     Layer l;
     l.kind = Kind::Text;
     l.name = spec.text.empty() ? freeName("Text") : titleOf(spec.text);

@@ -38,6 +38,7 @@ struct TextLook {
     Digits digits = Digits::Asis;
     std::string features;      // OpenType, over what the font does by itself: "dlig ss01 -liga salt=2"
     std::string language;      // "ar", "en", ...; "": the font's own
+    unsigned glyph = 0;        // above 0: this one of the font's, whatever the letter would have been
     friend bool operator==(const TextLook&, const TextLook&) = default;
 };
 struct TextSpan {
@@ -92,6 +93,7 @@ struct TextLine {
     size_t begin = 0, end = 0;  // letters
     float top = 0, bottom = 0, baseline = 0, left = 0, right = 0;
     bool rtl = false;
+    std::vector<std::array<float, 2>> cells;  // from where to where each letter goes along the line
     std::vector<float> places;  // where the caret stands before each letter, and after the last: end - begin + 1
 };
 struct TextShape {              // what one colour fills
@@ -107,7 +109,12 @@ struct TextSet {
 // The text at (0, 0), its first baseline an ascent below. `scale` makes it larger without setting it anew.
 Result<TextSet> setText(const TextSpec& spec, float scale = 1, bool outlines = true);
 Result<Raster> textRaster(const TextSpec& spec, float scale);
+struct FontStyle { std::string name; int weight = 400; bool italic = false; };
+std::vector<FontStyle> stylesOf(const std::string& family);  // the ones that are installed, the lightest first
 struct GlyphInfo { unsigned glyph = 0; char32_t letter = 0; std::string name; };
+// The other shapes the font has for a letter of the text, each with the feature that brings it.
+struct Alternate { std::string feature; unsigned glyph = 0; };
+std::vector<Alternate> alternatesOf(const TextSpec& spec, size_t letter);
 std::vector<GlyphInfo> glyphsOf(const std::string& family, int weight, bool italic);  // all the font has, those of a letter first
 // One of them drawn into w x h, how much of each pixel it covers.
 std::vector<uint8_t> glyphPicture(const std::string& family, int weight, bool italic, unsigned glyph, int w, int h);

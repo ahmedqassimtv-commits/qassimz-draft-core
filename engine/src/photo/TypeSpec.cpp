@@ -37,7 +37,8 @@ void typeOver(TextSpec& s, size_t from, size_t to, std::string_view utf8) {
     const size_t all = lettersOf(s.text), came = lettersOf(utf8);
     from = std::min(from, all);
     to = std::clamp(to, from, all);
-    const TextLook look = from == to ? lookAt(s, from ? from - 1 : 0) : lookAt(s, from);
+    TextLook look = from == to ? lookAt(s, from ? from - 1 : 0) : lookAt(s, from);
+    look.glyph = 0;
     const size_t a = byteAt(s.text, from), b = byteAt(s.text, to);
     // The paragraphs a line break makes, or takes away, keep their settings in step.
     if (!s.paras.empty()) {

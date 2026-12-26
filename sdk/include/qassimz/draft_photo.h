@@ -161,12 +161,17 @@ QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 QD_API qd_photo* qd_photo_open(const char* path_utf8);
 QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
 QD_API const char* qd_photo_notes_json(qd_photo* doc);
-/* Where the letters of a text layer lie, in its own space: {"at": [a, b, c, d, e, f] to the document, "left", "top", "right",
- * "bottom", "more": not all of it fits its box, "lines": [{"begin", "end": letters counted as code points, "top", "bottom",
- * "baseline", "left", "right", "rtl", "places": where the caret stands before each letter and after the last}]}. */
+/* Where the letters of a text layer lie, in the document, turned and bent as the text is: {"frame": the block's corners,
+ * "more": not all of it fits its box, "vertical", "lines": [{"begin", "end": letters counted as code points, "rtl", "base":
+ * [x0, y0, x1, y1] along the baseline, "carets": the same four for the caret before each letter and after the last,
+ * "cells": four corners of each letter's place}]}. */
 QD_API const char* qd_photo_text_json(qd_photo* doc, uint32_t layer);
+/* The styles a family has: [["Bold", 700, 0 upright or 1 italic], ...]. */
+QD_API const char* qd_photo_font_styles_json(const char* family);
 /* What a font has: {"glyphs": [[glyph, letter or 0, "name"]], "features": ["liga", ...]}. */
 QD_API const char* qd_photo_font_json(const char* family, int weight, int italic);
+/* The other shapes its font has for a letter of a text layer: [{"feature", "glyph"}], the one it has now first. */
+QD_API const char* qd_photo_alternates_json(qd_photo* doc, uint32_t layer, unsigned letter);
 /* One glyph, width * height bytes: how much of each pixel it covers. */
 QD_API int qd_photo_glyph(const char* family, int weight, int italic, unsigned glyph, int width, int height, uint8_t* cover);
 /* Photoshop's brush files (.abr). Reading gives {"brushes": [{"name", "group", "brush"}], "notes": ["..."]}, or "" when it

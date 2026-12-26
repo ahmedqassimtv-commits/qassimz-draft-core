@@ -23,13 +23,15 @@ using qd::Json;
 namespace {
 constexpr float kNarrow = 268, kWide = 480;
 struct Known { const char *id, *name, *later, *icon; };
-// The last five are closed until they are asked for; the others always have their place.
+// The last ten are closed until they are asked for; the others always have their place.
 constexpr std::size_t kAlways = 9;
-constexpr std::array<Known, 14> kPanels{{{"color", "Color", "", "palette"}, {"swatches", "Swatches", "", "swatches"}, {"gradients", "Gradients", "Not in this version yet", "gradient"},
+constexpr std::array<Known, 19> kPanels{{{"color", "Color", "", "palette"}, {"swatches", "Swatches", "", "swatches"}, {"gradients", "Gradients", "Not in this version yet", "gradient"},
                                         {"properties", "Properties", "", "properties"}, {"adjustments", "Adjustments", "", "adjust"}, {"history", "History", "", "history"},
                                         {"layers", "Layers", "", "layers"}, {"channels", "Channels", "Not in this version yet", "channels"}, {"paths", "Paths", "Not in this version yet", "pen"},
                                         {"navigator", "Navigator", "", "fit"}, {"histogram", "Histogram", "", "levels"}, {"info", "Info", "", "info"},
-                                        {"brushSettings", "Brush Settings", "", "brush-settings"}, {"brushes", "Brushes", "", "brush"}}};
+                                        {"brushSettings", "Brush Settings", "", "brush-settings"}, {"brushes", "Brushes", "", "brush"},
+                                        {"character", "Character", "", "type"}, {"paragraph", "Paragraph", "", "align-l"}, {"glyphs", "Glyphs", "", "glyphs"},
+                                        {"characterStyles", "Character Styles", "", "caps-small"}, {"paragraphStyles", "Paragraph Styles", "", "fill-start"}}};
 const Known* known(std::string_view id) {
     const auto i = std::ranges::find_if(kPanels, [&](const Known& k) { return id == k.id; });
     return i == kPanels.end() ? nullptr : &*i;
@@ -43,7 +45,7 @@ std::string firstOf(const std::vector<std::string>& tabs) {
 // The layers' own controls take 140 of it, and a list of one row is not a list.
 float leastOf(const std::vector<std::string>& tabs) {
     const auto has = [&](const char* p) { return std::ranges::find(tabs, p) != tabs.end(); };
-    return has("layers") ? 220.0f : has("brushes") ? 240.0f : has("navigator") || has("histogram") || has("info") ? 170.0f : has("color") ? 130.0f : 96.0f;
+    return has("layers") ? 220.0f : has("brushes") || has("glyphs") || has("character") ? 240.0f : has("navigator") || has("histogram") || has("info") ? 170.0f : has("color") ? 130.0f : 96.0f;
 }
 std::filesystem::path fileAt(const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); }
 }  // namespace
@@ -94,8 +96,10 @@ void Editor::show(const std::string& panel, bool orHide) {
     Group* g = groupOf(panel);
     if (!g) {  // asked for the first time: over the others, with the two that go with it
         if (std::ranges::none_of(kPanels, [&](const Known& k) { return panel == k.id; })) return;
-        const bool brush = panel.starts_with("brush");
-        m_groups.insert(m_groups.begin(), Group{brush ? std::vector<std::string>{"brushSettings", "brushes"} : std::vector<std::string>{"navigator", "histogram", "info"}, panel, false, 0, true});
+        const std::array<std::vector<std::string>, 5> together{{{"brushSettings", "brushes"}, {"character", "paragraph"}, {"characterStyles", "paragraphStyles"}, {"glyphs"}, {"navigator", "histogram", "info"}}};
+        const auto with = std::ranges::find_if(together, [&](const auto& t) { return std::ranges::find(t, panel) != t.end(); });
+        if (with == together.end()) return;
+        m_groups.insert(m_groups.begin(), Group{*with, panel, false, 0, true});
         for (Group& k : m_groups) k.share = 0;
         g = &m_groups.front();
     }
@@ -218,6 +222,10 @@ void Editor::drawPanel(const std::string& id, const Rect& r) {
     else if (id == "info") drawInfo(r);
     else if (id == "brushes") drawBrushes(r);
     else if (id == "brushSettings") drawBrushSettings(r);
+    else if (id == "character") drawCharacter(r);
+    else if (id == "paragraph") drawParagraph(r);
+    else if (id == "glyphs") drawGlyphs(r);
+    else if (id == "characterStyles" || id == "paragraphStyles") drawTypeStyles(r, id == "paragraphStyles");
     else drawProperties(r);
 }
 
