@@ -190,7 +190,11 @@ void Editor::paintEffects(const Rect& b) {
                           if (controls) {
                               for (const auto& c : m_clips)
                                   if (c.id == m_effectClip && c.track < m_tracks.size()) {
-                                      applyEffect(item.type, item.kind, c.id, m_tracks[c.track].id);
+                                      // The panel shows the picture and the sound of one shot: each effect goes to its own.
+                                      const auto own = std::ranges::find_if(m_clips, [&](const ClipView& o) {
+                                          return (o.id == c.id || (c.link && o.link == c.link)) && takesEffect(item.type, o);
+                                      });
+                                      if (own != m_clips.end()) applyEffect(item.type, item.kind, qd_id(own->id), m_tracks[own->track].id);
                                       return;
                                   }
                               return;
@@ -205,7 +209,7 @@ void Editor::paintEffects(const Rect& b) {
                               const TrackView& t = m_tracks[c.track];
                               const float ty = m_tlArea.y + t.y;
                               if (mm.y < ty || mm.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
-                              applyEffect(item.type, item.kind, c.id, t.id);
+                              if (takesEffect(item.type, c)) applyEffect(item.type, item.kind, c.id, t.id);
                               return;
                           }
                       },
@@ -213,12 +217,11 @@ void Editor::paintEffects(const Rect& b) {
         };
         h.dbl = [this, item](const Mouse&) {
             if (item.type.starts_with("preset:")) return (void)applyEffectPreset(item.type.substr(7), {m_selected.begin(), m_selected.end()});
-            for (qd_id c : m_selected) {
-                qd_id track = 0;
-                for (const auto& cv : m_clips)
-                    if (cv.id == c) track = m_tracks[cv.track].id;
-                applyEffect(item.type, item.kind, c, track);
-            }
+            std::vector<std::pair<qd_id, qd_id>> to;  // of a picture and its sound, both chosen, the one it is for
+            for (const auto& c : m_clips)
+                if (m_selected.count(c.id) && takesEffect(item.type, c)) to.emplace_back(c.id, m_tracks[c.track].id);
+            const Step one(*this);
+            for (const auto& [clip, track] : to) applyEffect(item.type, item.kind, clip, track);
         };
         h.right = [this, item, favourite, bins, keepBins, newBin](const Mouse& m) {
             MenuItem fav;
@@ -316,6 +319,14 @@ void Editor::paintEffects(const Rect& b) {
     };
 }
 
+// What is for the sound goes on sound tracks only, and what is for the picture on picture tracks only. A preset says for
+// itself what it holds.
+bool Editor::takesEffect(const std::string& type, const ClipView& c) const {
+    if (c.track >= m_tracks.size() || m_tracks[c.track].locked) return false;
+    if (type.starts_with("preset:")) return true;
+    return m_tracks[c.track].video != (type.starts_with("afx.") || type.starts_with("atrans."));
+}
+
 // A file or a sequence in the hand: its picture and its name go with the pointer, a little see-through, and how many
 // there are when it is more than one.
 void Editor::paintCarriedMedia(float w, float h, bool lands) {
@@ -373,7 +384,7 @@ void Editor::paintCarriedEffect(float w, float h) {
             for (const auto& c : m_clips) {
                 const TrackView& t = m_tracks[c.track];
                 const float ty = m_tlArea.y + t.y;
-                if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
+                if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration || !takesEffect(m_carriedType, c)) continue;
                 const float x0 = std::max(m_tlArea.x, float(timeToX(c.start))), x1 = std::min(m_tlArea.right(), float(timeToX(c.start + c.duration)));
                 const Rect r{x0, std::max(m_tlArea.y, ty + 1), std::max(2.f, x1 - x0), t.h - 2};
                 const Color a = T(C::accent);

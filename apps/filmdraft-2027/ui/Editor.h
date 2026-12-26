@@ -246,6 +246,7 @@ public:
         float x = 0, y = 0, w = 0, h = 0;  // on the screen; until it has stood there, in the program's window
         bool onScreen = false;
     };
+    static bool isSoundWindow(const std::string& panel);  // the window of one sound effect
     std::vector<Floating> floating() const;  // the windows there should be now
     static constexpr std::string_view kOutput = "output:";  // a window that is only the picture, over the monitor of that id
     void setForeground(bool on);  // another program came to the front, or this one is back
@@ -1154,6 +1155,9 @@ private:
                    std::function<void()> let, std::function<void()> home, bool ring = false);
     struct StripLevel { std::array<float, 2> heard{}, now{}, held{}; };
     std::map<qd_id, StripLevel> m_stripLevels;
+    void paintFader(const std::string& grip, float left, float ft, float fb, double db, const StripLevel& l, std::function<void(double)> put, std::function<void()> let);
+    float m_clipMixerX = 0, m_clipMixerY = 0;
+    std::set<qd_id> m_clipWrites;  // the tracks whose clips keep what the Clip Mixer's fader does as keyframes
     struct Riding {  // a level that is being written while the sequence plays
         qd_id strip = 0;
         bool pan = false;
@@ -1190,7 +1194,6 @@ private:
     };
     std::optional<SoundView> soundView(qd_id owner, qd_id effect) const;
     void openSoundWindow(qd_id owner, qd_id effect);
-    static bool isSoundWindow(const std::string& panel);
     std::string soundWindowTitle(const std::string& panel) const;
     void closeLostSoundWindows();
     unsigned m_soundStamp = 0;
@@ -1198,6 +1201,7 @@ private:
     void paintAnalogDelay(const SoundView& v, const Rect& r);
     void paintHardLimiter(const SoundView& v, const Rect& r);
     void paintMultiband(const SoundView& v, const Rect& r);
+    static float soundWindowLeast(const std::string& type);  // how high what is in the window is at least; 0: it scrolls by itself
     void paintDynamicsCurve(const SoundView& v, const Rect& r);
     void paintGraphicEq(const SoundView& v, const Rect& r);
     void sendSound(const SoundView& v, const std::string& key, double value);
@@ -2567,6 +2571,7 @@ private:
     std::chrono::steady_clock::time_point m_scopeAgain{};  // when one that could not be measured is tried once more
     std::string m_carriedType;  // the effect in the hand
     void paintCarriedEffect(float w, float h);
+    bool takesEffect(const std::string& type, const ClipView& c) const;
     void paintCarriedMedia(float w, float h, bool lands);
     std::string m_carriedName, m_carriedIcon;
     std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which

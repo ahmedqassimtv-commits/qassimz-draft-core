@@ -2033,7 +2033,7 @@ LRESULT AppShell::handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {LONG(260 * p.scale.factor()), LONG(180 * p.scale.factor())};
+        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {LONG((fd::Editor::isSoundWindow(p.panel) ? 460 : 260) * p.scale.factor()), LONG((fd::Editor::isSoundWindow(p.panel) ? 240 : 180) * p.scale.factor())};
         return 0;
     case WM_EXITSIZEMOVE: {
         RECT r{};

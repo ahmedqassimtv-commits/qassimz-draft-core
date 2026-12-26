@@ -260,33 +260,37 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Wipe | `transition.wipe` | Wipe | ✅ |
-| Barn Doors | `transition.barn_doors` | Barn Doors | ✅ |
-| Band Wipe | `transition.band_wipe` | Band Wipe | ✅ |
-| Checker Wipe | `transition.checker_wipe` | Checker Wipe | ✅ |
-| Checkerboard | `transition.checkerboard` | CheckerBoard | ✅ |
 | Clock Wipe | `transition.clock_wipe` | Clock Wipe | ✅ |
-| Inset | `transition.inset` | Inset | ✅ |
 | Linear Wipe | `transition.linear_wipe` | Linear Wipe | ✅ |
 | Neon Wipe | `transition.neon_wipe` | Neon Wipe | ✅ |
-| Paint Splatter | `transition.paint_splatter` | Paint Splatter | ✅ |
 | Panel Wipe | `transition.panel_wipe` | Panel Wipe | ✅ |
-| Pinwheel | `transition.pinwheel` | Pinwheel | ✅ |
 | Plateau Wipe | `transition.plateau_wipe` | Plateau Wipe | ✅ |
 | Radial Wipe | `transition.radial_wipe` | Radial Wipe | ✅ |
-| Random Blocks | `transition.random_blocks` | Random Blocks | ✅ |
-| Random Wipe | `transition.random_wipe` | Random Wipe | ✅ |
 | Soft Wipe | `transition.soft_wipe` | Soft Wipe | ✅ |
-| Spiral Boxes | `transition.spiral_boxes` | Spiral Boxes | ✅ |
 | Star Wipe | `transition.star_wipe` | Star Wipe | ✅ |
 | Stretch Wipe | `transition.stretch_wipe` | Stretch Wipe | ✅ |
-| Wedge Wipe | `transition.wedge_wipe` | Wedge Wipe | ✅ |
-| Zig-Zag Blocks | `transition.zigzag_blocks` | Zig-Zag Blocks | ✅ |
 
-### Light Cuts
+### Lights & Blurs
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Light Cuts Slash | `transition.light_cuts_slash` | Light Cuts Slash | ✅ |
+| Cross Zoom | `transition.cross_zoom` | Cross Zoom | ✅ |
+| Burn Chroma | `transition.burn_chroma` | Burn Chroma | ✅ |
+| Chroma Leaks | `transition.chroma_leaks` | Chroma Leaks | ✅ |
+| Directional Blur | `transition.directional_blur` | Directional Blur | ✅ |
+| Flare | `transition.flare` | Flare | ✅ |
+| Flash | `transition.flash` | Flash | ✅ |
+| Glow | `transition.glow` | Glow | ✅ |
+| Lens Blur | `transition.lens_blur` | Lens Blur | ✅ |
+| Light Leak | `transition.light_leak` | Light Leak | ✅ |
+| Light Sweep | `transition.light_sweep` | Light Sweep | ✅ |
+| Phosphor | `transition.phosphor` | Phosphor | ✅ |
+| Radial Blur | `transition.radial_blur` | Radial Blur | ✅ |
+| Ray | `transition.ray` | Ray | ✅ |
+| Solarize | `transition.solarize` | Solarize | ✅ |
+| Stripe | `transition.stripe` | Stripe | ✅ |
+| Zoom Blur | `transition.zoom_blur` | Zoom Blur | ✅ |
 
 ### Slide
 
@@ -295,28 +299,35 @@
 | Push | `transition.push` | Push | ✅ |
 | Slide | `transition.slide` | Slide | ✅ |
 | 3D Roll | `transition.roll_3d` | 3D Roll | ✅ |
-| Band Slide | `transition.band_slide` | Band Slide | ✅ |
-| Center Split | `transition.center_split` | Center Split | ✅ |
 | Film Roll | `transition.film_roll` | Film Roll | ✅ |
 | Roll | `transition.roll` | Roll | ✅ |
 | Split | `transition.split` | Split | ✅ |
 | Stretch | `transition.stretch` | Stretch | ✅ |
 | Whip | `transition.whip` | Whip | ✅ |
 
-### Iris
+### Legacy
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Iris Round | `transition.iris_round` | Iris Round | ✅ |
+| Barn Doors | `transition.barn_doors` | Barn Doors | ✅ |
 | Iris Box | `transition.iris_box` | Iris Box | ✅ |
 | Iris Cross | `transition.iris_cross` | Iris Cross | ✅ |
 | Iris Diamond | `transition.iris_diamond` | Iris Diamond | ✅ |
-
-### Zoom
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Cross Zoom | `transition.cross_zoom` | Cross Zoom | ✅ |
+| Band Slide | `transition.band_slide` | Band Slide | ✅ |
+| Center Split | `transition.center_split` | Center Split | ✅ |
+| Page Turn | `transition.page_turn` | Page Turn | ✅ |
+| Band Wipe | `transition.band_wipe` | Band Wipe | ✅ |
+| Checker Wipe | `transition.checker_wipe` | Checker Wipe | ✅ |
+| Checkerboard | `transition.checkerboard` | CheckerBoard | ✅ |
+| Inset | `transition.inset` | Inset | ✅ |
+| Paint Splatter | `transition.paint_splatter` | Paint Splatter | ✅ |
+| Pinwheel | `transition.pinwheel` | Pinwheel | ✅ |
+| Random Blocks | `transition.random_blocks` | Random Blocks | ✅ |
+| Random Wipe | `transition.random_wipe` | Random Wipe | ✅ |
+| Spiral Boxes | `transition.spiral_boxes` | Spiral Boxes | ✅ |
+| Wedge Wipe | `transition.wedge_wipe` | Wedge Wipe | ✅ |
+| Zig-Zag Blocks | `transition.zigzag_blocks` | Zig-Zag Blocks | ✅ |
 
 ### Animation
 
@@ -359,26 +370,6 @@
 | VR Random Blocks | `transition.vr_random_blocks` | VR Random Blocks | ✅ |
 | VR Spherical Blur | `transition.vr_spherical_blur` | VR Spherical Blur | ✅ |
 
-### Lights & Blurs
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Burn Chroma | `transition.burn_chroma` | Burn Chroma | ✅ |
-| Chroma Leaks | `transition.chroma_leaks` | Chroma Leaks | ✅ |
-| Directional Blur | `transition.directional_blur` | Directional Blur | ✅ |
-| Flare | `transition.flare` | Flare | ✅ |
-| Flash | `transition.flash` | Flash | ✅ |
-| Glow | `transition.glow` | Glow | ✅ |
-| Lens Blur | `transition.lens_blur` | Lens Blur | ✅ |
-| Light Leak | `transition.light_leak` | Light Leak | ✅ |
-| Light Sweep | `transition.light_sweep` | Light Sweep | ✅ |
-| Phosphor | `transition.phosphor` | Phosphor | ✅ |
-| Radial Blur | `transition.radial_blur` | Radial Blur | ✅ |
-| Ray | `transition.ray` | Ray | ✅ |
-| Solarize | `transition.solarize` | Solarize | ✅ |
-| Stripe | `transition.stripe` | Stripe | ✅ |
-| Zoom Blur | `transition.zoom_blur` | Zoom Blur | ✅ |
-
 ### Smart Tools
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
@@ -397,7 +388,6 @@
 | Louver | `transition.louver` | Venetian Blinds | ✅ |
 | Mirror | `transition.mirror` | Mirror | ✅ |
 | Page Peel | `transition.page_peel` | Page Peel | ✅ |
-| Page Turn | `transition.page_turn` | Page Turn | ✅ |
 | Slice | `transition.slice` | Slice | ✅ |
 | Wave | `transition.wave` | Wave | ✅ |
 

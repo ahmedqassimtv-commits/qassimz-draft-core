@@ -29,11 +29,6 @@ std::string fileName(const std::string& path) {
     return at == std::string::npos ? path : path.substr(at + 1);
 }
 
-std::string panText(double pan) {
-    const int v = int(std::lround(pan * 100));
-    if (v == 0) return "C";
-    return (v < 0 ? "L" : "R") + std::to_string(std::abs(v));
-}
 }  // namespace
 
 void Editor::logEvent(const std::string& title, const std::string& detail) {
@@ -47,107 +42,6 @@ void Editor::logEvent(const std::string& title, const std::string& detail) {
     // run uses, so there is one format and one place to look.
     appendEventLine(m_host.settingsDir(), title, detail);
     m_host.invalidate();
-}
-
-// ---------------------------------------------------------------- Audio Clip Mixer
-void Editor::paintAudioClipMixer(const Rect& b) {
-    if (!m_project) return;
-    float x = b.x + 10;
-    const float cw = 96, gap = 5;
-    int n = 0;
-    for (std::size_t ti = 0; ti < m_tracks.size(); ++ti) {
-        if (m_tracks[ti].video) continue;
-        ++n;
-        if (x + cw > b.right() - 4) break;
-        const TrackView& t = m_tracks[ti];
-        // the clip under the playhead on this track
-        qd_id clip = 0;
-        for (const auto& c : m_clips)
-            if (c.track == ti && m_position >= c.start && m_position < c.start + c.duration) clip = c.id;
-        Json info;
-        if (clip) {
-            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                                  std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
-            auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
-            if (r) info = r.value().at("result");
-        }
-        const bool selected = clip && m_selected.count(clip);
-        const Rect s{x, b.y + 10, cw, b.h - 20};
-        m_c->fillRoundRect(s, 4, T(selected ? C::accentSoft : rgb(0x232323)));
-        if (t.colour) m_c->fillRect({s.x, s.y, s.w, 4}, T(kLabels[std::size_t(std::min<int>(t.colour, int(std::size(kLabels))) - 1)].clip));  // the track's colour
-        const double pan = info.isObject() ? info.at("pan").asNumber() : 0;
-        const double db = info.isObject() ? info.at("volumeDb").asNumber() : 0;
-        const bool enabled = !info.isObject() || info.at("enabled").asBool();
-        const float kx = s.x + cw / 2, ky = s.y + 23;
-        // pan knob (30, round) with its arc from the centre
-        m_c->fillRoundRect({kx - 15, ky - 15, 30, 30}, 15, T(C::control));
-        m_c->strokeRoundRect({kx - 15, ky - 15, 30, 30}, 15, 1, T(C::trackSplit));
-        if (std::abs(pan) > 0.005) {
-            const float w = float(std::abs(pan)) * 11;
-            m_c->fillRect({pan < 0 ? kx - w : kx, ky - 11, w, 11}, T(C::accent));
-        }
-        text(panText(pan), {s.x, ky + 24, cw, 12}, 10, C::textMuted, 400, 1);
-        if (clip)
-            hit({kx - 16, ky - 16, 32, 32}, "acm:pan:" + std::to_string(clip), Cursor::SizeWE).down = [this, clip, pan](const Mouse& m) {
-                const float x0 = m.x;
-                startDrag([this, clip, pan, x0](const Mouse& mm) {
-                    qd_clip_set_pan(m_project, m_seq, clip, std::clamp(pan + (mm.x - x0) / 100.0, -1.0, 1.0));
-                    m_host.invalidate();
-                }, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
-            };
-        // M (the clip plays or not), S (the track's solo), R (writes keyframes while playing: not yet)
-        const float by = s.y + 70;
-        auto btn = [&](const char* l, float bx, bool on, Color onc, std::function<void()> act) {
-            const Rect r{bx, by, 18, 18};
-            if (on) m_c->fillRoundRect(r, 3, T(onc));
-            else m_c->strokeRoundRect(r, 3, 1, T(C::trackSplit));
-            text(l, r, 10, on ? C::onAccent : act ? C::textMuted : C::textOff, 600, 1);
-            if (act) hit(r, std::string("acm:") + l + std::to_string(ti)).down = [act](const Mouse&) { act(); };
-        };
-        btn("M", kx - 30, !enabled, C::accent, clip ? std::function<void()>([this, clip, enabled] {
-            qd_clip_set_enabled(m_project, m_seq, clip, enabled ? 0 : 1);
-            edited();
-        }) : nullptr);
-        btn("S", kx - 9, t.solo, C::peak, [this, ti] {
-            qd_track_set(m_project, m_seq, m_tracks[ti].id, "solo", m_tracks[ti].solo ? 0 : 1);
-            edited();
-        });
-        btn("R", kx + 12, false, C::renderRed, nullptr);
-        // level fader: +15 dB at the top to -60 at the bottom; double-click returns to 0 dB
-        const float ft = by + 40, fb = s.bottom() - 60;
-        m_c->fillRect({kx - 1, ft, 2, fb - ft}, T(C::sliderTrack));
-        auto yOf = [&](double d) { return ft + float(std::clamp((15 - d) / 75.0, 0.0, 1.0)) * (fb - ft); };
-        m_c->fillRect({kx - 6, yOf(0), 12, 1}, T(C::textFaint));
-        m_c->fillRoundRect({kx - 10, yOf(db) - 5, 20, 10}, 2, T(clip ? C::text : C::textOff));
-        char dv[16];
-        std::snprintf(dv, sizeof dv, "%.1f", db);
-        text(clip ? dv : "—", {s.x, fb + 14, cw, 13}, 11, C::accent, 400, 1);
-        if (clip) {
-            auto& h = hit({kx - 14, ft - 6, 28, fb - ft + 12}, "acm:fader:" + std::to_string(clip), Cursor::SizeNS);
-            h.down = [this, clip, ft, fb](const Mouse& m) {
-                auto set = [this, clip, ft, fb](const Mouse& mm) {
-                    setVolumeHere(clip, 15 - std::clamp(double(mm.y - ft) / (fb - ft), 0.0, 1.0) * 75);
-                    m_host.invalidate();
-                };
-                set(m);
-                startDrag(set, [this](const Mouse&) { edited(); }, Cursor::SizeNS);
-            };
-            h.dbl = [this, clip](const Mouse&) {
-                setVolumeHere(clip, 0);
-                edited();
-            };
-        }
-        // the track's name; the selected clip's strip is amber
-        const Rect nr{s.x + 6, s.bottom() - 30, cw - 12, 20};
-        m_c->fillRoundRect(nr, 3, T(selected ? C::accent : C::control));
-        text("A" + std::to_string(n), nr, 11, selected ? C::onAccent : C::text, selected ? 600 : 400, 1);
-        if (clip) hit(nr, "acm:sel:" + std::to_string(clip), Cursor::Hand).down = [this, clip](const Mouse&) {
-            m_selected = {clip};
-            refresh();
-        };
-        x += cw + gap;
-    }
-    if (n == 0) text("The sequence has no audio tracks", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);
 }
 
 // ---------------------------------------------------------------- Timecode

@@ -2885,7 +2885,9 @@ FTEST(filmdraft_a_panel_floats_in_its_own_window) {
     d.paint();
     paintIt("project");  // drawing one window leaves the hand where it is
     d.ed.mouseUp(at, trackY, 0);
-    FCHECK(d.ed.clipCountForTests() == before + 2 && near(qd_sequence_duration(p, d.seq), 10));
+    FCHECK(d.ed.clipCountForTests() == before + 2);
+    const double end = qd_sequence_duration(p, d.seq);  // it was held by its middle
+    FCHECK(end > 8 && end < 10);
 
     // Its shortcut brings its window to the front; a new start finds it where it stood.
     FCHECK(d.ed.key('1', kShift) && d.host.raised == std::vector<std::string>{"project"} && d.ed.floating().size() == 1);

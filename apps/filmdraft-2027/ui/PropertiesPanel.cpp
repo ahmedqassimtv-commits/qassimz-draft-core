@@ -255,8 +255,8 @@ void Editor::paintProperties(const Rect& all) {
     hit(body, "prop:list");
     m_c->pushClip(body);
     const float bar = 16, right = b.right() - bar, left = b.x + S::stripInset;
-    const float nameX = b.x + 35, keyX = right - 27;                               // the names; the diamonds' middle
-    const float v1 = b.x + std::round(std::clamp(b.w * 0.44f, 112.f, 157.f));      // the first value
+    const float nameX = b.x + (b.w < 230 ? 18.f : 35.f), keyX = right - 27;                               // the names; the diamonds' middle
+    const float v1 = b.x + std::round(std::clamp(b.w * 0.44f, b.w < 230 ? 84.f : 112.f, 157.f));      // the first value
     const float v2 = v1 + std::round(std::min(75.f, (keyX - 14 - v1) * 0.56f));    // the second
     constexpr float kRow = 32;
     m_propScroll = std::clamp(m_propScroll, 0.f, std::max(0.f, m_propLength - body.h));

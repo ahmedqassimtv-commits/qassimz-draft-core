@@ -123,6 +123,11 @@ std::optional<Editor::SoundView> Editor::soundView(qd_id owner, qd_id effect) co
     return std::nullopt;
 }
 
+float Editor::soundWindowLeast(const std::string& type) {
+    return type == "afx.multiband_compressor" ? 530.f : type == "afx.dynamics_processing" ? 440.f : type == "afx.analog_delay" ? 280.f
+         : type == "afx.graphic_eq" ? 240.f : type == "afx.hard_limiter" ? 240.f : 0.f;
+}
+
 void Editor::openSoundWindow(qd_id owner, qd_id effect) {
     const auto v = soundView(owner, effect);
     if (!v) return;
@@ -339,7 +344,20 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
     if (!own) m_nextHits.back().tipWhy = shownText("Only a preset you saved can be deleted.");
     m_c->fillRect({b.x, b.y + 40, b.w, 1}, T(C::barBorder));
 
-    const Rect body{b.x + 16, b.y + 52, b.w - 32, b.h - 52 - 30};
+    const Rect seen{b.x + 16, b.y + 52, b.w - 32, b.h - 52 - 30};
+    // A window lower than what it holds is scrolled; nothing is pressed into what is there.
+    const float least = soundWindowLeast(v.type);
+    Rect body = seen;
+    const std::size_t firstOwn = m_nextHits.size();
+    if (least > seen.h) {
+        float& down = m_soundScroll[effect];
+        down = std::clamp(down, 0.f, least - seen.h);
+        body = {seen.x, seen.y - down, seen.w - 8, least};
+        hit(seen, sid + ":list").wheel = [this, effect = effect](float notches, unsigned) { m_soundScroll[effect] -= notches * 44; };
+        const float bar = std::max(24.f, seen.h * seen.h / least);
+        m_c->fillRoundRect({b.right() - 9, seen.y + (seen.h - bar) * down / (least - seen.h), 4, bar}, 2, T(C::controlRaised));
+    }
+    m_c->pushClip({b.x, seen.y - 6, b.w, seen.h + 10});
     if (v.type == "afx.analog_delay") paintAnalogDelay(v, body);
     else if (v.type == "afx.hard_limiter") paintHardLimiter(v, body);
     else if (v.type == "afx.multiband_compressor") paintMultiband(v, body);
@@ -376,6 +394,11 @@ void Editor::paintSoundWindow(const std::string& panel, const Rect& b) {
         m_c->popClip();
         clipHits(firstHit, body);
     }
+    m_c->popClip();
+    clipHits(firstOwn, {b.x, seen.y - 6, b.w, seen.h + 10});
+    if (least > seen.h)  // over its controls too
+        for (std::size_t i = firstOwn; i < m_nextHits.size(); ++i)
+            if (!m_nextHits[i].wheel) m_nextHits[i].wheel = [this, effect = effect](float notches, unsigned) { m_soundScroll[effect] -= notches * 44; };
 
     m_c->fillRect({b.x, b.bottom() - 25, b.w, 1}, T(C::barBorder));
     text("In: L, R  |  Out: L, R", {b.x + 14, b.bottom() - 19, 240, 13}, 11, C::textFaint);

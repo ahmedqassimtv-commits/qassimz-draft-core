@@ -287,7 +287,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const int fitRow = std::max(1, int((b.w - sides + S::controlGap) / perButton)), count = int(barButtons.size());
     const bool zoomRow = b.h >= 250 && option("Show Scroll Bars"), rulerRow = b.h >= 190, buttonsRow = editingBar || option("Show Transport Controls");
     const int lines = editingBar || count <= fitRow || b.h < 300 ? 1 : 2;
-    const float footer = 34 + (rulerRow ? 25 : 14) + (zoomRow ? 21 : 0) + (buttonsRow ? 38 + (lines == 2 ? 25.f : 0.f) : 8.f);
+    const float footer = 34 + (rulerRow ? 25 : 19) + (zoomRow ? 21 : 0) + (buttonsRow ? 38 + (lines == 2 ? 25.f : 0.f) : 8.f);
     const Rect pic{b.x + S::monitorSide, b.y + 8, b.w - 2 * S::monitorSide, std::max(40.f, b.h - footer - 8)};
     // The picture: the engine's frame at the sequence's (or clip's) aspect, 6 px from the edges.
     qd_playback* pb = program ? m_pb : m_src.pb;
@@ -496,7 +496,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const double total = program ? std::max(m_duration, 1e-6) : std::max(m_src.duration, 1e-6);
     MonitorView& view = m_monitorView[program];
     if (view.of != total) view = {0, 1, total};  // another length: all of it again
-    const Rect scrub{b.x + S::stripInset, y1 + (rulerRow ? 28.f : 20.f), b.w - 2 * S::stripInset, rulerRow ? 20.f : 10.f};
+    const Rect scrub{b.x + S::stripInset, y1 + (rulerRow ? 28.f : 25.f), b.w - 2 * S::stripInset, rulerRow ? 20.f : 10.f};
     const bool playing = pb && qd_playback_is_playing(pb);
     if (playing && (pos / total < view.from || pos / total > view.to) && view.to - view.from < 1) {  // it goes along with the playhead
         const double span = view.to - view.from;
