@@ -15,19 +15,19 @@
 |---|---|---|---|---|
 | الأدوات | 11 | 29 | 22 | 0 |
 | File | 5 | 11 | 8 | 1 |
-| Edit | 19 | 8 | 11 | 0 |
+| Edit | 21 | 8 | 9 | 0 |
 | Image | 23 | 9 | 10 | 0 |
 | Layer | 45 | 12 | 12 | 0 |
 | Type | 6 | 2 | 5 | 0 |
-| Select | 10 | 2 | 10 | 0 |
-| Filter | 16 | 20 | 8 | 1 |
+| Select | 11 | 2 | 9 | 0 |
+| Filter | 20 | 20 | 4 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 9 | 9 | 12 | 1 |
 | الجديد في الإصدار 28 | 2 | 3 | 10 | 1 |
-| من فهرس دروس Tooltorial | 5 | 7 | 33 | 0 |
+| من فهرس دروس Tooltorial | 6 | 8 | 31 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **163** | **120** | **152** | **6** |
+| **المجموع** | **171** | **121** | **143** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -182,11 +182,11 @@
 | Sky Replacement | `Sky Replacement…` | ناقص | - | 10 |
 | Content-Aware Fill | `Content-Aware Fill` | جزئي | نافذته: اختيار منين ياخد، والنتيجة على طبقة جديدة | 5 |
 | Content-Aware Scale | `Content-Aware Scale` | ناقص | - | 5 |
-| Puppet Warp / Perspective Warp | `Puppet Warp`<br>`Perspective Warp` | ناقص | - | 6 |
-| Free Transform | `Free Transform` | جزئي | Skew وDistort وPerspective وWarp، ونقطة مرجعية، وأرقام في الشريط | 4 |
+| Puppet Warp / Perspective Warp | `Puppet Warp`<br>`Perspective Warp` | شغال | - | - |
+| Free Transform | `Free Transform` | جزئي | طريقة حساب البكسلات (Interpolation) في الشريط، وتذكّر المقاس والزاوية لما Smart Object يتفتح تاني | 4 |
 | Transform > Again (ومعاها نسخة بـ Ctrl+Alt+Shift+T) | `Transform > Again` | شغال | - | - |
 | Transform > Scale / Rotate | `Transform > Scale`<br>`Transform > Rotate` | شغال | - | - |
-| Transform > Skew / Distort / Perspective / Warp | `Transform > Skew`<br>`Transform > Distort`<br>`Transform > Perspective`<br>`Transform > Warp` | ناقص | - | 4 |
+| Transform > Skew / Distort / Perspective / Warp | `Transform > Skew`<br>`Transform > Distort`<br>`Transform > Perspective`<br>`Transform > Warp` | شغال | - | - |
 | Transform > Rotate 180° | `Transform > Rotate 180°` | شغال | - | - |
 | Transform > Rotate 90° Clockwise | `Transform > Rotate 90° Clockwise` | شغال | - | - |
 | Transform > Rotate 90° Counter Clockwise | `Transform > Rotate 90° Counter Clockwise` | شغال | - | - |
@@ -372,7 +372,7 @@
 | Modify > Contract | `Modify > Contract…` | شغال | - | - |
 | Modify > Feather | `Modify > Feather…` | شغال | - | - |
 | Grow / Similar | `Grow`<br>`Similar` | شغال | - | - |
-| Transform Selection | `Transform Selection` | ناقص | - | 4 |
+| Transform Selection | `Transform Selection` | شغال | - | - |
 | Edit in Quick Mask Mode | `Edit in Quick Mask Mode` | ناقص | - | 4 |
 | Load Selection | `Load Selection from Layer` | جزئي | من قناة محفوظة | 4 |
 | Save Selection / Load Selection من قناة | `Save Selection…`<br>`Load Selection…` | ناقص | - | 4 |
@@ -424,10 +424,10 @@
 | Other: High Pass, Maximum, Minimum, Offset | `Other > High Pass…`<br>`Other > Maximum…`<br>`Other > Minimum…`<br>`Other > Offset…` | شغال | - | - |
 | Other: Custom | `Other > Custom…` | جزئي | الـ 25 خانة وScale وOffset. الناقص: Load وSave | 6 |
 | Video: De-Interlace, NTSC Colors | `Video > De-Interlace…`<br>`Video > NTSC Colors` | شغال | - | 6 |
-| Gallery > Artistic (13) | - | ناقص | - | 6 |
-| Gallery > Brush Strokes (8) | - | ناقص | - | 6 |
-| Gallery > Sketch (14) | - | ناقص | - | 6 |
-| Gallery > Texture (6) | - | ناقص | - | 6 |
+| Gallery > Artistic (13) | - | شغال | القوة مش متقارنة بـ Photoshop | - |
+| Gallery > Brush Strokes (8) | - | شغال | القوة مش متقارنة بـ Photoshop | - |
+| Gallery > Sketch (14) | - | شغال | القوة مش متقارنة بـ Photoshop | - |
+| Gallery > Texture (6) | - | شغال | القوة مش متقارنة بـ Photoshop | - |
 
 ## View
 
@@ -534,7 +534,7 @@
 
 المصدر: [فهرس الكورس](https://tooltorial.net/photoshop/)، 475 درس في 24 شابتر، طلب المالك 26 ديسمبر 2026. الفهرس كله اتقارن بالجرد ده، واللي هنا هو اللي ما كانش مكتوب فوق أو كان مجمّع في صف واحد. رقم الدرس جنب كل صف عشان يتقري وقت بناء الجزء بتاعه.
 
-اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 9 لحد 23 و27 و28 و32 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر Camera Raw: ‏203 لحد 207 ومن 210 لحد 217 (الباقي منه 202 و208 و209). ومن شابتر الفلاتر: 237 و259 لحد 262 و264 و270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
+اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 9 لحد 23 و27 و28 و32 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر Camera Raw: ‏203 لحد 207 ومن 210 لحد 217 (الباقي منه 202 و208 و209). ومن شابتر الفلاتر: 237 و259 لحد 262 و264 و270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ومن Smart Objects والتحويل: 243 لحد 246 و330 و331. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
 
 **التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. خانات الأدوات كلها في مكانها بترتيب الدرس 11، واللي لسه مش معمول ظاهر ومعطّل.
 
@@ -571,10 +571,10 @@
 | Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | `RawDraft…` | جزئي | الناقص: مزامنة كذا صورة، وملفات CR3 وRAF، وتصحيح العدسة من ملفها | 6 |
 | Content-Aware Fill بنافذته وContent-Aware Scale (درس 224, 228) | - | ناقص | - | 5 |
 | Liquify على الوش: عين وأنف وبق (درس 238) | - | ناقص | - | 6 |
-| Split Warp (درس 245) | - | ناقص | - | 4 |
+| Split Warp (درس 245) | - | شغال | - | - |
 | Smart Objects: تعديل المحتوى واستبداله وربطه وتجميعه وفكه لطبقات (درس 249–252) | - | جزئي | الناقص: الربط بملف والتجميع | 7 |
 | Flame وTree وPicture Frame (درس 299) | - | ناقص | - | 6 |
-| لف التصميم على أسطوانة، وMockup (درس 329–330) | - | ناقص | - | 7 |
+| لف التصميم على أسطوانة، وMockup (درس 329–330) | - | جزئي | الأسطوانة شغالة من Warp. الناقص: Mockup | 7 |
 | بانوراما 360 (درس 333) | - | ناقص | - | 9 |
 | Auto-Align وAuto-Blend وFocus Stacking وStack Modes (درس 248, 342–343) | - | ناقص | - | 9 |
 | Actions بشروط ووقفات (درس 388–389) | - | ناقص | - | 9 |
