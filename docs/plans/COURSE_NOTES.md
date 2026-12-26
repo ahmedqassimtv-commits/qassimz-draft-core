@@ -26,7 +26,7 @@
 | 21 Source patch | عمود على أقصى الشمال بيبان مع كليب مفتوح في Source؛ ضغطة تطفيه؛ يتسحب لتراك تاني؛ بيتحفظ لكل سيكونس | ✔ |
 | 15 Button Editor | 36 زر في أربع صفوف وSpace وReset Layout؛ الزائد تحت «» | ✔ |
 | 19 التايم لاين | ستة أزرار: Nest وSnap وLinked وSelection Follows Playhead وMarker والمفك | ✔ |
-| 19 | قائمة رأس التراك: Rename؛ Add Track، Add Audio Submix Track، Delete Track؛ Add Tracks، Delete Tracks؛ Add New Caption Track، Hide Caption Tracks؛ تبديل العرض والكتم والسولو لكل المستهدف؛ Track Output Channel Assignments؛ Voice-Over Record Settings؛ Customize | ✔ الدمج الفرعي ومسار الترجمة والمستهدف كله وإعدادات التعليق؛ ○ توزيع قنوات الخرج |
+| 19 | قائمة رأس التراك: Rename؛ Add Track، Add Audio Submix Track، Delete Track؛ Add Tracks، Delete Tracks؛ Add New Caption Track، Hide Caption Tracks؛ تبديل العرض والكتم والسولو لكل المستهدف؛ Track Output Channel Assignments؛ Voice-Over Record Settings؛ Customize | ✔ الدمج الفرعي ومسار الترجمة والمستهدف كله وإعدادات التعليق، وتوزيع قنوات الخرج (من قائمة التراك ومن الميكسر) |
 | 19 و23 | ارتفاع كل تراك لوحده بالسحب بين الرأسين (Shift للكل) أو Alt مع البكرة، ودبل كليك على الرأس، وSave Preset في مفك التايم لاين، وتخصيص أزرار الرؤوس | ✔ |
 | 26 الوقت | Drop-Frame وNon-Drop-Frame عند 29.97 و59.94، وCtrl+ضغطة بتلف على الأشكال؛ لوحة Timecode بسطور: Absolute وDuration وIn to Out وRemaining وTop Clip Name، إضافة وإزالة وCompact وقوالب | ✔ (`ui/TimeCode.h`) |
 | 57 Sequence Index | فلتر Fonts Missing | ✔؛ ○ Effects Missing وMulticam (مفيش علامة عليهم في المشروع) |

@@ -3656,6 +3656,55 @@ FTEST(filmdraft_panels_have_their_own_options) {
     d.paint();
 }
 
+// Track Output Channel Assignments, from the menu of a track's header: which side of the mix each side is heard on.
+FTEST(filmdraft_a_track_is_given_its_output_channels) {
+    Desk d("fd_hand_outs");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto strip = [&] {
+        const auto all = qd::Json::parse(qd_mixer_json(p, d.seq, 0)).value();
+        return qd::Json(all.asArray().at(0));
+    };
+    const auto outs = [&] {
+        const qd::Json one = strip();
+        const auto pair = one.at("outs").asArray();
+        return std::pair{int(pair.at(0).asInt()), int(pair.at(1).asInt())};
+    };
+    const auto press = [&](const std::string& what) {
+        const auto [x, y] = d.spot(what);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    const auto open = [&] {
+        const auto [x, y] = d.spot("trk:head:A1");
+        d.host.answers = {"=Track Output Channel Assignments…"};
+        d.ed.mouseDown(x, y, 1, false, 0);
+        d.paint();
+    };
+    FCHECK((outs() == std::pair{1, 2}));
+    open();
+    FCHECK(d.ed.dialogForTests() == "track-outs");
+    press("dlg:out:0:0");  // the left side leaves the left channel
+    press("dlg:out:0:1");  // and goes to the right one
+    FCHECK((outs() == std::pair{1, 2}));  // nothing before OK
+    press("dlg:ok");
+    FCHECK(d.ed.dialogForTests().empty() && (outs() == std::pair{2, 2}));
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK((outs() == std::pair{1, 2}));  // one step
+    open();
+    press("dlg:out:1:1");
+    press("dlg:cancel");
+    FCHECK(d.ed.dialogForTests().empty() && (outs() == std::pair{1, 2}));
+    // A track that plays into a submix: the submix has them, and the row of the track does nothing.
+    FCHECK(qd_track_set_output(p, d.seq, strip().at("id").asU64(0), qd_submix_add(p, d.seq, nullptr)) == 1);
+    d.ed.refreshForTests();
+    d.paint();
+    open();
+    FCHECK(d.ed.dialogForTests().empty());
+}
+
 // An effect kept as a preset keeps its settings and keyframes, and goes to another clip.
 FTEST(filmdraft_an_effect_is_kept_as_a_preset) {
     Desk d("fd_hand_fxpreset");

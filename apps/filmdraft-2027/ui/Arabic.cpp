@@ -1015,6 +1015,8 @@ constexpr Pair kStrings[] = {
     {"Top Left", "أعلى اليسار"},
     {"Top Right", "أعلى اليمين"},
     {"View Presets", "طرق العرض المحفوظة"},
+    {"Track Output Channel Assignments", "توزيع قنوات خرج المسار"},
+    {"Track Output Channel Assignments…", "توزيع قنوات خرج المسار…"},
     {"Voice-Over Record Settings", "إعدادات تسجيل التعليق"},
     {"Voice-Over Record Settings…", "إعدادات تسجيل التعليق…"},
     {"(filtered)", "(مُرشَّح)"},
