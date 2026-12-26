@@ -7,6 +7,8 @@
 
 #include "photo_api.hpp"
 #include "qd/core/Json.h"
+#include "qd/gpu/Gpu.h"
+#include "qd/photo/Card.h"
 #include "qd/photo/Files.h"
 
 using namespace qd;
@@ -47,5 +49,24 @@ int qd_photo_save(qd_photo* doc, const char* path, int quality) {
     }, 0);
 }
 const char* qd_photo_notes_json(qd_photo* doc) { return doc ? doc->notes.c_str() : "[]"; }
+
+void qd_photo_use_card(int on) { card::use(on != 0); }
+const char* qd_photo_card_json(void) {
+    return guarded([] {
+        const card::Work w = card::done();
+        Json j = Json::object();
+        j["on"] = Json(helper() != nullptr);
+        j["working"] = Json(card::inUse());
+        if (const gpu::DevicePtr d = gpu::defaultDeviceIfReady()) {
+            j["name"] = Json(d->info().name);
+            j["memoryMB"] = Json(static_cast<double>(d->info().memoryBytes >> 20));
+            j["software"] = Json(d->info().software);
+        }
+        j["flattened"] = Json(static_cast<double>(w.flattened));
+        j["filtered"] = Json(static_cast<double>(w.filtered));
+        j["refused"] = Json(static_cast<double>(w.refused));
+        return keep(j.dump(0));
+    }, "{}");
+}
 
 }

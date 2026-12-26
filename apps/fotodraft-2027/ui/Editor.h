@@ -97,6 +97,8 @@ public:
     Editor(Host& host, Paths paths);
     ~Editor();
     bool load(std::string& error);
+    std::string setting(const std::string& key) const;  // a preference as it is, or as it comes (Sheets.cpp)
+    bool turnedOn(const std::string& key) const { return setting(key) == "1"; }
 
     void paint(draftui::Canvas& c, float w, float h);
     void mouseDown(const Mouse& m);
@@ -348,8 +350,6 @@ private:
     void nav(const std::string& id, std::string_view label, std::string_view iconName, const Rect& r, bool on, std::function<void()> go);
     void sheetTitle(const Rect& r, const std::string& title);
     // ---- what the person set (Sheets.cpp)
-    std::string setting(const std::string& key) const;  // as it is, or as it comes
-    bool turnedOn(const std::string& key) const { return setting(key) == "1"; }
     double settingNumber(const std::string& key) const;
     void set(const std::string& key, const std::string& value);
     void customise();         // the menus' keys and the tool strip as the person made them

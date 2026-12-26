@@ -656,6 +656,9 @@ FTEST(fotodraft_keys_tools_and_workspaces_are_ones_own) {
         FCHECK(s.run(R"([["act","app.toolbar"],["press","bar.reset"],["press","sheet.ok"]])").empty());
         s.frame();
         FCHECK(s.e.offers("tool:brush"));
+        // The graphics card is asked for unless a person says no, and says so itself.
+        FCHECK(s.e.turnedOn("performance.card") && s.run(R"([["act","app.preferences",{"page":"Performance"}],["press","pref:performance.card"],["press","sheet.ok"]])").empty());
+        FCHECK(s.e.setting("performance.card") == "0" && std::string(qd_photo_card_json()).find("\"on\":false") != std::string::npos);
         FCHECK(s.run(R"([["act","app.preferences",{"page":"Tools"}],["press","pref:tools.wheelZoom"],["press","sheet.ok"],["wait",400]])").empty());
         const double before = s.e.zoom();
         s.e.wheel(500, 400, 1, 0);

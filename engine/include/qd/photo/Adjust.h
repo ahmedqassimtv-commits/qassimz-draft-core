@@ -48,8 +48,15 @@ public:
     void apply(float& r, float& g, float& b) const noexcept;
     void apply(std::span<uint8_t> rgba) const noexcept;  // straight 8-bit pixels; alpha stays
 
-private:
     enum class Way : uint8_t { Nothing, Table, Vibrance, Hue, BlackWhite, Filter, Threshold, Map };
+    // What it is made of, for the same on a graphics card.
+    Way way() const noexcept { return m_way; }
+    const std::array<std::array<float, 1025>, 3>& tables() const noexcept { return m_table; }
+    const std::array<float, 8>& numbers() const noexcept { return m_n; }
+    const std::array<float, 3>& first() const noexcept { return m_a; }
+    const std::array<float, 3>& second() const noexcept { return m_b; }
+
+private:
     float look(int channel, float v) const noexcept;
     Way m_way = Way::Nothing;
     std::array<std::array<float, 1025>, 3> m_table{};

@@ -17,6 +17,7 @@
   "home": [["open", "{photos}/river.jpg"], ["open", "{photos}/market.jpg"], ["open", "{photos}/night.jpg"], ["open", "{photos}/desert.jpg"], ["open", "{photos}/cafe.jpg"], ["open", "{photos}/village.jpg"], ["open", "{photos}/drone.jpg"], ["open", "{photo}"], ["act", "app.home"]],
   "homeList": [["open", "{photos}/river.jpg"], ["open", "{photos}/market.jpg"], ["open", "{photos}/night.jpg"], ["open", "{photos}/desert.jpg"], ["open", "{photos}/cafe.jpg"], ["open", "{photos}/village.jpg"], ["open", "{photos}/drone.jpg"], ["open", "{photo}"], ["act", "app.home"], ["press", "home:tips"], ["press", "home:list"]],
   "newDocument": [["act", "file.new"], ["press", "shelf:Print"], ["press", "preset:0"]],
+  "performance": [["open", "{photo}"], ["act", "app.preferences", {"page": "Performance"}]],
   "preferences": [["open", "{photo}"], ["act", "app.preferences", {"page": "Tools"}]],
   "shortcuts": [["open", "{photo}"], ["act", "help.keys"], ["press", "keys.page:Menus"], ["press", "keys:File > New…"]],
   "toolbar": [["open", "{photo}"], ["act", "app.toolbar"]],

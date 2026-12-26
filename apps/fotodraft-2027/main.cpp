@@ -336,6 +336,9 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     m_editor = std::make_unique<foto::Editor>(*this, m_paths);
     if (std::string error; !m_editor->load(error)) { sayError(L"The interface could not be loaded: " + wide(error)); return false; }
 
+    // Goes on beside everything else; until the card answers the processor draws. A picture for a test is the processor's.
+    if (m_shot.empty() && m_editor->turnedOn("performance.card")) qd_gpu_prepare();
+
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = &Program::proc;

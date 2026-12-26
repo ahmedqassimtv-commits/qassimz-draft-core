@@ -560,10 +560,10 @@ std::vector<uint8_t> gaussian(const Source& in, const Rect& r, float radius) {
     std::vector<uint8_t> px(static_cast<size_t>(wide.w) * wide.h * 4);
     for (int y = 0; y < wide.h; ++y)
         for (int x = 0; x < wide.w; ++x) std::copy_n(in.at(wide.x + x, wide.y + y), 4, px.data() + (static_cast<size_t>(y) * wide.w + x) * 4);
-    Raster on(4);
-    on.write(wide, px.data());
-    blur(on, wide, radius, {});
-    return on.read(r);
+    const std::vector<uint8_t> soft = blurred(px, wide.w, wide.h, radius);
+    std::vector<uint8_t> out(static_cast<size_t>(r.w) * r.h * 4);
+    for (int y = 0; y < r.h; ++y) std::copy_n(soft.data() + (static_cast<size_t>(y + pad) * wide.w + pad) * 4, static_cast<size_t>(r.w) * 4, out.data() + static_cast<size_t>(y) * r.w * 4);
+    return out;
 }
 
 } // namespace

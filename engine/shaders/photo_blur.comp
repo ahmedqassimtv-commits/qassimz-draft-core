@@ -1,0 +1,44 @@
+#version 450
+// Draft Core - running means over a photo layer, the mirror of meanPass in engine/src/photo/Paint.cpp and of boxBlur in
+// Filters.cpp. One invocation is one whole line, so any radius costs the same; the sum carries its own rounding along.
+// Bindings: 0 out, 1 in (premultiplied floats 0..255, or 8-bit for op 0, which writes floats; op 3 writes 8-bit).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer B0 { uint o[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint d[]; };
+layout(std430, binding = 2) readonly buffer B2 { uint first[]; };  // op 3: the picture as it was, whose colours stay where nothing covers
+layout(push_constant) uniform C { int w, h, op, r, box; } pc;
+vec4 load(int i) { return uintBitsToFloat(uvec4(d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3])); }
+void keep(int i, vec4 c) { uvec4 v = floatBitsToUint(c); o[i * 4] = v.x; o[i * 4 + 1] = v.y; o[i * 4 + 2] = v.z; o[i * 4 + 3] = v.w; }
+uvec4 bytes(uint p) { return uvec4(p & 255u, (p >> 8) & 255u, (p >> 16) & 255u, p >> 24); }
+uint packed(vec4 c) { uvec4 b = uvec4(clamp(c, 0.0, 255.0) + 0.5); return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24); }
+void main() {
+    int line = int(gl_GlobalInvocationID.x);
+    if (pc.op == 0 || pc.op == 3) {
+        if (line >= pc.h) return;
+        for (int x = 0; x < pc.w; ++x) {
+            int i = line * pc.w + x;
+            if (pc.op == 0) { vec4 b = vec4(bytes(d[i])); keep(i, vec4(b.rgb * (b.a / 255.0), b.a)); continue; }
+            vec4 s = load(i);
+            if (pc.box != 0) { o[i] = s.a <= 0.25 ? 0u : packed(vec4(s.rgb * 255.0 / s.a, s.a)); continue; }
+            vec4 was = vec4(bytes(first[i]));
+            o[i] = packed(vec4(s.a > 0.01 ? s.rgb * 255.0 / s.a : was.rgb, s.a));
+        }
+        return;
+    }
+    bool across = pc.op == 1;
+    int n = across ? pc.w : pc.h, step = across ? 1 : pc.w, start = across ? line * pc.w : line;
+    if (line >= (across ? pc.h : pc.w)) return;
+    precise vec4 sum = vec4(0), lost = vec4(0);
+    for (int i = -pc.r; i <= pc.r; ++i) {
+        precise vec4 y = load(start + clamp(i, 0, n - 1) * step) - lost, t = sum + y;
+        lost = (t - sum) - y;
+        sum = t;
+    }
+    float many = float(2 * pc.r + 1);
+    for (int i = 0; i < n; ++i) {
+        keep(start + i * step, sum / many);
+        precise vec4 y = (load(start + min(i + pc.r + 1, n - 1) * step) - load(start + max(i - pc.r, 0) * step)) - lost, t = sum + y;
+        lost = (t - sum) - y;
+        sum = t;
+    }
+}

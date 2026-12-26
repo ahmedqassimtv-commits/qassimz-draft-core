@@ -2,18 +2,22 @@
 //
 //   foto-bench [width] [height] [layers] [folder for the file it saves]      4000 3000 3 .
 //
+// Once by the processor alone, then once more with the graphics card where there is one.
 // Through the C API only, so it measures what the program feels. Compare numbers of one machine with that machine's.
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "qassimz/draft.h"
 #include "qassimz/draft_photo.h"
 
 #if defined(_WIN32)
@@ -50,12 +54,30 @@ template <class F> void say(const char* what, F&& f) {
 }
 struct Free { void operator()(qd_photo* p) const { qd_photo_free(p); } };
 using Photo = std::unique_ptr<qd_photo, Free>;
+
+int measure(int w, int h, int layers, const std::string& file);
 }  // namespace
 
 int main(int argc, char** argv) {
     const int w = argc > 1 ? std::atoi(argv[1]) : 4000, h = argc > 2 ? std::atoi(argv[2]) : 3000, layers = argc > 3 ? std::atoi(argv[3]) : 3;
     const std::string file = (std::filesystem::path(argc > 4 ? argv[4] : ".") / "foto-bench.psd").string();
     if (w < 1 || h < 1 || layers < 1) return 1;
+    std::printf("---- the processor alone\n");
+    qd_photo_use_card(0);
+    if (const int r = measure(w, h, layers, file)) return r;
+    qd_gpu_prepare();
+    for (int i = 0; i < 1200 && !std::strstr(qd_gpu_status_json(), "\"prepared\":true"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    qd_photo_use_card(1);
+    const std::string card = qd_photo_card_json();
+    std::printf("\n---- with the graphics card: %s\n", card.c_str());
+    if (card.find("\"working\":true") == std::string::npos) { std::printf("it does not help here, so there is nothing to compare\n"); return 0; }
+    const int r = measure(w, h, layers, file);
+    std::printf("%s\n", qd_photo_card_json());
+    return r;
+}
+
+namespace {
+int measure(int w, int h, int layers, const std::string& file) {
     std::printf("%d x %d (%.0f MP), %d picture layers and a curve\n", w, h, double(w) * h / 1e6, layers);
 
     Photo photo(qd_photo_new(w, h, "#FFFFFF"));
@@ -114,3 +136,4 @@ int main(int argc, char** argv) {
     std::filesystem::remove(file, gone);
     return 0;
 }
+}  // namespace

@@ -1,6 +1,7 @@
 #include "qd/photo/Paint.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -33,34 +34,40 @@ inline void over(uint8_t* p, const float c[3], float a, bool lockAlpha) {
 }
 
 // Three passes of a running mean are a Gaussian to the eye, and cost the same at any radius.
+// Every channel of a row, and every column beside another, runs its own sum; they run side by side, so that memory is
+// read in the order it lies in.
 void meanPass(std::vector<float>& v, int w, int h, int ch, int r, bool across) {
-    const int lines = across ? h : w, n = across ? w : h;
-    const size_t step = static_cast<size_t>(across ? ch : w * ch), line = static_cast<size_t>(across ? w * ch : ch);
-    JobSystem::instance().parallelFor(0, static_cast<size_t>(lines), 16, [&](size_t from, size_t to) {
-        std::vector<float> in(static_cast<size_t>(n));
-        for (size_t l = from; l < to; ++l)
-            for (int c = 0; c < ch; ++c) {
-                float* p = v.data() + l * line + static_cast<size_t>(c);
-                for (int i = 0; i < n; ++i) in[static_cast<size_t>(i)] = p[static_cast<size_t>(i) * step];
-                const auto at = [&](int i) { return in[static_cast<size_t>(std::clamp(i, 0, n - 1))]; };
-                double sum = 0;
-                for (int i = -r; i <= r; ++i) sum += at(i);
-                for (int i = 0; i < n; ++i) {
-                    p[static_cast<size_t>(i) * step] = static_cast<float>(sum / (2 * r + 1));
-                    sum += at(i + r + 1) - at(i - r);
+    const auto wide = static_cast<size_t>(w) * static_cast<size_t>(ch);
+    constexpr size_t kBand = 64;  // columns (of one channel) at a time, down
+    const size_t lines = across ? static_cast<size_t>(h) : (wide + kBand - 1) / kBand;
+    const int n = across ? w : h;
+    JobSystem::instance().parallelFor(0, lines, across ? 16 : 1, [&](size_t from, size_t to) {
+        std::vector<float> in;
+        std::vector<double> sums;
+        for (size_t l = from; l < to; ++l) {
+            float* p = v.data() + (across ? l * wide : l * kBand);
+            const size_t many = across ? static_cast<size_t>(ch) : std::min(kBand, wide - l * kBand), step = across ? static_cast<size_t>(ch) : wide;
+            in.resize(static_cast<size_t>(n) * many);
+            for (size_t i = 0; i < static_cast<size_t>(n); ++i) std::copy_n(p + i * step, many, in.data() + i * many);
+            const auto at = [&](int i) { return in.data() + static_cast<size_t>(std::clamp(i, 0, n - 1)) * many; };
+            sums.assign(many, 0.0);
+            for (int i = -r; i <= r; ++i) {
+                const float* q = at(i);
+                for (size_t c = 0; c < many; ++c) sums[c] += q[c];
+            }
+            for (int i = 0; i < n; ++i) {
+                float* o = p + static_cast<size_t>(i) * step;
+                const float *next = at(i + r + 1), *last = at(i - r);
+                for (size_t c = 0; c < many; ++c) {
+                    o[c] = static_cast<float>(sums[c] / (2 * r + 1));
+                    sums[c] += next[c] - last[c];
                 }
             }
+        }
     });
 }
 void gaussian(std::vector<float>& v, int w, int h, int ch, float sigma) {
-    // Box sizes whose variances add up to sigma squared.
-    const float ideal = std::sqrt(12 * sigma * sigma / 3 + 1);
-    int lo = static_cast<int>(ideal);
-    if (lo % 2 == 0) --lo;
-    lo = std::max(1, lo);
-    const float m = (12 * sigma * sigma - static_cast<float>(3 * lo * lo + 12 * lo + 9)) / static_cast<float>(-4 * lo - 4);
-    for (int i = 0; i < 3; ++i) {
-        const int r = ((static_cast<float>(i) < m ? lo : lo + 2) - 1) / 2;
+    for (const int r : meanRadii(sigma)) {
         if (r < 1) continue;
         meanPass(v, w, h, ch, r, true);
         meanPass(v, w, h, ch, r, false);
@@ -332,6 +339,33 @@ void blur(Raster& on, const Rect& area, float radius, const Limits& limits) {
         }
         o[3] = to8(a);
     });
+}
+
+std::array<int, 3> meanRadii(float sigma) {
+    // Box sizes whose variances add up to sigma squared.
+    const float ideal = std::sqrt(12 * sigma * sigma / 3 + 1);
+    int lo = static_cast<int>(ideal);
+    if (lo % 2 == 0) --lo;
+    lo = std::max(1, lo);
+    const float m = (12 * sigma * sigma - static_cast<float>(3 * lo * lo + 12 * lo + 9)) / static_cast<float>(-4 * lo - 4);
+    std::array<int, 3> r{};
+    for (int i = 0; i < 3; ++i) r[static_cast<size_t>(i)] = ((static_cast<float>(i) < m ? lo : lo + 2) - 1) / 2;
+    return r;
+}
+std::vector<uint8_t> blurred(std::span<const uint8_t> rgba, int w, int h, float radius) {
+    std::vector<float> v(rgba.size());
+    for (size_t i = 0; i < rgba.size(); i += 4) {
+        const float a = rgba[i + 3] / 255.0f;
+        v[i] = rgba[i] * a; v[i + 1] = rgba[i + 1] * a; v[i + 2] = rgba[i + 2] * a; v[i + 3] = rgba[i + 3];
+    }
+    gaussian(v, w, h, 4, radius);
+    std::vector<uint8_t> out(rgba.begin(), rgba.end());
+    for (size_t i = 0; i < out.size(); i += 4) {
+        const float* s = v.data() + i;
+        if (s[3] > 0.01f) for (size_t c = 0; c < 3; ++c) out[i + c] = to8(s[c] * 255 / s[3]);
+        out[i + 3] = to8(s[3]);
+    }
+    return out;
 }
 
 void sharpen(Raster& on, const Rect& area, float radius, float amount, const Limits& limits) {

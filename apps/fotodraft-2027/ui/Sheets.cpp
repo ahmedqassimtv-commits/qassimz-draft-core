@@ -46,6 +46,7 @@ const std::vector<Pref>& prefs() {
         {"File Handling", "file.background", "Save in the background", "1"},
         {"File Handling", "file.recovery", "Keep recovery copies every", "10", 0, 0, "", {{"0", "Never"}, {"5", "5 minutes"}, {"10", "10 minutes"}, {"15", "15 minutes"}, {"30", "30 minutes"}, {"60", "1 hour"}}},
         {"File Handling", "file.recent", "Recent files to show", "20", 0, 100},
+        {"Performance", "performance.card", "Use the graphics card", "1"},
         {"Performance", "performance.history", "History states", "50", 1, 1000},
         {"Cursors", "cursors.brush", "Painting cursor", "tip", 0, 0, "", {{"tip", "Brush tip"}, {"precise", "Precise"}, {"standard", "Standard"}}},
         {"Cursors", "cursors.cross", "Show a crosshair in the brush tip", "0"},
@@ -117,6 +118,7 @@ void Editor::set(const std::string& key, const std::string& value) {
     else m_settings[key] = value == "1" ? "1" : "0";
     if (m_settings[key] == p->start) m_settings.erase(key);
     if (key == "interface.theme" || key == "interface.accent") setTheme(setting("interface.theme"), setting("interface.accent"));
+    if (key == "performance.card") { const bool on = turnedOn(key); qd_photo_use_card(on); if (on) qd_gpu_prepare(); }
     if (key == "performance.history") for (Doc& d : m_docs) qd_photo_history_limit(d.photo.get(), static_cast<int>(settingNumber(key)));
     remind();
     redraw();
@@ -448,7 +450,7 @@ void Editor::drawPreferences(const Rect& r) {
     sheetTitle(r, "Preferences");
     const float side = 184;
     std::vector<std::string> pages;
-    for (const Pref& p : prefs()) if (pages.empty() || pages.back() != p.page) pages.emplace_back(p.page);
+    for (const Pref& p : prefs()) if (std::ranges::find(pages, p.page) == pages.end()) pages.emplace_back(p.page);
     if (std::ranges::find(pages, s.page) == pages.end()) s.page = pages.front();
     float y = r.y + 60;
     for (const std::string& p : pages) {
@@ -484,6 +486,24 @@ void Editor::drawPreferences(const Rect& r) {
     if (s.page == "Workspace") {
         button("pref.spaces", "Restore the workspaces that come with it", {x, y + 6, 270, 28}, [this] { workspace("Essentials"); m_sheet->message = "Every panel is back in its place"; });
         y += 44;
+    }
+    if (s.page == "Performance") {
+        // What the card is and whether it helps, in words: whoever wonders why a picture is slow looks here first.
+        auto j = Json::parse(qd_photo_card_json());
+        const Json card = j ? std::move(*j) : Json::object();
+        const std::string name = card.at("name").asString();
+        const char* how = !turnedOn("performance.card") ? "Off: the processor does all of it."
+                        : name.empty() ? "Not ready: the processor does all of it until a graphics card answers."
+                        : card.at("software").asBool() ? "This computer has no graphics card of its own, so the processor does all of it."
+                        : card.at("working").asBool() ? "In use: it puts the layers together and runs the filters that take long."
+                        : "Not in use: the card stopped answering. Open the program again to try once more.";
+        y += 6;
+        m_c->fillRoundRect({x, y, w, 62}, 6, C::field);
+        const double memory = card.at("memoryMB").asNumber() / 1024;
+        text(name.empty() ? "Graphics card" : memory >= 1 ? name + "  \u2022  " + trimmed(memory, 0) + " GB" : name, {x + 14, y + 9, w - 28, 20}, 13, C::text, 600);
+        text(how, {x + 14, y + 32, w - 28, 18}, 11.5f, C::textMuted);
+        y += 74;
+        text("Saving and exporting are always the processor's work.", {x, y, w, 18}, 11.5f, C::textFaint);
     }
     if (s.page == "General") {
         button("pref.reset", "Reset all preferences", {x, y + 6, 170, 28}, [this] {

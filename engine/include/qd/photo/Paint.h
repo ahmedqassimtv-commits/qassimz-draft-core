@@ -1,8 +1,10 @@
 #pragma once
 // Draft Core engine - what puts colour on a photo layer or its mask: brush strokes, fills, gradients, and the
 // neighbourhood filters. Everything here works on rasters; Document decides which layer and what may be touched.
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "qd/photo/Geometry.h"
@@ -64,6 +66,10 @@ Raster similar(const std::vector<uint8_t>& rgba, const Rect& area, Point at, int
 
 void blur(Raster& on, const Rect& area, float radius, const Limits& limits);     // Gaussian
 void sharpen(Raster& on, const Rect& area, float radius, float amount, const Limits& limits);  // unsharp mask
+// A whole picture, w x h straight RGBA, blurred; past its edges the pixel at the edge goes on.
+std::vector<uint8_t> blurred(std::span<const uint8_t> rgba, int w, int h, float radius);
+// The three running means that make a blur of `sigma`: a mean of 2r + 1 pixels each, across and then down.
+std::array<int, 3> meanRadii(float sigma);
 // A grey plane softened by `radius`; past its edges it counts as `outside`.
 Raster softened(const Raster& grey, const Rect& within, float radius);
 

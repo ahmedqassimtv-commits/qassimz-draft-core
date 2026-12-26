@@ -1166,7 +1166,8 @@ Result<void> Document::applyFilter(const Filter& f) {
     std::vector<uint8_t> out(static_cast<size_t>(r.w) * r.h * 4);
     {
         const std::vector<uint8_t> px = read(have);
-        runFilter(f, {have, px}, r, out);
+        const Helper* card = helper();
+        if (!card || !card->filter || !card->filter(f, {have, px}, r, out)) runFilter(f, {have, px}, r, out);
     }
     std::vector<uint8_t> sel;
     if (m_now.selection) sel = m_now.selection->read(r);
@@ -1645,6 +1646,9 @@ Rect Document::draw(const View& v, uint8_t* rgba, bool again) {
     if (m_view.size() > kKeep) m_view.clear();
     std::vector<const uint8_t*> tiles(static_cast<size_t>(across) * (ty1 - ty0 + 1));
     std::vector<Node> nodes;
+    struct Fresh { Rect r; uint8_t* tile; std::vector<uint8_t> px; };
+    std::vector<Fresh> fresh;
+    std::vector<Piece> pieces;
     for (int ty = ty0; ty <= ty1; ++ty)
         for (int tx = tx0; tx <= tx1; ++tx) {
             ViewTile& t = m_view[{level, ty, tx}];
@@ -1653,14 +1657,20 @@ Rect Document::draw(const View& v, uint8_t* rgba, bool again) {
                 t.stale = {0, 0, kTile, kTile};
             }
             if (const Rect r = std::exchange(t.stale, {}); !r.empty()) {
-                if (nodes.empty()) nodes = nodesOf(m_now.layers, level);
-                std::vector<uint8_t> px(static_cast<size_t>(r.w) * r.h * 4);
-                flatten(nodes, {tx * kTile + r.x, ty * kTile + r.y, r.w, r.h}, px.data(), level);
-                for (int y = 0; y < r.h; ++y)
-                    std::copy_n(px.data() + static_cast<size_t>(y) * r.w * 4, static_cast<size_t>(r.w) * 4, t.pixels.data() + (static_cast<size_t>(r.y + y) * kTile + r.x) * 4);
+                fresh.push_back({r, t.pixels.data(), std::vector<uint8_t>(static_cast<size_t>(r.w) * r.h * 4)});
+                pieces.push_back({{tx * kTile + r.x, ty * kTile + r.y, r.w, r.h}, fresh.back().px.data()});
             }
             tiles[static_cast<size_t>(ty - ty0) * across + (tx - tx0)] = t.pixels.data();
         }
+    if (!pieces.empty()) {
+        nodes = nodesOf(m_now.layers, level);
+        const Helper* card = helper();
+        if (!card || !card->flatten || !card->flatten(nodes, pieces, level))
+            for (const Piece& p : pieces) flatten(nodes, p.area, p.out, level);
+        for (const Fresh& f : fresh)
+            for (int y = 0; y < f.r.h; ++y)
+                std::copy_n(f.px.data() + static_cast<size_t>(y) * f.r.w * 4, static_cast<size_t>(f.r.w) * 4, f.tile + (static_cast<size_t>(f.r.y + y) * kTile + f.r.x) * 4);
+    }
 
     // Where every column of the screen reads. A pixel is one of the picture's when it is shown as a square, and when the
     // picture is at its own size on whole pixels; otherwise it lies between four.

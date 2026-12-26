@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -390,6 +391,12 @@ private:
 inline uint8_t to8(float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
 } // namespace
+
+namespace {
+std::atomic<const Helper*> g_helper{nullptr};
+}
+void setHelper(const Helper* helper) noexcept { g_helper.store(helper, std::memory_order_release); }
+const Helper* helper() noexcept { return g_helper.load(std::memory_order_acquire); }
 
 Blend blendFromPsdKey(std::string_view key) noexcept {
     const auto it = std::ranges::find(kKeys, key);

@@ -98,6 +98,7 @@ bool Editor::load(std::string& error) {
     recall();
     customise();
     setTheme(setting("interface.theme"), setting("interface.accent"));
+    qd_photo_use_card(turnedOn("performance.card"));
     lookForRecent();
     lookForLost();
     m_keepIn = 0;

@@ -10,6 +10,7 @@
 // The same source builds into the desktop engine and into the web module (web/), and both must give the same bytes.
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -87,5 +88,20 @@ struct Node {
 // `level` halves the scale that many times: `area`, every `at` and every raster are then read at that size (rasters
 // keep their own small copies), so a picture shown at 25% costs what is on screen, not what is in the file.
 void flatten(const std::vector<Node>& nodes, Rect area, uint8_t* out, int level = 0);
+
+// Something faster beside the processor (Card.h), where there is one. Each says false for what it cannot or need not do,
+// having written nothing, and the processor then does it. The web module has none.
+struct Filter;
+struct Source;
+struct Piece {
+    Rect area;               // of the document, at the level
+    uint8_t* out = nullptr;  // area.w * area.h * 4 bytes
+};
+struct Helper {
+    bool (*flatten)(const std::vector<Node>& nodes, std::span<const Piece> pieces, int level) = nullptr;
+    bool (*filter)(const Filter& f, const Source& in, const Rect& area, std::span<uint8_t> out) = nullptr;
+};
+void setHelper(const Helper* helper) noexcept;  // null: the processor does everything. It must outlive its use
+const Helper* helper() noexcept;
 
 } // namespace qd::photo

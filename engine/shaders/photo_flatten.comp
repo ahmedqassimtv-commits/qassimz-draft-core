@@ -1,0 +1,223 @@
+#version 450
+// Draft Core - a photo document's layers put together, the mirror of engine/src/photo/Compositor.cpp: 8-bit, straight,
+// in the document's own encoded colour. The tree of layers was written out as one list of steps (engine/src/photo/Card.cpp),
+// and every pixel runs the list for itself; nothing here looks at a pixel beside it.
+// Bindings: 0 out (one uint a pixel), 1 the layers' tiles, 2 the steps, the tables and which tile each source is in.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 0) buffer B0 { uint o[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint atlas[]; };
+layout(std430, binding = 2) readonly buffer B2 { uint P[]; };
+layout(push_constant) uniform C { int w, h, x0, y0, tx, ty; uint out0, steps, sources; } pc;
+
+const uint kNone = 0xFFFFFFFFu;
+vec4 R[24];  // straight colour and how much of it
+int X, Y;
+
+float F(uint i) { return uintBitsToFloat(P[i]); }
+uint placeOf(uint s, out uint outside) { outside = P[pc.sources + s * 2 + 1]; return P[pc.sources + s * 2]; }
+vec4 pixelOf(uint s) {
+    uint none, at = placeOf(s, none);
+    if (at == kNone) return vec4(0);
+    uint p = atlas[at + uint((Y - pc.ty) * 256 + (X - pc.tx))];
+    return (p >> 24) == 0u ? vec4(0) : vec4(p & 255u, (p >> 8) & 255u, (p >> 16) & 255u, p >> 24) / 255.0;
+}
+float greyOf(uint s) {  // 0..255
+    uint none, at = placeOf(s, none);
+    if (at == kNone) return float(none);
+    uint i = uint((Y - pc.ty) * 256 + (X - pc.tx));
+    return float((atlas[at + (i >> 2)] >> ((i & 3u) * 8u)) & 255u);
+}
+
+float burn(float b, float s) { return b >= 1.0 ? 1.0 : s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); }
+float dodge(float b, float s) { return b <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s)); }
+float hard(float b, float s) { return s <= 0.5 ? 2.0 * b * s : 1.0 - 2.0 * (1.0 - b) * (1.0 - s); }
+float channel(uint m, float b, float s) {
+    switch (m) {
+        case 2u: return min(b, s);
+        case 3u: return b * s;
+        case 4u: return burn(b, s);
+        case 5u: return max(0.0, b + s - 1.0);
+        case 7u: return max(b, s);
+        case 8u: return b + s - b * s;
+        case 9u: return dodge(b, s);
+        case 10u: return min(1.0, b + s);
+        case 12u: return hard(s, b);
+        case 13u: return s <= 0.5 ? b - (1.0 - 2.0 * s) * b * (1.0 - b) : b + (2.0 * s - 1.0) * (sqrt(b) - b);
+        case 14u: return hard(b, s);
+        case 15u: return s <= 0.0 ? 0.0 : s >= 1.0 ? 1.0 : s <= 0.5 ? burn(b, 2.0 * s) : dodge(b, 2.0 * s - 1.0);
+        case 16u: return clamp(b + 2.0 * s - 1.0, 0.0, 1.0);
+        case 17u: return s <= 0.5 ? min(b, 2.0 * s) : max(b, 2.0 * s - 1.0);
+        case 18u: return b + s > 1.0 || (b + s == 1.0 && b >= s) ? 1.0 : 0.0;
+        case 19u: return abs(b - s);
+        case 20u: return b + s - 2.0 * b * s;
+        case 21u: return max(0.0, b - s);
+        case 22u: return s <= 0.0 ? (b <= 0.0 ? 0.0 : 1.0) : min(1.0, b / s);
+        default: return s;
+    }
+}
+float lum(vec3 c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
+float most(vec3 c) { return max(c.r, max(c.g, c.b)); }
+float least(vec3 c) { return min(c.r, min(c.g, c.b)); }
+vec3 withLum(vec3 c, float l) {
+    c += l - lum(c);
+    float y = lum(c), lo = least(c), hi = most(c);
+    if (lo < 0.0) c = y + (c - y) * (y / (y - lo));
+    if (hi > 1.0) c = y + (c - y) * ((1.0 - y) / (hi - y));
+    return c;
+}
+vec3 withSat(vec3 c, float s) {
+    float lo = least(c), range = most(c) - lo;
+    return range <= 0.0 ? vec3(0) : (c - lo) * (s / range);
+}
+float satOf(vec3 c) { return most(c) - least(c); }
+vec3 mixed(uint m, vec3 b, vec3 s) {
+    switch (m) {
+        case 0u: case 1u: case 27u: return s;
+        case 6u: return lum(s) < lum(b) ? s : b;
+        case 11u: return lum(s) > lum(b) ? s : b;
+        case 23u: return withLum(withSat(s, satOf(b)), lum(b));
+        case 24u: return withLum(withSat(b, satOf(s)), lum(b));
+        case 25u: return withLum(s, lum(b));
+        case 26u: return withLum(b, lum(s));
+        default: return vec3(channel(m, b.r, s.r), channel(m, b.g, s.g), channel(m, b.b, s.b));
+    }
+}
+vec4 over(uint m, vec4 d, vec3 s, float alpha) {
+    if (alpha <= 0.0) return d;
+    float all = alpha + d.a - alpha * d.a;
+    if (d.a > 0.0 && m != 0u) s += (mixed(m, d.rgb, s) - s) * d.a;
+    return vec4(d.rgb + (s - d.rgb) * (alpha / all), all);
+}
+vec4 fade(vec4 d, vec4 s, float t) {
+    float a = d.a + (s.a - d.a) * t;
+    return a <= 0.0 ? vec4(0) : vec4(d.rgb * (d.a * (1.0 - t) / a) + s.rgb * (s.a * t / a), a);
+}
+vec3 weaken(uint rule, vec3 s, float fill) { return s * fill + (rule == 1u ? 1.0 - fill : rule == 3u ? 0.5 * (1.0 - fill) : 0.0); }
+float dither() {
+    uint h = uint(X) * 374761393u + uint(Y) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return float((h ^ (h >> 16)) & 0xffffu) / 65536.0;
+}
+
+// ---- adjustments: engine/src/photo/Adjust.cpp
+float grey(vec3 c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
+float look(uint t, float v) {
+    float at = clamp(v, 0.0, 1.0) * 1024.0;
+    uint i = uint(at);
+    if (i >= 1024u) return F(t + 1024u);
+    float a = F(t + i);
+    return a + (F(t + i + 1u) - a) * (at - float(i));
+}
+vec3 adjusted(uint way, uint t, vec3 c) {
+    switch (way) {
+        case 1u: return vec3(look(t, c.r), look(t + 1025u, c.g), look(t + 2050u, c.b));
+        case 2u: {
+            float y = grey(c), k = (1.0 + F(t + 1u)) * (1.0 + F(t) * (1.0 - satOf(c)));
+            return clamp(y + (c - y) * k, 0.0, 1.0);
+        }
+        case 3u: {
+            float hi = most(c), lo = least(c), l = (hi + lo) / 2.0, d = hi - lo, h = 0.0, s = 0.0;
+            if (d > 0.0) {
+                s = min(1.0, d / max(1e-6, 1.0 - abs(2.0 * l - 1.0)));
+                h = 60.0 * (hi == c.r ? mod((c.g - c.b) / d + 6.0, 6.0) : hi == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0);
+            }
+            float n0 = F(t), n1 = F(t + 1u), n2 = F(t + 2u);
+            if (F(t + 3u) >= 0.5) { h = mod(n0 + 360.0, 360.0); s = clamp(0.25 + n1 / 1.34, 0.0, 1.0); }
+            else { h = mod(h + n0 + 360.0, 360.0); s = clamp(n1 > 0.0 ? s / max(0.01, 1.0 - n1) : s * (1.0 + n1), 0.0, 1.0); }
+            l = clamp(n2 > 0.0 ? l + (1.0 - l) * n2 : l * (1.0 + n2), 0.0, 1.0);
+            float chroma = (1.0 - abs(2.0 * l - 1.0)) * s, k = h / 60.0, x = chroma * (1.0 - abs(mod(k, 2.0) - 1.0)), m = l - chroma / 2.0;
+            int side = int(k) % 6;
+            vec3 v = side == 0 ? vec3(chroma, x, 0) : side == 1 ? vec3(x, chroma, 0) : side == 2 ? vec3(0, chroma, x) : side == 3 ? vec3(0, x, chroma) : side == 4 ? vec3(x, 0, chroma) : vec3(chroma, 0, x);
+            return v + m;
+        }
+        case 4u: {
+            float hi = most(c), lo = least(c), mid = c.r + c.g + c.b - hi - lo;
+            float one = hi == c.r ? F(t) : hi == c.g ? F(t + 2u) : F(t + 4u), two = lo == c.b ? F(t + 1u) : lo == c.r ? F(t + 3u) : F(t + 5u);
+            return vec3(clamp(lo + (hi - mid) * one + (mid - lo) * two, 0.0, 1.0));
+        }
+        case 5u: {
+            float k = F(t), y = grey(c);
+            c *= 1.0 - k + k * vec3(F(t + 8u), F(t + 9u), F(t + 10u));
+            return clamp(c + (y - grey(c)), 0.0, 1.0);
+        }
+        case 6u: return vec3(grey(c) >= F(t) ? 1.0 : 0.0);
+        case 7u: {
+            vec3 a = vec3(F(t + 8u), F(t + 9u), F(t + 10u)), b = vec3(F(t + 11u), F(t + 12u), F(t + 13u));
+            return a + (b - a) * grey(c);
+        }
+        default: return c;
+    }
+}
+
+void main() {
+    int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y);
+    if (px >= pc.w || py >= pc.h) return;
+    X = pc.x0 + px;
+    Y = pc.y0 + py;
+    float shown = 1.0;
+    R[0] = vec4(0);
+    for (uint n = 0u; n < pc.steps; ++n) {
+        uint at = n * 16u, head = P[at], op = head & 255u, m = (head >> 8) & 255u, rule = (head >> 16) & 255u, extra = head >> 24;
+        uint d = P[at + 1u], s = P[at + 2u], from = P[at + 3u];
+        switch (op) {
+            case 1u: R[d] = vec4(0); break;
+            case 2u: R[d] = R[s]; break;
+            case 3u: R[d] = pixelOf(from); break;
+            case 4u: shown = 1.0; break;
+            case 5u: shown *= F(at + 4u) + F(at + 5u) * greyOf(from); break;
+            case 6u: {  // a layer over what is below: opacity, fill
+                vec4 c = R[s];
+                if (c.a <= 0.0) break;
+                float a = c.a * F(at + 4u) * shown, fill = F(at + 5u);
+                if (rule == 0u) a *= fill; else if (fill < 1.0) c.rgb = weaken(rule, c.rgb, fill);
+                if (m == 1u) a = a > dither() ? 1.0 : 0.0;
+                R[d] = over(m, R[d], c.rgb, a);
+                break;
+            }
+            case 7u: {  // the same as if it were solid
+                vec4 c = R[s];
+                if (c.a <= 0.0) break;
+                float fill = F(at + 5u);
+                R[d] = over(m, R[d], rule == 0u ? c.rgb : weaken(rule, c.rgb, fill), rule == 0u ? fill : 1.0);
+                break;
+            }
+            case 8u: R[d] = fade(R[d], R[s], (extra != 0u ? R[from].a : 1.0) * F(at + 4u) * shown); break;
+            case 9u: R[d].a = R[d].a > 0.0 ? 1.0 : 0.0; break;
+            case 10u: if (R[d].a > 0.0) R[d].rgb = R[s].rgb; break;
+            case 11u: if (R[d].a > 0.0) R[d].rgb = adjusted(extra, from, R[d].rgb); break;
+            case 12u: if (R[d].a > 0.0) R[d].rgb = over(m, vec4(R[d].rgb, 1), R[s].rgb, F(at + 4u) * shown).rgb; break;
+            case 13u: {  // an effect: its colour or a gradient, as much as its cover says
+                float a = F(at + 4u);
+                if ((extra & 1u) != 0u) a *= greyOf(from) / 255.0;
+                if (a <= 0.0) break;
+                vec3 c = vec3(F(at + 5u), F(at + 6u), F(at + 7u));
+                if ((extra & 2u) != 0u) {
+                    float dx = float(X) + 0.5 - F(at + 8u), dy = float(Y) + 0.5 - F(at + 9u), ux = F(at + 10u), uy = F(at + 11u);
+                    float u = dx * ux + dy * uy, v = dx * -uy + dy * ux, t;
+                    if (rule == 1u) t = 2.0 * sqrt(u * u + v * v);
+                    else if (rule == 2u) { t = u == 0.0 && v == 0.0 ? 0.0 : atan(v, u) / 6.2831853; t = t < 0.0 ? -t : 1.0 - t; if (t >= 1.0) t = 0.0; }
+                    else if (rule == 3u) t = 2.0 * abs(u);
+                    else if (rule == 4u) t = 2.0 * (abs(u) + abs(v));
+                    else t = 0.5 + u;
+                    uint g = P[at + 12u] + uint(clamp(t, 0.0, 1.0) * 1024.0 + 0.5) * 4u;
+                    c = vec3(F(g), F(g + 1u), F(g + 2u));
+                    a *= F(g + 3u);
+                }
+                if (m == 1u) a = a > dither() ? 1.0 : 0.0;
+                R[d] = over(m, R[d], c, a);
+                break;
+            }
+            case 14u: { float g = greyOf(from); if (g > 0.0) R[d] = fade(R[d], R[s], g / 255.0); break; }
+            case 15u: {  // a layer with effects goes down: d what is below, s what it became, from what there was before
+                uint within = s, own = P[at + 6u];
+                float shape = R[own].a * shown, strength = F(at + 4u);
+                if (shape <= 0.0) break;
+                if (m == 1u) { shape = shape * strength > dither() ? 1.0 : 0.0; strength = 1.0; }
+                R[d] = fade(R[d], fade(R[from], R[within], strength), shape);
+                break;
+            }
+        }
+    }
+    uvec4 b = uvec4(clamp(R[0], 0.0, 1.0) * 255.0 + 0.5);
+    o[pc.out0 + uint(py * pc.w + px)] = b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
+}
