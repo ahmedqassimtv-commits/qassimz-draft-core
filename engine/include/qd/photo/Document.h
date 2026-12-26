@@ -23,6 +23,7 @@
 #include "qd/photo/Geometry.h"
 #include "qd/photo/Paint.h"
 #include "qd/photo/Raster.h"
+#include "qd/photo/Raw.h"
 #include "qd/photo/Type.h"
 
 namespace qd::photo {
@@ -204,6 +205,9 @@ public:
     Result<void> drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b);
     Result<void> applyAdjustment(const Adjustment& a);
     Result<void> applyFilter(const Filter& f);
+    // The layer developed: `made` is given its pixels, all of them, and writes those of an area inside them.
+    Result<void> applyRaw(const Raw& raw);
+    Result<RawSource> rawSource();  // the pixels it would start from
     Result<void> applySharpen(float radius, float amount);
     // The selected pixels of the active layer, or of the picture as it looks: straight RGBA for `at`, for a clipboard.
     Result<std::vector<uint8_t>> copyPixels(bool merged, Rect& at) const;
@@ -289,6 +293,7 @@ private:
 
     Layer* findNow(LayerId id);
     Result<Target> target();
+    void putFiltered(Target& t, const Rect& r, const std::vector<uint8_t>& out);  // inside the selection, as it covers
     Result<void> recolour(const Adjuster& run);  // the active layer's pixels, inside the selection
     Result<std::array<std::array<uint64_t, 256>, 3>> histogram() const;
     std::vector<LayerId> tops() const;  // the selected layers without those inside another selected one

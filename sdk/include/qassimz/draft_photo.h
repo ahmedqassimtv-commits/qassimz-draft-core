@@ -161,6 +161,20 @@ QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 QD_API qd_photo* qd_photo_open(const char* path_utf8);
 QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
 QD_API const char* qd_photo_notes_json(qd_photo* doc);
+/* Camera Raw. A layer's pixels are held while its window is open; `settings` is what the command "filter.raw" takes as
+ * "raw": {"values": {"exposure": 0.5, ...}, "curves", "masks", ...}. */
+typedef struct qd_photo_raw qd_photo_raw;
+QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...]} */
+QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_error says why */
+QD_API void qd_photo_raw_close(qd_photo_raw* raw);
+QD_API void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]);  /* x, y, w, h in the document */
+/* `w` x `h` pixels of it from x, y of the document, `scale` of them to one of the document's: straight RGBA. `show`: 1 + the
+ * mask to lay over it, or 0. `counts` (may be NULL): 768 numbers, how often red, green and blue have each value. */
+QD_API int qd_photo_raw_draw(qd_photo_raw* raw, const char* settings, double x, double y, double scale, int w, int h, int show, uint8_t* rgba, uint32_t* counts);
+/* What the picture says by itself: "auto" and "upright" ({"how": "auto" | "level" | "vertical" | "full" | "off"}) give
+ * `settings` back with their values in it, "neutral" ({"x", "y"}) with the balance that makes that place grey; "colour"
+ * ({"x", "y"}) gives {"rgb": [0..1], "hsl": [0..1]} of the picture as `settings` make it. */
+QD_API const char* qd_photo_raw_ask(qd_photo_raw* raw, const char* what, const char* settings, const char* args);
 /* Where the letters of a text layer lie, in the document, turned and bent as the text is: {"frame": the block's corners,
  * "more": not all of it fits its box, "vertical", "lines": [{"begin", "end": letters counted as code points, "rtl", "base":
  * [x0, y0, x1, y1] along the baseline, "carets": the same four for the caret before each letter and after the last,

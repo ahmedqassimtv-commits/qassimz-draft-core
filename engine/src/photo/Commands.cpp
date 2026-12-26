@@ -559,6 +559,10 @@ const std::vector<Command>& table() {
              f.seed = static_cast<uint32_t>(std::clamp(a.num("seed", 1), 0.0, 4294967295.0));
              return d.applyFilter(f);
          }},
+        {{"filter.raw", "Camera Raw Filter"}, [](D d, A a) {
+             const Raw raw = rawFromJson(a.has("raw") ? a.j.at("raw") : a.j);
+             return raw.plain() ? Result<void>(makeError("nothing was changed")) : d.applyRaw(raw);
+         }},
         {{"filter.sharpen", "Unsharp Mask"}, [](D d, A a) { return d.applySharpen(a.f("radius", 1.5), a.f("amount", 1)); }},
         {{"image.crop", "Crop"}, [](D d, A a) { return d.crop({a.i("x"), a.i("y"), a.i("w"), a.i("h")}, a.flag("delete"), a.has("fill") ? std::optional(a.colour("fill")) : std::nullopt); }},
         {{"image.cropToSelection", "Crop"}, [](D d, A) -> Result<void> {

@@ -1,5 +1,6 @@
 // EffectDraft Suite - C API of photo documents: files (desktop only).
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <exception>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -86,6 +88,79 @@ int qd_photo_brushes_write(const char* path, const char* json) {
         f.close();
         return f ? 1 : failed("the file could not be written");
     }, 0);
+}
+struct qd_photo_raw {
+    RawSource from;
+};
+const char* qd_photo_raw_values_json(void) {
+    return guarded([&]() -> const char* {
+        const auto list = [](std::span<const RawValue> values) {
+            Json all = Json::array();
+            for (const RawValue& v : values) { Json o = Json::object(); o["id"] = Json(std::string(v.id)); o["label"] = Json(std::string(v.label)); o["panel"] = Json(std::string(v.panel)); o["group"] = Json(std::string(v.group)); o["min"] = Json(v.min); o["max"] = Json(v.max); o["start"] = Json(v.start); o["unit"] = Json(std::string(v.unit)); o["digits"] = Json(v.digits); all.push(std::move(o)); }
+            return all;
+        };
+        Json j = Json::object();
+        j["whole"] = list(rawValues());
+        j["mask"] = list(rawLocalValues());
+        return keep(j.dump(0));
+    }, "{}");
+}
+qd_photo_raw* qd_photo_raw_open(qd_photo* doc) {
+    if (!doc) { failed("no document"); return nullptr; }
+    return guarded([&]() -> qd_photo_raw* {
+        auto from = doc->doc.rawSource();
+        if (!from) { failed(from.error().message); return nullptr; }
+        return new qd_photo_raw{std::move(*from)};
+    }, static_cast<qd_photo_raw*>(nullptr));
+}
+void qd_photo_raw_close(qd_photo_raw* raw) { delete raw; }
+void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]) {
+    if (!raw || !at) return;
+    const Rect r = raw->from.area();
+    at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h;
+}
+namespace {
+Json parsed(const char* text) { auto j = Json::parse(text && *text ? text : "{}"); return j ? std::move(*j) : Json::object(); }
+}  // namespace
+int qd_photo_raw_draw(qd_photo_raw* raw, const char* settings, double x, double y, double scale, int w, int h, int show, uint8_t* rgba, uint32_t* counts) {
+    if (!raw || !rgba || w < 1 || h < 1 || w > 16384 || h > 16384 || !(scale > 0) || !std::isfinite(x + y + scale)) return failed("not a picture");
+    return guarded([&] {
+        RawSeen seen;
+        const std::vector<uint8_t> px = develop(rawFromJson(parsed(settings)), raw->from, {x, y, scale, w, h}, counts ? &seen : nullptr, show);
+        if (px.empty()) return failed("there is nothing to develop");
+        std::ranges::copy(px, rgba);
+        if (counts) for (size_t c = 0; c < 3; ++c) std::ranges::copy(seen.count[c], counts + c * 256);
+        return 1;
+    }, 0);
+}
+const char* qd_photo_raw_ask(qd_photo_raw* raw, const char* what, const char* settings, const char* args) {
+    if (!raw || !what) { failed("nothing was asked"); return ""; }
+    return guarded([&]() -> const char* {
+        Raw r = rawFromJson(parsed(settings));
+        const Json a = parsed(args);
+        const std::string_view ask = what;
+        const auto colour = [&](const Raw& of) {
+            const std::vector<uint8_t> px = develop(of, raw->from, {a.at("x").asNumber() - 2.5, a.at("y").asNumber() - 2.5, 1, 5, 5});
+            std::array<double, 4> s{};
+            for (size_t i = 0; i < px.size(); i += 4) { for (size_t c = 0; c < 3; ++c) s[c] += px[i + c] * px[i + 3]; s[3] += px[i + 3]; }
+            std::array<float, 3> v{};
+            if (s[3] > 0) for (size_t c = 0; c < 3; ++c) v[c] = static_cast<float>(s[c] / s[3] / 255);
+            return v;
+        };
+        if (ask == "auto") rawAuto(raw->from, r);
+        else if (ask == "upright") { const std::string how = a.at("how").asString(); rawUpright(raw->from, how == "auto" ? Upright::Auto : how == "level" ? Upright::Level : how == "vertical" ? Upright::Vertical : how == "full" ? Upright::Full : Upright::Off, r); }
+        else if (ask == "neutral") { const auto [temp, tint] = rawNeutral(colour(Raw{})); r.set("temp", temp); r.set("tint", tint); }
+        else if (ask == "colour") {
+            const auto v = colour(r);
+            const float hi = std::max({v[0], v[1], v[2]}), lo = std::min({v[0], v[1], v[2]}), d = hi - lo, l = (hi + lo) / 2;
+            const float h = d <= 0 ? 0 : hi == v[0] ? std::fmod((v[1] - v[2]) / d + 6, 6.0f) : hi == v[1] ? (v[2] - v[0]) / d + 2 : (v[0] - v[1]) / d + 4;
+            Json j = Json::object();
+            j["rgb"] = Json(Json::Array{Json(v[0]), Json(v[1]), Json(v[2])});
+            j["hsl"] = Json(Json::Array{Json(h / 6), Json(d <= 0 ? 0.0f : d / std::max(1e-6f, 1 - std::fabs(2 * l - 1))), Json(l)});
+            return keep(j.dump(0));
+        } else { failed("nobody knows \"" + std::string(ask) + "\""); return ""; }
+        return keep(rawToJson(r).dump(0));
+    }, "");
 }
 const char* qd_photo_text_json(qd_photo* doc, uint32_t layer) {
     if (!doc) { failed("no document"); return ""; }

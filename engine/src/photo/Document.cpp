@@ -1310,9 +1310,14 @@ Result<void> Document::applyFilter(const Filter& f) {
         const Helper* card = helper();
         if (!card || !card->filter || !card->filter(f, {have, px}, r, out)) runFilter(f, {have, px}, r, out);
     }
+    putFiltered(*t, r, out);
+    return {};
+}
+void Document::putFiltered(Target& t, const Rect& r, const std::vector<uint8_t>& out) {
+    const int dx = t.limits.dx, dy = t.limits.dy;
     std::vector<uint8_t> sel;
     if (m_now.selection) sel = m_now.selection->read(r);
-    t->raster->edit({r.x - dx, r.y - dy, r.w, r.h}, [&](const Rect& part, uint8_t* p, int stride) {
+    t.raster->edit({r.x - dx, r.y - dy, r.w, r.h}, [&](const Rect& part, uint8_t* p, int stride) {
         for (int y = 0; y < part.h; ++y) {
             const size_t row = static_cast<size_t>(part.y + dy - r.y + y) * r.w + (part.x + dx - r.x);
             uint8_t* o = p + static_cast<size_t>(y) * stride;
@@ -1321,9 +1326,9 @@ Result<void> Document::applyFilter(const Filter& f) {
                 const float k = sel.empty() ? 1.0f : sel[row + x] / 255.0f;
                 if (k <= 0) continue;
                 const auto mix = [&](float a, float b) { return static_cast<uint8_t>(std::clamp(a + (b - a) * k, 0.0f, 255.0f) + 0.5f); };
-                if (t->mask) { o[x] = mix(o[x], 0.299f * n[0] + 0.587f * n[1] + 0.114f * n[2]); continue; }
+                if (t.mask) { o[x] = mix(o[x], 0.299f * n[0] + 0.587f * n[1] + 0.114f * n[2]); continue; }
                 uint8_t* q = o + x * 4;
-                if (t->limits.lockAlpha) {
+                if (t.limits.lockAlpha) {
                     if (q[3] && n[3]) for (size_t c = 0; c < 3; ++c) q[c] = mix(q[c], n[c]);
                     continue;
                 }
@@ -1334,8 +1339,26 @@ Result<void> Document::applyFilter(const Filter& f) {
             }
         }
     });
-    t->raster->prune();
+    t.raster->prune();
     touchAll();
+}
+Result<RawSource> Document::rawSource() {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the picture of the layer, not its mask");
+    Rect ink = t->raster->inked();
+    if (ink.empty()) return error("there is nothing on this layer yet");
+    return RawSource(t->raster->read(ink), {ink.x + t->limits.dx, ink.y + t->limits.dy, ink.w, ink.h});
+}
+Result<void> Document::applyRaw(const Raw& raw) {
+    auto from = rawSource();
+    if (!from) return from.error();
+    auto t = target();
+    if (!t) return t.error();
+    Rect r = from->area();
+    if (m_now.selection) r = intersect(r, selectionBox());
+    if (r.empty()) return error("the selection holds nothing of this layer");
+    putFiltered(*t, r, develop(raw, *from, {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}));
     return {};
 }
 Result<void> Document::applySharpen(float radius, float amount) {
