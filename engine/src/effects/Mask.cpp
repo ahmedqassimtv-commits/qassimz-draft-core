@@ -261,6 +261,12 @@ Json Mask::toJson() const {
         j["shape"] = shape.toJson();
         j["feather"] = feather.toJson();
         j["expansion"] = expansion.toJson();
+        if (edge != Edge::Smooth) {
+            Json e = Json::object();
+            e["method"] = edge == Edge::SCurve ? "scurve" : "levels";
+            e["contrast"] = edgeContrast, e["middle"] = edgeMiddle, e["black"] = edgeBlack, e["white"] = edgeWhite, e["gamma"] = edgeGamma;
+            j["edge"] = std::move(e);
+        }
         return j;
     }
     Json k = Json::object();
@@ -285,6 +291,12 @@ Mask Mask::fromJson(const Json& j) {
         m.shape.fromJson(j.at("shape"));
         if (j.contains("feather")) m.feather.fromJson(j.at("feather"));
         if (j.contains("expansion")) m.expansion.fromJson(j.at("expansion"));
+        if (const Json& e = j.at("edge"); e.isObject()) {
+            const auto num = [&](const char* n, float rest, float lo, float hi) { return e.at(n).isNumber() ? std::clamp(float(e.at(n).asNumber()), lo, hi) : rest; };
+            m.edge = e.at("method").asString() == "scurve" ? Edge::SCurve : e.at("method").asString() == "levels" ? Edge::Levels : Edge::Smooth;
+            m.edgeContrast = num("contrast", 50, 0, 100), m.edgeMiddle = num("middle", 50, 1, 99);
+            m.edgeBlack = num("black", 0, 0, 100), m.edgeWhite = num("white", 100, 0, 100), m.edgeGamma = num("gamma", 1, 0.1f, 10);
+        }
         return m;
     }
     const Json& k = j.at("key");
@@ -326,6 +338,24 @@ std::shared_ptr<const std::vector<float>> coverage(const Shape& s, int w, int h,
     return plane;
 }
 
+namespace {
+// What an outline chooses, with its edge as the mask asks for it.
+std::shared_ptr<const std::vector<float>> edged(std::shared_ptr<const std::vector<float>> plane, const Mask& m) {
+    if (m.edge == Mask::Edge::Smooth || !plane) return plane;
+    auto out = std::make_shared<std::vector<float>>(*plane);
+    if (m.edge == Mask::Edge::Levels) {
+        const float low = m.edgeBlack / 100, over = std::max(m.edgeWhite / 100 - low, 1e-3f), power = 1 / m.edgeGamma;
+        for (float& v : *out) v = std::pow(std::clamp((v - low) / over, 0.f, 1.f), power);
+    } else {
+        const float k = 1 + m.edgeContrast / 100 * 39, mid = m.edgeMiddle / 100;
+        const auto s = [&](float v) { return 1 / (1 + std::exp(-k * (v - mid))); };
+        const float a = s(0), b = s(1);
+        for (float& v : *out) v = std::clamp((s(v) - a) / (b - a), 0.f, 1.f);
+    }
+    return out;
+}
+}  // namespace
+
 std::vector<float> choice(std::span<const Mask> masks, Time t, float quality, const Image& picture, Vec2 offset) {
     const int w = picture.width(), h = picture.height();
     const std::size_t n = picture.pixelCount();
@@ -336,7 +366,7 @@ std::vector<float> choice(std::span<const Mask> masks, Time t, float quality, co
         const float strong = std::clamp(m.opacity.valueAt(t) / 100, 0.f, 1.f);
         std::shared_ptr<const std::vector<float>> plane;
         if (m.drawn()) {
-            plane = coverage(m.shape.valueAt(t), w, h, quality, m.feather.valueAt(t), m.expansion.valueAt(t), offset);
+            plane = edged(coverage(m.shape.valueAt(t), w, h, quality, m.feather.valueAt(t), m.expansion.valueAt(t), offset), m);
         } else {
             float p[16];
             keyParams(m, p);
@@ -396,7 +426,7 @@ gpu::TexturePtr apply(gpu::Device& dev, std::span<const Mask> masks, Time t, flo
         first = false;
         Push pc{w, h, 0, 0, int(m.blend), m.inverted ? 1 : 0, std::clamp(m.opacity.valueAt(t) / 100, 0.f, 1.f), 0, 1, 0, {}};
         if (m.drawn()) {
-            const auto plane = coverage(m.shape.valueAt(t), w, h, quality, m.feather.valueAt(t), m.expansion.valueAt(t), offset);
+            const auto plane = edged(coverage(m.shape.valueAt(t), w, h, quality, m.feather.valueAt(t), m.expansion.valueAt(t), offset), m);
             auto tex = dev.uploadBytes(plane->data(), bytes);
             run({acc.get(), tex.get()}, pc);
             continue;

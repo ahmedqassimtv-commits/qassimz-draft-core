@@ -2,11 +2,13 @@
 // channel, tab stops and tsume, a layer pinned to another one, and Motion's own crop.
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <set>
 #include <string>
 
 #include "qassimz/draft.h"
+#include "qd/gpu/Gpu.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/image/ImageOps.h"
 #include "qd/media/Media.h"
@@ -94,7 +96,7 @@ CGTEST(a_gif_has_colours_of_its_own) {
             uint8_t* p = px.data() + (y * w + x) * 4;
             p[0] = uint8_t(x), p[1] = uint8_t(120), p[2] = uint8_t(255 - x), p[3] = x < 128 ? 255 : 0;
         }
-    const Indexed whole = indexColours(px.data(), w, h, w * 4, false), half = indexColours(px.data(), w, h, w * 4, true);
+    const Indexed whole = indexColours(px.data(), w, h, w * 4, Cover::Whole), half = indexColours(px.data(), w, h, w * 4, Cover::HardEdges);
     double off = 0;
     for (int i = 0; i < w * h; ++i) {
         const uint32_t c = whole.palette[whole.pixels[std::size_t(i)]];
@@ -103,6 +105,9 @@ CGTEST(a_gif_has_colours_of_its_own) {
     CGCHECK(off / (w * h) < 5);
     CGCHECK(whole.palette[kNothing] == 0 && std::ranges::count(whole.pixels, kNothing) == 0);
     CGCHECK(half.pixels[200] == kNothing && half.pixels[10] != kNothing);
+    for (std::size_t i = 3; i < px.size(); i += 4) px[i] = 64;  // a quarter there: a quarter of the pixels
+    const auto clear = std::ranges::count(indexColours(px.data(), w, h, w * 4, Cover::Dithered).pixels, kNothing);
+    CGCHECK(clear == w * h * 3 / 4);
 }
 
 CGTEST(each_channel_goes_into_a_file_of_its_own) {
@@ -413,4 +418,152 @@ CGTEST(text_has_words_of_another_look) {
     CGCHECK(text::looksFrom(text::looksMoved(one, "ab1234cd", "Xab1234cd"))[0].from == 3);
     CGCHECK(text::looksFrom(text::looksMoved(one, "ab1234cd", "ab12345cd"))[0].to == 7);  // written at its end: like it
     CGCHECK(text::looksMoved(one, "ab1234cd", "abcd").empty());
+}
+
+// A place goes along a curve at an even pace, straight where nothing bends it, and the handles are kept in the file, moved with
+// their keyframe and reported.
+CGTEST(a_place_goes_along_a_curve) {
+    AnimatedProperty<Vec2> a;
+    a.setKeyframe(Time(0), Vec2{0, 0});
+    a.setKeyframe(Time(1), Vec2{100, 0});
+    CGCHECK(std::fabs(a.valueAt(Rational(1, 2)).y) < 1e-4f);
+    CGCHECK(a.setPathNear(Time(0), Time{}, {}, {0, 80}) && a.setPathNear(Time(1), Time{}, {0, 80}, {}));
+    const Vec2 mid = a.valueAt(Rational(1, 2));
+    CGCHECK(std::fabs(mid.x - 50) < 0.5f && std::fabs(mid.y - 60) < 0.5f);
+    float least = 1e9f, most = 0;
+    for (int i = 0; i < 20; ++i) {
+        const float step = (a.valueAt(Rational(i + 1, 20)) - a.valueAt(Rational(i, 20))).length();
+        least = std::min(least, step), most = std::max(most, step);
+    }
+    CGCHECK(most / least < 1.05f);
+    AnimatedProperty<Vec2> b;
+    b.fromJson(a.toJson());
+    CGCHECK((b.valueAt(Rational(1, 4)) - a.valueAt(Rational(1, 4))).length() < 1e-3f);
+    b.mapValues([](Vec2 v) { return Vec2{v.x * 2, v.y * 2}; });
+    CGCHECK((b.valueAt(Rational(1, 4)) - a.valueAt(Rational(1, 4)) * 2).length() < 1e-2f);
+}
+
+// The Anti-flicker Filter softens a line one pixel thin up and down, by as much as asked, and leaves even places as they are.
+CGTEST(anti_flicker_softens_thin_lines) {
+    qd_project* p = qd_project_new("Soft");
+    const qd_id seq = qd_sequence_add(p, "S", 64, 36, 25, 1), v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const char* g = R"({"nodes":[{"type":"shape.draw","id":"7","params":{"position":{"value":[32,18.5]},"size":{"value":[64,1]},"fill":{"value":[1,1,1,1]}}}],"connections":[],"output":"7"})";
+    const qd_id clip = qd_clip_add_generator(p, seq, v, g, 0, 2, "Line");
+    CGCHECK(clip != 0);
+    const auto row = [&](int y) {
+        std::vector<uint8_t> px(64 * 36 * 4);
+        int w = 0, h = 0;
+        CGCHECK(qd_render_frame(p, seq, 0.5, 1, px.data(), 64 * 4, &w, &h) == 1);
+        return int(px[size_t(y) * 64 * 4 + 32 * 4]);
+    };
+    const int line = row(18);
+    CGCHECK(line > 250 && row(17) < 3);
+    CGCHECK(qd_clip_set_motion(p, seq, clip, "antiFlicker", 1, 0, -1, 0) == 1);
+    CGCHECK(row(18) < line - 20 && row(17) > 60 && row(19) > 60 && row(14) < 3);
+    qd_project_free(p);
+}
+
+// The Warp Stabilizer looks at the clip once, and then a picture that shook stands still: on the processor and on the card.
+CGTEST(warp_stabilizer_takes_the_shake_out) {
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "qd_shake.mp4";
+    // A still scene of blocks, seen by a camera that jumps about.
+    const int n = 50, w = 320, h = 180;
+    const auto off = [](int i) { return std::pair{int(std::lround(6 * std::sin(i * 1.9) + 3 * std::sin(i * 3.7))), int(std::lround(5 * std::cos(i * 2.3)))}; };
+    {
+        qd_project* p = qd_project_new("Shake");
+        const qd_id seq = qd_sequence_add(p, "S", w, h, 25, 1), v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        for (int i = 0; i < n; ++i) {
+            const auto [dx, dy] = off(i);
+            std::string nodes, wires;
+            int id = 1;
+            const auto block = [&](double x, double y, double bw, double bh, double r, double g, double b) {
+                nodes += (nodes.empty() ? "" : ",") + std::string("{\"type\":\"shape.draw\",\"id\":\"") + std::to_string(id) + "\",\"params\":{\"position\":{\"value\":[" + std::to_string(x + dx) + "," + std::to_string(y + dy) +
+                         "]},\"size\":{\"value\":[" + std::to_string(bw) + "," + std::to_string(bh) + "]},\"fill\":{\"value\":[" + std::to_string(r) + "," + std::to_string(g) + "," + std::to_string(b) + ",1]}}}";
+                if (id > 1) wires += (wires.empty() ? "" : ",") + std::string("{\"from\":\"") + std::to_string(id - 1) + "\",\"to\":\"" + std::to_string(id) + "\",\"input\":0}";
+                ++id;
+            };
+            block(160, 90, 400, 260, 0.2, 0.25, 0.3);
+            for (int k = 0; k < 18; ++k) block(20 + (k * 53) % 300, 16 + (k * 37) % 160, 14 + (k * 7) % 22, 12 + (k * 11) % 20, 0.1 + 0.05 * k, 0.9 - 0.04 * k, 0.3 + 0.03 * ((k * 5) % 20));
+            const std::string g = "{\"nodes\":[" + nodes + "],\"connections\":[" + wires + "],\"output\":\"" + std::to_string(id - 1) + "\"}";
+            CGCHECK(qd_clip_add_generator(p, seq, v, g.c_str(), i / 25.0, 1 / 25.0, "f") != 0);
+        }
+        CGCHECK(qd_export(p, seq, file.string().c_str(), 12, nullptr, nullptr) == 1);
+        qd_project_free(p);
+    }
+    qd_project* p = qd_project_new("Steady");
+    const qd_id seq = qd_sequence_add(p, "S", w, h, 25, 1), v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id clip = qd_clip_add_media(p, seq, v, file.string().c_str(), 0, 0, n / 25.0);
+    CGCHECK(clip != 0);
+    const qd_id fx = qd_effect_add(p, seq, clip, "fx.distort.warp_stabilizer");
+    CGCHECK(fx != 0);
+    const std::string found = qd_stabilize_analyze(p, seq, clip, 0, nullptr, nullptr);
+    CGCHECK(!found.empty());
+    const auto frame = [&](int i) {
+        std::vector<uint8_t> px(size_t(w) * size_t(h) * 4);
+        int fw = 0, fh = 0;
+        CGCHECK(qd_render_frame(p, seq, (i + 0.5) / 25, 1, px.data(), w * 4, &fw, &fh) == 1);
+        return px;
+    };
+    const auto unlike = [&] {  // how much the middle of the picture changes from frame to frame
+        double sum = 0;
+        auto was = frame(12);
+        for (int i = 13; i < 34; ++i) {
+            const auto now = frame(i);
+            for (int y = 45; y < 135; ++y)
+                for (int x = 80; x < 240; ++x) sum += std::abs(int(now[(size_t(y) * w + size_t(x)) * 4]) - int(was[(size_t(y) * w + size_t(x)) * 4]));
+            was = now;
+        }
+        return sum;
+    };
+    const double one = 1, position = 1;
+    CGCHECK(qd_effect_set(p, seq, clip, fx, "result", &one, 1, -1) == 1 && qd_effect_set(p, seq, clip, fx, "method", &position, 1, -1) == 1);
+    CGCHECK(qd_clip_effect_edit(p, seq, clip, fx, "enable", 0) == 1);
+    const double shaken = unlike();
+    CGCHECK(qd_clip_effect_edit(p, seq, clip, fx, "enable", 1) == 1);
+    CGCHECK(qd_effect_set_string(p, seq, clip, fx, "analysis", found.c_str()) == 1);
+    const double still = unlike();
+    CGCHECK(still < shaken * 0.35);
+    std::printf("  from frame to frame: %.0f shaken, %.0f steady\n", shaken, still);
+    // the analysis stays with the clip when it is cut, and is kept by the file
+    const qd_id right = qd_clip_split(p, seq, clip, 1.0);
+    CGCHECK(right != 0 && unlike() < shaken * 0.4);
+    qd_project_free(p);
+}
+
+// A look's table is read by pyramids: a colour on its grey diagonal comes only from greys, and both machines agree.
+CGTEST(a_look_keeps_its_greys) {
+    const auto path = std::filesystem::temp_directory_path() / "qd_greys.cube";
+    {
+        std::ofstream f(path);
+        f << "LUT_3D_SIZE 2\n";
+        for (int b = 0; b < 2; ++b)
+            for (int g = 0; g < 2; ++g)
+                for (int r = 0; r < 2; ++r) {
+                    const bool grey = r == g && g == b;
+                    f << (grey ? r : 1 - r) << ' ' << (grey ? g : r) << ' ' << (grey ? b : g) << '\n';
+                }
+    }
+    auto fx = NodeRegistry::instance().create("fx.color.lut");
+    fx->setName(path.string());
+    fx->setFloat("intensity", 1);
+    auto in = std::make_shared<Image>(16, 2);
+    for (int x = 0; x < 16; ++x) {
+        const float v = srgbToLinear(float(x) / 15);
+        in->setPixel(x, 0, Color(v, v, v, 1));
+        in->setPixel(x, 1, Color(v, v * 0.4f, 0.3f, 1));
+    }
+    RenderContext ctx;
+    ctx.width = 16, ctx.height = 2;
+    const std::vector<ConstImagePtr> from{in};
+    const auto out = fx->process(ctx, from);
+    for (int x = 0; x < 16; ++x) {
+        const Color c = out->pixel(x, 0);
+        CGCHECK(std::fabs(c.r - c.g) < 1e-4f && std::fabs(c.g - c.b) < 1e-4f && std::fabs(c.r - in->pixel(x, 0).r) < 2e-3f);
+    }
+    if (auto dev = gpu::defaultDevice()) {
+        const auto t = dev->upload(*in);
+        const std::vector<gpu::Texture*> on{t.get()};
+        const auto got = fx->processGpu(*dev, ctx, on);
+        CGCHECK(got && ops::meanAbsDiff(*out, dev->download(*got)) < 2e-3f);
+    }
 }

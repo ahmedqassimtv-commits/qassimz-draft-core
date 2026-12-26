@@ -19,6 +19,7 @@
 
 #include "Editor.h"
 #include "Style.h"
+#include "TimeCode.h"
 #include "../apps/shared/Curve.h"
 #include "draftui/Canvas.h"
 #include "qd/audio/AudioBuffer.h"
@@ -3043,7 +3044,7 @@ FTEST(filmdraft_adobe_drag_and_drop_works_across_panels) {
     // all of them on screen, and the room above them
     {
         const auto [lowX, lowY] = d.spot("trk:target:V1");
-        d.host.answers = {"height:Small"};
+        d.host.answers = {"Minimize All Tracks"};
         d.ed.mouseDown(lowX, lowY, 1, false, 0);
         d.ed.mouseUp(lowX, lowY, 1);
     }
@@ -4177,3 +4178,216 @@ FTEST(filmdraft_one_word_looks_different) {
     FCHECK(of("looks").asString().empty() && of("size").at("value").asNumber() > before);
 }
 
+// Restrict Trims to Subclip: a clip made of such a subclip is pulled no further than its ends; one of a free subclip is.
+FTEST(filmdraft_a_clip_stays_in_its_subclip) {
+    const std::string file = twoShots("qd-hands-sub.mp4", 160, 90);
+    Desk d("fd_hand_sub");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id item = qd_subclip_add(p, file.c_str(), "Part", 0.5, 1.0);
+    FCHECK(item != 0 && qd_subclip_hold(p, item, 1) == 1);
+    FCHECK(std::string(qd_panel_json(p)).find("\"held\":true") != std::string::npos);
+    qd_id ids[8];
+    const int n = qd_edit_overwrite(p, d.seq, file.c_str(), 0.5, 1.0, 20, d.v, 0, ids, 8);
+    FCHECK(n >= 1);
+    if (n < 1) return;
+    FCHECK(qd_clips_keep_within(p, d.seq, ids, n, 0.5, 1.0) == 1);
+    FCHECK(qd_clip_trim(p, d.seq, ids[0], 20, 0.8) == 0);
+    FCHECK(qd_clip_trim(p, d.seq, ids[0], 20.1, 0.3) == 1);
+    FCHECK(qd_clips_keep_within(p, d.seq, ids, n, 0, 0) == 1);
+    FCHECK(qd_clip_trim(p, d.seq, ids[0], 20.1, 0.8) == 1);
+}
+
+// The way of a clip that moves lies on the picture: its keyframes are pulled there, and one of them is made smooth.
+FTEST(filmdraft_the_way_of_a_clip_is_on_the_picture) {
+    Desk d("fd_hand_way");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    FCHECK(qd_clip_set_motion(p, d.seq, d.a, "scale", 0.2, 0.2, -1, 0) == 1);
+    FCHECK(qd_clip_set_motion(p, d.seq, d.a, "position", -500, -200, 0, 0) == 1);
+    FCHECK(qd_clip_set_motion(p, d.seq, d.a, "position", 0, 200, 1, 1) == 1);
+    FCHECK(qd_clip_set_motion(p, d.seq, d.a, "position", 500, -200, 1.9, 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({d.a});
+    d.ed.seekForTests(0.2);
+    d.paint();
+    d.paint();
+    const auto keys = [&] { return qd::Json::parse(qd_clip_curve_json(p, d.seq, d.a, 0, "position")).value(); };
+    const auto [x, y] = d.spot("pgm:way1");
+    d.drag(x, y, x + 40, y);
+    FCHECK(keys().size() == 3 && keys().asArray()[1].at("values").asArray()[0].asNumber() > 100 && near(keys().asArray()[1].at("values").asArray()[1].asNumber(), 200));
+    FCHECK(keys().asArray()[1].at("kind").asNumber() == 1);  // it keeps its ease
+    d.paint();
+    d.host.answers = {"way:2"};
+    const auto [x2, y2] = d.spot("pgm:way1");
+    d.ed.mouseDown(x2, y2, 1, false, 0);
+    d.ed.mouseUp(x2, y2, 1);
+    FCHECK(keys().asArray()[1].contains("pathOut") && keys().asArray()[1].at("pathOut").asArray()[0].asNumber() > 0);
+    d.paint();
+    const auto [x3, y3] = d.spot("pgm:way-out");
+    d.drag(x3, y3, x3, y3 + 30);
+    const auto k = keys().asArray()[1];
+    FCHECK(k.at("pathOut").asArray()[1].asNumber() > 50 && k.at("pathIn").asArray()[1].asNumber() < 0);  // one line through it
+}
+
+// Hours are hours at 29.97 too: the numbers of dropped-frame timecode, written and read back.
+FTEST(filmdraft_dropped_frames_keep_the_hour) {
+    constexpr double tv = 30000.0 / 1001, fast = 60000.0 / 1001;
+    FCHECK(fd::timeCode(1799LL, tv, true) == "00;00;59;29" && fd::timeCode(1800LL, tv, true) == "00;01;00;02");
+    FCHECK(fd::timeCode(17982LL, tv, true) == "00;10;00;00" && fd::timeCode(107892LL, tv, true) == "01;00;00;00");
+    FCHECK(fd::timeCode(3600LL, fast, true) == "00;01;00;04" && fd::timeCode(1800LL, tv, false) == "00:01:00:00" && fd::timeCode(1500LL, 25, true) == "00:01:00:00");
+    bool all = true;
+    for (long long n = 0; n < 40000; n += 7) {
+        long long h = 0, m = 0, s = 0, f = 0;
+        std::sscanf(fd::timeCode(n, tv, true).c_str(), "%lld;%lld;%lld;%lld", &h, &m, &s, &f);
+        all = all && fd::frameOfTimeCode(h, m, s, f, tv, true) == n;
+    }
+    FCHECK(all);
+    FCHECK(near(fd::Editor::typedTimeForTests("01;00;00;00", tv, 0), 107892 / tv) && near(fd::Editor::typedTimeForTests("10000", 25, 0), 60));
+}
+
+// One track is made taller by the line under its header, the others stay; how it all stands is kept under a name.
+FTEST(filmdraft_a_track_has_a_height_of_its_own) {
+    Desk d("fd_hand_height");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    qd_track_add(p, d.seq, QD_TRACK_VIDEO);
+    d.ed.refreshForTests();
+    d.paint();
+    d.paint();
+    const auto [x, y1] = d.spot("trk:pull:V1");
+    const float under = d.spot("tl:line").second, high = under - y1;
+    d.drag(x, y1, x, y1 - 30);
+    const float after = d.spot("tl:line").second - d.spot("trk:pull:V1").second;
+    FCHECK(std::fabs(after - high - 30) < 4);
+    d.host.answers = {"heights:save"};
+    d.ed.timelineViewMenuForTests(300, 600);
+    d.paint();
+    d.ed.key(13, 0);  // the name it offers
+    d.paint();
+    d.host.answers = {"Minimize All Tracks"};
+    d.ed.timelineViewMenuForTests(300, 600);
+    d.paint();
+    d.paint();
+    FCHECK(d.spot("tl:line").second - d.spot("trk:pull:V1").second < after - 10);
+    d.host.answers = {"heights:use:Timeline 1"};
+    d.ed.timelineViewMenuForTests(300, 600);
+    d.paint();
+    d.paint();
+    FCHECK(std::fabs(d.spot("tl:line").second - d.spot("trk:pull:V1").second - after) < 2);
+}
+
+// The Timecode panel says what it is asked to say, on as many lines as it is given.
+FTEST(filmdraft_the_timecode_panel_has_lines_of_its_own) {
+    Desk d("fd_hand_tc");
+    if (!d.ready) return;
+    d.ed.command("Timecode");
+    d.paint();
+    const auto pressed = [&](const char* where, const char* what) {
+        d.paint();
+        const auto [x, y] = d.spot(where);
+        d.host.answers = {what};
+        d.ed.mouseDown(x, y, 1, false, 0);
+        d.ed.mouseUp(x, y, 1);
+        d.paint();
+    };
+    float x = 0, y = 0;
+    FCHECK(d.ed.controlPoint("tc:line:3", &x, &y) && !d.ed.controlPoint("tc:line:4", &x, &y));
+    pressed("tc:line:0", "=Add Line");
+    FCHECK(d.ed.controlPoint("tc:line:4", &x, &y));
+    pressed("tc:line:1", "is:Remaining");
+    pressed("tc:line:4", "=Remove Line");
+    FCHECK(!d.ed.controlPoint("tc:line:4", &x, &y));
+    const float full = d.spot("tc:line:1").second - d.spot("tc:line:0").second;
+    pressed("tc:line:0", "=Compact");
+    FCHECK(d.spot("tc:line:1").second - d.spot("tc:line:0").second < full);
+}
+
+// A file on its way in is copied beside the project, or written again to be light to edit.
+static bool smallFile(qd_project* p, qd_id seq, const std::string& to) {
+    qd_export_options o{};
+    o.path = to.c_str(), o.format = "h264-mp4", o.crf = 12, o.allow_gpl = 1, o.width = 320, o.from = 0, o.to = 4;
+    return qd_export_run(p, seq, &o, nullptr, 0, nullptr, nullptr) == 1;
+}
+
+FTEST(filmdraft_what_comes_in_can_be_copied_or_transcoded) {
+    Desk d("fd_hand_ingest");
+    if (!d.ready) return;
+    const auto from = fs::temp_directory_path() / "qd-hands-ingest";
+    std::error_code ec;
+    fs::remove_all(from, ec);
+    fs::create_directories(from, ec);
+    const std::string file = (from / "shot.mp4").string();
+    FCHECK(smallFile(d.ed.projectForTests(), d.seq, file));
+    const auto ways = std::vector<std::pair<std::string, std::string>>{{"Copy", "shot.mp4"}, {"Transcode", "shot.mov"}};
+    for (const auto& [way, name] : ways) {
+        d.ed.preferForTests("Project", "Ingest", way);
+        const std::size_t before = d.ed.mediaPathsForTests().size();
+        d.ed.importThroughCheckerForTests({file});
+        const auto now = d.ed.mediaPathsForTests();
+        FCHECK(now.size() == before + 1);
+        if (now.size() != before + 1) continue;
+        const fs::path in = now.back();
+        if (in.filename() != name) std::printf("  %s\n", now.back().c_str());
+        FCHECK(in.filename() == name && in.parent_path().filename() == "Media" && fs::exists(in, ec) && fs::exists(file, ec));
+        qd_media_info info{};
+        FCHECK(qd_media_probe(now.back().c_str(), &info) == 1 && (way == "Copy" || std::string(info.video_codec).find("prores") != std::string::npos));
+    }
+    fs::remove_all(from, ec);
+}
+
+// An effect put on the file, on the Source tab of Effect Controls, is seen on every clip of that file and kept by the project.
+FTEST(filmdraft_a_file_has_effects_of_its_own) {
+    Desk d("fd_hand_file_fx");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const std::string file = (fs::temp_directory_path() / "qd-hands-file.mp4").string();
+    FCHECK(smallFile(p, d.seq, file));
+    const qd_id one = qd_clip_add_media(p, d.seq, d.v, file.c_str(), 10, 0, 1), two = qd_clip_add_media(p, d.seq, d.v, file.c_str(), 12, 0.5, 1);
+    FCHECK(one && two);
+    const char* paths[] = {file.c_str()};
+    (void)qd_media_import(p, paths, 1, 0);
+    d.ed.refreshForTests();
+    const auto grey = [&](double t) {
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> px(1920 * 1080 * 4);
+        FCHECK(qd_render_frame(p, d.seq, t, 0.25f, px.data(), 480 * 4, &w, &h) == 1);
+        return int(px[(std::size_t(h / 2) * 480 + std::size_t(w / 2)) * 4]);
+    };
+    const int was = grey(10.5), plain = grey(1);
+    d.ed.selectForTests({one});
+    d.ed.refreshForTests();
+    d.ed.seekForTests(10.5);
+    d.ed.command("Effect Controls");
+    d.paint();
+    const auto [x, y] = d.spot("ec:tab:source");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    FCHECK(d.ed.putOnFileForTests("filter.color"));
+    const qd_id held = qd_media_source_effects(p, file.c_str());
+    const auto fx = qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(held) + "\",\"time\":0}}").c_str(), "project.read")).value().at("result").at("effects");
+    FCHECK(fx.size() == 1);
+    if (fx.size() != 1) return;
+    const double stops = -2;
+    FCHECK(qd_effect_set(p, d.seq, held, qd_id(std::stoull(fx.asArray()[0].at("id").asString())), "exposure", &stops, 1, -1) == 1);
+    const int now = grey(10.5), other = grey(12.5);
+    if (!(now < was - 20)) std::printf("  %d, then %d and %d\n", was, now, other);
+    FCHECK(now < was - 20 && std::abs(now - other) < 4 && grey(1) == plain);
+    d.ed.refreshForTests();
+    d.paint();
+    float hx = 0, hy = 0;
+    FCHECK(!d.ed.controlPoint("ec:bar:motion", &hx, &hy) && d.ed.controlPoint("ec:bar:fx" + fx.asArray()[0].at("id").asString(), &hx, &hy));
+    const std::string saved = (fs::temp_directory_path() / "qd-hands-file.fdproj").string();
+    FCHECK(qd_project_save(p, saved.c_str(), 0, 0) == 1);
+    qd_project* again = qd_project_open(saved.c_str());
+    FCHECK(again != nullptr);
+    if (again) {
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> px(1920 * 1080 * 4);
+        FCHECK(qd_render_frame(again, d.seq, 12.5, 0.25f, px.data(), 480 * 4, &w, &h) == 1 && std::abs(int(px[(std::size_t(h / 2) * 480 + std::size_t(w / 2)) * 4]) - now) < 4);
+        qd_project_free(again);
+    }
+    FCHECK(qd_undo(p) == 1 && qd_undo(p) == 1);
+    FCHECK(std::abs(grey(12.5) - was) < 4);
+}

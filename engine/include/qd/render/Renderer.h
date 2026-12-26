@@ -175,6 +175,7 @@ private:
     // One clip's audio for timeline [from, from + frames), speed/reverse applied, before effects and gain.
     // Revision of seq combined with every sequence nested in it (render caches key on this).
     uint64_t deepRevision(const Sequence& seq, int depth = 0) const;
+    uint64_t sourcesRevision(const Sequence& seq) const;  // 0: no file has effects of its own
     // True if the frame at t shows a Draft Link anywhere (directly or inside a nested sequence).
     bool showsLink(const Sequence& seq, Time t, int depth = 0) const;
 
@@ -200,7 +201,7 @@ private:
     // clip (no effects, motion, opacity, blend, transition or speed change; source size and rate = sequence's).
     bool passThroughSource(const Sequence& seq, int64_t frame, std::string* path, Time* sourceTime);
     // Signature parts: per-clip content hash (per sequence revision), source file identity, measured times.
-    uint64_t clipHash(const Clip& clip, const Sequence& seq);
+    uint64_t clipHash(const Clip& clip, const Sequence& seq, uint64_t also = 0);
     uint64_t fileIdentity(const std::string& path);
     uint64_t signatureAt(const Sequence& seq, Time t, int depth, int* weight, bool* cacheable);
     struct ClipHash { uint64_t revision; uint64_t hash; };

@@ -424,10 +424,15 @@ void Editor::styleMenu(qd_id clip, const Json& node, float x, float y) {
 }
 
 // ---------------------------------------------------------------- the fonts, by name and by star
-void Editor::openFontList(const std::string& now, std::function<void(const std::string&)> done) {
+const std::vector<std::string>& Editor::fontNames() {
     if (m_fontNames.empty())
         if (const auto j = Json::parse(qd_fonts_json()); j && j.value().isArray())
             for (const Json& f : j.value().asArray()) m_fontNames.push_back(f.isString() ? f.asString() : f.at("family").asString());
+    return m_fontNames;
+}
+
+void Editor::openFontList(const std::string& now, std::function<void(const std::string&)> done) {
+    (void)fontNames();
     Dialog d;
     d.kind = "font-list";
     d.w = 420;

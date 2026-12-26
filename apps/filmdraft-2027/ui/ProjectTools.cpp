@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
@@ -59,10 +60,10 @@ double Editor::typedTime(const std::string& s, double fps) {
         else if (c != ' ') return -1;
     }
     if (!digits || parts.size() > 4) return -1;
-    const double frame = 1.0 / std::max(1.0, fps);
-    double t = parts.back() * frame, unit = 1;
-    for (std::size_t i = parts.size() - 1; i-- > 0; unit *= 60) t += parts[i] * unit;
-    return t;
+    if (fps <= 0) return -1;
+    long long at[4]{};  // hours, minutes, seconds, pictures: what is not there is nothing
+    for (std::size_t i = 0; i < parts.size(); ++i) at[4 - parts.size() + i] = parts[i];
+    return double(frameOfTimeCode(at[0], at[1], at[2], at[3], fps, dropsFrames())) / fps;
 }
 
 const Editor::BinView* Editor::binOf(qd_id id) const {
@@ -350,7 +351,10 @@ void Editor::openSubclipDialog(qd_id item, const std::string& path, const std::s
     Dialog d;
     d.kind = "subclip";
     d.w = 420;
-    d.h = item ? 240 : 216;
+    d.h = item ? 268 : 244;
+    d.flag["held"] = true;
+    for (const MediaView& m : m_media)
+        if (item && m.id == item) d.flag["held"] = m.held;
     d.text["name"] = name;
     d.text["path"] = path;
     d.text["in"] = timecode(in, fps);
@@ -652,8 +656,9 @@ bool Editor::openToolDialog(const std::string& kind) {
         d.flag["subs"] = clip == 0;
     } else if (kind == "project-settings") {
         d.w = 470;
-        d.h = 372;
-        d.choice["display"] = int(timeShown());
+        d.h = 378;
+        d.choice["ingest"] = ingestWay();
+        d.choice["display"] = std::clamp(std::atoi(prefString("Project", "Display format", "0").c_str()), 0, int(timeFormats(m_fps).size()) - 1);
         d.choice["audio"] = prefString("Project", "Audio display", "Audio samples") == "Milliseconds";
         d.choice["renderer"] = 0;
         for (std::size_t i = 0; i < rendererChoices().size(); ++i)
@@ -749,7 +754,8 @@ void Editor::paintToolDialog(const Rect& card) {
             textField("dlg:in", field(1, 110), d.text["in"]);
             textField("dlg:out", field(2, 110), d.text["out"]);
         }
-        if (edit) checkBox("dlg:whole", x, row(3) + 2, d.flag["whole"], "Convert to the whole file");
+        checkBox("dlg:held", x, row(3) + 2, d.flag["held"], "Restrict Trims to Subclip", !whole);
+        if (edit) checkBox("dlg:whole", x, row(3) + 28, d.flag["whole"], "Convert to the whole file");
     } else if (d.kind == "merge") {
         dialogFrame(card, "Merge Clips");
         const char* ways[] = {"Clip Start", "Clip End", "Clip Marker", "Audio"};
@@ -777,7 +783,7 @@ void Editor::paintToolDialog(const Rect& card) {
         label("Renderer", 0);
         choiceField("dlg:renderer", field(0), rendererChoices(), d.choice["renderer"]);
         label("Display format", 1);
-        choiceField("dlg:display", field(1), {"Timecode", "Feet + Frames 16mm", "Feet + Frames 35mm", "Frames"}, d.choice["display"]);
+        choiceField("dlg:display", field(1), timeFormats(m_fps), d.choice["display"]);
         label("Audio display", 2);
         choiceField("dlg:audio", field(2), {"Audio samples", "Milliseconds"}, d.choice["audio"]);
         label("Title Safe Area", 3);
@@ -787,12 +793,16 @@ void Editor::paintToolDialog(const Rect& card) {
         numericField("dlg:action", field(4, 70), d.text["action"], 1, 0, 90, nullptr);
         text("%", {wide.x + 78, row(4) + 5, 20, 14}, 12, C::textFaint);
         m_c->fillRect({x, row(5) + 2, card.w - 32, 1}, T(C::divider));
-        checkBox("dlg:proxies", x, row(5) + 16, d.flag["proxies"], "Make proxies on import");
+        text("Ingest", {x, row(5) + 21, 110, 14}, 12, C::textMuted);
+        choiceField("dlg:ingest", {wide.x, row(5) + 16, wide.w, 24}, ingestWays(), d.choice["ingest"]);
+        d.flag["proxies"] = d.choice["ingest"] >= 3;
         std::vector<std::string> presets;
         if (const Json all = parse(qd_proxy_presets_json()); all.isArray())
             for (const Json& p : all.asArray()) presets.push_back(p.at("name").asString());
-        choiceField("dlg:proxy", {wide.x, row(6) + 10, wide.w, 24}, presets, d.choice["proxy"]);
-        text("Preset", {x, row(6) + 15, 110, 14}, 12, C::textMuted);
+        if (d.flag["proxies"]) {
+            choiceField("dlg:proxy", {wide.x, row(6) + 16, wide.w, 24}, presets, d.choice["proxy"]);
+            text("Preset", {x, row(6) + 21, 110, 14}, 12, C::textMuted);
+        }
     } else if (d.kind == "automate") {
         dialogFrame(card, "Automate to Sequence");
         label("Order", 0);
@@ -871,6 +881,7 @@ bool Editor::acceptToolDialog() {
         m_prefs[prefKey("Project", "Display format")] = std::to_string(d.choice.at("display"));
         m_prefs[prefKey("Project", "Audio display")] = std::string(d.choice.at("audio") == 1 ? "Milliseconds" : "Audio samples");
         m_prefs[prefKey("Project", "Title safe")] = d.text.at("title");
+        m_prefs[prefKey("Project", "Ingest")] = ingestWays()[std::size_t(std::clamp(d.choice.at("ingest"), 0, 4))];
         m_prefs[prefKey("Project", "Action safe")] = d.text.at("action");
         const auto renderers = rendererChoices();
         if (const std::string to = renderers[std::size_t(std::clamp(d.choice.at("renderer"), 0, int(renderers.size()) - 1))]; to != prefString("Graphics", "Renderer", renderers.front())) {
@@ -903,9 +914,10 @@ bool Editor::acceptToolDialog() {
         const double in = typedTime(d.text.at("in"), fps), out = typedTime(d.text.at("out"), fps);
         if (!whole && (in < 0 || out < 0)) return say("Type the times as 00:00:05:00.");
         const qd_id item = std::strtoull(d.text.at("item").c_str(), nullptr, 10);
-        const bool ok = item ? qd_subclip_edit(m_project, item, d.text.at("name").c_str(), in, out, whole) == 1
-                             : qd_subclip_add(m_project, d.text.at("path").c_str(), d.text.at("name").c_str(), in, out) != 0;
-        if (!ok) return say(lastError());
+        const Step one(*this);
+        const qd_id made = item ? 0 : qd_subclip_add(m_project, d.text.at("path").c_str(), d.text.at("name").c_str(), in, out);
+        if (!(item ? qd_subclip_edit(m_project, item, d.text.at("name").c_str(), in, out, whole) == 1 : made != 0)) return say(lastError());
+        if (!whole) qd_subclip_hold(m_project, item ? item : made, d.flag.at("held"));
         close();
         edited();
         return true;
@@ -982,7 +994,7 @@ bool Editor::toolCommand(const std::string& cmd) {
         closeSource();
         edited();
     } else if (cmd == "Import from Media Browser") {
-        importFiles(std::vector<std::string>(m_browsePicked.begin(), m_browsePicked.end()));
+        checkThenImport(std::vector<std::string>(m_browsePicked.begin(), m_browsePicked.end()));
         m_browsePicked.clear();
     } else if (cmd == "New Search Bin…") {
         askText("New Search Bin", m_search, [this](const std::string& words) {

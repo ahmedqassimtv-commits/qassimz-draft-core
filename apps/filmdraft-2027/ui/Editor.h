@@ -342,6 +342,9 @@ public:
         for (const auto& r : projectRows()) files += r.item >= 0, sequences += r.sequence;
         return {files, sequences};
     }
+    bool putOnFileForTests(const std::string& type) { return putOnFile(type, "video"); }
+    void timelineViewMenuForTests(float x, float y) { timelineView(x, y); }
+    void preferForTests(const std::string& page, const std::string& label, const std::string& value) { m_prefs[prefKey(page, label)] = value; }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);
@@ -768,6 +771,7 @@ private:
         qd_id id = 0;
         std::string name, kind;
         double start = 0, duration = 0, sourceIn = 0;
+        double keepIn = 0, keepOut = 0;  // Restrict Trims to Subclip: the part of the file its edges stay in; 0: all of it
         std::string media;
         qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
@@ -801,6 +805,7 @@ private:
         double fps = 0;
         int width = 0, height = 0, sampleRate = 0;
         std::string videoCodec, audioCodec;
+        bool held = false;     // Restrict Trims to Subclip
         bool sub = false;      // a subclip: `duration` seconds of the file from `in`
         double in = 0;
         double assumedFps = 0, fileFps = 0;  // Interpret Footage: the rate it is read at (0: its own), and its own
@@ -847,6 +852,7 @@ private:
         double duration = 0, position = 0, in = -1, out = -1, fps = 25;
         double split[4] = {-1, -1, -1, -1};  // the picture's own in and out, the sound's own in and out (Mark Split); -1: none
         double base = 0;  // where in the file it begins: a subclip's start
+        bool held = false;  // and clips made of it stay in it
         qd_project* project = nullptr;
         qd_id seq = 0;
         qd_playback* pb = nullptr;
@@ -1298,6 +1304,11 @@ private:
     std::array<std::optional<float>, 2> m_heldLines;  // the lines of the frame what is held lies on
     std::array<double, 6> placeOnPicture(const qd::Json& info) const;
     qd::Json clipJson(qd_id clip) const;
+    // Effect Controls on the clip's file: what is put on it there is seen wherever the file is used.
+    qd_id m_fileOf = 0;       // the clip whose file it is; 0: the clip itself
+    qd::Json readClipInfo();  // of the first selected clip, or, on its file, of what holds the file's effects
+    bool onFile() const { return m_clipInfo.isObject() && m_clipInfo.at("ofFile").asBool(false); }
+    const std::vector<std::string>& fontNames();  // every family there is
     std::optional<std::array<std::array<double, 2>, 5>> layerCorners(qd_id clip, const qd::Json& node) const;
     qd_id clipInHand() const;
     std::pair<qd_id, qd_id> seenAt(float x, float y) const;
@@ -1310,6 +1321,9 @@ private:
     void turnPicture(const Mouse& m);
     std::vector<std::array<double, 6>> knotsOf(const PictureHold& h) const;
     void putKnots(const PictureHold& h, const std::vector<std::array<double, 6>>& knots);
+    void paintWay(const PictureHold& h);
+    void setWayKind(int kind);
+    std::size_t m_wayStop = 0;  // the keyframe on the way whose handles are shown
     void paintKnots(const PictureHold& h);
     std::size_t m_knot = 0;  // the point whose curve is shown
     void paintPictureHands();
@@ -1548,7 +1562,8 @@ private:
     void alignText(const std::string& way);                                        // Graphics.cpp
     void arrangeGraphic(const std::string& way);
     bool oneGraphic() const;
-    enum class TimeShown { Timecode, Feet16, Feet35, Frames };
+    enum class TimeShown { Timecode, Feet16, Feet35, Frames, NonDrop };  // NonDrop: at 29.97 and 59.94 only
+    std::vector<std::string> timeFormats(double fps) const;
     TimeShown timeShown() const;
     static std::vector<std::string> rendererChoices() { return {"Automatic", "GPU", "Software only"}; }
     void nextTimeShown();  // Ctrl+click on a time
@@ -1642,6 +1657,7 @@ private:
     const qd::Json* fxSpec(const std::string& type);
     std::map<std::string, qd::Json> m_fxSpecs;
     bool m_fxSpecsLoaded = false;
+    bool putOnFile(const std::string& type, const std::string& kind);
     void applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track);
     std::string m_fxSearch, m_fxSelected;
     unsigned m_fxFilter = 0;
@@ -1650,6 +1666,9 @@ private:
     std::string m_fxBin;  // the chosen custom bin
     // EditView.cpp
     void paintClipFrame(const Rect& r, const ClipView* c, double local, const std::string& said, bool lit);
+    void paintSourceFrame(const Rect& r, const ClipView* c, double at, const std::string& said);
+    struct RampSeen { ClipView clip; double from = 0, to = 0; };  // seconds of the file
+    std::optional<RampSeen> m_rampSeen;                           // while a speed ramp is pulled
     bool paintEditView(const Rect& pic);
     bool lacksFrames(qd_id clip, double length, double before) const;
     bool copyTransition();
@@ -1754,6 +1773,8 @@ private:
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
+    void analyzeShake(qd_id clip, qd_id fx);  // Warp Stabilizer: how the camera shook, found on a thread of its own
+    qd_id m_stabilizing = 0;
     void editEffect(qd_id fx, const char* what, int value);
     void dropEffect(qd_id fx, bool audio, int from);
     bool removeChosenEffect();
@@ -2171,6 +2192,14 @@ private:
     static constexpr float kOpenTrack = 1.6f;  // of a track: room for its buttons, its name and its keyframes, and for a picture and a waveform that can be read
     static constexpr float kMixRow = 26;
     float m_videoHeight = kOpenTrack, m_audioHeight = kOpenTrack;
+    std::map<qd_id, float> m_trackHeights;  // the tracks that were made taller or lower by themselves
+    float& trackHeight(const TrackView& t);  // its own from now on
+    void timelineHeights(const std::string& command);  // the kept ones: use:, gone:, or Save Preset…
+    std::vector<draftui::MenuItem> timelineHeightRows() const;
+    // The lines of the Timecode panel, by name.
+    std::vector<std::string> timeLines() const;
+    void timecodeMenu(std::size_t line, float x, float y);
+    std::string timeOfLine(const std::string& what) const;
     void markSync();
     std::map<qd_id, double> m_outOfSync;  // how late a clip runs against the picture or sound it came with, in seconds
     std::string cacheDir() const;  // Preferences > Media Cache > Cache files
@@ -2348,9 +2377,10 @@ private:
         float size = 1, scroll = 0, across = 0;
         std::set<qd_id> picked;
         qd_id last = 0;
+        std::map<qd_id, bool> fontless;  // asked once a clip, until something changes
     } m_index;
-    bool indexKind(const ClipView& c, const std::string& kind) const;
-    std::vector<const ClipView*> indexRows() const;
+    bool indexKind(const ClipView& c, const std::string& kind);
+    std::vector<const ClipView*> indexRows();
     std::vector<std::string> indexCells(const ClipView& c, std::size_t number) const;
     void paintSequenceIndex(const Rect& b);
     int joinThroughEdits(const std::set<qd_id>& only);
@@ -2679,6 +2709,7 @@ private:
     std::string m_carriedName, m_carriedIcon;
     std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which
     std::set<std::string> m_soundFolded;
+    qd::Json m_soundInfo;  // the first sound clip Essential Sound is about
     float m_soundPanelScroll = 0, m_soundPanelLength = 0;
     std::string m_transcriptSearch;
     float m_textScroll = 0;
@@ -2893,6 +2924,12 @@ private:
         int verdict = 4;  // qd_sandbox_verdict
     };
     std::vector<SandboxVerdict> m_sandboxDone;
+    // Ingest: what becomes of a file on its way into the project.
+    static std::vector<std::string> ingestWays() { return {"None", "Copy", "Transcode", "Create Proxies", "Copy and Create Proxies"}; }
+    int ingestWay() const;
+    std::string ingested(const std::string& path, int way, const std::string& to, std::string& why);  // on the checker's thread: where the file is now
+    int m_ingest = 0;          // as it was when the import began, with where to
+    std::string m_ingestTo;
     std::vector<std::string> m_sandboxPending;  // files waiting for the checker thread, in the order they were asked for
     std::atomic<bool> m_sandboxRunning{false};  // a checker thread is alive; guarded by m_sandboxLock when set
     std::atomic<int> m_sandboxState{0};

@@ -97,6 +97,7 @@ void Editor::paintEffectControls(const Rect& b) {
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     const double cStart = ci.at("start").asNumber(), cDur = std::max(1e-6, ci.at("duration").asNumber());
     const double local = m_position - cStart;
+    const bool file = onFile();
     std::size_t trackAt = 0;
     Color labelled = kLabels[0].clip;
     for (const ClipView& c : m_clips)
@@ -120,16 +121,29 @@ void Editor::paintEffectControls(const Rect& b) {
             if (list) icon("chevron-down", {r.right() - 16, r.y + 7, 9, 9}, C::textMuted);
             return r;
         };
-        int file = -1;
+        int item = -1;
         for (std::size_t i = 0; i < m_media.size(); ++i)
-            if (m_media[i].path == media) file = int(i);
-        const Rect one = tab("ec:tab:source", b.x + 8, shownText("Source"), false, false);
-        auto& sh = hit(one, "ec:tab:source", file >= 0 ? Cursor::Hand : Cursor::Arrow);
-        sh.tip = shownText("Open the file in the Source monitor");
-        if (file >= 0) sh.down = [this, file](const Mouse&) { openInSource(file); };
-        else sh.tipWhy = shownText("This clip has no file of its own.");
-        const Rect two = tab("ec:tab:clip", one.right() + 4, m_seqName, true, true);
-        hit(two, "ec:tab:clip", Cursor::Hand).down = [this, clip, x = two.x, y = two.bottom() + 2](const Mouse&) {
+            if (m_media[i].path == media) item = int(i);
+        const auto ownTrack = std::ranges::find_if(m_clips, [this](const ClipView& c) { return !m_selected.empty() && c.id == *m_selected.begin(); });
+        const bool can = item >= 0 && ownTrack != m_clips.end() && ownTrack->kind == "media" && ownTrack->track < m_tracks.size() && m_tracks[ownTrack->track].video;
+        const Rect one = tab("ec:tab:source", b.x + 8, shownText("Source"), file, false);
+        auto& sh = hit(one, "ec:tab:source", can ? Cursor::Hand : Cursor::Arrow);
+        if (can) {  // what is put on here is seen wherever the file is used; pressed twice, the file itself opens
+            sh.down = [this](const Mouse&) {
+                m_fileOf = *m_selected.begin();
+                m_effectChosen.clear();
+                reloadClip();
+            };
+            sh.dbl = [this, item](const Mouse&) { openInSource(item); };
+        } else sh.tipWhy = shownText("This clip has no file of its own.");
+        const Rect two = tab("ec:tab:clip", one.right() + 4, m_seqName, !file, true);
+        hit(two, "ec:tab:clip", Cursor::Hand).down = [this, file, clip, x = two.x, y = two.bottom() + 2](const Mouse&) {
+            if (file) {
+                m_fileOf = 0;
+                m_effectChosen.clear();
+                reloadClip();
+                return;
+            }
             std::vector<MenuItem> items;
             for (const ClipView& c : m_clips)
                 if (c.track < m_tracks.size() && (c.id == clip || (m_position >= c.start && m_position < c.start + c.duration))) {
@@ -358,6 +372,7 @@ void Editor::paintEffectControls(const Rect& b) {
         int place = -1;     // its place among the added effects of its kind
     };
     auto header = [&](const std::string& id, const std::string& name, const Bar& bar) -> bool {
+        if (file && !bar.fx) return false;  // a file has no place in the frame: only what is put on it
         const bool open = !m_effectsClosed.count(id), chosen = m_effectChosen == id;
         const Rect row{b.x, y, b.w, 26};
         if (bar.fx) m_effectRows.push_back({id, bar.fx, bar.audio, bar.place, y});
@@ -425,10 +440,8 @@ void Editor::paintEffectControls(const Rect& b) {
     const Json& mo = ci.at("motion");
     const Json& keys = ci.at("keyframes");
     auto animated = [&](const char* p) { return keys.at(p).isArray() && keys.at(p).size() > 0; };
-    auto refreshClip = [this, clip] {
-        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                              std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
-        m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");
+    auto refreshClip = [this] {
+        m_clipInfo = readClipInfo();
         if (m_pb) qd_playback_refresh(m_pb);
         m_dirty = true;
     };
@@ -469,7 +482,7 @@ void Editor::paintEffectControls(const Rect& b) {
             }
             edited();
         };
-        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}, {"cropLeft", {0, 0}}, {"cropTop", {0, 0}}, {"cropRight", {0, 0}}, {"cropBottom", {0, 0}}}); }})) {
+        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}, {"antiFlicker", {0, 0}}, {"cropLeft", {0, 0}}, {"cropTop", {0, 0}}, {"cropRight", {0, 0}}, {"cropBottom", {0, 0}}}); }})) {
         const double W2 = m_seqW / 2.0, H2 = m_seqH / 2.0;
         const auto pair = [&](const char* prop) { const auto& a = mo.at(prop).asArray(); return std::array<double, 2>{a[0].asNumber(), a[1].asNumber()}; };
         const auto place = [&](const char* prop, const char* label) {
@@ -552,6 +565,21 @@ void Editor::paintEffectControls(const Rect& b) {
             stopwatchRow(r);
         }
         place("anchor", "Anchor Point");
+        {
+            const double soft = mo.at("antiFlicker").asNumber(0);
+            const bool on = animated("antiFlicker");
+            kfEffect = 0;
+            kfProp = "antiFlicker";
+            kfKinds = &ci.at("keyframeKinds").at("antiFlicker");
+            m_fineValue = true;
+            Row r{"antiFlicker", "Anti-flicker Filter", {{soft, 0, 1, 0.005, [=](double x) { motion("antiFlicker", x, 0, on); }}}};
+            r.keys = &keys.at("antiFlicker");
+            r.toggle = [=] { toggle("antiFlicker", on, soft, 0); };
+            r.addKey = [=] { motion("antiFlicker", soft, 0, true); };
+            if (on || soft != 0) r.reset = [still] { still({{"antiFlicker", {0, 0}}}); };
+            stopwatchRow(r);
+            m_fineValue = false;
+        }
         for (const auto& [prop, label] : {std::pair{"cropLeft", "Crop Left"}, std::pair{"cropTop", "Crop Top"}, std::pair{"cropRight", "Crop Right"}, std::pair{"cropBottom", "Crop Bottom"}}) {
             const double off = mo.at(prop).asNumber();
             const bool on = animated(prop);
@@ -704,7 +732,21 @@ void Editor::paintEffectControls(const Rect& b) {
                 rows[i].label = name.substr(0, name.size() - 2);
                 rows.erase(rows.begin() + std::ptrdiff_t(i) + 1);
             }
+            if (fx.at("type").asString() == "fx.distort.warp_stabilizer") {  // looked at first: how the camera shook
+                if (seen(34)) {
+                    const auto params = fx.at("params").asArray();
+                    const auto done = std::ranges::find_if(params, [](const Json& p) { return p.at("key").asString() == "analysis" && !p.at("value").asString().empty(); }) != params.end();
+                    const bool busy = m_rendering && m_stabilizing == fid;
+                    dialogButton("ec:analyze", {b.x + 40, y + 5, 84, 24}, "Analyze", false, busy ? std::function<void()>() : [this, clip, fid] { analyzeShake(clip, fid); });
+                    dialogButton("ec:analyze:cancel", {b.x + 130, y + 5, 84, 24}, "Cancel", false, busy ? std::function<void()>([this] { cancelWork(); }) : nullptr);
+                    if (busy) text(std::to_string(int(std::lround(m_renderProgress * 100))) + " %", {valueX, y + 10, S::fit(split - 14 - valueX), 14}, 12, C::textMuted);
+                    else if (!done) text("Not analyzed yet", {valueX, y + 10, S::fit(split - 14 - valueX), 14}, 12, C::textMuted);
+                    m_c->fillRect({split, y, 1, 34}, T(kLine));
+                }
+                y += 34;
+            }
             for (const auto& rowRef : rows) {
+                if (rowRef.param && (rowRef.param->at("key").asString() == "analysis" || rowRef.param->at("key").asString() == "looks" || rowRef.param->at("key").asString() == "kerning")) continue;  // not for reading
                 if (!rowRef.param && rowRef.way != 'b') {
                     if (seen(24)) {
                         const bool title = rowRef.way == 'h';
@@ -1290,6 +1332,34 @@ void Editor::paintEffectPoints() {
     m_c->popClip();
 }
 
+void Editor::analyzeShake(qd_id clip, qd_id fx) {
+    if (m_rendering || m_exporting || !m_project) return;
+    m_stabilizing = fx;
+    bool closer = false;
+    const Json info = clipJson(clip);
+    if (info.isObject() && info.at("effects").isArray())
+        for (const Json& e : info.at("effects").asArray())
+            if (std::strtoull(e.at("id").asString().c_str(), nullptr, 10) == fx)
+                for (const Json& p : e.at("params").asArray())
+                    if (p.at("key").asString() == "detailed_analysis") closer = p.at("value").asNumber(0) > 0.5;
+    const auto found = std::make_shared<std::string>();
+    runWork("Warp Stabilizer", info.isObject() ? info.at("name").asString() : "", [this, p = m_project, seq = m_seq, clip, closer, found](const std::function<void(double)>& tell) {
+        struct Told { Editor* ed; const std::function<void(double)>* tell; } told{this, &tell};
+        const auto pass = [](double v, void* user) {
+            const auto* t = static_cast<const Told*>(user);
+            (*t->tell)(v);
+            return t->ed->m_workCancel ? 0 : 1;
+        };
+        *found = qd_stabilize_analyze(p, seq, clip, closer ? 1 : 0, pass, &told);
+        return found->empty() ? std::string(qd_last_error()) : std::string();
+    }, [this, clip, fx, found](const std::string& why) {
+        m_stabilizing = 0;
+        if (!why.empty()) return (void)m_host.ask("Warp Stabilizer", why, 1);
+        qd_effect_set_string(m_project, m_seq, clip, fx, "analysis", found->c_str());
+        edited();
+    });
+}
+
 void Editor::editEffect(qd_id fx, const char* what, int value) {
     if (!m_project || !m_effectClip) return;
     if (qd_clip_effect_edit(m_project, m_seq, m_effectClip, fx, what, value) != 1) {
@@ -1336,13 +1406,24 @@ void Editor::keyframeMenu(const KeyAt& at, double clipStart, int kind, float x, 
                                          item("Hold", "kind:4", kind == 4), item("Ease In", "kind:5", kind == 5), item("Ease Out", "kind:6", kind == 6)};
     std::vector<MenuItem> items{item("Cut", "cut", false), item("Copy", "copy", false), item("Paste", "paste", false, !m_keyCopies.empty()), item("Clear", "clear", false), sep,
                                 item("Select All", "all", false), sep};
-    items.insert(items.end(), kinds.begin(), kinds.end());
+    const Json curve = Json::parse(qd_clip_curve_json(m_project, m_seq, at.clip, at.effect, at.prop.c_str())).value();
+    if (curve.isArray() && curve.size() > 0 && curve.asArray()[0].at("values").size() == 2 && at.prop != "scale") {  // a place: how it goes in time, and through the picture
+        bool bent = false;
+        for (const Json& k : curve.asArray())
+            if (std::fabs(k.at("time").asNumber() - at.time) < 1e-4) bent = k.contains("pathIn");
+        MenuItem time = item("Temporal Interpolation", "", false), space = item("Spatial Interpolation", "", false);
+        time.submenu = space.submenu = true;
+        time.items = kinds;
+        space.items = {item("Linear", "way:0", !bent), item("Bezier", "way:1", false), item("Auto Bezier", "way:2", false), item("Continuous Bezier", "way:3", bent)};
+        items.push_back(std::move(time)), items.push_back(std::move(space));
+    } else items.insert(items.end(), kinds.begin(), kinds.end());
     const std::string c = menu(items, x, y);
     if (c == "copy") return copyKeys();
     if (c == "all") return chooseAllKeys();
     if (c.empty()) return;
     const Step one(*this);
-    if (c.starts_with("kind:")) {
+    if (c.starts_with("way:")) setWayKind(std::stoi(c.substr(4))), edited();
+    else if (c.starts_with("kind:")) {
         bool any = false;
         for (const KeyAt& k : m_chosenKeys) any |= qd_keyframe_set_kind(m_project, m_seq, k.clip, k.effect, k.prop.c_str(), k.time, std::stoi(c.substr(5))) == 1;
         if (any) edited();

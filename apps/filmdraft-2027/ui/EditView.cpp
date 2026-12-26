@@ -17,9 +17,19 @@ using E = pointer::Edit;
 void Editor::paintClipFrame(const Rect& r, const ClipView* c, double local, const std::string& said, bool lit) {
     m_c->fillRect(r, C::black);
     if (c && !c->media.empty() && c->track < m_tracks.size() && m_tracks[c->track].video) {
-        if (!m_stills) m_stills.reset(qd_stills_new(256));
         const double speed = std::fabs(c->speed) < 1e-9 ? 1 : std::fabs(c->speed);
         const double at = std::max(0.0, c->reverse ? c->sourceIn + (c->duration - local) * speed : c->sourceIn + local * speed);
+        paintSourceFrame(r, c, at, said);
+    } else if (c) {
+        ownText(c->name, {r.x + 8, r.y + r.h / 2 - 7, r.w - 16, 14}, 12, C::textMuted, 400, 1);
+    }
+    if (lit) m_c->strokeRoundRect(r, 0, 1.5f, T(C::accent));
+}
+
+// The picture of a clip's file at `at` seconds of the file.
+void Editor::paintSourceFrame(const Rect& r, const ClipView* c, double at, const std::string& said) {
+    {
+        if (!m_stills) m_stills.reset(qd_stills_new(256));
         const std::uint8_t* px = nullptr;
         int w = 0, h = 0;
         const int high = std::clamp(int(std::ceil(r.h * m_c->scale().factor() / 90)) * 90, 90, 720);
@@ -30,13 +40,22 @@ void Editor::paintClipFrame(const Rect& r, const ClipView* c, double local, cons
             m_c->drawImage(px, w, h, w * 4, {r.x + (r.w - float(w) * k) / 2, r.y + (r.h - float(h) * k) / 2, float(w) * k, float(h) * k}, "edit:" + said,
                            std::uint64_t(std::llround(at * 1e4)) * 31 + std::uint64_t(got) + std::hash<std::string>{}(c->media));
         }
-    } else if (c) {
-        ownText(c->name, {r.x + 8, r.y + r.h / 2 - 7, r.w - 16, 14}, 12, C::textMuted, 400, 1);
     }
-    if (lit) m_c->strokeRoundRect(r, 0, 1.5f, T(C::accent));
 }
 
 bool Editor::paintEditView(const Rect& pic) {
+    if (m_rampSeen && !m_rampSeen->clip.media.empty()) {  // a ramp is pulled: the frame it begins with and the one it ends with
+        const RampSeen& s = *m_rampSeen;
+        m_c->fillRect(pic, T(C::pasteboard));
+        const float gap = 8, w = std::min((pic.w - 3 * gap) / 2, (pic.h - 40) * 16 / 9), h = w * 9 / 16, x0 = pic.x + (pic.w - 2 * w - gap) / 2, y0 = pic.y + (pic.h - h - 24) / 2;
+        for (const bool end : {false, true}) {
+            const Rect r{end ? x0 + w + gap : x0, y0, w, h};
+            m_c->fillRect(r, C::black);
+            paintSourceFrame(r, &s.clip, std::max(0.0, end ? s.to : s.from), end ? "r" : "l");
+            text(shownTime(std::max(0.0, end ? s.to : s.from), m_fps), {r.x, r.bottom() + 5, r.w, 14}, 11.5f, C::text, 400, 1, true);
+        }
+        return true;
+    }
     const Gesture& g = m_gesture;
     if (!g.on || !g.moved || g.box || g.edit == E::Move || g.edit == E::None || g.edit == E::Cut || !prefBool("Trim", "Show trim view in Program monitor while trimming", true)) return false;
     const ClipView& c = g.clip;

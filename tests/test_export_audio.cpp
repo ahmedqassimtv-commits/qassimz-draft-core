@@ -120,6 +120,13 @@ AUTEST(export_audio_every_offered_format_writes_a_file_a_reader_opens) {
             AUCHECK(pcm.ok() && pcm.value().peak() > 0.1f);
         }
         AUCHECK(fs::file_size(path, ec) > 1000);  // a real file, not an empty container
+        for (const ExportAudioOption& o : f.audioOptions) {  // each fineness it offers
+            fs::remove(path, ec);
+            eo.encode.audioCodec = o.codec;
+            AUCHECK(r.exportSequence(*sound.seq, path, eo).ok());
+            auto reader = openMediaReader(path);
+            AUCHECK(reader && reader.value()->info().audioCodec == o.codec && reader.value()->audio(Rational(0), 4800, AudioFormat{48000, 2}).value().peak() > 0.1f);
+        }
         fs::remove(path, ec);
     }
     AUCHECK(written > 0);

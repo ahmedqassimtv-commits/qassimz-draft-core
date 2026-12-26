@@ -505,6 +505,9 @@ void Editor::loadPrefs() {
     }
     for (const auto& [label, to] : {std::pair{"Picture tracks' height", &m_videoHeight}, std::pair{"Sound tracks' height", &m_audioHeight}})
         if (const Json& h = m_prefs.at(prefKey("Timeline view", label)); h.isNumber()) *to = std::clamp(float(h.asNumber()), 0.6f, 6.f);
+    m_trackHeights.clear();
+    if (const Json& own = m_prefs.at(prefKey("Timeline view", "Tracks by themselves")); own.isObject())
+        for (const auto& [id, h] : own.asObject()) m_trackHeights[std::strtoull(id.c_str(), nullptr, 10)] = std::clamp(float(h.asNumber(1)), 0.6f, 6.f);
     applyInterfaceFonts();
     applyLabels();
     applyAccent();
@@ -514,6 +517,10 @@ void Editor::loadPrefs() {
 void Editor::keepTrackHeights() {
     m_prefs[prefKey("Timeline view", "Picture tracks' height")] = double(m_videoHeight);
     m_prefs[prefKey("Timeline view", "Sound tracks' height")] = double(m_audioHeight);
+    Json own = Json::object();
+    if (m_trackHeights.size() > 400) m_trackHeights.clear();  // of projects long gone
+    for (const auto& [id, h] : m_trackHeights) own[std::to_string(id)] = double(h);
+    m_prefs[prefKey("Timeline view", "Tracks by themselves")] = std::move(own);
     savePrefs();
 }
 

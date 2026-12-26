@@ -409,6 +409,7 @@ void Editor::paintPictureHands() {
         m_c->fillRect({float(at[0]) - half, float(at[1]) - half, half * 2, half * 2}, hot(id) ? line : C::white);
         put(at, 8, id, i < 4 ? Cursor::Move : (i % 2 == 1) != turnedOver ? Cursor::SizeWE : Cursor::SizeNS, [this, i](const Mouse& m) { pullPictureSide(i, m); });
     }
+    paintWay(*held);
     paintKnots(*held);
     {  // the place it turns and grows about
         const float x = float(held->pivot[0]), y = float(held->pivot[1]);
@@ -433,6 +434,113 @@ void Editor::paintPictureHands() {
             });
     }
     m_c->popClip();
+}
+
+// ---------------------------------------------------------------- the way of what moves
+// The position of what is held, where it has keyframes: a dot for every frame - close together where it is slow -, a square for
+// every keyframe, and the handles of the one that was pressed last. All of it can be pulled.
+void Editor::paintWay(const PictureHold& h) {
+    const qd_id node = h.node.isObject() ? idOf(h.node.at("id")) : 0;
+    const auto parsed = Json::parse(qd_clip_curve_json(m_project, m_seq, h.clip, node, "position"));
+    if (!parsed || !parsed.value().isArray() || parsed.value().size() < 2) return;
+    const Way way{h.way};
+    const double view = double(m_picture.w) / std::max(1, m_seqW);
+    const auto seen = [this, way, view, node](P at) { return node ? way.to(at) : P{m_picture.x + (m_seqW / 2.0 + at[0]) * view, m_picture.y + (m_seqH / 2.0 + at[1]) * view}; };
+    const Color line = T(C::accent), under = rgba(0x000000A0);
+    std::vector<double> xy(2 * 4096);
+    const int n = std::min(4096, qd_clip_way(m_project, m_seq, h.clip, node, "position", 1 / std::max(1.0, m_fps), xy.data(), 4096));
+    std::vector<Canvas::Point> run;
+    for (int i = 0; i < n; ++i) {
+        const P at = seen({xy[std::size_t(i) * 2], xy[std::size_t(i) * 2 + 1]});
+        run.push_back({float(at[0]), float(at[1])});
+    }
+    if (run.size() > 1) m_c->polyline(run, 1, Color{(line.rgba & 0xFFFFFF00u) | 0x70u});
+    P last{-1e9, -1e9};
+    for (const auto& q : run) {
+        if (std::hypot(q.x - last[0], q.y - last[1]) < 2.5) continue;  // nearer they would only be a line
+        last = {q.x, q.y};
+        m_c->fillRoundRect({q.x - 1.5f, q.y - 1.5f, 3, 3}, 1.5f, line);
+    }
+    struct Stop { double time; P at, in, out; };
+    std::vector<Stop> stops;
+    for (const Json& k : parsed.value().asArray()) {
+        const auto two = [&](const char* key) { return k.contains(key) ? P{k.at(key).asArray()[0].asNumber(), k.at(key).asArray()[1].asNumber()} : P{0, 0}; };
+        stops.push_back({k.at("time").asNumber(), {k.at("values").asArray()[0].asNumber(), k.at("values").asArray()[1].asNumber()}, two("pathIn"), two("pathOut")});
+    }
+    const double start = h.info.at("start").asNumber();
+    const auto grip = [&](P at, const std::string& id, bool round, float size) {
+        const float half = hot(id) ? size + 1 : size, x = float(at[0]), y = float(at[1]);
+        m_c->fillRoundRect({x - half - 1, y - half - 1, half * 2 + 2, half * 2 + 2}, round ? half + 1 : 1, under);
+        m_c->fillRoundRect({x - half, y - half, half * 2, half * 2}, round ? half : 1, hot(id) ? Color(C::white) : line);
+    };
+    // A pull in the window, in the units of the position.
+    const auto units = [way, view, node](P by) { return node ? way.from(by) - way.from({0, 0}) : by * (1 / std::max(1e-9, view)); };
+    for (std::size_t i = 0; i < stops.size(); ++i) {
+        const Stop& s = stops[i];
+        const P at = seen(s.at);
+        if (i == m_wayStop)
+            for (const bool in : {true, false}) {
+                const P to = in ? s.in : s.out;
+                if (length(to) < 0.5) continue;
+                const P end = seen(s.at + to);
+                const std::string id = in ? "pgm:way-in" : "pgm:way-out";
+                m_c->polyline({{float(at[0]), float(at[1])}, {float(end[0]), float(end[1])}}, 1, line);
+                grip(end, id, true, 3);
+                hit({float(end[0]) - 7, float(end[1]) - 7, 14, 14}, id, Cursor::Cross).down = [this, h, node, s, in, units](const Mouse& m) {
+                    startDrag([this, h, node, s, in, units, from = P{m.x, m.y}](const Mouse& mm) {
+                        P a = s.in, b = s.out;
+                        P& mine = in ? a : b;
+                        P& other = in ? b : a;
+                        mine = mine + units(P{mm.x, mm.y} - from);
+                        if (!(mm.mods & ModAlt)) other = mine * (-(length(other) > 0.5 ? length(other) : length(mine)) / std::max(1e-9, length(mine)));  // one line through it; Alt: a corner
+                        qd_keyframe_path(m_project, m_seq, h.clip, node, "position", s.time, a.data(), b.data());
+                        heldChanged();
+                    }, [this](const Mouse&) { edited(); }, Cursor::Cross);
+                };
+            }
+        const std::string id = "pgm:way" + std::to_string(i);
+        grip(at, id, false, 3.5f);
+        auto& hh = hit({float(at[0]) - 8, float(at[1]) - 8, 16, 16}, id, Cursor::Move);
+        hh.down = [this, h, node, s, i, units](const Mouse& m) {
+            m_wayStop = i;
+            startDrag([this, h, node, s, units, from = P{m.x, m.y}](const Mouse& mm) {
+                P by = P{mm.x, mm.y} - from;
+                if (mm.mods & ModShift) by[std::fabs(by[0]) > std::fabs(by[1]) ? 1 : 0] = 0;
+                const P to = s.at + units(by);
+                if (node) qd_effect_set(m_project, m_seq, h.clip, node, "position", to.data(), 2, s.time);
+                else qd_clip_set_motion(m_project, m_seq, h.clip, "position", to[0], to[1], s.time, 0);
+                heldChanged();
+            }, [this](const Mouse&) { edited(); }, Cursor::Move);
+        };
+        hh.dbl = [this, start, s](const Mouse&) { seek(start + s.time); };  // to its time
+        hh.right = [this, h, node, s, start, i](const Mouse& m) {
+            m_wayStop = i;
+            m_chosenKeys = {{h.clip, node, "position", s.time}};
+            keyframeMenu(m_chosenKeys.front(), start, 0, m.x, m.y);
+        };
+    }
+}
+
+// Spatial Interpolation of the chosen keyframes of a place. 0 straight; 1 a corner whose two handles are apart; 2 smooth, by its
+// neighbours; 3 smooth, by hand.
+void Editor::setWayKind(int kind) {
+    for (const KeyAt& k : m_chosenKeys) {
+        const auto parsed = Json::parse(qd_clip_curve_json(m_project, m_seq, k.clip, k.effect, k.prop.c_str()));
+        if (!parsed || !parsed.value().isArray()) continue;
+        const auto& all = parsed.value().asArray();
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (std::fabs(all[i].at("time").asNumber() - k.time) > 0.25 / std::max(1.0, m_fps) || all[i].at("values").size() != 2) continue;
+            const auto at = [&](std::size_t j) { return P{all[j].at("values").asArray()[0].asNumber(), all[j].at("values").asArray()[1].asNumber()}; };
+            const P here = at(i), a = i ? at(i - 1) : here, b = i + 1 < all.size() ? at(i + 1) : here;
+            P in{0, 0}, out{0, 0};
+            if (kind) {
+                const P along = b - a;
+                const double whole = std::max(1e-9, length(along));
+                in = along * (-length(here - a) / whole / 3), out = along * (length(b - here) / whole / 3);
+            }
+            if (qd_keyframe_path(m_project, m_seq, k.clip, k.effect, k.prop.c_str(), k.time, in.data(), out.data()) == 1) m_wayStop = i;
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the points of a drawn outline

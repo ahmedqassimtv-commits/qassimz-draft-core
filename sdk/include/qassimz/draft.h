@@ -362,7 +362,14 @@ QD_API int qd_keyframe_move(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
 /* The curve from the keyframe at `time` to the next: the handles x1, y1, x2, y2 of (0,0) (x1,y1) (x2,y2) (1,1), of the time
  * and the change between the two. */
 QD_API int qd_keyframe_ease(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, const double ease[4]);
-/* Every keyframe of a property: [{"time", "values": [...], "kind", "ease": [x1, y1, x2, y2]}]. */
+/* The way a place goes through the picture at the keyframe at `time`: handles from its value, into it and out of it; all zero:
+ * straight. Along a curve it goes at the pace the easing gives, by the curve's length. */
+QD_API int qd_keyframe_path(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, const double in[2], const double out[2]);
+/* Where a place is every `step` seconds from its first keyframe to its last, x and y of each: how many there are, the first
+ * `room` of them written to `xy` (NULL: none). 0: it does not move. */
+QD_API int qd_clip_way(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double step, double* xy, int room);
+/* Every keyframe of a property: [{"time", "values": [...], "kind", "ease": [x1, y1, x2, y2]}], and "pathIn", "pathOut" where a
+ * place goes along a curve. */
 QD_API const char* qd_clip_curve_json(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
@@ -441,6 +448,14 @@ QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect
 /* Where the letters of a text lie in the frame at `time` (the sequence's), as {left, top, right, bottom} in the sequence's
  * pixels: what aligning a title needs. 1, or 0 when the effect draws no such thing or has nothing written in it. */
 QD_API int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double box[4]);
+/* The effects of a whole file, seen wherever the file is used: the id of a clip that holds them, for every function that takes a
+ * clip's effects (with any sequence of the project). It lies from 0 to the end of the file, so its times are the file's. */
+QD_API qd_id qd_media_source_effects(qd_project* p, const char* path);
+/* Warp Stabilizer's analysis: how the camera shook over the part of the file a clip shows and a second to each side of it.
+ * Takes its time: call it from a thread of its own; progress returns 0 to stop, and then nothing comes back. The text goes to
+ * the effect's "analysis" (qd_effect_set_string); it is counted on the file's own frames, so trims and cuts leave it right.
+ * "" with qd_last_error() when it failed. */
+QD_API const char* qd_stabilize_analyze(qd_project* p, qd_id seq, qd_id clip, int detailed, int (*progress)(double done, void* user), void* user);
 /* Where the letters of a text stand in the frame at `time`: how many places there are - one for each code point ('\n' counted,
  * '\r' not) and one for its end -, the first `room` of them written to `out`, eight numbers each: the side of the letter reading
  * comes to first (x and y of its top, then of its bottom) and the other side the same. 0: nothing is written there. */
@@ -715,6 +730,10 @@ QD_API const char* qd_panel_json(qd_project* p);
  * "duration" is the part's. edit: its ends and name; whole 1 makes it the whole file again. One undo step each. */
 QD_API qd_id qd_subclip_add(qd_project* p, const char* path, const char* name, double in, double out);
 QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double in, double out, int whole);
+/* Restrict Trims to Subclip ("held"): clips made of the item are told so with qd_clips_keep_within - in and out in seconds of
+ * the file, out 0 = free again - and then their edges go no further. */
+QD_API int qd_subclip_hold(qd_project* p, qd_id item, int on);
+QD_API int qd_clips_keep_within(qd_project* p, qd_id seq, const qd_id* clips, int count, double in, double out);
 /* Make Offline (offline 1) and back (0): the files are not read although they may be there; clips keep everything done to
  * them. qd_media_relink brings a file back too. One undo step. */
 QD_API int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int offline);

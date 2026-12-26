@@ -79,25 +79,33 @@ const std::vector<Whole>& wholes(int kind) {
 }  // namespace
 
 void Editor::paintEssentialSound(const Rect& all) {
-    if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
-        text("Select an audio clip", {all.x, all.y + 80, all.w, 16}, 12, C::textOff, 400, 1);
-        return;
-    }
-    const qd_id clip = idOf(m_clipInfo.at("id"));
-    std::size_t at = m_tracks.size();
+    // The sound clips among what is chosen, the picture a clip is linked to left out. The panel shows the first of them, and
+    // what is set is set for all.
+    std::vector<std::pair<qd_id, qd_id>> heard;  // clip, track
     bool enabled = true;
-    for (const ClipView& c : m_clips)
-        if (c.id == clip) at = c.track, enabled = c.enabled;
-    if (at >= m_tracks.size()) return;
-    if (m_tracks[at].video) {
+    double earliest = 1e300;
+    for (const ClipView& c : m_clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].video) continue;
+        heard.emplace_back(c.id, m_tracks[c.track].id);
+        if (c.start < earliest) earliest = c.start, enabled = c.enabled, std::swap(heard.front(), heard.back());
+    }
+    if (!heard.empty()) m_soundInfo = m_clipInfo.isObject() && idOf(m_clipInfo.at("id")) == heard.front().first ? m_clipInfo : clipJson(heard.front().first);
+    if (heard.empty() || !m_soundInfo.isObject()) {
         text("Select an audio clip", {all.x, all.y + 80, all.w, 16}, 12, C::textOff, 400, 1);
         return;
     }
-    const qd_id track = m_tracks[at].id;
-    const int kind = std::clamp(int(m_clipInfo.at("soundKind").asNumber(None)), int(None), int(Ambience));
-    const auto say = [this, clip](int what) {
-        return [this, clip, what](const Mouse&) {
-            qd_clip_set_sound_kind(m_project, m_seq, clip, what);
+    const qd_id clip = heard.front().first;
+    const auto again = [this, clip] {
+        reloadClip();
+        m_soundInfo = clipJson(clip);
+    };
+    const int kind = std::clamp(int(m_soundInfo.at("soundKind").asNumber(None)), int(None), int(Ambience));
+    const auto say = [this, heard](int what) {
+        return [this, heard, what](const Mouse&) {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) qd_clip_set_sound_kind(m_project, m_seq, id, what);
+            }
             edited();
         };
     };
@@ -108,7 +116,7 @@ void Editor::paintEssentialSound(const Rect& all) {
     m_c->pushClip(all);
     const Rect b{all.x, all.y - m_soundPanelScroll, all.w - 8, all.h};
     float y = b.y + 8;
-    ownText(m_clipInfo.at("name").asString(), {b.x + 10, y, b.w - 20, 14}, 12, C::textStrong, 600);
+    ownText(heard.size() > 1 ? std::to_string(heard.size()) + " " + shownText("clips") : m_soundInfo.at("name").asString(), {b.x + 10, y, b.w - 20, 14}, 12, C::textStrong, 600);
     y += 24;
 
     if (kind == None) {  // it is not said what it is yet: that comes first
@@ -145,9 +153,10 @@ void Editor::paintEssentialSound(const Rect& all) {
         bool on = false;
         std::map<std::string, double> set;
     };
-    const auto look = [this](const std::string& type) {
+    const auto lookIn = [](const Json& info, const std::string& type) {
         Now n;
-        for (const Json& e : m_clipInfo.at("audioEffects").asArray())
+        if (!info.isObject()) return n;
+        for (const Json& e : info.at("audioEffects").asArray())
             if (e.at("type").asString() == type) {
                 n.id = idOf(e.at("id"));
                 n.on = e.at("enabled").asBool();
@@ -156,19 +165,24 @@ void Editor::paintEssentialSound(const Rect& all) {
             }
         return n;
     };
+    const auto look = [this, lookIn](const std::string& type) { return lookIn(m_soundInfo, type); };
     // Turns an effect on - put on the clip when it is not there - and gives it these settings.
-    const auto give = [this, clip, track, look](const std::string& type, const Values& set) {
-        Now n = look(type);
-        if (!n.id) n.id = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str());
-        else if (!n.on) qd_clip_effect_edit(m_project, m_seq, clip, n.id, "enable", 1);
-        for (const auto& [key, v] : set)
-            if (n.id && (!n.set.count(key) || std::fabs(n.set[key] - v) > 1e-6)) qd_audio_effect_set(m_project, m_seq, track, clip, n.id, key, v, -1);
-        reloadClip();
+    const auto give = [this, heard, lookIn, again](const std::string& type, const Values& set) {
+        for (const auto& [id, track] : heard) {
+            Now n = lookIn(heard.size() == 1 ? m_soundInfo : clipJson(id), type);
+            if (!n.id) n.id = qd_audio_effect_add(m_project, m_seq, track, id, type.c_str());
+            else if (!n.on) qd_clip_effect_edit(m_project, m_seq, id, n.id, "enable", 1);
+            for (const auto& [key, v] : set)
+                if (n.id && (!n.set.count(key) || std::fabs(n.set[key] - v) > 1e-6)) qd_audio_effect_set(m_project, m_seq, track, id, n.id, key, v, -1);
+        }
+        again();
     };
-    const auto off = [this, clip, look](const std::string& type) {
-        if (const Now n = look(type); n.id && n.on) qd_clip_effect_edit(m_project, m_seq, clip, n.id, "enable", 0);
-        reloadClip();
+    const auto turn = [this, heard, lookIn, again](const std::string& type, bool on) {  // one that is there, off or on
+        for (const auto& [id, track] : heard)
+            if (const Now n = lookIn(heard.size() == 1 ? m_soundInfo : clipJson(id), type); n.id && n.on != on) qd_clip_effect_edit(m_project, m_seq, id, n.id, "enable", on);
+        again();
     };
+    const auto off = [turn](const std::string& type) { turn(type, false); };
     const auto step = [this](std::function<void()> act) {
         return [this, act = std::move(act)] {
             {
@@ -202,10 +216,8 @@ void Editor::paintEssentialSound(const Rect& all) {
                 any = any || n.on;
                 there = there || n.id;
             }
-            toggle(id + ":on", b.right() - 38, y + 17, any, there ? step([this, clip, types, look, any] {
-                for (const char* t : types)
-                    if (const Now n = look(t); n.id && n.on == any) qd_clip_effect_edit(m_project, m_seq, clip, n.id, "enable", any ? 0 : 1);
-                reloadClip();
+            toggle(id + ":on", b.right() - 38, y + 17, any, there ? step([types, turn, any] {
+                for (const char* t : types) turn(t, !any);
             }) : std::function<void()>([this, name = std::string(name)] { m_soundFolded.erase(name); }));
         }
         y += 34;
@@ -354,17 +366,23 @@ void Editor::paintEssentialSound(const Rect& all) {
     if (part("Loudness", {})) {
         char s[64];
         std::snprintf(s, sizeof s, "%.0f LUFS", kLoudness[kind]);
-        dialogButton("es:match", {b.x + 26, y, 96, 24}, "Auto-Match", true, [this, clip, kind] {
-            const double start = m_clipInfo.at("start").asNumber(), dur = m_clipInfo.at("duration").asNumber();
-            qd_loudness l{};
-            if (qd_sequence_measure_loudness(m_project, m_seq, start, start + dur, &l) != 1 || l.integrated < -70) {
-                m_host.ask("Loudness", "The clip's loudness could not be measured.", 1);
-                return;
+        dialogButton("es:match", {b.x + 26, y, 96, 24}, "Auto-Match", true, [this, heard, kind, again] {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) {
+                    const auto c = std::ranges::find(m_clips, id, &ClipView::id);
+                    if (c == m_clips.end()) continue;
+                    qd_loudness l{};
+                    if (qd_sequence_measure_loudness(m_project, m_seq, c->start, c->start + c->duration, &l) != 1 || l.integrated < -70) {
+                        m_host.ask("Loudness", "The clip's loudness could not be measured.", 1);
+                        break;
+                    }
+                    const double was = c->volumeDb, gain = std::clamp(was + (kLoudness[kind] - l.integrated), -40.0, 15.0);
+                    addVolume(id, gain - was);
+                    m_matched[id] = kLoudness[kind];
+                }
             }
-            const double was = m_clipInfo.at("volumeDb").asNumber(), gain = std::clamp(was + (kLoudness[kind] - l.integrated), -40.0, 15.0);
-            addVolume(clip, gain - was);
-            m_matched[clip] = kLoudness[kind];
-            reloadClip();
+            again();
             edited();
         });
         text(m_matched.count(clip) ? shownText("Matched to") + " " + s : shownText("Target") + " " + s, {b.x + 132, y + 5, b.w - 140, 14}, 11.5f, C::textMuted);
@@ -410,16 +428,16 @@ void Editor::paintEssentialSound(const Rect& all) {
         y += 4;
     }
     if (kind == Effects && part("Pan", {})) {
-        const double pan = m_clipInfo.at("pan").asNumber();
+        const double pan = m_soundInfo.at("pan").asNumber();
         text("Position", {b.x + 26, y + 1, 90, 14}, 12, C::textMuted);
         const float t = float(std::clamp((pan + 1) / 2, 0.0, 1.0)), cy = y + 8;
         sliderMark("es:pan", sliderX, sliderX + sliderW, cy, t);
         const int v = int(std::lround(pan * 100));
         text(v == 0 ? std::string("0") : (v < 0 ? "L " : "R ") + std::to_string(std::abs(v)), {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, C::accent, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, "es:pan", Cursor::Hand);
-        const auto put = [this, clip](double p) {
-            qd_clip_set_pan(m_project, m_seq, clip, std::fabs(p) < 0.03 ? 0 : p);
-            reloadClip();
+        const auto put = [this, heard, again](double p) {
+            for (const auto& [id, track] : heard) qd_clip_set_pan(m_project, m_seq, id, std::fabs(p) < 0.03 ? 0 : p);
+            again();
         };
         h.down = [this, put, x = sliderX, w = sliderW](const Mouse& m) {
             const auto set = [put, x, w](const Mouse& mm) { put(std::clamp((mm.x - x) / w, 0.f, 1.f) * 2 - 1); };
@@ -438,7 +456,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         y += 38;
     }
     if (part("Clip Volume", {})) {
-        const double db = m_clipInfo.at("volumeDb").asNumber();
+        const double db = m_soundInfo.at("volumeDb").asNumber();
         text("Level", {b.x + 26, y + 1, 90, 14}, 12, C::textMuted);
         const auto along = [](double v) { return std::clamp((v + 40) / 55, 0.0, 1.0); };
         const float t = float(along(db)), cy = y + 8;
@@ -448,23 +466,29 @@ void Editor::paintEssentialSound(const Rect& all) {
         std::snprintf(s, sizeof s, "%.1f dB", std::fabs(db) < 0.05 ? 0.0 : db);
         text(s, {sliderX + sliderW + 4, y + 1, 62, 14}, 11.5f, C::accent, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, "es:level", Cursor::Hand);
-        h.down = [this, clip, x = sliderX, w = sliderW](const Mouse& m) {
-            const auto set = [this, clip, x, w](const Mouse& mm) {
+        h.down = [this, heard, again, x = sliderX, w = sliderW](const Mouse& m) {
+            const auto set = [this, heard, again, x, w](const Mouse& mm) {
                 const double v = -40 + std::clamp((mm.x - x) / w, 0.f, 1.f) * 55;
-                setVolumeHere(clip, std::fabs(v) < 0.6 ? 0 : v);
-                reloadClip();
+                for (const auto& [id, track] : heard) setVolumeHere(id, std::fabs(v) < 0.6 ? 0 : v);
+                again();
             };
             startDrag(set, [this](const Mouse&) { edited(); }, Cursor::Hand);
             set(m);
         };
-        h.dbl = [this, clip](const Mouse&) {
-            setVolumeHere(clip, 0);
+        h.dbl = [this, heard](const Mouse&) {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) setVolumeHere(id, 0);
+            }
             edited();
         };
         y += 26;
         bool muted = !enabled;
-        checkBox("es:mute", b.x + 26, y, muted, "Mute", true, [this, clip](bool now) {
-            qd_clip_set_enabled(m_project, m_seq, clip, now ? 0 : 1);
+        checkBox("es:mute", b.x + 26, y, muted, "Mute", true, [this, heard](bool now) {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) qd_clip_set_enabled(m_project, m_seq, id, now ? 0 : 1);
+            }
             edited();
         });
         y += 30;

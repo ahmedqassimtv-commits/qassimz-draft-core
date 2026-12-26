@@ -252,6 +252,27 @@ void Editor::saveWorkspace() {
     writeOwned(dir / (m_workspaceName + ".json"), m_workspace.dump(1), "the workspace");
 }
 
+Json Editor::readClipInfo() {
+    if (m_selected.empty() || !m_project) return {};
+    const auto get = [this](qd_id clip, double at) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":" + std::to_string(at) + "}}";
+        return parse(qd_bridge_call(m_project, q.c_str(), "project.read")).at("result");
+    };
+    Json own = get(*m_selected.begin(), m_position);
+    if (m_fileOf != *m_selected.begin()) m_fileOf = 0;
+    if (!m_fileOf || !own.isObject() || own.at("kind").asString() != "media") return own;
+    const qd_id holder = qd_media_source_effects(m_project, own.at("media").asString().c_str());
+    if (!holder) return own;
+    const double speed = std::max(1e-6, std::fabs(own.at("speed").asNumber(1))), from = own.at("start").asNumber() - own.at("sourceIn").asNumber() / speed;
+    Json file = get(holder, std::max(0.0, m_position - from));
+    if (!file.isObject()) return own;
+    file["start"] = from;  // so that the playhead stands where the file is
+    file["motion"] = own.at("motion");
+    file["sourceKind"] = own.at("kind");
+    file["ofFile"] = true;
+    return file;
+}
+
 void Editor::switchWorkspace(const std::string& name) {
     saveWorkspace();
     m_glide.forget();
@@ -504,6 +525,7 @@ void Editor::refresh() {
     std::vector<TrackView> before = m_tracks;
     m_tracks.clear();
     m_clips.clear();
+    m_index.fontless.clear();
     const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\"}}";
     const Json tl = parse(qd_bridge_call(m_project, req.c_str(), "project.read")).at("result");
     auto take = [&](const Json& arr, bool video) {
@@ -539,6 +561,7 @@ void Editor::refresh() {
                 v.start = c.at("start").asNumber();
                 v.duration = c.at("duration").asNumber();
                 v.sourceIn = c.at("sourceIn").asNumber();
+                v.keepIn = c.at("keepIn").asNumber(0), v.keepOut = c.at("keepOut").asNumber(0);
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
@@ -605,6 +628,7 @@ void Editor::refresh() {
         m.label = int(it.at("label").asInt());
         m.bin = idOf(it.at("bin"));
         m.sub = it.at("subclip").asBool();
+        m.held = it.at("held").asBool(false);
         m.in = it.at("in").asNumber(0);
         m.x = float(it.at("x").asNumber(-1));
         m.y = float(it.at("y").asNumber(-1));
@@ -632,11 +656,7 @@ void Editor::refresh() {
     if (mk.isArray())
         for (const auto& m : mk.asArray()) m_markers.push_back(m);
     m_clipInfo = Json();
-    if (m_selected.size() >= 1) {
-        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) +
-                               "\",\"clip\":\"" + std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
-        m_clipInfo = parse(qd_bridge_call(m_project, q.c_str(), "project.read")).at("result");
-    }
+    if (m_selected.size() >= 1) m_clipInfo = readClipInfo();
     ++m_uiRevision;
     m_renderBar.clear();
     m_renderBarRev = ~0ULL;
@@ -959,6 +979,8 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
     bool start = false;
     {
         std::lock_guard lock(m_sandboxLock);
+        m_ingest = ingestWay();
+        m_ingestTo = u8str((m_projectPath.empty() ? u8path(m_host.documentsDir()) / "FilmDraft Pro" : u8path(m_projectPath).parent_path()) / "Media");
         m_sandboxPending.insert(m_sandboxPending.end(), paths.begin(), paths.end());
         m_sandboxTotal += paths.size();
         m_sandboxBusy = true;
@@ -989,6 +1011,17 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
             sv.path = p;
             sv.verdict = v;
             sv.reason = f.reason ? f.reason : "";
+            int way = 0;
+            std::string to;
+            {
+                std::lock_guard lock(m_sandboxLock);
+                way = m_ingest, to = m_ingestTo;
+            }
+            if (way && (v == QD_SANDBOX_OK || v == QD_SANDBOX_UNSUPPORTED || v == QD_SANDBOX_UNAVAILABLE)) {
+                std::string why;
+                sv.path = ingested(p, way, to, why);
+                if (!why.empty()) sv.path = p, sv.verdict = QD_SANDBOX_REJECTED, sv.reason = why;
+            }
             {
                 std::lock_guard lock(m_sandboxLock);
                 m_sandboxDone.push_back(std::move(sv));
@@ -1236,6 +1269,7 @@ void Editor::openInSource(int index) {
         }
         s.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
         s.base = m.sub ? m.in : 0;
+        s.held = m.sub && m.held;
         if (m.assumedFps > 0) s.duration = m.duration;  // Interpret Footage: as the project reads it
         s.fps = m.assumedFps > 0 ? m.assumedFps : info.fps > 0 ? info.fps : 25;
         s.hasVideo = info.has_video != 0;
@@ -1319,6 +1353,7 @@ void Editor::edit(bool insert) {
                                              m_src.hasAudio ? a : 0, ids, 8);
     if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + lastError(), 1);
     else {
+        if (m_src.held) qd_clips_keep_within(m_project, m_seq, ids, n, m_src.base, m_src.base + m_src.duration);
         m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
         if (prefBool("Timeline", kFocusEdits, false)) m_focus = "timeline", m_sourceActive = false;
     }
@@ -1733,6 +1768,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Mute Monitors") return m_quiet;
     if (cmd == "Comparison View" || cmd == "compare") return m_compare.on;
     if (cmd.starts_with("more:")) return moreChecked(cmd);
     if (cmd.starts_with("opt:")) return option(cmd.substr(4));

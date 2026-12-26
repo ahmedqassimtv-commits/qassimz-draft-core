@@ -72,9 +72,7 @@ qd_id Editor::clipEffect(const std::string& type, bool create) {
 
 void Editor::reloadClip() {
     if (m_selected.empty() || !m_project) return;
-    const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                          std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
-    m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");
+    m_clipInfo = readClipInfo();
     if (m_pb) qd_playback_refresh(m_pb);
     m_scopeKey = -1;  // the scopes follow the control while it is dragged, not only when it is let go
     m_dirty = true;

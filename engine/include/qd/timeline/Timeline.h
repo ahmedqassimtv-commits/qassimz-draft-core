@@ -36,10 +36,12 @@ struct ClipMotion {
     AnimatedProperty<float> opacity{1.0f};
     // What is taken off each side of the source, percent of it: left, top, right, bottom. After the effects, before the place.
     std::array<AnimatedProperty<float>, 4> crop{AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}};
+    AnimatedProperty<float> antiFlicker{0.0f};  // 0..1: lines one pixel thin are softened up and down, so they do not blink as they move
     static constexpr std::array<const char*, 4> kCropNames{"cropLeft", "cropTop", "cropRight", "cropBottom"};
     bool cropped(Time at) const { return std::ranges::any_of(crop, [at](const auto& c) { return c.valueAt(at) > 0; }); }
-    // The side a name means, or nullptr.
+    // The side a name means, or nullptr; the softening goes with them.
     AnimatedProperty<float>* cropSide(std::string_view name) {
+        if (name == "antiFlicker") return &antiFlicker;
         const auto it = std::ranges::find(kCropNames, name);
         return it == kCropNames.end() ? nullptr : &crop[std::size_t(it - kCropNames.begin())];
     }
@@ -132,6 +134,7 @@ public:
     Time start;      // timeline position
     Time duration;   // length on the timeline
     Time sourceIn;   // media time that plays at `start`
+    Time keepIn, keepOut;  // Restrict Trims to Subclip: the part of the media its edges stay in; keepOut 0 = all of it
 
     // Media clips.
     std::string mediaPath;
@@ -323,6 +326,11 @@ public:
     // as time on a track of its own that no list of tracks shows, so what works on a clip's effects works on these.
     TrackPtr grade;
     const Clip& gradeClip() const { return *grade->clips.front(); }
+
+    // The effects of whole files (Project::sources, the same for every sequence of a project): a clip for each file that has
+    // some, from its first moment on, so that a time in it is a time in the file. findClip knows them too.
+    TrackPtr sources;
+    const Clip* sourceOf(const Clip& shown) const;  // the one of the file `shown` is of; null when it has no effects
 
     // The Audio Track Mixer beyond the audio tracks: submixes, which tracks and other submixes play into, and the mix
     // that everything ends in. They hold no clips.

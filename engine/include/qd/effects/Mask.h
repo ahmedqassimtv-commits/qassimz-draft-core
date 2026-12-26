@@ -46,6 +46,9 @@ struct Mask {
     AnimatedProperty<Shape> shape;
     AnimatedProperty<float> feather{0.f}, expansion{0.f}, opacity{100.f};  // pixels, pixels, percent
     grade::Key key;                            // Hsl and Luma
+    // The edge of a drawn mask or an object, Smooth as it is, or made harder: an S-curve (contrast, middle) or Levels.
+    enum class Edge { Smooth, SCurve, Levels } edge = Edge::Smooth;
+    float edgeContrast = 50, edgeMiddle = 50, edgeBlack = 0, edgeWhite = 100, edgeGamma = 1;
     float blur = 0, cleanBlack = 0, cleanWhite = 100;  // Hsl and Luma: the choice softened (pixels), and its ends cut off
 
     bool drawn() const { return kind != Kind::Hsl && kind != Kind::Luma; }

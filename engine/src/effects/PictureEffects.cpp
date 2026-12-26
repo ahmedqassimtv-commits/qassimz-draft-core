@@ -21,7 +21,7 @@ using namespace glsl;
 struct Numbers {
     int w = 0, h = 0, mode = 0, seed = 0;
     float t = 0;
-    std::array<float, 20> p{};
+    std::array<float, 26> p{};
 };
 
 struct Kernel {
@@ -152,7 +152,9 @@ const std::vector<Entry>& table() {
         {"fx.transform.rounded_crop", "Rounded Crop", "Transform", "Rounded Crop", F::Shape, 0,
          {percent(0, "left", "Left", 8), percent(1, "top", "Top", 8), percent(2, "right", "Right", 8), percent(3, "bottom", "Bottom", 8), pixels(4, "roundness", "Roundness", 60, 2000), pixels(7, "feather", "Feather", 0, 500),
           pixels(5, "border", "Border", 0, 200), colour(white, 8, "color", "Border Color"), pixels(11, "offset_x", "Offset X", 0, 4000, -4000), pixels(12, "offset_y", "Offset Y", 0, 4000, -4000),
-          angle(13, 0, "angle", "Angle"), percent(14, "scale", "Scale", 100, 1, 1000), tick(15, "zoom", "Zoom to Crop", false), tick(16, "invert", "Invert Crop", false)}},
+          angle(13, 0, "angle", "Angle"), percent(14, "scale", "Scale", 100, 1, 1000), tick(15, "zoom", "Zoom to Crop", false), tick(16, "invert", "Invert Crop", false),
+          tick(17, "symmetrical", "Symmetrical Crop", false), tick(18, "corners", "Custom Roundness", false), pixels(19, "top_left", "Top Left Roundness", 60, 2000), pixels(20, "top_right", "Top Right Roundness", 60, 2000),
+          pixels(21, "bottom_left", "Bottom Left Roundness", 60, 2000), pixels(22, "bottom_right", "Bottom Right Roundness", 60, 2000)}},
         {"fx.transform.edge_feather", "Edge Feather", "Transform", "Edge Feather", F::Shape, 1, {pixels(0, "amount", "Amount", 60, 1000)}},
         {"fx.stylize.motion_tile", "Motion Tile", "Stylize", "Motion Tile", F::Shape, 2,
          {percent(5, "center_x", "Tile Center X", 50, -1000, 1000), percent(6, "center_y", "Tile Center Y", 50, -1000, 1000), percent(0, "tile_width", "Tile Width", 50, 1, 500), percent(1, "tile_height", "Tile Height", 50, 1, 500),

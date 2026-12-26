@@ -820,6 +820,31 @@ float Editor::paintMaskList(const Json& effect, qd_id fx, float labelX, float ri
                 plain("Feather", "feather", "featherNow", 0, 2000, 0.5, "px");
                 plain("Opacity", "opacity", "opacityNow", 0, 100, 0.4, "%");
                 plain("Expansion", "expansion", "expansionNow", -1000, 1000, 0.5, "px");
+                if (kind == "object") {  // the edge of what was found: as it is, or made harder
+                    const Json edge = mk.at("edge");
+                    const std::string method = edge.isObject() ? edge.at("method").asString() : "";
+                    int now = method == "scurve" ? 1 : method == "levels" ? 2 : 0;
+                    const auto set = [this, edge](const char* what, const Json& to) {
+                        Json e = edge.isObject() ? edge : Json::object();
+                        e[what] = to;
+                        changeMask("edge", e);
+                    };
+                    text("Sharpness", {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                    choiceField("cp:edge", {valX - 4, y, std::max(60.f, right - valX - 16), 24}, {"Smooth", "S-Curve", "Levels"}, now, [this, set](int i) {
+                        set("method", Json(std::string(i == 1 ? "scurve" : i == 2 ? "levels" : "smooth")));
+                        edited();
+                    });
+                    y += 28;
+                    const auto row = [&](const char* label, const char* what, double rest, double lo, double hi, double per, const char* unit) {
+                        text(label, {labelX + 15, y + 5, 86, 14}, 12, C::textMuted);
+                        m_fineValue = hi - lo < 12;
+                        valueCell(std::string("cp:edge:") + what, valX, y + 12, edge.at(what).asNumber(rest), unit, lo, hi, per, true, [set, what](double x) { set(what, Json(x)); });
+                        m_fineValue = false;
+                        y += 25;
+                    };
+                    if (now == 1) row("Contrast", "contrast", 50, 0, 100, 0.4, "%"), row("Midpoint", "middle", 50, 1, 99, 0.4, "%");
+                    if (now == 2) row("Input Black", "black", 0, 0, 100, 0.4, "%"), row("Input White", "white", 100, 0, 100, 0.4, "%"), row("Gamma", "gamma", 1, 0.1, 10, 0.02, "");
+                }
             } else {
                 const Json k = mk.at("key");
                 const auto num = [&](const char* q) { return k.at(q).asNumber(0); };

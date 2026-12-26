@@ -1,20 +1,6 @@
 // Draft Core - transitions that carry the pictures about: slides, folds, pages and pictures in space. See tr_common.glsl.
 // P0 direction, P1 amount 0..1, P2 count, P3 bounce 0..1, P6 blur 0..1, P8..10 a colour.
 
-// Seen from a point in front of the middle of the screen: where the line through `s` (centred) meets a flat picture whose
-// middle is c and whose half sides are a and b. How far away it is comes back (below 0: not at all); q is the place on it.
-float meets(vec2 s, vec3 c, vec3 a, vec3 b, OUT2(q)) {
-    vec3 eye = vec3(0.0f, 0.0f, -1.7f), ray = vec3(s.x, s.y, 1.7f), n = cross(a, b);
-    float d = dot(ray, n);
-    q = vec2(-1.0f, -1.0f);
-    if (abs(d) < 0.000001f) return -1.0f;
-    float far_ = dot(c - eye, n) / d;
-    if (far_ <= 0.0f) return -1.0f;
-    vec3 p = eye + ray * far_ - c;
-    q = vec2(dot(p, a) / dot(a, a) * 0.5f + 0.5f, dot(p, b) / dot(b, b) * 0.5f + 0.5f);
-    if (q.x < 0.0f || q.x > 1.0f || q.y < 0.0f || q.y > 1.0f) return -1.0f;
-    return far_;
-}
 bool sideways() { return abs(cos(P(0) * 0.0174532925f)) > 0.7f; }
 float sign_() { float a = P(0) * 0.0174532925f; return (sideways() ? cos(a) : sin(a)) < 0.0f ? -1.0f : 1.0f; }
 // A flat picture turned about its upright middle line (sideways) or its level one, by `turned`, its middle at c.
@@ -193,11 +179,16 @@ vec4 move(int mode, vec2 u, float t) {
     if (mode == 16 || mode == 22) {  // Whip, Mirror: along over mirrored copies, blurred by its speed
         float turns = mode == 16 ? 2.0f * n : 2.0f, f = t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f), v = 30.0f * t * t * (t - 1.0f) * (t - 1.0f);
         float fast = P(6) * v * turns * 0.06f;
+        float apart = mode == 16 ? P(1) * v * 0.012f : 0.0f;  // the colours come apart along the way, as through a cheap lens
         vec4 sum = vec4(0.0f, 0.0f, 0.0f, 0.0f);
         for (int i = 0; i < 20; ++i) {
             float g = f * turns + fast * ((float(i) + 0.5f) / 20.0f - 0.5f);
-            vec2 q = u - d * g;
-            sum = sum + (f < 0.5f ? AM(q) : BM(u + d * (turns - g)));
+            vec4 c = f < 0.5f ? AM(u - d * g) : BM(u + d * (turns - g));
+            if (apart > 0.0001f) {
+                c.x = (f < 0.5f ? AM(u - d * (g + apart)) : BM(u + d * (turns - g - apart))).x;
+                c.z = (f < 0.5f ? AM(u - d * (g - apart)) : BM(u + d * (turns - g + apart))).z;
+            }
+            sum = sum + c;
         }
         return sum / 20.0f;
     }

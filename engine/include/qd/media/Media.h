@@ -191,6 +191,7 @@ struct EncodeSettings {
     // What nothing covers stays see-through in the file, where the coding can hold that (GIF, animated PNG, ProRes 4444,
     // CineForm, VP9); another coding gets the background as before. MediaWriter::keepsAlpha says which it was.
     bool alpha = false;
+    bool ditherAlpha = false;  // a GIF, which has no half-clear pixels, shows them as a pattern
     // Audio only: every channel in a file of its own beside the name asked for (name_L, name_R).
     bool separateChannels = false;
 

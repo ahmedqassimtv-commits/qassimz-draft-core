@@ -40,19 +40,28 @@ std::string csv(std::string s) {
     for (std::size_t at = 0; (at = s.find('"', at)) != std::string::npos; at += 2) s.insert(at, 1, '"');
     return "\"" + s + "\"";
 }
-constexpr const char* kKinds[] = {"Video", "Audio", "Graphics", "Still Image", "Effects", "Transitions", "Offline Media", "Speed Change",
+constexpr const char* kKinds[] = {"Video", "Audio", "Graphics", "Fonts Missing", "Still Image", "Effects", "Transitions", "Offline Media", "Speed Change",
                                   "Disabled or Muted Tracks", "Disabled Clips", "Nested Sequence Clips"};
 constexpr const char* kGone[] = {"Empty tracks", "Graphics", "Transitions", "Through edits", "Disabled or muted tracks", "Disabled clips", "Offline clips", "Clips with label"};
 }  // namespace
 
 // ---------------------------------------------------------------- the index
-bool Editor::indexKind(const ClipView& c, const std::string& kind) const {
+bool Editor::indexKind(const ClipView& c, const std::string& kind) {
     const TrackView& t = m_tracks[c.track];
     const auto media = std::ranges::find(m_media, c.media, &MediaView::path);
     const bool file = !c.media.empty() && media != m_media.end();
     if (kind == "Video") return t.video;
     if (kind == "Audio") return !t.video;
     if (kind == "Graphics") return c.kind == "generator";
+    if (kind == "Fonts Missing") {
+        if (c.kind != "generator") return false;
+        const auto [at, fresh] = m_index.fontless.try_emplace(c.id, false);
+        if (fresh)
+            if (const auto g = Json::parse(qd_clip_generator_json(m_project, m_seq, c.id)); g && g.value().at("nodes").isArray())
+                for (const Json& n : g.value().at("nodes").asArray())
+                    if (const Json& f = n.at("params").at("font"); f.isString() && !f.asString().empty() && std::ranges::find(fontNames(), f.asString()) == fontNames().end()) at->second = true;
+        return at->second;
+    }
     if (kind == "Still Image") return file && media->still;
     if (kind == "Effects") return c.fx;
     if (kind == "Transitions") return !c.transIn.type.empty() || !c.transOut.type.empty();
@@ -63,7 +72,7 @@ bool Editor::indexKind(const ClipView& c, const std::string& kind) const {
     return kind == "Nested Sequence Clips" && c.nested != 0;
 }
 
-std::vector<const Editor::ClipView*> Editor::indexRows() const {
+std::vector<const Editor::ClipView*> Editor::indexRows() {
     std::vector<const ClipView*> rows;
     const std::string words = lower(m_index.words);
     for (const ClipView& c : m_clips) {

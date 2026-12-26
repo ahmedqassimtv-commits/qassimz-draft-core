@@ -10,19 +10,14 @@
 #include <vector>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
 using namespace draftui;
 
 namespace {
-std::string tcOf(double seconds, double fps) {
-    const int f = std::max(1, int(std::lround(fps)));
-    const long long fr = std::llround(std::max(0.0, seconds) * fps);
-    char s[64];
-    std::snprintf(s, sizeof s, "%02lld:%02lld:%02lld:%02lld", fr / (3600LL * f), fr / (60LL * f) % 60, fr / f % 60, fr % f);
-    return s;
-}
+std::string tcOf(double seconds, double fps) { return timeCode(seconds, fps); }
 }  // namespace
 
 std::vector<std::size_t> Editor::cameraAngles() const {

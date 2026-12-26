@@ -10,19 +10,14 @@
 #include <string>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
 using namespace draftui;
 
 namespace {
-std::string tcOfFrames(long long frames, double fps) {
-    const int f = std::max(1, int(std::lround(fps)));
-    frames = std::max(0LL, frames);
-    char b[64];
-    std::snprintf(b, sizeof b, "%02lld:%02lld:%02lld:%02lld", frames / (3600LL * f), frames / (60LL * f) % 60, frames / f % 60, frames % f);
-    return b;
-}
+std::string tcOfFrames(long long frames, double fps) { return timeCode(frames, fps, dropsFrames()); }
 }  // namespace
 
 // The edit nearest the playhead: two clips on one video track where one ends and the next starts.
@@ -97,7 +92,7 @@ void Editor::trimBy(int frames, int side) {
         ok = qd_clip_ripple_trim(m_project, m_seq, m_trim.in, 0, d);
         if (ok) m_trim.shiftIn += frames;
     }
-    if (!ok) return;  // the engine refused (no media beyond the clip's end): the edit stays
+    if (!ok) return say(shownText("Trim media limit reached"));  // no media beyond the clip's end: the edit stays
     edited();
     if (m_trim.loops) m_trim.loops = false, loopTrim(true);  // the edit is elsewhere now, and so is the stretch round it
     else seek(m_trim.edit);

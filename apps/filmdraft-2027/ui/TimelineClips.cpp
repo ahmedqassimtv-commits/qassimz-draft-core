@@ -12,6 +12,7 @@
 namespace fd {
 std::string timecode(double seconds, double fps);
 using namespace draftui;
+using qd::Json;
 using E = pointer::Edit;
 
 // ---------------------------------------------------------------- clipboard
@@ -193,8 +194,27 @@ void Editor::timelineView(float x, float y) {
         m.label = m.command = label;
         items.push_back(m);
     }
+    for (MenuItem& m : timelineHeightRows()) items.push_back(std::move(m));
+    {
+        MenuItem m;
+        m.label = "Customize Headers";
+        m.submenu = true;
+        for (const char* what : {"Source Patch", "Toggle Track Lock", "Toggle Sync Lock", "Toggle Track Output", "Solo Track", "Voice-Over Record", "Keyframe Navigator"}) {
+            MenuItem b;
+            b.label = what;
+            b.command = std::string("header:") + what;
+            b.checked = headerShows(what);
+            m.items.push_back(b);
+        }
+        items.push_back(m);
+    }
     const std::string c = menu(items, x, y);
-    if (c.rfind("view:", 0) == 0) {
+    if (c.starts_with("heights:")) {
+        timelineHeights(c.substr(8));
+    } else if (c.starts_with("header:")) {
+        m_prefs[prefKey("Track header", c.substr(7))] = !headerShows(c.c_str() + 7);
+        savePrefs();
+    } else if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
         static const std::set<std::string> off{"Logarithmic Waveform Scaling", "Show Audio Names", "Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
         const bool on = !shows(what.c_str(), !off.count(what));
@@ -205,6 +225,71 @@ void Editor::timelineView(float x, float y) {
     } else if (!c.empty()) {
         runShortcut(c);
     }
+    m_host.invalidate();
+}
+
+// Expand and minimize, and the heights and what the timeline shows, kept under a name.
+float& Editor::trackHeight(const TrackView& t) { return m_trackHeights.try_emplace(t.id, t.video ? m_videoHeight : m_audioHeight).first->second; }
+
+std::vector<MenuItem> Editor::timelineHeightRows() const {
+    std::vector<MenuItem> rows;
+    const auto row = [](std::string label, std::string command) {
+        MenuItem m;
+        m.label = std::move(label);
+        m.command = std::move(command);
+        return m;
+    };
+    const Json& kept = m_prefs.at(prefKey("Timeline view", "Presets"));
+    MenuItem gone = row("Delete Preset", "");
+    gone.submenu = true;
+    if (kept.isObject())
+        for (const auto& [name, how] : kept.asObject()) rows.push_back(row(name, "heights:use:" + name)), gone.items.push_back(row(name, "heights:gone:" + name));
+    if (!rows.empty()) rows.insert(rows.begin(), MenuItem{}), rows.front().separator = true;
+    MenuItem line;
+    line.separator = true;
+    const bool any = !gone.items.empty();
+    rows.push_back(line);
+    rows.push_back(row("Save Preset…", "heights:save"));
+    if (any) rows.push_back(gone);
+    return rows;
+}
+
+void Editor::timelineHeights(const std::string& how) {
+    const std::string key = prefKey("Timeline view", "Presets");
+    Json kept = m_prefs.at(key).isObject() ? m_prefs.at(key) : Json::object();
+    const std::string group = prefKey("Timeline view", "");
+    if (how == "save") {
+        askText("Save Preset", "Timeline " + std::to_string(kept.size() + 1), [this, key, kept, group](const std::string& name) {
+            if (name.empty()) return;
+            Json one = Json::object(), heights = Json::array(), shown = Json::object();
+            for (const TrackView& t : m_tracks) heights.push(double(t.h / S::trackHeight));
+            for (const auto& [k, v] : m_prefs.asObject())
+                if (k.starts_with(group) && v.isBool()) shown[k] = v;
+            one["video"] = double(m_videoHeight), one["audio"] = double(m_audioHeight);
+            one["tracks"] = std::move(heights), one["shown"] = std::move(shown);
+            Json all = kept;
+            all[name] = std::move(one);
+            m_prefs[key] = std::move(all);
+            savePrefs();
+        });
+        return;
+    }
+    if (how.starts_with("gone:")) {
+        Json all = Json::object();
+        for (const auto& [name, one] : kept.asObject())
+            if (name != how.substr(5)) all[name] = one;
+        m_prefs[key] = std::move(all);
+    } else if (const Json one = kept.at(how.substr(4)); one.isObject()) {
+        m_videoHeight = std::clamp(float(one.at("video").asNumber(kOpenTrack)), 0.6f, 6.f);
+        m_audioHeight = std::clamp(float(one.at("audio").asNumber(kOpenTrack)), 0.6f, 6.f);
+        for (std::size_t i = 0; i < m_tracks.size(); ++i) {
+            m_trackHeights.erase(m_tracks[i].id);
+            if (i < one.at("tracks").size()) trackHeight(m_tracks[i]) = std::clamp(float(one.at("tracks").asArray()[i].asNumber(1)), 0.6f, 6.f);
+        }
+        for (const auto& [k, v] : one.at("shown").asObject()) m_prefs[k] = v;
+        keepTrackHeights();
+    }
+    savePrefs();
     m_host.invalidate();
 }
 

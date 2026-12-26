@@ -187,6 +187,9 @@ public:
     // The sequence the person was last working in, saved with the file so it opens where they left it. 0 means
     // nothing was recorded: a file written before this was saved, or a project nobody has switched in yet.
     ObjectId activeSequence = 0;
+    // Effects that belong to a file and are seen wherever it is used (Sequence::sources).
+    TrackPtr sources = std::make_shared<Track>();
+    ClipPtr sourceClip(const std::string& path);  // the one that holds them for a file, made when there is none
     // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
     // null = off. Usually one RenderCache shared by every open project.
     std::shared_ptr<RenderCache> renderCache;
@@ -497,6 +500,7 @@ public:
     Result<ObjectId> addSubclip(const std::string& path, const std::string& name, Time in, Time out);
     // Its ends and its name. `whole`: it is the whole file again.
     Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
+    Result<void> holdSubclip(ObjectId id, bool on);  // Restrict Trims to Subclip
     // Make Offline, and back: the clips stay with everything done to them and show "Media Offline".
     Result<void> setMediaOffline(const std::vector<std::string>& paths, bool offline);
     // Interpret Footage. Clips keep their place and length and begin on the same frame of the file; subclips keep their

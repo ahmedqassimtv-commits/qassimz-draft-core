@@ -373,23 +373,6 @@ public:
     }
 };
 
-class DissolveNode final : public Node {
-public:
-    DissolveNode() : Node("transition.dissolve", 2) { addFloat("progress", "Progress", 0.5f, 0, 1); }
-    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
-        float t = clamp01(getFloat("progress", ctx.time));
-        if (!in[0] && !in[1]) return nullptr;
-        Image a = in[0] ? *in[0] : Image(ctx.outWidth(), ctx.outHeight());
-        Image b = in[1] ? *in[1] : Image(ctx.outWidth(), ctx.outHeight());
-        return std::make_shared<Image>(ops::mix(a, b, t));
-    }
-    bool supportsGpu() const override { return true; }
-    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
-        if (!in[0] || !in[1]) return nullptr; // renderer falls back to CPU for one-sided transitions
-        return dev.mix(*in[0], *in[1], clamp01(getFloat("progress", ctx.time)));
-    }
-};
-
 class WipeNode final : public Node {
 public:
     WipeNode() : Node("transition.wipe", 2) {
@@ -443,7 +426,6 @@ void registerBuiltinNodes(NodeRegistry& reg) {
     reg.add("filter.glow", "Glow", "Stylize", factory<GlowNode>(), "Alpha Glow");
     reg.add("filter.vignette", "Vignette", "Stylize", factory<VignetteNode>(), "Lumetri Color (Vignette)");
     reg.add("composite.merge", "Merge", "Composite", factory<MergeNode>(), "", "composite");
-    reg.add("transition.dissolve", "Cross Dissolve", "Dissolve", factory<DissolveNode>(), "Cross Dissolve", "transition");
     reg.add("transition.wipe", "Wipe", "Wipe", factory<WipeNode>(), "Wipe", "transition");
 }
 

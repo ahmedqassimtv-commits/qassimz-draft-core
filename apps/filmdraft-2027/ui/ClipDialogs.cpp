@@ -399,7 +399,13 @@ void Editor::openClipDialog(const std::string& kind) {
         d.h = 226;
         d.flag["on"] = true;
         d.flag["filters"] = held && c.at("frameHold").at("filters").asBool();
-        d.choice["at"] = 0;
+        d.choice["at"] = 4;
+        for (const ClipView& v : m_clips)
+            if (v.id == clip) {
+                const double here = std::clamp(m_position, v.start, v.start + v.duration);
+                d.text["seqTime"] = tcText(here, m_fps);
+                d.text["srcTime"] = tcText(v.sourceIn + (here - v.start) * std::fabs(v.speed), m_fps);
+            }
         d.text["clip"] = std::to_string(clip);
     } else if (kind == "guide") {
         if (!m_seq) return;
@@ -529,8 +535,9 @@ void Editor::paintClipDialog(const Rect& card) {
     } else if (d.kind == "frame-hold") {
         dialogFrame(card, "Frame Hold Options");
         checkBox("dlg:on", card.x + 16, card.y + 56, d.flag["on"], "Hold On");
-        const char* at[] = {"Playhead", "In Point", "Out Point"};
-        choiceField("dlg:at", {card.x + 134, card.y + 51, 230, 24}, {at[0], at[1], at[2]}, d.choice["at"]);
+        const int at = d.choice["at"];
+        choiceField("dlg:at", {card.x + 134, card.y + 51, at < 2 ? 130.f : 230.f, 24}, {"Source Timecode", "Sequence Timecode", "In Point", "Out Point", "Playhead"}, d.choice["at"]);
+        if (at < 2) textField("dlg:time", {card.x + 272, card.y + 51, 92, 24}, d.text[at ? "seqTime" : "srcTime"]);
         checkBox("dlg:filters", card.x + 16, card.y + 92, d.flag["filters"], "Hold Filters");
         text("The sound plays on.", {card.x + 16, card.y + 126, card.w - 32, 14}, 11, C::textFaint);
     } else if (d.kind == "guide") {
@@ -809,9 +816,16 @@ bool Editor::acceptClipDialog() {
         if (c != m_clips.end()) {
             const double frame = 1.0 / std::max(1.0, m_fps), end = c->start + c->duration - frame;
             const int at = d.choice.at("at");
-            const double when = at == 1 ? c->start : at == 2 ? end : std::clamp(m_position, c->start, std::max(c->start, end));
-            ok = qd_clip_set_frame_hold(m_project, m_seq, clip, d.flag.at("on"), when, d.flag.at("filters")) == 1;
-            if (!ok) why = lastError();
+            double when = at == 2 ? c->start : at == 3 ? end : std::clamp(m_position, c->start, std::max(c->start, end));
+            if (at < 2) {
+                const double typed = typedTime(d.text.at(at ? "seqTime" : "srcTime"), m_fps), speed = std::fabs(c->speed) < 1e-9 ? 1 : std::fabs(c->speed);
+                when = typed < 0 ? -1 : at ? typed : c->start + (c->reverse ? c->duration - (typed - c->sourceIn) / speed : (typed - c->sourceIn) / speed);
+            }
+            if (when < c->start - 1e-6 || when > c->start + c->duration + 1e-6) {
+                ok = false;
+                why = "The clip has no frame at that time.";
+            } else            ok = qd_clip_set_frame_hold(m_project, m_seq, clip, d.flag.at("on"), when, d.flag.at("filters")) == 1;
+            if (!ok && why.empty()) why = lastError();
         }
     } else if (d.kind == "guide") {
         auto all = guides();

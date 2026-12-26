@@ -24,6 +24,13 @@
 | نوافذ مؤثرات الصوت ورسوماتها | `ui/SoundWindow.cpp` و`ui/SoundGraphs.cpp` |
 | الفلاتر وتصميمها | `engine/include/qd/audio/FilterDesign.h` و`FilterRun.h`، والمؤثرات في `engine/src/audio/AudioEffectsBatch5.cpp` |
 | الميكسرين | `ui/TrackMixer.cpp` |
+| الانتقالات الأساسية بإعداداتها الكاملة | `engine/shaders/tr_main.glsl` (نفس السطور على المعالج والكارت)، والجدول في `engine/src/effects/SceneTransitions.cpp` |
+| Warp Stabilizer | التحليل `engine/src/effects/Stabilize.cpp`، والمؤثر في `VideoEffectsBatch2.cpp`، والزر `Editor::analyzeShake` في `ui/EffectControls.cpp` |
+| مؤثرات الملف نفسه (تاب Source) | `Project::sources` و`Sequence::sourceOf` في المحرك، و`Editor::readClipInfo` و`putOnFile` في الواجهة |
+| زراير الشاشات (Gang وMute وRevert Trim) | `ui/MonitorButtons.cpp` |
+| البروكسي (Attach وDetach) | `ui/ItemCommands.cpp` |
+| شكل الوقت المكتوب (Drop-Frame) | `ui/TimeCode.h` |
+| Ingest | `Editor::ingested` في `ui/ImportWays.cpp` |
 | انتقالات النص | `engine/src/effects/TextTransitions.cpp` |
 | Paste وRemove Attributes | `ui/ClipDialogs.cpp` (`attrRows`) |
 | النصوص العربي | `ui/Arabic.cpp` و`ui/ArabicEffects.cpp`؛ اختبار `filmdraft2027_every_effect_speaks_arabic` بيمسك الناقص |
@@ -37,8 +44,7 @@
 ## اللي لسه ناقص
 
 - إدارة الألوان كصفحة في إعدادات السيكونس (المحرك شغال Rec. 709).
-- Warp Stabilizer بزر Analyze وCancel: شغل بدأ على فرع `wip/warp-stabilizer`.
-- توزيع قنوات الخرج لكل تراك، وSurround Reverb، ومقياس Loudness كمؤثر، وEssential Sound على كذا كليب مع بعض.
+- توزيع قنوات الخرج لكل تراك، وSurround Reverb، ومقياس Loudness كمؤثر.
 - خط التسطير لكلمة لوحدها، ولصق نص بأشكاله.
 - البحث بالمحتوى وتوليد المؤثرات الصوتية: محتاجين موديل يشتغل على الجهاز.
 - الرفع لمواقع بحساب: محتاج حسابات المالك.

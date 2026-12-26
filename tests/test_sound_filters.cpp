@@ -137,6 +137,10 @@ STEST(sound_new_effects_do_what_they_say_and_keep_up) {
         (void)through(type, in, [&](AudioEffect& f) { if (std::string(type) == "afx.convolution_reverb") f.set("impulse", 2); else if (std::string(type) == "afx.mastering") f.set("reverb", 50), f.set("exciter", 50); }, 1024);
         const double share = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() / 2;
         std::printf("  %s: %.1f %% of real time\n", type, share * 100);
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+        SFCHECK(share < 10);  // the sanitizers make everything many times slower; that it ends is what is asked of it here
+#else
         SFCHECK(share < 0.5);
+#endif
     }
 }

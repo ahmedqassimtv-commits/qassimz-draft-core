@@ -78,6 +78,7 @@ void Clip::shiftKeyframes(Time by) {
     motion.anchor.shiftKeyframes(by);
     motion.opacity.shiftKeyframes(by);
     for (auto& side : motion.crop) side.shiftKeyframes(by);
+    motion.antiFlicker.shiftKeyframes(by);
     volumeDb.shiftKeyframes(by);
     for (const auto& e : effects) {
         for (const auto& [key, unused] : e->params()) {
@@ -104,6 +105,7 @@ void Clip::moveKeyframes(const std::function<Time(Time)>& to) {
     motion.anchor.moveKeyframes(to);
     motion.opacity.moveKeyframes(to);
     for (auto& side : motion.crop) side.moveKeyframes(to);
+    motion.antiFlicker.moveKeyframes(to);
     volumeDb.moveKeyframes(to);
     const auto node = [&to](Node& n) {
         for (const auto& [key, unused] : n.params()) {
@@ -378,6 +380,7 @@ Json Clip::toJson() const {
     if (linkGroup) j["link"] = Json(linkGroup);
     if (group) j["group"] = Json(group);
     if (label) j["label"] = label;
+    if (keepOut > Time{}) j["keepIn"] = timeToJson(keepIn), j["keepOut"] = timeToJson(keepOut);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (source == Kind::Media) {
         j["media"] = mediaPath;
@@ -418,6 +421,7 @@ Json Clip::toJson() const {
     m["opacity"] = motion.opacity.toJson();
     for (std::size_t i = 0; i < motion.crop.size(); ++i)
         if (motion.crop[i].isAnimated() || motion.crop[i].staticValue() != 0) m[ClipMotion::kCropNames[i]] = motion.crop[i].toJson();
+    if (motion.antiFlicker.isAnimated() || motion.antiFlicker.staticValue() != 0) m["antiFlicker"] = motion.antiFlicker.toJson();
     m["blend"] = blendModeName(motion.blend);
     j["motion"] = std::move(m);
     Json fx = Json::array();
@@ -488,6 +492,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->start = timeFromJson(j.at("start"));
     c->duration = timeFromJson(j.at("duration"));
     c->sourceIn = timeFromJson(j.at("sourceIn"));
+    if (j.contains("keepOut")) c->keepIn = timeFromJson(j.at("keepIn")), c->keepOut = timeFromJson(j.at("keepOut"));
     c->enabled = j.at("enabled").asBool(true);
     c->mediaPath = j.at("media").asString();
     c->intro = std::max(0.0, j.at("intro").asNumber(0));
@@ -510,6 +515,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         c->motion.opacity.fromJson(m.at("opacity"));
         for (std::size_t i = 0; i < c->motion.crop.size(); ++i)
             if (m.contains(ClipMotion::kCropNames[i])) c->motion.crop[i].fromJson(m.at(ClipMotion::kCropNames[i]));
+        if (m.contains("antiFlicker")) c->motion.antiFlicker.fromJson(m.at("antiFlicker"));
         c->motion.blend = blendModeFromName(m.at("blend").asString());
     }
     for (const auto& ej : j.at("effects").asArray()) {
@@ -787,6 +793,7 @@ std::shared_ptr<const Sequence> Sequence::picturesOf(Time from, Time to) const {
     for (TrackPtr& track : out->videoTracks)
         if (!(track = copied(track, near))) return nullptr;
     out->grade = copied(grade, [](const auto&, std::size_t) { return true; });
+    if (sources) out->sources = copied(sources, [](const auto&, std::size_t) { return true; });
     return out->grade ? out : nullptr;
 }
 
@@ -861,7 +868,16 @@ std::pair<TrackPtr, ClipPtr> Sequence::findClip(ObjectId cid) const {
         for (const auto& t : *list)
             if (auto c = t->findClip(cid)) return {t, c};
     if (auto c = grade->findClip(cid)) return {grade, c};
+    if (sources)
+        if (auto c = sources->findClip(cid)) return {sources, c};
     return {nullptr, nullptr};
+}
+
+const Clip* Sequence::sourceOf(const Clip& shown) const {
+    if (!sources || shown.kind != Clip::Kind::Media) return nullptr;
+    for (const ClipPtr& c : sources->clips)
+        if (c->mediaPath == shown.mediaPath) return c->effects.empty() ? nullptr : c.get();
+    return nullptr;
 }
 
 Json Sequence::toJson() const {

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
@@ -314,6 +315,7 @@ void Editor::editSplit(bool insert, qd_id video, qd_id audio, double in, double 
     if (insert) {  // the room is made for all of it at once, and each part is brought to its own points
         const int n = qd_edit_insert(m_project, m_seq, path, m_src.base + from, m_src.base + to, m_position, video, audio, ids, 8);
         if (n < 0) return (void)m_host.ask("Insert", std::string("The clip was not placed:\n") + qd_last_error(), 1);
+        if (m_src.held) qd_clips_keep_within(m_project, m_seq, ids, n, m_src.base, m_src.base + m_src.duration);
         refresh();
         qd_set_linked_selection(m_project, 0);  // each part goes to its own points
         for (int i = 0; i < n; ++i)
@@ -330,6 +332,7 @@ void Editor::editSplit(bool insert, qd_id video, qd_id audio, double in, double 
             if (n < 0) return (void)m_host.ask("Overwrite", std::string("The clip was not placed:\n") + qd_last_error(), 1);
             made.insert(made.end(), ids, ids + n);
         }
+        if (m_src.held) qd_clips_keep_within(m_project, m_seq, made.data(), int(made.size()), m_src.base, m_src.base + m_src.duration);
         if (made.size() > 1) qd_clips_link(m_project, m_seq, made.data(), int(made.size()));
     }
     m_position += to - from;
@@ -379,10 +382,20 @@ void Editor::arrangeGraphic(const std::string& way) {
 }
 
 // ---------------------------------------------------------------- how times are written
-Editor::TimeShown Editor::timeShown() const { return TimeShown(std::clamp(std::atoi(prefString("Project", "Display format", "0").c_str()), 0, 3)); }
+Editor::TimeShown Editor::timeShown() const {
+    const auto how = TimeShown(std::clamp(std::atoi(prefString("Project", "Display format", "0").c_str()), 0, 4));
+    dropsFrames() = how != TimeShown::NonDrop;
+    return how == TimeShown::NonDrop ? TimeShown::Timecode : how;
+}
+
+std::vector<std::string> Editor::timeFormats(double fps) const {
+    std::vector<std::string> all{dropRate(fps) ? "Drop-Frame Timecode" : "Timecode", "Feet + Frames 16mm", "Feet + Frames 35mm", "Frames"};
+    if (dropRate(fps)) all.push_back("Non-Drop-Frame Timecode");
+    return all;
+}
 
 void Editor::nextTimeShown() {
-    m_prefs[prefKey("Project", "Display format")] = std::to_string((int(timeShown()) + 1) % 4);
+    m_prefs[prefKey("Project", "Display format")] = std::to_string((std::atoi(prefString("Project", "Display format", "0").c_str()) + 1) % int(timeFormats(m_fps).size()));
     savePrefs();
     m_host.invalidate();
 }

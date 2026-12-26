@@ -214,6 +214,7 @@ public:
         m_vst = avformat_new_stream(m_fmt, nullptr);
         avcodec_parameters_from_context(m_vst->codecpar, m_venc);
         m_vst->time_base = m_venc->time_base;
+        m_ditherAlpha = s.ditherAlpha;
         m_keepsAlpha = s.alpha && (inFmt == AV_PIX_FMT_PAL8 || (av_pix_fmt_desc_get(inFmt)->flags & AV_PIX_FMT_FLAG_ALPHA));
         if (inFmt == AV_PIX_FMT_YUVA420P) av_dict_set(&m_vst->metadata, "alpha_mode", "1", 0);  // how WebM says so
         // The frame rate on the stream, not only in the encoder: MXF takes its edit rate from here and refuses the
@@ -356,7 +357,7 @@ public:
         to->color_range = m_vframe->color_range;
         if (av_frame_get_buffer(to, 0) < 0) return makeError("out of memory");
         if (to->format == AV_PIX_FMT_PAL8) {
-            const Indexed few = indexColours(rgba.data(), frame.width(), frame.height(), stride, m_keepsAlpha);
+            const Indexed few = indexColours(rgba.data(), frame.width(), frame.height(), stride, !m_keepsAlpha ? Cover::Whole : m_ditherAlpha ? Cover::Dithered : Cover::HardEdges);
             for (int y = 0; y < frame.height(); ++y)
                 std::memcpy(to->data[0] + std::ptrdiff_t(y) * to->linesize[0], few.pixels.data() + std::size_t(y) * std::size_t(frame.width()), std::size_t(frame.width()));
             std::memcpy(to->data[1], few.palette.data(), sizeof few.palette);
@@ -488,7 +489,7 @@ private:
     bool encoderIsHardware() const override { return m_encoderHw; }
 
     EncodeSettings m_settings;
-    bool m_keepsAlpha = false;
+    bool m_keepsAlpha = false, m_ditherAlpha = false;
     std::string m_encoderName;
     bool m_encoderHw = false;
     AVFormatContext* m_fmt = nullptr;

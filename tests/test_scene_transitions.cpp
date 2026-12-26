@@ -35,9 +35,7 @@ ConstImagePtr shotB(int w, int h) {
 
 std::vector<NodeRegistry::Entry> mine() {
     // Those that came before have tests of their own.
-    static const std::set<std::string> older{"transition.dissolve", "transition.wipe", "transition.dip_black", "transition.dip_white", "transition.additive_dissolve",
-                                             "transition.cross_dissolve_gamma", "transition.film_dissolve", "transition.light_cuts_slash", "transition.push",
-                                             "transition.slide", "transition.iris_round", "transition.barn_doors", "transition.cross_zoom", "transition.morph_cut"};
+    static const std::set<std::string> older{"transition.wipe", "transition.cross_dissolve_gamma", "transition.light_cuts_slash", "transition.morph_cut"};
     std::vector<NodeRegistry::Entry> out;
     for (const auto& e : NodeRegistry::instance().entries())
         if (e.kind == "transition" && e.type.rfind("transition.", 0) == 0 && !older.contains(e.type)) out.push_back(e);
@@ -85,6 +83,10 @@ TTEST(scene_transitions_begin_with_one_shot_and_end_with_the_other) {
         const int cols = 9, w = 192, h = 108, rows = (int(all.size()) * 3 + cols - 1) / cols;
         Image sheet(cols * w, rows * h, Color(0, 0, 0, 1));
         int k = 0;
+        if (std::FILE* names = std::fopen((std::string(path) + ".txt").c_str(), "w")) {
+            for (const auto& e : all) std::fprintf(names, "%s\n", e.type.c_str());
+            std::fclose(names);
+        }
         for (const auto& e : all)
             for (const float t : {0.3f, 0.5f, 0.7f}) {
                 const auto on = shown(e.type, t, std::make_shared<Image>(ops::resize(*pa, w, h)), std::make_shared<Image>(ops::resize(*pb, w, h)));
@@ -178,4 +180,52 @@ TTEST(text_transitions_bring_the_letters_one_by_one) {
     for (int y = 10; y < 110; ++y) for (int x = 200; x < 300; ++x) large->setPixel(x, y, Color(0, 0, 1, 1));
     const auto half = with("transition.motion_tween", 0.5f, small, large, {});
     TCHECK(half->pixel(142, 42).a > 0.99f && half->pixel(20, 20).a < 0.01f && half->pixel(280, 90).a < 0.01f);
+}
+
+// The most used have settings of their own, and each of them does something: on the processor as on the graphics card.
+TTEST(scene_transitions_every_setting_of_the_most_used_shows) {
+    const auto a = shotA(160, 90), b = shotB(160, 90);
+    auto dev = gpu::defaultDevice();
+    const auto ta = dev ? dev->upload(*a) : nullptr, tb = dev ? dev->upload(*b) : nullptr;
+    RenderContext ctx;
+    ctx.width = 160, ctx.height = 90;
+    const std::vector<ConstImagePtr> in{a, b};
+    for (const char* type : {"transition.dissolve", "transition.film_dissolve", "transition.additive_dissolve", "transition.dip_black", "transition.dip_color", "transition.push", "transition.slide",
+                             "transition.split", "transition.cross_zoom", "transition.page_peel", "transition.flare", "transition.clock_wipe", "transition.spin_3d", "transition.flip_motion", "transition.light_leak", "transition.iris_round", "transition.barn_doors"}) {
+        const auto rest = NodeRegistry::instance().create(type);
+        for (const auto& [key, p] : rest->params()) {
+            if (key == "progress") continue;
+            float most = 0;
+            std::vector<float> values{p.minValue, p.minValue + 0.3f * (p.maxValue - p.minValue), p.maxValue};
+            if (p.type == Param::Type::Choice) {
+                values.clear();
+                for (std::size_t i = 0; i < p.choices.size(); ++i) values.push_back(float(i));
+            }
+            if (p.type == Param::Type::Color) values = {0.0f};
+            for (const float v : values)
+                for (const float t : {0.12f, 0.35f, 0.62f, 0.9f}) {
+                    const auto set = [&](Node& n) {
+                        n.setFloat("progress", t);
+                        // What only shows together with another is turned on with it.
+                        for (const auto& [k, with] : std::vector<std::pair<std::string, float>>{{"focus", 60}, {"blur", 40}, {"border", 30}, {"duo", 60}, {"kind", std::string(type) == "transition.flip_motion" ? 2.0f : 1.0f}, {"zoom", -40}, {"vertical", 0}, {"travels", 1}, {"count", 3}, {"between", 20}, {"turn_y", 150}, {"angle", 35}})
+                            if (n.params().contains(k)) n.setFloat(k, with);
+                    };
+                    const auto one = NodeRegistry::instance().create(type), other = NodeRegistry::instance().create(type);
+                    set(*one), set(*other);
+                    if (key == "center_x" || key == "center_y" || key == "travels") one->setFloat("center_x", 30), other->setFloat("center_x", 30);
+                    if (p.type == Param::Type::Color) other->setColor(key, Color(0.1f, 0.9f, 0.2f, 1));
+                    else other->setFloat(key, v);
+                    const auto x = one->process(ctx, in), y = other->process(ctx, in);
+                    most = std::max(most, ops::meanAbsDiff(*x, *y));
+                    if (dev && t == 0.35f) {
+                        const std::vector<gpu::Texture*> on{ta.get(), tb.get()};
+                        const float apart = ops::meanAbsDiff(*y, dev->download(*other->processGpu(*dev, ctx, on)));
+                        if (apart > 2e-3f) std::printf("  %s %s %.2f: %.5f apart\n", type, key.c_str(), double(v), double(apart));
+                        TCHECK(apart <= 2e-3f);
+                    }
+                }
+            if (most < 1e-4f) std::printf("  %s: %s does nothing\n", type, key.c_str());
+            TCHECK(most >= 1e-4f);
+        }
+    }
 }

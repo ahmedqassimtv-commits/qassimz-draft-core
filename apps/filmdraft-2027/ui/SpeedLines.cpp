@@ -111,8 +111,18 @@ void Editor::pressSpeed(const Mouse& m, const SpeedHit& hit) {
             else now.pull(j, half > 0, end + by);
             if (!setRamp(clip, now)) return;
             m_speedNow = SpeedNow{holds ? 0 : now.speedAt(end + by), start + end + by};
+            if (const auto c = std::ranges::find(m_clips, clip, &ClipView::id); c != m_clips.end() && j < now.joints.size() && now.joints[j].length > 0) {
+                const auto played = [&now](double to) {  // of the file since the clip began
+                    double sum = 0;
+                    constexpr int kSteps = 400;
+                    for (int i = 0; i < kSteps; ++i) sum += now.speedAt(to * (i + 0.5) / kSteps) * to / kSteps;
+                    return sum;
+                };
+                const double at = now.jointAt(j);
+                m_rampSeen = RampSeen{*c, c->sourceIn + played(at), c->sourceIn + played(at + now.joints[j].length)};
+            }
             edited();
-        }, [this](const Mouse&) { m_speedNow.reset(); }, Cursor::SizeWE);
+        }, [this](const Mouse&) { m_speedNow.reset(), m_rampSeen.reset(); }, Cursor::SizeWE);
         return;
     }
     m_speedKey = {};

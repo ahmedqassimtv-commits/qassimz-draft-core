@@ -59,6 +59,12 @@ const std::vector<ExportFormat>& audioExportFormats() {
             audioFormat("opus", "Opus · 192 kbit/s", "libopus", "opus", "opus"),
             audioFormat("aiff", "AIFF · 16-bit PCM", "pcm_s16be", "aiff", "aiff"),
         };
+        // How fine each sample is kept.
+        for (auto& f : out) {
+            if (f.id == "wav") f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}, {"pcm_s24le", "PCM 24-bit"}, {"pcm_f32le", "PCM 32-bit float"}};
+            if (f.id == "aiff") f.audioOptions = {{"pcm_s16be", "PCM 16-bit"}, {"pcm_s24be", "PCM 24-bit"}, {"pcm_f32be", "PCM 32-bit float"}};
+            std::erase_if(f.audioOptions, [](const ExportAudioOption& o) { return !audioUnavailable(o.codec.c_str(), "wav").empty(); });
+        }
         for (auto& f : out) {
             f.reason = audioUnavailable(f.codec.c_str(), f.container.c_str());
             f.available = f.reason.empty();

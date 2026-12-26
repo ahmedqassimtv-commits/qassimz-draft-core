@@ -237,24 +237,6 @@
 
 ## الانتقالات
 
-### Dissolve
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Cross Dissolve | `transition.dissolve` | Cross Dissolve | ✅ |
-| Morph Cut | `transition.morph_cut` | Morph Cut | ✅ |
-| Dip to Black | `transition.dip_black` | Dip to Black | ✅ |
-| Dip to White | `transition.dip_white` | Dip to White | ✅ |
-| Additive Dissolve | `transition.additive_dissolve` | Additive Dissolve | ✅ |
-| Cross Dissolve (Display) | `transition.cross_dissolve_gamma` | — | ✅ |
-| Film Dissolve | `transition.film_dissolve` | Film Dissolve | ✅ |
-| Non-Additive Dissolve | `transition.non_additive_dissolve` | Non-Additive Dissolve | ✅ |
-| Blur Dissolve | `transition.blur_dissolve` | Blur Dissolve | ✅ |
-| Burn Alpha | `transition.burn_alpha` | Burn Alpha | ✅ |
-| Dip to Color | `transition.dip_color` | Dip to Color | ✅ |
-| Luma Fade | `transition.luma_fade` | Gradient Wipe | ✅ |
-| Mosaic | `transition.mosaic` | Mosaic | ✅ |
-
 ### Wipe
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
@@ -270,20 +252,38 @@
 | Star Wipe | `transition.star_wipe` | Star Wipe | ✅ |
 | Stretch Wipe | `transition.stretch_wipe` | Stretch Wipe | ✅ |
 
+### Dissolve
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Morph Cut | `transition.morph_cut` | Morph Cut | ✅ |
+| Cross Dissolve (Display) | `transition.cross_dissolve_gamma` | — | ✅ |
+| Cross Dissolve | `transition.dissolve` | Cross Dissolve | ✅ |
+| Film Dissolve | `transition.film_dissolve` | Film Dissolve | ✅ |
+| Additive Dissolve | `transition.additive_dissolve` | Additive Dissolve | ✅ |
+| Dip to Black | `transition.dip_black` | Dip to Black | ✅ |
+| Dip to White | `transition.dip_white` | Dip to White | ✅ |
+| Dip to Color | `transition.dip_color` | Dip to Color | ✅ |
+| Non-Additive Dissolve | `transition.non_additive_dissolve` | Non-Additive Dissolve | ✅ |
+| Blur Dissolve | `transition.blur_dissolve` | Blur Dissolve | ✅ |
+| Burn Alpha | `transition.burn_alpha` | Burn Alpha | ✅ |
+| Luma Fade | `transition.luma_fade` | Gradient Wipe | ✅ |
+| Mosaic | `transition.mosaic` | Mosaic | ✅ |
+
 ### Lights & Blurs
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Light Cuts Slash | `transition.light_cuts_slash` | Light Cuts Slash | ✅ |
 | Cross Zoom | `transition.cross_zoom` | Cross Zoom | ✅ |
+| Flare | `transition.flare` | Flare | ✅ |
+| Light Leak | `transition.light_leak` | Light Leak | ✅ |
 | Burn Chroma | `transition.burn_chroma` | Burn Chroma | ✅ |
 | Chroma Leaks | `transition.chroma_leaks` | Chroma Leaks | ✅ |
 | Directional Blur | `transition.directional_blur` | Directional Blur | ✅ |
-| Flare | `transition.flare` | Flare | ✅ |
 | Flash | `transition.flash` | Flash | ✅ |
 | Glow | `transition.glow` | Glow | ✅ |
 | Lens Blur | `transition.lens_blur` | Lens Blur | ✅ |
-| Light Leak | `transition.light_leak` | Light Leak | ✅ |
 | Light Sweep | `transition.light_sweep` | Light Sweep | ✅ |
 | Phosphor | `transition.phosphor` | Phosphor | ✅ |
 | Radial Blur | `transition.radial_blur` | Radial Blur | ✅ |
@@ -298,12 +298,38 @@
 |---|---|---|---|
 | Push | `transition.push` | Push | ✅ |
 | Slide | `transition.slide` | Slide | ✅ |
+| Split | `transition.split` | Split | ✅ |
 | 3D Roll | `transition.roll_3d` | 3D Roll | ✅ |
 | Film Roll | `transition.film_roll` | Film Roll | ✅ |
 | Roll | `transition.roll` | Roll | ✅ |
-| Split | `transition.split` | Split | ✅ |
 | Stretch | `transition.stretch` | Stretch | ✅ |
 | Whip | `transition.whip` | Whip | ✅ |
+
+### Transformers
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Page Peel | `transition.page_peel` | Page Peel | ✅ |
+| 3D Spin | `transition.spin_3d` | 3D Spin | ✅ |
+| 3D Spinback | `transition.spinback_3d` | 3D Spinback | ✅ |
+| Frame | `transition.frame` | Frame | ✅ |
+| Louver | `transition.louver` | Venetian Blinds | ✅ |
+| Mirror | `transition.mirror` | Mirror | ✅ |
+| Slice | `transition.slice` | Slice | ✅ |
+| Wave | `transition.wave` | Wave | ✅ |
+
+### Animation
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Flip Motion | `transition.flip_motion` | Flip Over | ✅ |
+| Block Motion | `transition.block_motion` | Cube Spin | ✅ |
+| Fold Motion | `transition.fold_motion` | Fold Up | ✅ |
+| Pop Motion | `transition.pop_motion` | Pop Motion | ✅ |
+| Pull Motion | `transition.pull_motion` | Pull Motion | ✅ |
+| Spin Motion | `transition.spin_motion` | Spin Motion | ✅ |
+| Spring Motion | `transition.spring_motion` | Spring Motion | ✅ |
+| Travel Motion | `transition.travel_motion` | Travel Motion | ✅ |
 
 ### Legacy
 
@@ -328,19 +354,6 @@
 | Spiral Boxes | `transition.spiral_boxes` | Spiral Boxes | ✅ |
 | Wedge Wipe | `transition.wedge_wipe` | Wedge Wipe | ✅ |
 | Zig-Zag Blocks | `transition.zigzag_blocks` | Zig-Zag Blocks | ✅ |
-
-### Animation
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| Block Motion | `transition.block_motion` | Cube Spin | ✅ |
-| Flip Motion | `transition.flip_motion` | Flip Over | ✅ |
-| Fold Motion | `transition.fold_motion` | Fold Up | ✅ |
-| Pop Motion | `transition.pop_motion` | Pop Motion | ✅ |
-| Pull Motion | `transition.pull_motion` | Pull Motion | ✅ |
-| Spin Motion | `transition.spin_motion` | Spin Motion | ✅ |
-| Spring Motion | `transition.spring_motion` | Spring Motion | ✅ |
-| Travel Motion | `transition.travel_motion` | Travel Motion | ✅ |
 
 ### Grunge & Distort
 
@@ -378,19 +391,6 @@
 | Shape Dissolve | `transition.shape_dissolve` | Shape Dissolve | ✅ |
 | Shape Flow | `transition.shape_flow` | Shape Flow | ✅ |
 | Motion Tween | `transition.motion_tween` | Motion Tween | CPU |
-
-### Transformers
-
-| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
-|---|---|---|---|
-| 3D Spin | `transition.spin_3d` | 3D Spin | ✅ |
-| 3D Spinback | `transition.spinback_3d` | 3D Spinback | ✅ |
-| Frame | `transition.frame` | Frame | ✅ |
-| Louver | `transition.louver` | Venetian Blinds | ✅ |
-| Mirror | `transition.mirror` | Mirror | ✅ |
-| Page Peel | `transition.page_peel` | Page Peel | ✅ |
-| Slice | `transition.slice` | Slice | ✅ |
-| Wave | `transition.wave` | Wave | ✅ |
 
 ### Text
 

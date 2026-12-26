@@ -4,6 +4,7 @@
 // is an AnimatedProperty<T>. Interpolation: hold, linear, or cubic-bezier easing.
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 #include <vector>
 
 #include "qd/core/Json.h"
@@ -34,7 +35,13 @@ struct Keyframe {
     T value{};
     Interpolation interp = Interpolation::Linear; // interpolation towards the NEXT keyframe
     Easing easing{};
+    // Of a place (Vec2): the way it goes through the picture, as handles from the value: into this keyframe and out of it.
+    // Both zero on both ends: straight from one to the next.
+    Vec2 pathIn{}, pathOut{};
 };
+
+// From a to b along the curve their handles make, `t` of its length: at an even pace unless the time is eased.
+Vec2 alongPath(Vec2 a, Vec2 out, Vec2 in, Vec2 b, float t);
 
 template <typename T>
 class AnimatedProperty {
@@ -77,7 +84,10 @@ public:
     template <typename F>
     void mapValues(F f) {
         m_value = f(m_value);
-        for (auto& k : m_keys) k.value = f(k.value);
+        for (auto& k : m_keys) {
+            if constexpr (std::is_same_v<T, Vec2>) k.pathIn = f(k.value + k.pathIn) - f(k.value), k.pathOut = f(k.value + k.pathOut) - f(k.value);
+            k.value = f(k.value);
+        }
     }
 
     // Every keyframe where `to` puts its time. The order must stay.
@@ -100,6 +110,11 @@ public:
             }
         return false;
     }
+    bool setPathNear(Time time, Time tolerance, Vec2 in, Vec2 out) {
+        for (auto& k : m_keys)
+            if (k.time - time <= tolerance && time - k.time <= tolerance) return k.pathIn = in, k.pathOut = out, true;
+        return false;
+    }
     bool removeKeyframeNear(Time time, Time tolerance) {
         auto n = std::erase_if(m_keys, [&](const Keyframe<T>& k) { return k.time - time <= tolerance && time - k.time <= tolerance; });
         return n > 0;
@@ -115,6 +130,8 @@ public:
         if (prev->interp == Interpolation::Hold) return prev->value;
         float t = static_cast<float>(((time - prev->time) / (next->time - prev->time)).toDouble());
         if (prev->interp == Interpolation::Bezier) t = prev->easing.evaluate(t);
+        if constexpr (std::is_same_v<T, Vec2>)
+            if (!(prev->pathOut == Vec2{}) || !(next->pathIn == Vec2{})) return alongPath(prev->value, prev->pathOut, next->pathIn, next->value, t);
         return lerpValue(prev->value, next->value, t);
     }
 
@@ -149,6 +166,8 @@ Json AnimatedProperty<T>::toJson() const {
             kj["interp"] = k.interp == Interpolation::Hold ? "hold" : k.interp == Interpolation::Bezier ? "bezier" : "linear";
             if (k.interp == Interpolation::Bezier)
                 kj["ease"] = Json(Json::Array{k.easing.x1, k.easing.y1, k.easing.x2, k.easing.y2});
+            if (!(k.pathIn == Vec2{})) kj["pathIn"] = valueToJson(k.pathIn);
+            if (!(k.pathOut == Vec2{})) kj["pathOut"] = valueToJson(k.pathOut);
             keys.push(std::move(kj));
         }
         j["keys"] = std::move(keys);
@@ -170,6 +189,9 @@ void AnimatedProperty<T>::fromJson(const Json& j) {
         if (e.size() == 4)
             k.easing = {float(e[0].asNumber()), float(e[1].asNumber()), float(e[2].asNumber()), float(e[3].asNumber())};
         setKeyframe(k.time, k.value, k.interp, k.easing);
+        if (kj.contains("pathIn")) valueFromJson(kj.at("pathIn"), k.pathIn);
+        if (kj.contains("pathOut")) valueFromJson(kj.at("pathOut"), k.pathOut);
+        (void)setPathNear(k.time, Time{}, k.pathIn, k.pathOut);
     }
 }
 

@@ -460,7 +460,7 @@ std::vector<const Editor::ExportRow*> Editor::exportOffered() {
     return out;
 }
 
-constexpr const char* kPresetChoices[] = {"size", "rate", "encoding", "profile", "aformat", "abitrate", "arate", "channels", "fps", "level", "interp", "scaling", "coding", "captions"};
+constexpr const char* kPresetChoices[] = {"size", "rate", "encoding", "profile", "aformat", "abitrate", "arate", "channels", "fps", "level", "interp", "scaling", "coding", "captions", "transparency"};
 constexpr const char* kPresetNumbers[] = {"target", "most", "distance"};
 constexpr const char* kPresetFlags[] = {"keys", "picture", "sound", "previews", "import", "useproxies", "alpha", "follow:size", "follow:profile", "follow:fps", "follow:level"};
 // Frames of their own, for a file that is not of the sequence's shape.
@@ -940,8 +940,14 @@ void Editor::paintExportPage(const Rect& a) {
         fixedRow("Field Order", "Progressive", "Every file is written in whole frames.", true);
         fixedRow("Aspect", "Square Pixels (1.0)", "Every file is written with square pixels.", true);
         if (seeThrough(row->codec, m_exportChoice["coding"])) {
-            checkBox("exp:alpha", lx, ry, m_exportFlags["alpha"], "Include Alpha Channel", true);
-            ry += 40;
+            if (row->codec == "gif") {  // a pixel of it is there or is not
+                int& how = m_exportChoice["transparency"];
+                choiceRow("Transparency", "exp:transparency", {"Dithered", "Hard Edges", "None"}, "transparency");
+                m_exportFlags["alpha"] = how != 2;
+            } else {
+                checkBox("exp:alpha", lx, ry, m_exportFlags["alpha"], "Include Alpha Channel", true);
+                ry += 40;
+            }
         }
         // The rest waits behind one button, so the section opens on what is changed most.
         bool& all = m_exportFlags["open:video:more"];
@@ -1089,10 +1095,14 @@ void Editor::paintExportPage(const Rect& a) {
             file("Applied", "image", {{"Pictures", "*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.psd;*.webp"}});
             place("image", 8);
             slide("Size", "image:size", 15, 1, 100, " %");
+            checkBox("exp:image:absolute", fx, ry, m_exportFlags["image:absolute"], "Absolute Sizing", true);
+            ry += 34;
             slide("Opacity", "image:opacity", 100, 0, 100, " %");
         }
-        if (part("Name Overlay", "text")) {
-            words("Text", "text", "");
+        if (part("Text Overlay", "text")) {
+            words("Prefix", "text", "");
+            choiceRow("Format", "exp:text:format", {"Prefix and Suffix Only", "Source File Name", "Source File Name without Extension", "Output File Name"}, "text:format");
+            words("Suffix", "text:suffix", "");
             place("text", 6);
             slide("Size", "text:size", 5, 1, 30, " %");
             slide("Opacity", "text:opacity", 100, 0, 100, " %");
@@ -1101,6 +1111,9 @@ void Editor::paintExportPage(const Rect& a) {
             place("timecode", 7);
             slide("Size", "timecode:size", 15, 1, 100, " %");
             slide("Opacity", "timecode:opacity", 60, 0, 100, " %");
+            choiceRow("Time Source", "exp:timecode:source", {"Sequence", "Media File"}, "timecode:source");
+            choiceRow("Format", "exp:timecode:format", {"SMPTE", "Frames", "Feet + Frames 16mm", "Feet + Frames 35mm"}, "timecode:format");
+            slide("Offset in Frames", "timecode:offset", 0, -1000, 1000, "", 1);
         }
         if (part("Time Tuner", "tuner")) {
             const auto [in, out] = exportSpan();
@@ -1392,6 +1405,7 @@ std::string Editor::exportExtras(const std::string& group) {
         if (const int level = m_exportChoice["level"]; level > 0 && level <= int(std::size(kLevels))) x["level"] = int(std::lround(std::atof(kLevels[level - 1]) * 10));
         if (m_exportFlags["depth"]) x["depth"] = 10;
         if (m_exportFlags["alpha"]) x["alpha"] = true;
+        if (m_exportFlags["alpha"] && m_exportChoice["transparency"] == 0) x["alphaDither"] = true;
         if (m_exportFlags["useproxies"]) x["useProxies"] = true;
         if (m_exportChoice["captions"] != 0) x["noCaptions"] = true;
         const auto numbers = [this](Json& to, const std::string& key, std::initializer_list<const char*> names) {
@@ -1402,9 +1416,11 @@ std::string Editor::exportExtras(const std::string& group) {
             if (!m_exportFlags[std::string("fx:") + key]) continue;
             Json one = Json::object();
             const std::string k = key;
-            numbers(one, k, {"amount", "brightness", "contrast", "knee", "size", "opacity", "x", "y", "seconds", "least", "most", "peak"});
+            numbers(one, k, {"amount", "brightness", "contrast", "knee", "size", "opacity", "x", "y", "seconds", "least", "most", "peak", "offset"});
             if (k == "look" || k == "image") one["path"] = m_exportText[k];
-            if (k == "text") one["text"] = m_exportText[k];
+            if (k == "text") one["text"] = m_exportText[k], one["suffix"] = m_exportText["text:suffix"], one["format"] = m_exportChoice["text:format"];
+            if (k == "image" && m_exportFlags["image:absolute"]) one["absolute"] = true;
+            if (k == "timecode") one["source"] = m_exportChoice["timecode:source"] == 1 ? "media" : "sequence", one["format"] = m_exportChoice["timecode:format"];
             if (m_exportChoice.count(k + ":place")) one["place"] = m_exportChoice[k + ":place"];
             if (k == "loudness") {
                 constexpr double kTargets[] = {-24, -23, -14};

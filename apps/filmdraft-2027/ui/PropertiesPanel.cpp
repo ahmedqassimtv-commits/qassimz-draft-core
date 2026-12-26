@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 #include "qassimz/draft.h"
 
@@ -74,8 +75,9 @@ std::optional<double> Editor::typedTime(const std::string& typed, double rate, d
         }
         if (parts.size() > 4) return std::nullopt;
     }
-    double seconds = double(parts.back()) / rate, unit = 1;
-    for (std::size_t i = parts.size() - 1; i-- > 0; unit *= 60) seconds += double(parts[i]) * unit;
+    long long at[4]{};
+    for (std::size_t i = 0; i < parts.size(); ++i) at[4 - parts.size() + i] = parts[i];
+    const double seconds = double(frameOfTimeCode(at[0], at[1], at[2], at[3], rate, !way && dropsFrames())) / rate;  // a length has no numbers left out
     return way ? from + way * seconds : seconds;
 }
 
@@ -218,7 +220,7 @@ void Editor::paintProperties(const Rect& all) {
         return;
     }
     // A copy, not a reference: everything below may read the clip again, which replaces m_clipInfo.
-    const Json ci = m_clipInfo;
+    const Json ci = onFile() ? clipJson(*m_selected.begin()) : m_clipInfo;
     const Json& mo = ci.at("motion");
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     bool isVideo = true, isMedia = false;
@@ -454,7 +456,8 @@ void Editor::paintProperties(const Rect& all) {
                 name(names[i], y);
                 valueCell(std::string("prop:Crop") + names[i], v1, y, side[i], "%", 0, 100, 0.5, true, [this, clip, again, key = keys[i]](double v) {
                     qd_id fx = 0;  // looked for each time: the first change makes it
-                    for (const auto& e : m_clipInfo.at("effects").asArray())
+                    const Json now = onFile() ? clipJson(clip) : m_clipInfo;
+                    for (const auto& e : now.at("effects").asArray())
                         if (!fx && e.at("type").asString() == "fx.transform.crop") fx = std::strtoull(e.at("id").asString().c_str(), nullptr, 10);
                     if (!fx) fx = qd_effect_add(m_project, m_seq, clip, "fx.transform.crop");
                     if (fx) qd_effect_set(m_project, m_seq, clip, fx, key, &v, 1, -1);

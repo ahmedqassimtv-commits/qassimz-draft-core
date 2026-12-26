@@ -311,7 +311,9 @@ double Editor::gestureLimit(double d) const {
     double material = -1;
     if (c.kind != "generator")
         for (const auto& md : m_media)
-            if (md.path == c.media && !md.still && md.duration > 0) material = md.duration;
+            if (md.path == c.media && !md.still && md.duration > 0 && (!md.sub || material < 0)) material = md.sub ? md.in + md.duration : md.duration;
+    double least = 0;
+    if (c.keepOut > 0) least = c.keepIn, material = material > 0 ? std::min(material, c.keepOut) : c.keepOut;  // Restrict Trims to Subclip
     double before = 0, after = -1;  // the neighbours' edges
     for (const auto& o : m_clips) {
         if (o.track != c.track || o.id == c.id) continue;
@@ -327,7 +329,7 @@ double Editor::gestureLimit(double d) const {
     }
     case E::TrimIn: d = std::max(d, before - c.start); [[fallthrough]];
     case E::RippleIn:
-        if (material > 0 && !c.reverse && !c.remapped) d = std::max(d, -c.sourceIn / speed);
+        if (material > 0 && !c.reverse && !c.remapped) d = std::max(d, (least - c.sourceIn) / speed);
         return std::min(d, c.duration - frame);
     case E::TrimOut: if (after >= 0) d = std::min(d, after - c.start - c.duration); [[fallthrough]];
     case E::RippleOut:

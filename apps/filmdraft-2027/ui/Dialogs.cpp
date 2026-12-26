@@ -289,7 +289,7 @@ void Editor::openDialog(const std::string& kind) {
         for (std::size_t i = 0; i < std::size(kPresets); ++i)
             if (prefString("General", "Default sequence preset", "") == kPresets[i].name) d.choice["template"] = int(i);
         d.choice["renderer"] = prefString("Graphics", "Renderer", "Automatic") == "Software only";
-        d.choice["display"] = int(timeShown());
+        d.choice["display"] = std::min(3, std::atoi(prefString("Project", "Display format", "0").c_str()));
         d.choice["audio"] = prefString("Project", "Audio display", "Audio samples") == "Milliseconds";
         d.choice["proxy"] = 0;
         d.flag["proxies"] = false;
@@ -688,7 +688,7 @@ void Editor::paintNewProject(const Rect& card) {
     choiceField("np:renderer", {fx, y, fw, 24}, {gpu, "Software only"}, d.choice["renderer"]);
     y += 32;
     label("Display format");
-    choiceField("np:display", {fx, y, fw, 24}, {"Timecode", "Feet + Frames 16mm", "Feet + Frames 35mm", "Frames"}, d.choice["display"]);
+    choiceField("np:display", {fx, y, fw, 24}, timeFormats(0), d.choice["display"]);
     y += 32;
     label("Audio display");
     choiceField("np:audio", {fx, y, fw, 24}, {"Audio samples", "Milliseconds"}, d.choice["audio"]);

@@ -62,6 +62,18 @@ bool Editor::optionCommand(const std::string& cmd) {
     } else if (what.starts_with("channel:")) {
         m_channel = std::atoi(what.c_str() + 8);
         if (m_pb) qd_playback_transparency_grid(m_pb, floorShown());
+    } else if (what == "free-grid") {  // every card to the square nearest to it
+        std::vector<qd_id> ids;
+        std::vector<float> xs, ys;
+        const float across = (S::tileW * m_tileZoom + 21) / (S::tileW * m_tileZoom), down = (S::tileH * m_tileZoom + 43) / (S::tileH * m_tileZoom);
+        std::set<std::pair<int, int>> taken;
+        for (const MediaView& m : m_media)
+            if (m.x >= 0 && m.y >= 0) {
+                std::pair<int, int> at{int(std::lround(m.x / across)), int(std::lround(m.y / down))};
+                while (!taken.insert(at).second) ++at.first;
+                ids.push_back(m.id), xs.push_back(float(at.first) * across), ys.push_back(float(at.second) * down);
+            }
+        if (!ids.empty() && qd_panel_place(m_project, ids.data(), xs.data(), ys.data(), int(ids.size())) == 1) edited();
     } else if (what == "preset-import") {
         presetFile("import", "");
     } else if (what == "preset-all") {
@@ -345,6 +357,8 @@ std::vector<MenuItem> Editor::projectPanelRows() {
     }
     free.items.push_back(optionRow("Label Colours"));
     free.items.push_back(optionRow("Badges"));
+    free.items.push_back(lineOf());
+    free.items.push_back(rowOf("Align to Grid", "opt:free-grid"));
     out.push_back(views);
     out.push_back(free);
     return out;

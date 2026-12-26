@@ -427,7 +427,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
         };
         h.dbl = [this, path](const Mouse&) {
             if (!m_project && !newProject()) return;
-            importFiles({path});
+            checkThenImport({path});
         };
         h.right = [this, path](const Mouse& m) {
             MenuItem imp;
@@ -445,7 +445,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
             if (c == "numbered") importNumbered(path);
             else if (c == "import") {
                 if (!m_project && !newProject()) return;
-                importFiles({path});
+                checkThenImport({path});
             } else if (c == "reveal") m_host.reveal(path);
         };
     }

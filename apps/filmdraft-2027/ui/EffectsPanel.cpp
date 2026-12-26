@@ -188,6 +188,7 @@ void Editor::paintEffects(const Rect& b) {
                               return inside(g.r, mm.x, mm.y) && g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))] == "effect_controls";
                           }));
                           if (controls) {
+                              if (putOnFile(item.type, item.kind)) return;
                               for (const auto& c : m_clips)
                                   if (c.id == m_effectClip && c.track < m_tracks.size()) {
                                       // The panel shows the picture and the sound of one shot: each effect goes to its own.
@@ -221,6 +222,7 @@ void Editor::paintEffects(const Rect& b) {
             for (const auto& c : m_clips)
                 if (m_selected.count(c.id) && takesEffect(item.type, c)) to.emplace_back(c.id, m_tracks[c.track].id);
             const Step one(*this);
+            if (putOnFile(item.type, item.kind)) return;
             for (const auto& [clip, track] : to) applyEffect(item.type, item.kind, clip, track);
         };
         h.right = [this, item, favourite, bins, keepBins, newBin](const Mouse& m) {
@@ -426,6 +428,16 @@ void Editor::paintCarriedEffect(float w, float h) {
     ownText(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
 }
 
+// While Effect Controls shows the file of the clip, an effect of the picture goes on the file.
+bool Editor::putOnFile(const std::string& type, const std::string& kind) {
+    if (!onFile() || !m_project || kind == "audio" || kind == "transition" || type.starts_with("preset:")) return false;
+    const qd_id fx = qd_effect_add(m_project, m_seq, std::strtoull(m_clipInfo.at("id").asString().c_str(), nullptr, 10), type.c_str());
+    if (fx) m_effectChosen = "fx" + std::to_string(fx);
+    else m_host.ask("Effects", std::string("The effect was not applied:\n") + qd_last_error(), 1);
+    edited();
+    return true;
+}
+
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
     if (!m_project || !clip) return;
     int ok = 0;
@@ -443,6 +455,7 @@ void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id
     else {
         const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
         if ((ok = fx != 0)) m_effectChosen = "fx" + std::to_string(fx);  // the one to be set next; its places are on the picture
+        if (ok && type == "fx.distort.warp_stabilizer" && std::ranges::any_of(m_clips, [&](const ClipView& c) { return c.id == clip && c.kind == "media"; })) m_host.post([this, clip, fx] { analyzeShake(clip, fx); });  // it begins by itself
     }
     if (!ok) m_host.ask("Effects", std::string("The effect was not applied:\n") + qd_last_error(), 1);
     m_selected = {clip};

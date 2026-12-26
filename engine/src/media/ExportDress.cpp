@@ -3,6 +3,7 @@
 // and becomes one clip of another sequence, in a copy of the project that lives as long as the export.
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -35,6 +36,31 @@ std::shared_ptr<Clip> over(Sequence& s, const std::string& name, Time length) {
     t->clips.push_back(c);
     s.videoTracks.push_back(t);
     return c;
+}
+// Which file is seen on top, from when to when: the parts of [from, to) of a sequence.
+struct Part {
+    Time from, to;
+    ClipPtr clip;
+};
+std::vector<Part> filesOnTop(const Sequence& s, Time from, Time to) {
+    std::vector<Time> edges{from, to};
+    for (const TrackPtr& t : s.videoTracks)
+        if (!t->muted)
+            for (const ClipPtr& c : t->clips)
+                for (const Time at : {c->start, c->end()})
+                    if (at > from && at < to) edges.push_back(at);
+    std::ranges::sort(edges);
+    std::vector<Part> parts;
+    for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
+        if (edges[i] == edges[i + 1]) continue;
+        ClipPtr top;
+        for (const TrackPtr& t : s.videoTracks)
+            if (!t->muted)
+                if (const ClipPtr c = t->clipAt(edges[i]); c && c->enabled && c->kind == Clip::Kind::Media) top = c;
+        if (!parts.empty() && parts.back().clip == top) parts.back().to = edges[i + 1];
+        else parts.push_back({edges[i], edges[i + 1], top});
+    }
+    return parts;
 }
 NodePtr effect(const char* type) { return NodeRegistry::instance().create(type); }
 }  // namespace
@@ -147,19 +173,22 @@ Result<ObjectId> dressForExport(Project& project, const ExportJobRequest& req, b
         c->mediaPath = path;
         const float iw = static_cast<float>(std::max(1, info.value().width)), ih = static_cast<float>(std::max(1, info.value().height));
         // Its size is a part of the frame's height; at 1 it would fill the frame.
-        const float full = std::min(static_cast<float>(width) / iw, static_cast<float>(height) / ih), k = static_cast<float>(number(image, "size", 20, 1, 400) / 100) * static_cast<float>(height) / ih;
+        const float full = std::min(static_cast<float>(width) / iw, static_cast<float>(height) / ih), part = static_cast<float>(number(image, "size", 20, 1, 400) / 100);
+        const float k = image.at("absolute").asBool(false) ? part : part * static_cast<float>(height) / ih;  // of its own points, or of the frame
         c->motion.scale = Vec2{k / full, k / full};
         const Vec2 at = placeOf(image, *dress, iw * k, ih * k);
         c->motion.position = Vec2{at.x - static_cast<float>(width) / 2, at.y - static_cast<float>(height) / 2};  // from the middle
         c->motion.opacity = static_cast<float>(number(image, "opacity", 100, 0, 100) / 100);
     }
-    if (const Json& words = x.at("text"); words.isObject() && !words.at("text").asString().empty()) {
-        const auto c = over(*dress, "Text Overlay", length);
+    // Words over the picture: the same all along, or the name of the file that is seen, for as long as it is seen.
+    const auto put = [&](const Json& words, const std::string& said, Time at, Time lasts) -> bool {
+        const auto c = over(*dress, "Text Overlay", lasts);
+        c->start = at;
         c->kind = Clip::Kind::Generator;
         auto n = effect("fx.generate.text");
-        if (!n) return makeError("the text cannot be drawn here");
+        if (!n) return false;
         const float size = static_cast<float>(number(words, "size", 5, 0.5, 50) / 100) * static_cast<float>(height);
-        n->setString("text", words.at("text").asString());
+        n->setString("text", said);
         if (words.at("font").isString() && !words.at("font").asString().empty()) n->setString("font", words.at("font").asString());
         n->setFloat("size", std::clamp(size, 4.0f, 600.0f));
         n->setFloat("opacity", static_cast<float>(number(words, "opacity", 100, 0, 100) / 100));
@@ -172,24 +201,73 @@ Result<ObjectId> dressForExport(Project& project, const ExportJobRequest& req, b
         c->generator = std::make_shared<NodeGraph>();
         c->generator->add(n);
         c->generator->setOutput(n->id());
+        return true;
+    };
+    // Where in the finished file a moment of the sequence comes.
+    const auto placed = [&](Time t) { return std::min(length, rate.timeOfFrame(rate.frameAt((t - from) / speed + rate.timeOfFrame(1) / Rational(2)))); };
+    if (const Json& words = x.at("text"); words.isObject()) {
+        const auto told = [&words](const std::string& name) {
+            std::string all;
+            for (const std::string& one : {words.at("text").asString(), name, words.at("suffix").asString()})
+                if (!one.empty()) all += (all.empty() ? "" : " ") + one;
+            return all;
+        };
+        const int64_t format = std::clamp<int64_t>(words.at("format").asInt(0), 0, 3);  // 1 the file's name, 2 without what comes after the dot, 3 the name of the file being made
+        const auto nameOf = [](const std::string& path, bool whole) {
+            const auto p = std::filesystem::path(std::u8string(path.begin(), path.end()));
+            const auto name = (whole ? p.filename() : p.stem()).u8string();
+            return std::string(name.begin(), name.end());
+        };
+        if (format == 1 || format == 2) {
+            for (const Part& part : filesOnTop(*base, from, to))
+                if (const Time a = placed(part.from), z = placed(part.to); part.clip && z > a)
+                    if (!put(words, told(nameOf(part.clip->mediaPath, format == 1)), a, z - a)) return makeError("the text cannot be drawn here");
+        } else if (const std::string all = told(format == 3 ? nameOf(req.path, true) : ""); !all.empty()) {
+            if (!put(words, all, Time{}, length)) return makeError("the text cannot be drawn here");
+        }
     }
-    if (const Json& tc = x.at("timecode"); tc.isObject())
-        if (auto n = effect("fx.video.timecode")) {
+    if (const Json& tc = x.at("timecode"); tc.isObject()) {
+        const auto label = [&]() -> NodePtr {
+            auto n = effect("fx.video.timecode");
+            if (!n) return n;
             const float size = static_cast<float>(number(tc, "size", 15, 1, 100));
             n->setFloat("size", size);
             n->setFloat("opacity", static_cast<float>(number(tc, "opacity", 60, 0, 100)));
             n->param("position").v2 = placeOf(tc, *dress, size / 100 * static_cast<float>(height) * 3.2f, size / 100 * static_cast<float>(height) * 0.5f);
             n->setFloat("source", 2);
             n->setFloat("field_symbol", 0);
+            n->setFloat("format", static_cast<float>(number(tc, "format", 0, 0, 3)));
             const double fps = rate.fps.toDouble();
             const double shown[] = {24, 25, -1, 29.97, 30, 50, 60};
             int best = 1;
             for (int i = 0; i < 7; ++i)
                 if (std::fabs(shown[i] - fps) < std::fabs(shown[best] - fps)) best = i;
             n->setFloat("time_display", static_cast<float>(best));
-            n->setFloat("offset", static_cast<float>(rate.frameAt(from)));
-            dress->grade->clips.front()->effects.push_back(std::move(n));
+            return n;
+        };
+        if (auto n = label()) {
+            const double later = std::round(number(tc, "offset", 0, -1e7, 1e7));
+            if (tc.at("source").asString() == "media") {  // of the file that is seen, while it is
+                for (const Part& part : filesOnTop(*base, from, to)) {
+                    const Time a = placed(part.from), z = placed(part.to);
+                    if (!part.clip || z <= a) continue;
+                    const auto c = over(*dress, "Timecode Overlay", z - a);
+                    c->start = a;
+                    c->kind = Clip::Kind::Adjustment;
+                    const NodePtr own = label();
+                    own->setFloat("source", 1);
+                    const auto frameAt = [&](Time t) { return static_cast<double>(rate.frameAt(part.clip->sourceTime(t))) + later; };
+                    const double first = frameAt(part.from), last = frameAt(part.to) - static_cast<double>(rate.frameAt(z - a));
+                    own->setFloat("offset", static_cast<float>(first));
+                    if (std::fabs(last - first) > 1.5) own->param("offset").f.setKeyframe(Time{}, static_cast<float>(first)), own->param("offset").f.setKeyframe(z - a, static_cast<float>(last));  // faster or slower than it was shot
+                    c->effects.push_back(std::move(own));
+                }
+            } else {
+                n->setFloat("offset", static_cast<float>(static_cast<double>(rate.frameAt(from)) + later));
+                dress->grade->clips.front()->effects.push_back(std::move(n));
+            }
         }
+    }
     dress->touch();
     if (const Json& loud = x.at("loudness"); loud.isObject()) {
         const double target = number(loud, "target", -23, -60, 0), peak = number(loud, "peak", -1, -20, 0);

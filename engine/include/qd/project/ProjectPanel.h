@@ -36,6 +36,7 @@ struct MediaItem {
     // A subclip: a part [in, out) of the file with a name of its own. A file has one item that is the whole of it and
     // any number of subclips. out 0 = the whole file.
     Time in, out;
+    bool held = false;  // Restrict Trims to Subclip: a clip made of it is trimmed no further than its ends
     // Where it lies in the freeform view, in tiles from the top left corner; below 0 = not placed yet.
     float x = -1, y = -1;
     bool isSubclip() const { return out > Time{}; }

@@ -148,6 +148,18 @@ struct MatteScope {
     ~MatteScope() { --t_matteDepth; }
 };
 
+// The effects a clip is seen with: those of its file first (Sequence::sources), then its own.
+struct Chain {
+    std::vector<NodePtr> all;
+    std::size_t ofFile = 0;  // so many at the front belong to the file: their time is the file's
+};
+Chain chainOf(const Sequence& seq, const Clip& clip) {
+    Chain out;
+    if (const Clip* held = seq.sourceOf(clip)) out.all = held->effects, out.ofFile = held->effects.size();
+    out.all.insert(out.all.end(), clip.effects.begin(), clip.effects.end());
+    return out;
+}
+
 // If the clip has an enabled Posterize Time effect, snap timeline time `t` onto the requested frame-rate grid
 // using exact Rational arithmetic so the clip holds each frame cleanly with no floating-point drift.
 Time posterizedTimelineTime(const Sequence& seq, const Clip& clip, Time t) {
@@ -175,8 +187,16 @@ uint64_t hashKey(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
 }
 } // namespace
 
+uint64_t Renderer::sourcesRevision(const Sequence& seq) const {
+    if (!seq.sources || seq.sources->clips.empty()) return 0;
+    uint64_t h = 1;  // a file's effects may be changed from any sequence
+    for (const SequencePtr& s : m_project.sequences) h += s->revision;
+    return h;
+}
+
 uint64_t Renderer::deepRevision(const Sequence& seq, int depth) const {
     uint64_t h = seq.revision;
+    if (const uint64_t files = sourcesRevision(seq)) h = hashKey(h, files, 0x66696c65, 0);
     if (depth > kMaxNestDepth) return h;
     for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
         for (const auto& tr : *list)
@@ -531,7 +551,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
                 if (auto er = clipSource(seq, clip, et, quality); er && er.value())
                     ctx.externals["echo_" + std::to_string(k)] = er.value();
             }
-        } else if (fx.typeName() == "fx.distort.warp_stabilizer") {
+        } else if (fx.typeName() == "fx.distort.warp_stabilizer" && fx.getString("analysis").empty()) {
             const Time fd = seq.frameRate.frameDuration();
             const Time maxT = std::max(clip.start, clip.end() - fd);
             const Time tp = std::clamp(t - fd, clip.start, maxT);
@@ -549,7 +569,8 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.externals.erase("previous_frame");
     };
 
-    if (!clip.effects.empty()) {
+    const Chain chain = chainOf(seq, clip);
+    if (!chain.all.empty()) {
         RenderContext ctx;
         ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
@@ -561,7 +582,9 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
-        for (const auto& fx : clip.effects) {
+        std::size_t place = 0;
+        for (const auto& fx : chain.all) {
+            ctx.time = place++ < chain.ofFile ? ctx.mediaTime : clip.effectTime(sampleT);
             if (t_muteEffects || !plays(*fx)) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
             if (fx->typeName() == "fx.keying.track_matte_key") {
@@ -606,6 +629,14 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     tr.anchor = Vec2{src->width() * 0.5f, src->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * quality;
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     ops::composite(*layer, *src, tr.matrix(), 1.0f, BlendMode::Normal);
+    if (const float soft = std::clamp(clip.motion.antiFlicker.valueAt(lt), 0.0f, 1.0f); soft > 0) {  // Anti-flicker Filter: a part of the lines above and below
+        Image up(cw, ch), down(cw, ch);
+        ops::composite(up, *layer, Mat3::translate({0, -quality}), 1.0f, BlendMode::Normal);
+        ops::composite(down, *layer, Mat3::translate({0, quality}), 1.0f, BlendMode::Normal);
+        float* d = layer->data();
+        const float *a = up.data(), *b = down.data();
+        for (size_t i = 0, n = size_t(cw) * size_t(ch) * 4; i < n; ++i) d[i] += ((a[i] + b[i]) * 0.5f - d[i]) * (soft * 0.5f);
+    }
 
     return ConstImagePtr(layer);
 }
@@ -682,7 +713,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                 if (auto original = m_project.media.probe(clip.mediaPath)) fullW = original.value().width, fullH = original.value().height;
             const Vec2 user = clip.motion.scale.valueAt(clip.localTime(t));
             const float shown = std::min(float(seq.width) / float(std::max(1, fullW)), float(seq.height) / float(std::max(1, fullH))) * std::max(std::abs(user.x), std::abs(user.y));
-            if (std::none_of(clip.effects.begin(), clip.effects.end(), needsWhole))
+            if (std::ranges::none_of(chainOf(seq, clip).all, needsWhole))
                 for (float s = shown; s <= 0.5f && sourceQuality > quality * 0.13f; s *= 2) sourceQuality *= 0.5f;
         }
     gpu::TexturePtr cur;
@@ -715,7 +746,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         baseH = srcR.value()->height();  // fit by the source (see clipImage)
     }
 
-    if (!clip.effects.empty()) {
+    const Chain chain = chainOf(seq, clip);
+    if (!chain.all.empty()) {
         RenderContext ctx;
         ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
@@ -727,7 +759,9 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
-        for (const auto& fx : clip.effects) {
+        std::size_t place = 0;
+        for (const auto& fx : chain.all) {
+            ctx.time = place++ < chain.ofFile ? ctx.mediaTime : clip.effectTime(sampleT);
             if (t_muteEffects || !plays(*fx)) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
             gpu::TexturePtr matteTex;
@@ -757,7 +791,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                     if (auto er = clipSource(seq, clip, et, quality); er && er.value())
                         ctx.externals["echo_" + std::to_string(k)] = er.value();
                 }
-            } else if (fx->typeName() == "fx.distort.warp_stabilizer") {
+            } else if (fx->typeName() == "fx.distort.warp_stabilizer" && fx->getString("analysis").empty()) {
                 const Time fd = seq.frameRate.frameDuration();
                 const Time maxT = std::max(clip.start, clip.end() - fd);
                 const Time tp = std::clamp(t - fd, clip.start, maxT);
@@ -799,6 +833,12 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     tr.anchor = Vec2{cur->width() * 0.5f, cur->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * sourceQuality;
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     dev.composite(*layer, *cur, tr.matrix(), 1.0f, BlendMode::Normal);
+    if (const float soft = std::clamp(clip.motion.antiFlicker.valueAt(lt), 0.0f, 1.0f); soft > 0) {
+        const auto up = dev.create(cw, ch), down = dev.create(cw, ch);
+        dev.composite(*up, *layer, Mat3::translate({0, -quality}), 1.0f, BlendMode::Normal);
+        dev.composite(*down, *layer, Mat3::translate({0, quality}), 1.0f, BlendMode::Normal);
+        layer = dev.mix(*layer, *dev.mix(*up, *down, 0.5f), soft * 0.5f);
+    }
     return layer;
 }
 
@@ -1586,13 +1626,13 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     }
     if (!only || only->kind != Clip::Kind::Media) return false;
     const Clip& c = *only;
-    for (const auto& fx : c.effects)
+    for (const auto& fx : chainOf(seq, c).all)
         if (fx->enabled()) return false;
     if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty() || c.frameHold) return false;
     const Time lt = c.localTime(t);
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
     if (pos.x != 0 || pos.y != 0 || scale.x != 1 || scale.y != 1 || anchor.x != 0 || anchor.y != 0) return false;
-    if (c.motion.cropped(lt)) return false;
+    if (c.motion.cropped(lt) || c.motion.antiFlicker.valueAt(lt) > 0) return false;
     if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.fadeAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
     auto info = m_project.media.probe(c.mediaPath);
     if (!info || !info.value().hasVideo || info.value().isStill) return false;
@@ -1620,10 +1660,10 @@ int effectWeight(const std::string& type) {
 }
 } // namespace
 
-uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq) {
+uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq, uint64_t also) {
     // By what the clip is, not where it is in memory: playback draws from copies of the timeline, and a copy may stand
     // where another one stood.
-    const uint64_t key = hashKey(seq.id, clip.id, 0x636c6970, 0), revision = seq.revision;
+    const uint64_t key = hashKey(seq.id, clip.id, 0x636c6970, 0), revision = seq.revision + also;
     {
         std::lock_guard lk(m_sigMutex);
         auto it = m_clipHashes.find(key);
@@ -1682,6 +1722,10 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
         switch (c.kind) {
         case Clip::Kind::Media:
             ch = hashKey(ch, fileIdentity(c.mediaPath), 0, 0);
+            if (const Clip* held = seq.sourceOf(c)) {
+                ch = hashKey(ch, clipHash(*held, seq, sourcesRevision(seq)), 0x66696c65, 0);
+                for (const auto& e : held->effects) *weight += effectWeight(e->typeName());
+            }
             break;
         case Clip::Kind::Linked:
             *cacheable = false;  // another document: may change at any time

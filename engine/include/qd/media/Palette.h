@@ -16,7 +16,9 @@ struct Indexed {
 
 inline constexpr uint8_t kNothing = 255;
 
-// rgba: straight 8-bit RGBA. keepAlpha: what is less than half there becomes nothing; else every pixel is taken as there.
-Indexed indexColours(const uint8_t* rgba, int width, int height, int stride, bool keepAlpha);
+// rgba: straight 8-bit RGBA. A GIF's pixel is there or it is not: every one is taken as there; what is less than half there
+// becomes nothing; or as many of them as it is there, in a pattern.
+enum class Cover { Whole, HardEdges, Dithered };
+Indexed indexColours(const uint8_t* rgba, int width, int height, int stride, Cover cover);
 
 }  // namespace qd

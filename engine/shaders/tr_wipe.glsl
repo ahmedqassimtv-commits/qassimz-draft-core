@@ -33,6 +33,8 @@ float moment(int mode, vec2 u) {
     float n = max(1.0f, floor(P(2) + 0.5f)), asp = W / H, turned = P(0) * 0.0174532925f;
     vec2 c = centred(vec2(P(3), P(4))), v = centred(u) - c;
     float round_ = fract(turnOf(v.x, -v.y) / 6.2831853f - P(0) / 360.0f + 2.0f);
+    if (mode == 30) return length(v) / farthest(c, 0, 0.0f, 0.0f);                              // Iris Round
+    if (mode == 31) return abs((P(2) > 0.5f ? u.y : u.x) - 0.5f) * 2.0f;                          // Barn Doors
     if (mode == 0) return round_;                                                              // Clock Wipe
     if (mode == 1 || mode == 21 || mode == 22) return along(u, P(0));                         // Linear, Neon and Soft Wipe
     if (mode == 2) return polygon(v, P(2), turned) / farthest(c, 0, P(2), turned);             // Radial Wipe
@@ -139,6 +141,10 @@ vec4 wipe(int mode, vec2 u, float t) {
         return lit(mix(mix(A(u), B(u), k), c, there), vec3(line));
     }
     vec4 c = mix(A(u), B(u), k);
+    if ((mode >= 4 && mode <= 18 && mode != 12) || mode >= 30) {  // the older ones may have a border
+        float wide = P(7) * 0.25f, line = sat((wide * 0.5f - abs(when - front)) * H * 0.5f + 0.5f);
+        if (P(7) > 0.0001f) c = mix(c, vec4(colour.x, colour.y, colour.z, 1.0f), line * there);
+    }
     if (mode == 21 || mode == 25) {  // Neon Wipe, Stripe: light along the edge
         float d = abs(when - front) * (mode == 25 ? 0.5f : 1.0f), wide = 0.004f + 0.05f * P(6);
         float core = exp(-d * d / (0.25f * wide * wide * 0.02f + 0.000004f)), halo = exp(-d / wide);

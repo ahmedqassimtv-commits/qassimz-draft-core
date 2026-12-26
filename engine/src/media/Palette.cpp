@@ -29,19 +29,21 @@ constexpr int kPattern[4][4]{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 
 
 }  // namespace
 
-Indexed indexColours(const uint8_t* rgba, int width, int height, int stride, bool keepAlpha) {
+Indexed indexColours(const uint8_t* rgba, int width, int height, int stride, Cover cover) {
     Indexed out;
     out.palette.fill(0xFF000000u);  // the ones not used are there: only the last is nothing
     out.palette[kNothing] = 0;
     out.pixels.assign(std::size_t(width) * std::size_t(height), kNothing);
-    const auto there = [keepAlpha](const uint8_t* px) { return !keepAlpha || px[3] >= 128; };
+    const auto there = [cover](const uint8_t* px, int x, int y) {
+        return cover == Cover::Whole || (cover == Cover::HardEdges ? px[3] >= 128 : px[3] == 255 || px[3] > kPattern[y & 3][x & 3] * 16 + 8);
+    };
     const auto cellOf = [](int r, int g, int b) { return std::size_t(r >> (8 - kBits)) << (2 * kBits) | std::size_t(g >> (8 - kBits)) << kBits | std::size_t(b >> (8 - kBits)); };
 
     std::vector<Cell> all(static_cast<std::size_t>(kCells));
     for (int y = 0; y < height; ++y) {
         const uint8_t* px = rgba + std::ptrdiff_t(y) * stride;
         for (int x = 0; x < width; ++x, px += 4) {
-            if (!there(px)) continue;
+            if (!there(px, x, y)) continue;
             Cell& c = all[cellOf(px[0], px[1], px[2])];
             ++c.count;
             for (int k = 0; k < 3; ++k) c.sum[k] += px[k];
@@ -86,7 +88,7 @@ Indexed indexColours(const uint8_t* rgba, int width, int height, int stride, boo
         const uint8_t* px = rgba + std::ptrdiff_t(y) * stride;
         uint8_t* to = out.pixels.data() + std::size_t(y) * std::size_t(width);
         for (int x = 0; x < width; ++x, px += 4) {
-            if (!there(px)) continue;
+            if (!there(px, x, y)) continue;
             const int push = reach ? (kPattern[y & 3][x & 3] * 2 - 15) * reach / 16 : 0;
             const int r = std::clamp(px[0] + push, 0, 255), g = std::clamp(px[1] + push, 0, 255), b = std::clamp(px[2] + push, 0, 255);
             int16_t& known = nearest[cellOf(r, g, b)];

@@ -15,21 +15,14 @@
 
 #include "../../shared/ClipLook.h"
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
 using namespace draftui;
 using qd::Json;
 
-std::string timecode(double seconds, double fps) {
-    if (seconds < 0) seconds = 0;
-    const long long rate = std::max(1LL, (long long)std::lround(fps));
-    const long long total = (long long)std::floor(seconds * fps + 1e-6);
-    char buf[96];
-    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%02lld", total / rate / 3600, (total / rate / 60) % 60, (total / rate) % 60,
-                  total % rate);
-    return buf;
-}
+std::string timecode(double seconds, double fps) { return timeCode(seconds, fps); }
 
 // A time of the sequence as the monitor and the ruler write it: frames, or samples of the sound (Show Audio Time Units).
 std::string Editor::shownTime(double seconds, double fps) const {
@@ -1278,9 +1271,10 @@ bool Editor::createSequenceForMedia(const std::vector<int>& items) {
         for (const MediaView& md : list) {
             const double len = md.duration > 0 ? md.duration : stillLen;
             qd_id made[8];
-            if (qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in,
-                                         md.sub || md.still ? len : 0, made, 8) >= 1)
-                at += len;
+            const int n = qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in, md.sub || md.still ? len : 0, made, 8);
+            if (n < 1) continue;
+            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, made, n, md.in, md.in + len);
+            at += len;
         }
     }
     edited();
@@ -1318,10 +1312,13 @@ void Editor::placeMediaOnTimeline(const std::vector<int>& items, const Drop& dro
             const qd_id v = md.hasVideo ? drop.video : 0;
             const qd_id a = md.hasAudio ? drop.audio : 0;
             if (!v && !a) continue;
-            if (put(m_project, m_seq, md.path.c_str(), md.in, md.in + len, at, v, a, ids, 8) < 0)
+            const int n = put(m_project, m_seq, md.path.c_str(), md.in, md.in + len, at, v, a, ids, 8);
+            if (n < 0) {
                 anyFailed = true;
-            else
-                at += len;
+                continue;
+            }
+            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, ids, n, md.in, md.in + len);
+            at += len;
         }
     }
     if (anyFailed) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
@@ -1750,7 +1747,16 @@ void Editor::paintTimeline(const Rect& b) {
     };
     rh.wheel = [this](float n, unsigned mods) {
         // Alt zooms about the moment under the pointer, Ctrl goes through the tracks, Shift goes further.
-        if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
+        if ((mods & ModAlt) && m_mouse.x < m_tlArea.x) {  // over the headers: the track under the pointer grows or shrinks
+            for (const TrackView& t : m_tracks)
+                if (const float at = m_mouse.y - m_tlTracks.y; at >= t.y && at < t.y + t.h) {
+                    float& high = trackHeight(t);
+                    high = std::clamp(high * std::pow(1.15f, n), 0.6f, 6.f);
+                    keepTrackHeights();
+                    break;
+                }
+            m_host.invalidate();
+        } else if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
         else if (((mods & ModCtrl) != 0) != (prefString("Timeline", "Mouse scrolling", "Horizontal") == "Vertical")) scrollTracks(m_mouse.y < m_audioLanes.y, n * 40);
         else viewTo(zoomGoal(), std::max(0.0, scrollGoal() - n * (mods & ModShift ? 300 : 90) / zoomGoal()));
     };
@@ -1764,7 +1770,8 @@ void Editor::paintTimeline(const Rect& b) {
     float tall[2] = {0, 0};  // the sound tracks' height, the picture tracks'
     for (std::size_t k = 0; k < order.size(); ++k) {
         TrackView& t = m_tracks[order[k]];
-        t.h = std::round(std::max(24.f, S::trackHeight * (t.video ? m_videoHeight : m_audioHeight)));
+        const auto own = m_trackHeights.find(t.id);
+        t.h = std::round(std::max(24.f, S::trackHeight * (own != m_trackHeights.end() ? own->second : t.video ? m_videoHeight : m_audioHeight)));
         tall[t.video] += t.h + 1;
     }
     tall[0] += kMixRow + 1;  // under the last sound track, what they end in
@@ -1809,6 +1816,15 @@ void Editor::paintTimeline(const Rect& b) {
         }
         m_c->fillRect({b.x, ry + t.h, tracks.w, 1}, T(C::trackLine));
         const float cy = ry + t.h / 2;
+        // The header itself lies under its buttons and its name, so each of those answers first.
+        auto& hd = hit(head, "trk:head:" + t.label);
+        hd.right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
+        hd.dbl = [this, id = t.id, open = t.h > S::trackHeight * 1.2f](const Mouse&) {  // small, or open enough to read
+            for (const TrackView& one : m_tracks)
+                if (one.id == id) trackHeight(one) = open ? 0.6f : 2.f;
+            keepTrackHeights();
+        };
+        hd.wheel = rh.wheel;
         // Source patch (the Source clip's picture and sound go here, and are dragged to another track), lock, the track's
         // target button, its toggles.
         const std::size_t patched = patchTrack(t.video);
@@ -1910,7 +1926,6 @@ void Editor::paintTimeline(const Rect& b) {
                 says(recording ? "Stop recording" : "Record a voice-over", "");
             }
         }
-        hit(head, "trk:head:" + t.label).right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
     }
     if (!pictures) paintMixRow({b.x, mixY, tracks.w, kMixRow});
     m_c->popClip();
@@ -2167,6 +2182,7 @@ void Editor::paintTimeline(const Rect& b) {
             auto& end = hit({vx - 1, (top ? knobY - 1 : knobY + knobH + 1) - 7, 16, 14}, id + (top ? "top" : "end"), Cursor::SizeNS);
             end.down = [this, pictures, top](const Mouse& m) {
                 const float y0 = m.y, h0 = pictures ? m_videoHeight : m_audioHeight;
+                std::erase_if(m_trackHeights, [this, pictures](const auto& own) { return std::ranges::any_of(m_tracks, [&](const TrackView& t) { return t.id == own.first && t.video == pictures; }); });
                 startDrag([this, pictures, top, y0, h0](const Mouse& mm) {
                     (pictures ? m_videoHeight : m_audioHeight) = std::clamp(h0 * std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f), 0.6f, 6.f);
                 }, [this](const Mouse&) { keepTrackHeights(); }, Cursor::SizeNS);
@@ -2176,6 +2192,20 @@ void Editor::paintTimeline(const Rect& b) {
                 keepTrackHeights();
             };
         }
+    }
+    // The line between two headers makes the one track taller or lower (Shift: every one of its kind).
+    for (const TrackView& t : m_tracks) {
+        const Rect& view = t.video ? m_videoLanes : m_audioLanes;
+        const float at = tracks.y + (t.video ? t.y - 1 : t.y + t.h);
+        if (at < view.y + 2 || at > view.bottom() - 2) continue;
+        auto& pull = hit({b.x, at - 2, S::trackHeaders(), 5}, "trk:pull:" + t.label, Cursor::SizeNS);
+        pull.down = [this, id = t.id, video = t.video, h0 = t.h / S::trackHeight](const Mouse& m) {
+            startDrag([this, id, video, h0, y0 = m.y](const Mouse& mm) {
+                const float to = std::clamp(h0 + (video ? y0 - mm.y : mm.y - y0) / S::trackHeight, 0.6f, 6.f);
+                for (const TrackView& one : m_tracks)
+                    if (one.id == id || ((mm.mods & ModShift) && one.video == video)) trackHeight(one) = to;
+            }, [this](const Mouse&) { keepTrackHeights(); }, Cursor::SizeNS);
+        };
     }
     // The line between them moves; a double-click puts it back where the tracks want it.
     auto& mid = hit({b.x, m_videoLanes.bottom() - 1, S::trackHeaders(), S::trackLine + 2}, "tl:line", Cursor::SizeNS);
@@ -2375,7 +2405,8 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
             }
     // The heights Premiere offers, of the tracks of this kind (pulled by hand they go together too).
     static const std::map<std::string, float> kHeights{{"Small", 0.6f}, {"Medium", 1.f}, {"Large", 2.f}, {"Extra large", 4.f}};
-    float& height = m_tracks[track].video ? m_videoHeight : m_audioHeight;
+    const auto own = m_trackHeights.find(m_tracks[track].id);
+    const float height = own != m_trackHeights.end() ? own->second : m_tracks[track].video ? m_videoHeight : m_audioHeight;
     for (auto& it : items) {
         const auto can = [](MenuItem& row) { row.enabled = true; row.reason.clear(); };
         if (it.label == "Rename") can(it);
@@ -2428,7 +2459,7 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
         return;
     }
     if (c.rfind("height:", 0) == 0) {
-        height = kHeights.at(c.substr(7));
+        trackHeight(m_tracks[track]) = kHeights.at(c.substr(7));
         keepTrackHeights();
         m_host.invalidate();
     } else if (c == "track:Rename") {

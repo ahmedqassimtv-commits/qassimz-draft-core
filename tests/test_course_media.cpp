@@ -178,6 +178,40 @@ CTEST(an_export_is_dressed_for_itself_alone) {
     CCHECK(fill && red(*fill.value(), 90, 20) > 0.2f);
     req.extras = Json::parse(R"({"tuner":{"seconds":90}})").value();
     CCHECK(!dressForExport(*p, req, &whole));
+    // Words and times that follow the file that is seen.
+    auto film = p->addSequence("Films", 320, 180, FrameRate{Rational(25)});
+    auto row = e.addTrack(*film, TrackType::Video);
+    for (int i = 0; i < 2; ++i) {
+        auto c = std::make_shared<Clip>();
+        c->kind = Clip::Kind::Media;
+        c->mediaPath = i ? "/films/second.take.mov" : "/films/first.mp4";
+        c->start = Rational(i * 2), c->duration = Rational(2), c->sourceIn = Rational(i * 3 + 1);
+        row.value()->clips.push_back(c);
+    }
+    film->touch();
+    req = {};
+    req.sequenceId = film->id;
+    req.from = 1, req.to = 4;
+    req.path = "/out/final.mp4";
+    const auto over = [&](const char* extras) {
+        req.extras = Json::parse(extras).value();
+        std::vector<ClipPtr> on;
+        const auto one = dressForExport(*p, req, &whole);
+        CCHECK(one.ok());
+        if (one)
+            for (const auto& t : p->findSequence(one.value())->videoTracks)
+                for (const auto& c : t->clips)
+                    if (c->kind != Clip::Kind::Nested) on.push_back(c);
+        return on;
+    };
+    const auto said = [](const ClipPtr& c) { return c->generator->nodes().begin()->second->getString("text"); };
+    auto on = over(R"({"text":{"text":"DRAFT -","suffix":"v2","format":2}})");
+    CCHECK(on.size() == 2 && said(on[0]) == "DRAFT - first v2" && said(on[1]) == "DRAFT - second.take v2");
+    CCHECK(on.size() == 2 && on[0]->duration == Rational(1) && on[1]->start == Rational(1) && on[1]->duration == Rational(2));
+    on = over(R"({"text":{"text":"","format":3}})");
+    CCHECK(on.size() == 1 && said(on[0]) == "final.mp4" && on[0]->duration == Rational(3));
+    on = over(R"({"timecode":{"source":"media","offset":10}})");
+    CCHECK(on.size() == 2 && on[0]->effects.size() == 1 && std::fabs(on[0]->effects[0]->getFloat("offset", Time{}) - (2 * 25 + 10)) < 0.5f && std::fabs(on[1]->effects[0]->getFloat("offset", Time{}) - (4 * 25 + 10)) < 0.5f);
 }
 
 // A mask on a clip's opacity keeps the picture inside it and leaves the rest clear.
@@ -195,4 +229,23 @@ CTEST(a_mask_on_the_opacity) {
     const auto out = runMasked(*fx, frame(64, 36), in);
     const auto at = [&](int x, int y) { return out->data()[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3]; };
     CCHECK(out && at(32, 18) > 0.99f && at(3, 3) < 0.01f);
+    // A soft edge made hard again: by contrast, and by where black and white lie.
+    const auto middling = [&] {
+        const auto got = runMasked(*fx, frame(64, 36), in);
+        int n = 0;
+        for (int y = 0; y < 36; ++y)
+            for (int x = 0; x < 64; ++x)
+                if (const float v = got->data()[(std::size_t(y) * 64 + std::size_t(x)) * 4 + 3]; v > 0.1f && v < 0.9f) ++n;
+        return n;
+    };
+    mask::Mask& soft = fx->masks().front();
+    soft.feather.set(12);
+    const int smooth = middling();
+    soft.edge = mask::Mask::Edge::SCurve, soft.edgeContrast = 100;
+    const int curve = middling();
+    soft.edge = mask::Mask::Edge::Levels, soft.edgeBlack = 45, soft.edgeWhite = 55;
+    const int levels = middling();
+    CCHECK(smooth > 100 && curve < smooth / 3 && levels < smooth / 3);
+    const auto again = mask::Mask::fromJson(soft.toJson());
+    CCHECK(again.edge == mask::Mask::Edge::Levels && again.edgeBlack == 45 && again.edgeWhite == 55);
 }

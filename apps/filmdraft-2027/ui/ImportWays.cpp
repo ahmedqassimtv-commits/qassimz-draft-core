@@ -101,6 +101,56 @@ void Editor::importNumbered(const std::string& first) {
     });
 }
 
+int Editor::ingestWay() const {
+    const auto ways = ingestWays();
+    const auto at = std::ranges::find(ways, prefString("Project", "Ingest", "None"));
+    return at == ways.end() ? 0 : int(at - ways.begin());
+}
+
+// Ingest: the file is copied beside the project, or written again in a coding that is light to edit, and that one comes in.
+std::string Editor::ingested(const std::string& path, int way, const std::string& to, std::string& why) {
+    if (way != 1 && way != 2 && way != 4) return path;  // the proxies are the engine's own work
+    const fs::path file = pathOf(path), dir = pathOf(to);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (fs::equivalent(file.parent_path(), dir, ec)) return path;  // it is there already
+    qd_media_info info{};
+    const bool again = way == 2 && qd_media_probe(path.c_str(), &info) == 1 && info.has_video && info.duration > 0 && info.fps > 0 && info.width >= 16;
+    const auto free = [&](const std::string& ending) {
+        fs::path at = dir / pathOf(textOf(file.stem()) + ending);
+        for (int n = 2; fs::exists(at, ec); ++n) {
+            if (!again && fs::file_size(at, ec) == fs::file_size(file, ec) && fs::last_write_time(at, ec) == fs::last_write_time(file, ec)) break;  // copied before
+            at = dir / pathOf(textOf(file.stem()) + " " + std::to_string(n) + ending);
+        }
+        return at;
+    };
+    if (!again) {
+        const fs::path at = free(textOf(file.extension()));
+        if (fs::exists(at, ec)) return textOf(at);
+        if (const auto room = fs::space(dir, ec); !ec && room.available < fs::file_size(file, ec) + (64u << 20)) return why = "there is no room for the copy in " + to, path;
+        ec.clear();
+        if (!fs::copy_file(file, at, ec) || ec) return why = "it could not be copied: " + ec.message(), path;
+        std::error_code later;
+        fs::last_write_time(at, fs::last_write_time(file, later), later);
+        return textOf(at);
+    }
+    const std::string at = textOf(free(".mov"));
+    qd_project* p = qd_project_new("ingest");
+    const int num = int(std::lround(info.fps * 1001)), den = 1001;  // 23.976, 29.97 and the whole rates alike
+    const bool whole = std::fabs(info.fps - std::round(info.fps)) < 0.002;
+    const qd_id seq = qd_sequence_add(p, "ingest", info.width & ~1, info.height & ~1, whole ? int(std::lround(info.fps)) : (num + 500) / 1000 * 1000, whole ? 1 : den);
+    const qd_id video = qd_track_add(p, seq, QD_TRACK_VIDEO), audio = info.has_audio ? qd_track_add(p, seq, QD_TRACK_AUDIO) : 0;
+    if (!qd_clip_add_media(p, seq, video, path.c_str(), 0, 0, info.duration) || (audio && !qd_clip_add_media(p, seq, audio, path.c_str(), 0, 0, info.duration))) why = qd_last_error();
+    qd_export_options o{};
+    o.path = at.c_str();
+    o.format = "prores-mov";
+    o.profile = "lt";
+    if (why.empty() && qd_export_run(p, seq, &o, nullptr, 0, nullptr, nullptr) != 1) why = qd_last_error();
+    qd_project_free(p);
+    if (!why.empty()) fs::remove(pathOf(at), ec);
+    return why.empty() ? at : path;
+}
+
 // The layers of a Photoshop file that is in the project: a bin with a picture for each, and a sequence with them one over the
 // other as they lie in the file.
 void Editor::importLayers(const std::string& file) {

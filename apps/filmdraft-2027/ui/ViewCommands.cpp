@@ -185,6 +185,15 @@ bool Editor::viewCommand(const std::string& cmd) {
             if (pb) qd_playback_set_loop(pb, shows("Loop", false) ? 1 : 0);
     } else if (cmd == "Snap in Program Monitor") flip("Snap in Program Monitor", shows("Snap in Program Monitor"));
     else if (cmd == "Workspaces Bar") flip("Workspaces Bar", shows("Workspaces Bar"));
+    else if (cmd == "Mute Monitors") m_quiet = !m_quiet, m_host.invalidate();
+    else if (cmd == "Revert Trim Session") {  // as it was when Trim Edit was opened
+        const int out = std::exchange(m_trim.shiftOut, 0), in = std::exchange(m_trim.shiftIn, 0);
+        const bool roll = std::exchange(m_trim.roll, false);
+        const Step one(*this);
+        if (out) trimBy(-out, 0);
+        if (in) trimBy(-in, 1);
+        m_trim.shiftOut = m_trim.shiftIn = 0, m_trim.roll = roll;
+    }
     else if (cmd == "Clear Guides") keepGuides({});
     else if (cmd == "Add Guide…") openClipDialog("guide");
     else if (cmd == "Synchronize…" || cmd == "Synchronise…") openClipDialog("sync");
@@ -217,6 +226,8 @@ std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
     if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop" || cmd == "Comparison View" ||
         cmd == "compare")
         return m_seq != 0;
+    if (cmd == "Mute Monitors") return true;
+    if (cmd == "Revert Trim Session") return idle && m_trim.active && (m_trim.shiftOut != 0 || m_trim.shiftIn != 0);
     if (cmd == "Clear Guides") return m_seq != 0 && !guides().empty();
     if (cmd == "Workspaces Bar" || cmd == "Show Logs" || cmd == "Copy System Info" || cmd == "FilmDraft Pro Help…" || cmd == "Learn" ||
         cmd == "What's New in 2027" || cmd == "Release Notes" || cmd == "Updates…" || cmd == "Send Feedback…")

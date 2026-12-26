@@ -186,8 +186,24 @@ SequencePtr Project::addSequence(const std::string& seqName, int width, int heig
     s->width = width;
     s->height = height;
     s->frameRate = rate;
+    s->sources = sources;
     sequences.push_back(s);
     return s;
+}
+
+ClipPtr Project::sourceClip(const std::string& path) {
+    for (const ClipPtr& c : sources->clips)
+        if (c->mediaPath == path) return c;
+    auto c = std::make_shared<Clip>();
+    c->kind = Clip::Kind::Media;
+    c->mediaPath = path;
+    const auto name = std::filesystem::path(std::u8string(path.begin(), path.end())).filename().u8string();
+    c->name.assign(name.begin(), name.end());
+    const auto info = media.probe(path);
+    c->duration = info && !info.value().isStill && info.value().duration > Time{} ? info.value().duration : Time(1000000);
+    c->useAudio = false;
+    sources->clips.push_back(c);
+    return c;
 }
 
 SequencePtr Project::findSequence(ObjectId id) const {
@@ -239,6 +255,12 @@ Json Project::toJson() const {
     Json seqs = Json::array();
     for (const auto& s : sequences) seqs.push(s->toJson());
     j["sequences"] = std::move(seqs);
+    if (std::ranges::any_of(sources->clips, [](const ClipPtr& c) { return !c->effects.empty(); })) {
+        Json held = Json::array();
+        for (const ClipPtr& c : sources->clips)
+            if (!c->effects.empty()) held.push(c->toJson());
+        j["sourceEffects"] = std::move(held);
+    }
     if (!panel.bins.empty() || !panel.items.empty()) j["panel"] = panel.toJson();
     const auto px = media.proxies();
     if (!px.empty()) {
@@ -265,7 +287,13 @@ Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
     for (const auto& sj : j.at("sequences").asArray()) {
         auto s = Sequence::fromJson(sj);
         if (!s) return s.error();
+        s.value()->sources = p->sources;
         p->sequences.push_back(s.value());
+    }
+    for (const auto& cj : j.at("sourceEffects").asArray()) {
+        auto c = Clip::fromJson(cj);
+        if (!c) return c.error();
+        if (c.value()->kind == Clip::Kind::Media) p->sources->clips.push_back(c.value());
     }
     if (j.contains("panel")) {
         auto panel = ProjectPanel::fromJson(j.at("panel"));
@@ -579,6 +607,7 @@ public:
         : m_project(p), m_seq(std::move(s)), m_edit(std::move(edit)) {}
     std::string name() const override { return m_edit ? m_edit->name() : "Duplicate Sequence"; }
     Result<void> redo() override {
+        m_seq->sources = m_project.sources;
         m_project.sequences.push_back(m_seq);
         if (!m_edit) return {};
         if (auto r = m_edit->redo(); !r) {
@@ -1232,6 +1261,8 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
         auto info = m_project->media.probe(clip->mediaPath);
         if (info && !info.value().isStill && newSourceIn + newDuration * clip->speed > info.value().duration + Rational(1, 1000))
             return makeError("not enough media after out-point");
+        if (clip->keepOut > Time{} && (newSourceIn < clip->keepIn - Rational(1, 1000) || newSourceIn + newDuration * clip->speed > clip->keepOut + Rational(1, 1000)))
+            return makeError(clip->name + " stays inside its subclip");
     }
     if (track->overlaps(newStart, newStart + newDuration, clipId)) return makeError("trim overlaps a clip");
     return m_history.push(std::make_unique<TrackSnapshotCommand>("Trim Clip", seq, std::vector<TrackPtr>{track},
