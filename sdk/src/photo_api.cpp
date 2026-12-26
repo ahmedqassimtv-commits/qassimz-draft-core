@@ -322,7 +322,7 @@ int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int h
     if (!doc) return failed(kNoDocument);
     if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return failed("not a thumbnail size");
     if (!doc->doc.find(layer)) return failed("no such layer");
-    return guarded([&] { doc->doc.thumbnail(layer, mask != 0, width, height, rgba); return 1; }, 0);
+    return guarded([&] { doc->doc.thumbnail(layer, mask, width, height, rgba); return 1; }, 0);
 }
 int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t* rgba) {
     if (!doc) return failed(kNoDocument);

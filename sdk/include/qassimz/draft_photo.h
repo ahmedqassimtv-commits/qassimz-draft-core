@@ -179,6 +179,13 @@ QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process to
 typedef struct qd_photo_raw qd_photo_raw;
 QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...], "looks": [{"group", "name"}]} */
 QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_last_error says why */
+/* Smart objects. What one holds is a document of its own: open it, change it as any other and put it back; every copy of the
+ * layer shows it, as one step. `stage`: what the windows of the filters are given is the object under that one of its filters. */
+QD_API qd_photo* qd_photo_smart_open(qd_photo* doc, uint32_t layer);  /* NULL: qd_photo_last_error says why; free it as any other */
+QD_API int qd_photo_smart_put(qd_photo* doc, uint32_t layer, qd_photo* inside);
+QD_API int qd_photo_smart_replace(qd_photo* doc, uint32_t layer, const char* path);  /* by a file, in the same place */
+QD_API int qd_photo_smart_place(qd_photo* doc, const char* path, double x, double y);  /* a file as a new one round a point, as large as it is; as with qd_photo_place, the transform after it makes the step */
+QD_API void qd_photo_smart_stage(qd_photo* doc, int below);        /* -1: under all of them, as it is */
 /* The Filter Gallery: `effects` is what the command "filter.gallery" takes: {"effects": [{"type", its values, "on"}], "front",
  * "back", "seed"}, the first of them on the layer and each on the one before. Draws a part of the layer as they leave it. */
 QD_API int qd_photo_gallery_area(qd_photo* doc, int at[4]);  /* 0: qd_photo_last_error says why */

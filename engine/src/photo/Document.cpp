@@ -242,6 +242,16 @@ Document::Document(State state, std::string label) : m_now(std::move(state)) {
         if (l.kind == Kind::Adjustment) l.adjuster = std::make_shared<Adjuster>(l.adjust);
         return false;
     });
+    std::map<uint32_t, uint32_t> sources;  // copies go on sharing what they hold, under numbers of this document
+    walk(m_now.layers, [&](Layer& l, auto&, size_t) {
+        if (!l.smart) return false;
+        const auto [it, first] = sources.try_emplace(l.smart->source, m_nextId);
+        if (first) ++m_nextId;
+        Smart one = *l.smart;
+        one.source = it->second;
+        l.smart = std::make_shared<const Smart>(std::move(one));
+        return false;
+    });
     if (top) m_now.selected = {top};
     m_history.push_back({std::move(label), m_now});
     m_opened = m_now;
@@ -263,6 +273,17 @@ size_t Document::layerCount() const {
 }
 Rect Document::bounds(LayerId id) const {
     const Layer* l = find(id);
+    if (l && l->smart) {  // of what it holds: a filter that spreads does not move its middle
+        const Rect in = l->smart->look->inked();
+        if (in.empty()) return {};
+        double x0 = 1e30, y0 = 1e30, x1 = -1e30, y1 = -1e30;
+        for (const auto& [x, y] : {std::pair{in.x, in.y}, std::pair{in.right(), in.y}, std::pair{in.x, in.bottom()}, std::pair{in.right(), in.bottom()}}) {
+            const double px = l->at.a * x + l->at.c * y + l->at.e, py = l->at.b * x + l->at.d * y + l->at.f;
+            x0 = std::min(x0, px); y0 = std::min(y0, py); x1 = std::max(x1, px); y1 = std::max(y1, py);
+        }
+        const int l0 = static_cast<int>(std::floor(x0 + 1e-6)), t0 = static_cast<int>(std::floor(y0 + 1e-6));
+        return {l0, t0, static_cast<int>(std::ceil(x1 - 1e-6)) - l0, static_cast<int>(std::ceil(y1 - 1e-6)) - t0};
+    }
     return l ? coverOf(*l) : Rect{};
 }
 
@@ -551,7 +572,7 @@ Result<void> Document::mergeDown() {
         if (l.id != id) return false;
         const bool group = l.kind == Kind::Group;
         if (!group && i == 0) { why = "there is no layer below to merge with"; return true; }
-        if (!group && list[i - 1].kind != Kind::Pixel && list[i - 1].kind != Kind::Text && list[i - 1].kind != Kind::Shape) { why = "the layer below has no pixels to merge into"; return true; }
+        if (!group && list[i - 1].kind != Kind::Pixel && list[i - 1].kind != Kind::Text && list[i - 1].kind != Kind::Shape && list[i - 1].kind != Kind::Smart) { why = "the layer below has no pixels to merge into"; return true; }
         if (!group && list[i - 1].locked) { why = "the layer below is locked"; return true; }
         const size_t first = group ? i : i - 1;
         std::vector<Layer> pair(list.begin() + static_cast<std::ptrdiff_t>(first), list.begin() + static_cast<std::ptrdiff_t>(i) + 1);
@@ -620,8 +641,9 @@ Result<void> Document::rasterize() {
     bool any = false;
     for (const LayerId id : tops()) {
         Layer* l = findNow(id);
-        if (l->kind != Kind::Text && l->kind != Kind::Shape) continue;
+        if (l->kind != Kind::Text && l->kind != Kind::Shape && l->kind != Kind::Smart) continue;
         l->kind = Kind::Pixel;
+        l->smart.reset();
         any = true;
     }
     return any ? Result<void>{} : error("the layer is already pixels");
@@ -646,7 +668,24 @@ void Document::moveLayer(Layer& l, const Affine& m) {
     moveMask(l.mask);
     moveMask(l.outline);
     for (Layer& c : l.children) moveLayer(c, m);
-    if (l.kind == Kind::Text || l.kind == Kind::Shape) {
+    if (l.kind == Kind::Smart) {
+        l.at = m * l.at;
+        const bool whole = m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f);
+        if (l.smart->mask) {
+            Smart s = *l.smart;
+            if (whole) { s.maskX += static_cast<int>(m.e); s.maskY += static_cast<int>(m.f); }
+            else { s.mask = std::make_shared<Raster>(moved(*s.mask, s.maskX, s.maskY)); s.maskX = s.maskY = 0; }
+            l.smart = std::make_shared<const Smart>(std::move(s));
+        }
+        if (whole) {
+            l.x += static_cast<int>(m.e);
+            l.y += static_cast<int>(m.f);
+        } else {  // while the hand turns it, it is seen without its filters
+            const bool later = m_before.has_value() && !l.smart->filters.empty();
+            (void)repaintSmart(l, !later);
+            if (later) m_unfiltered.push_back(l.id);
+        }
+    } else if (l.kind == Kind::Text || l.kind == Kind::Shape) {
         l.at = m * l.at;
         if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
             l.x += static_cast<int>(m.e);
@@ -775,6 +814,7 @@ Result<void> Document::bakeEffects() {
     }
     return change(a->id, [&](Layer& l) {
         l.kind = Kind::Pixel;
+        l.smart.reset();
         l.pixels = std::move(px);
         l.x = l.y = 0;
         l.fill = 1;
@@ -818,6 +858,7 @@ Result<void> Document::repaint(Layer& l) {
         l.x = l.y = 0;
         return {};
     }
+    if (l.kind == Kind::Smart) return repaintSmart(l);
     if (l.kind != Kind::Text) return {};
     if (!m_text) return error("this build cannot draw text");
     // Drawn at the size it will be seen, then only turned and placed.
@@ -1090,6 +1131,7 @@ Result<Document::Target> Document::target() {
         case Kind::Adjustment: return error("this adjustment has no mask to paint on");
         case Kind::Text: return error("this layer is still text: rasterize it to paint on it");
         case Kind::Shape: return error("this layer is still a shape: rasterize it to paint on it");
+        case Kind::Smart: return error("this layer is a smart object: edit its contents, or rasterize it to paint on it");
         case Kind::Pixel: break;
     }
     t.raster = ownPixels(l);
@@ -1277,6 +1319,24 @@ Rect filterArea(const Raster& on, const Limits& l, bool mask, const Rect& page, 
 }
 } // namespace
 
+Result<Document::Target> Document::source() {
+    if (!onSmart()) return target();
+    Layer& l = *findNow(active()->id);
+    if (l.locked) return error("\"" + l.name + "\" is locked");
+    if (!l.visible) return error("\"" + l.name + "\" is hidden");
+    Target t{&l, std::make_shared<Raster>(*l.pixels), {m_now.selection, l.x, l.y, false}, false};
+    if (m_stage < 0 || m_stage >= static_cast<int>(l.smart->filters.size())) return t;
+    Layer under = l;  // as it is under that filter, and not through the mask of them all
+    Smart s = *l.smart;
+    s.filters.resize(static_cast<size_t>(m_stage));
+    s.mask.reset();
+    under.smart = std::make_shared<const Smart>(std::move(s));
+    if (auto r = repaintSmart(under); !r) return r.error();
+    t.raster = std::make_shared<Raster>(*under.pixels);
+    t.limits.dx = under.x;
+    t.limits.dy = under.y;
+    return t;
+}
 Result<void> Document::applyFilter(const Filter& f) { return applyFilters({&f, 1}); }
 Result<void> Document::applyFilters(std::span<const Filter> all) {
     auto t = target();
@@ -1340,14 +1400,14 @@ std::vector<uint8_t> Document::filtered(const Target& t, std::span<const Filter>
     return px;
 }
 Result<Rect> Document::galleryArea() {
-    auto t = target();
+    auto t = source();
     if (!t) return t.error();
     const Rect r = inkOf(*t);
     if (r.empty()) return error("there is nothing on this layer yet");
     return m_now.selection ? intersect(r, selectionBox()) : r;
 }
 Result<std::vector<uint8_t>> Document::galleryLook(std::span<const Filter> all, const Rect& part) {
-    auto t = target();
+    auto t = source();
     if (!t) return t.error();
     if (all.empty()) return filtered(*t, all, part, part);
     auto r = filterBox(*t, all);
@@ -1384,7 +1444,7 @@ void Document::putFiltered(Target& t, const Rect& r, const std::vector<uint8_t>&
     touchAll();
 }
 Result<RawSource> Document::rawSource() {
-    auto t = target();
+    auto t = source();
     if (!t) return t.error();
     if (t->mask) return error("choose the picture of the layer, not its mask");
     Rect ink = t->raster->inked();
@@ -1556,6 +1616,7 @@ Result<void> Document::transformTo(const Affine& m) {
     if (!m_before) return error("no transform is open");
     if (std::fabs(m.det()) < 1e-9) return error("the size cannot be zero");
     m_now.layers = m_before->layers;
+    m_unfiltered.clear();
     for (const LayerId id : tops()) moveLayer(*findNow(id), m);
     touchAll();
     return {};
@@ -1565,7 +1626,11 @@ void Document::transformEnd(bool keep) {
     if (!keep) {
         m_now = std::move(*m_before);
         touchAll();
+    } else if (!m_unfiltered.empty()) {
+        for (const LayerId id : m_unfiltered) if (Layer* l = findNow(id)) (void)repaintSmart(*l);
+        touchAll();
     }
+    m_unfiltered.clear();
     m_before.reset();
 }
 
@@ -2034,7 +2099,7 @@ Rect Document::draw(const View& v, uint8_t* rgba, bool again) {
     return part;
 }
 
-void Document::thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) const {
+void Document::thumbnail(LayerId id, int mask, int w, int h, uint8_t* rgba) const {
     const Layer* l = find(id);
     if (w <= 0 || h <= 0) return;
     std::fill_n(rgba, static_cast<size_t>(w) * h * 4, uint8_t{0});
@@ -2061,8 +2126,9 @@ void Document::thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) con
         const double sy = (y + 0.5 - oy) * back;
         if (sy < 0 || sy >= lh) continue;
         if (mask) {
-            if (!l->mask) continue;
-            l->mask->grey->readRow(-halved(l->mask->x, level), static_cast<int>(sy) - halved(l->mask->y, level), lw, row.data(), level);
+            const Raster* grey = mask == 2 ? (l->smart ? l->smart->mask.get() : nullptr) : l->mask ? l->mask->grey.get() : nullptr;
+            if (!grey) { if (mask == 2) std::fill(row.begin(), row.end(), uint8_t{255}); else continue; }
+            else grey->readRow(-halved(mask == 2 ? l->smart->maskX : l->mask->x, level), static_cast<int>(sy) - halved(mask == 2 ? l->smart->maskY : l->mask->y, level), lw, row.data(), level);
         } else {
             flatten(nodes, {0, static_cast<int>(sy), lw, 1}, row.data(), level);
         }

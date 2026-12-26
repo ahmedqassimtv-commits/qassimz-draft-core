@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "qd/core/Json.h"
 #include "qd/core/Result.h"
 #include "qd/photo/Compositor.h"
 #include "qd/photo/Effects.h"
@@ -30,7 +31,7 @@
 namespace qd::photo {
 
 using LayerId = uint32_t;
-enum class Kind : uint8_t { Pixel, Group, Adjustment, Text, Shape };
+enum class Kind : uint8_t { Pixel, Group, Adjustment, Text, Shape, Smart };
 
 struct LayerMask {
     std::shared_ptr<const Raster> grey;
@@ -60,6 +61,28 @@ struct ShapeSpec {
 using TextPainter = std::function<Result<Raster>(const TextSpec&, float scale)>;
 using TextSetter = std::function<Result<TextSet>(const TextSpec&, float scale, bool outlines)>;  // where its lines and letters lie; not in the browser
 
+struct State;
+// A filter that stays a filter: the command that makes it and its values, done again whenever what is under it changes.
+struct SmartFilter {
+    std::string command, label;
+    Json args;
+    bool on = true;
+    Blend blend = Blend::Normal;
+    float opacity = 1;
+};
+// What a smart object holds. It is a document of its own that no edit of the layer touches: the layer is drawn from it, so it
+// can be made small and large again, and its filters taken away. Copies of the layer share it, by `source`.
+struct Smart {
+    uint32_t source = 0;
+    std::shared_ptr<const State> inside;
+    std::shared_ptr<const Raster> look;  // `inside` as it looks, in its own pixels
+    std::string file;                    // what it came from, when that was a file: only its name is shown
+    std::vector<SmartFilter> filters;    // the first of them is done first
+    bool filtersOn = true;
+    std::shared_ptr<const Raster> mask;  // where the filters are seen; null: everywhere
+    int maskX = 0, maskY = 0;
+};
+
 struct Layer {
     LayerId id = 0;
     Kind kind = Kind::Pixel;
@@ -80,7 +103,8 @@ struct Layer {
     Adjustment adjust;
     ShapeSpec shape;
     TextSpec text;
-    Affine at;  // text and shapes: from their own space to the document
+    std::shared_ptr<const Smart> smart;
+    Affine at;  // text, shapes and smart objects: from their own space to the document
     std::vector<Layer> children;  // bottom to top
     std::shared_ptr<const Effects> effects;        // null: none
     mutable std::shared_ptr<EffectCovers> covers;  // what they are drawn with, made when first drawn
@@ -170,6 +194,17 @@ public:
     Result<void> setShape(LayerId id, const ShapeSpec& spec);
     Result<void> setEffects(LayerId id, Effects effects);
     Result<void> bakeEffects();     // the active layer's effects become its pixels
+    // ---- smart objects (Smart.cpp)
+    Result<void> toSmart();                      // the selected layers become one
+    Result<void> smartCopy();                    // a copy that holds something of its own
+    Result<void> smartToLayers();
+    Result<void> putInside(LayerId id, State inside, std::string file = {}, bool everyCopy = true);  // other contents, in the same place
+    Result<LayerId> addSmart(State inside, std::string name, Point middle);
+    static std::shared_ptr<const Raster> lookOf(const State& inside);
+    bool onSmart() const;                        // a filter that is run now stays a filter
+    Result<void> addSmartFilter(SmartFilter f, int at = -1);  // `at`: in place of that one, whose own settings stay
+    Result<void> changeSmart(LayerId id, const std::function<Result<void>(Smart&)>& fn, int must = -1);
+    void smartStage(int below) { m_stage = below; }  // what a filter's window is shown: the object under that one of its filters; -1: under all
     LayerId addAdjustment(std::string_view type);
     Result<LayerId> addText(const TextSpec& spec, Point at, bool onBaseline = false);  // onBaseline: `at` is where the first line stands
     Result<LayerId> addShape(const ShapeSpec& spec, Point at);
@@ -291,7 +326,8 @@ public:
     // selection are the same. Returns the part written, in screen pixels.
     Rect draw(const View& view, uint8_t* rgba, bool again = false);
     // The layer (or, with `mask`, its mask) fitted into w * h, over the checkerboard.
-    void thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) const;
+    // mask 2: the one its smart filters are seen through.
+    void thumbnail(LayerId id, int mask, int w, int h, uint8_t* rgba) const;
 
 private:
     struct Entry {
@@ -302,6 +338,9 @@ private:
 
     Layer* findNow(LayerId id);
     Result<Target> target();
+    Result<Target> source();             // to look at and not to write: a smart object is one too
+    Result<void> repaintSmart(Layer& layer, bool filters = true, int must = -1);  // `must`: the filter that has to be done, or it is an error
+    Result<Raster> smartDone(const Raster& from, const Smart& s, size_t count, int must = -1) const;
     Rect inkOf(const Target& t) const;
     Result<Rect> filterBox(const Target& t, std::span<const Filter> all) const;
     std::vector<uint8_t> filtered(const Target& t, std::span<const Filter> all, const Rect& whole, const Rect& part) const;
@@ -318,6 +357,8 @@ private:
     std::string freeName(std::string_view stem) const;
 
     State m_now;
+    int m_stage = -1;
+    std::vector<LayerId> m_unfiltered;  // smart objects that wait for the end of a transform to have their filters again
     std::vector<Entry> m_history;
     std::vector<Entry> m_shots;
     State m_opened;

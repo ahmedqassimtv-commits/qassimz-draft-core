@@ -430,7 +430,7 @@ void Editor::drawProperties(const Rect& r) {
             y += 32;
         }
     } else {
-        title(kind == "group" ? "group" : "image", kind == "group" ? "Group" : "Pixel layer");
+        title(kind == "group" ? "group" : kind == "smart" ? "smart-object" : "image", kind == "group" ? "Group" : kind == "smart" ? "Embedded smart object" : "Pixel layer");
     }
 
     if (kind != "adjustment" && m_info.contains("bounds")) {
@@ -461,6 +461,12 @@ void Editor::drawProperties(const Rect& r) {
         number("mask.feather", "", {x + w - 66, y, 66, 22}, soft, 0, 1000, 0.5, "px", [this](double v, bool live) { setLayer("maskFeather", Json(v), live); }, 1);
         slider("mask.feather.s", {x - 6, y + 23, w + 12, 18}, std::min(soft, 250.0), 0, 250, [this](double v, bool live) { setLayer("maskFeather", Json(std::round(v * 2) / 2), live); });
         y += 48;
+    }
+    if (kind == "smart") {
+        const Json& s = a->at("smart");
+        text(std::to_string(static_cast<int>(s.at("width").asNumber())) + " \u00D7 " + std::to_string(static_cast<int>(s.at("height").asNumber())) + " px" + (s.contains("file") ? "  \u2022  " + s.at("file").asString() : std::string()), {x, y, w, 20}, 12, C::textMuted);
+        y += 28;
+        pair([&](const Rect& q) { button("smart.edit", "Edit contents", q, [this] { act("smart.edit"); }); }, [&](const Rect& q) { button("smart.layers", "Convert to layers", q, [this] { run("smart.layers"); }); });
     }
     if (kind == "pixel") {
         head("Quick actions");
@@ -662,7 +668,7 @@ void Editor::drawLayers(const Rect& r) {
     const std::string locked = a && a->at("locked").asBool() ? "The layer is locked" : a ? "" : "Open a picture first";
     // What the list shows: every kind, or one of them.
     {
-        const std::array<std::array<const char*, 3>, 5> kinds{{{"pixel", "image", "Pixel layers"}, {"adjustment", "adjust", "Adjustment layers"}, {"text", "type", "Type layers"}, {"shape", "rect", "Shape layers"}, {"group", "group", "Groups"}}};
+        const std::array<std::array<const char*, 3>, 6> kinds{{{"pixel", "image", "Pixel layers"}, {"adjustment", "adjust", "Adjustment layers"}, {"text", "type", "Type layers"}, {"shape", "rect", "Shape layers"}, {"smart", "smart-object", "Smart objects"}, {"group", "group", "Groups"}}};
         const Rect by{x, y, 92, 26};
         dropdown("kind:by", m_layerByName ? "Name" : "Kind", by, [this, by] {
             Row kind, name;
@@ -673,8 +679,8 @@ void Editor::drawLayers(const Rect& r) {
         float kx = x + 100;
         if (m_layerByName) textField("kind:find", {kx, y, w - 100 - 32, 26}, m_layerFind, [this](const std::string& t, bool) { m_layerFind = t; m_layerScroll = 0; }, "Part of a name");
         else for (const auto& [k, name, tip] : kinds) {
-            iconButton(std::string("kind:") + k, name, {kx, y, 28, 26}, tip, [this, k = std::string(k)] { m_layerKind = m_layerKind == k ? "all" : k; m_layerScroll = 0; }, m_layerKind == k, {}, 15);
-            kx += (w - 100 - 30) / 5;
+            iconButton(std::string("kind:") + k, name, {kx, y + 1, 24, 24}, tip, [this, k = std::string(k)] { m_layerKind = m_layerKind == k ? "all" : k; m_layerScroll = 0; }, m_layerKind == k, {}, 15);
+            kx += (w - 100 - 30) / static_cast<float>(kinds.size());
         }
         // Lit while it hides some of the layers; pressed, all of them are there again.
         const bool some = m_layerKind != "all" || !m_layerFind.empty();
@@ -725,23 +731,23 @@ void Editor::drawLayers(const Rect& r) {
         if (!m_layerFind.empty() && lower(l.at("name").asString()).find(lower(m_layerFind)) == std::string::npos) continue;
         const Rect b{list.x + 5, next, list.w - 17, rowH - 2};
         const bool styled = l.contains("effects"), folded = std::ranges::find(m_fxFolded, q.id) != m_fxFolded.end();
-        const float under = styled && !folded ? kFx * static_cast<float>(l.at("effects").at("list").size() + 1) + 2 : 0;
-        next += rowH + under;
+        const float under = styled && !folded ? kFx * static_cast<float>(l.at("effects").at("list").size() + 1) + 2 : 0, filters = smartLines(l);
+        next += rowH + under + filters;
         if (m_layerDrag && dragY >= b.y && dragY < b.y + rowH) {
             // Above the middle: over this row. Below: under it, or into an open group.
             const bool above = dragY < b.y + rowH / 2, into = !above && l.contains("children") && l.at("open").asBool();
             m_dropAt = into ? std::array<double, 2>{static_cast<double>(q.id), 1e6} : std::array<double, 2>{static_cast<double>(q.parent), static_cast<double>(q.index + (above ? 1 : 0))};
             dropLine = above ? b.y - 2 : b.y + rowH - 2;
         }
-        if (b.bottom() + under < list.y || b.y > list.bottom()) continue;
+        if (b.bottom() + under + filters < list.y || b.y > list.bottom()) continue;
         const std::string id = "layer:" + std::to_string(q.id);
         const bool on = std::ranges::find(chosen, q.id) != chosen.end(), visible = l.at("visible").asBool();
         if (on) m_c->fillRoundRect(b, kSmall.radius, C::controlRaised);
         else if (m_hot == id || m_hot.starts_with(id + ".")) m_c->fillRoundRect(b, kSmall.radius, C::hoverFill);  // its eye, mask and name are the row too
 
         Hit& h = hit(b, id);
-        h.down = [this, k = q.id, sign = l.at("kind").asString() == "text" ? b.x + 74 + static_cast<float>(q.depth) * 14 + (l.at("clipped").asBool() ? 18 : 0) : 0](const Mouse& m) {
-            if (m.twice && m.x < sign) { act("type.select"); return; }  // the T of a text: all of it, to be written over
+        h.down = [this, k = q.id, smart = l.contains("smart"), sign = l.at("kind").asString() == "text" || l.contains("smart") ? b.x + 74 + static_cast<float>(q.depth) * 14 + (l.at("clipped").asBool() ? 18 : 0) : 0](const Mouse& m) {
+            if (m.twice && m.x < sign) { act(smart ? "smart.edit" : "type.select"); return; }  // the T of a text: all of it, to be written over; the picture of a smart object: what it holds
             if (m.twice) { openStyle({}); return; }  // anywhere on the row but its name
             finishTool(true);
             if (m.mods & ModShift) {  // everything between the active layer and this one
@@ -794,6 +800,10 @@ void Editor::drawLayers(const Rect& r) {
             m_c->fillRect(box, ControlInk::field);
             m_c->drawImage(t.px.rgba.data(), tw, th, tw * 4, box);
             m_c->strokeRect(box, 1, on && !onMask && q.id == front ? C::onAccent : ControlInk::border);
+            if (kind == "smart") {  // its sign, in the corner
+                m_c->fillRoundRect({box.right() - 12, box.bottom() - 12, 13, 13}, 2, C::bar);
+                icon("smart-object", {box.right() - 11, box.bottom() - 11, 11, 11}, C::textStrong);
+            }
             cx += 42;
         }
         if (l.contains("mask")) {
@@ -829,6 +839,7 @@ void Editor::drawLayers(const Rect& r) {
         }
         float rx = b.right() - 8;
         if (l.at("locked").asBool()) { icon("lock", {rx - 14, b.y + 9, 14, 14}, C::textMuted); rx -= 20; }
+        if (filters > 0) drawSmartLines(l, q.id, b.x + 40 + static_cast<float>(q.depth) * 14, b.y + rowH, b.right());
         if (!styled) continue;
         iconButton(id + ".fold", folded ? "chevron-right" : "chevron-down", {rx - 16, b.y + 7, 18, 18}, folded ? "List the effects" : "Fold the effects", [this, k = q.id, folded] { if (folded) std::erase(m_fxFolded, k); else m_fxFolded.push_back(k); }, false, {}, 11);
         icon("fx", {rx - 34, b.y + 9, 15, 15}, l.at("effects").at("on").asBool() && visible ? C::text : C::textOff);
@@ -839,7 +850,7 @@ void Editor::drawLayers(const Rect& r) {
         const float fxX = b.x + 40 + static_cast<float>(q.depth) * 14;
         std::map<std::string, int> seen;
         for (std::size_t n = 0; n <= fx.size(); ++n) {
-            const Rect f{fxX, b.y + rowH + static_cast<float>(n) * kFx, b.right() - fxX, kFx};
+            const Rect f{fxX, b.y + rowH + filters + static_cast<float>(n) * kFx, b.right() - fxX, kFx};
             const std::string kind = n ? fx[n - 1].at("effect").asString() : std::string(), key = id + ".fx" + std::to_string(n);
             const int nth = n ? seen[kind]++ : 0;
             const bool lit = n ? fx[n - 1].at("on").asBool() : all;

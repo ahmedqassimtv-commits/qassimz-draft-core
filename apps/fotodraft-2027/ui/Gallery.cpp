@@ -32,11 +32,12 @@ void Editor::openGallery() {
     GalleryWork w;
     if (!qd_photo_gallery_area(photo(), w.area.data())) { fails(); return; }
     if (auto all = Json::parse(qd_photo_filters_json())) for (const Json& t : all->asArray()) if (t.contains("group")) w.types.push_back(t);
-    if (m_galleryLast.isArray() && m_galleryLast.size()) for (const Json& e : m_galleryLast.asArray()) w.effects.push_back(e);  // as it was the last time
+    const Json was = m_smartAt >= 0 ? m_smartArgs.at("effects") : m_galleryLast;
+    if (was.isArray() && was.size()) for (const Json& e : was.asArray()) w.effects.push_back(e);  // as it was the last time
     else w.effects.push_back(object({{"type", Json("posterEdges")}, {"on", Json(true)}}));
     w.chosen = w.effects.size() - 1;
     for (const Json& t : w.types) if (t.at("id").asString() == w.effects[w.chosen].at("type").asString()) w.folder = t.at("group").asString();
-    w.seed = 1.0 + static_cast<double>(m_ticks % 100000);
+    w.seed = m_smartAt >= 0 && m_smartArgs.contains("seed") ? m_smartArgs.at("seed").asNumber() : 1.0 + static_cast<double>(m_ticks % 100000);
     w.zoom = 1 / m_c->scale().factor();
     w.born = m_clock;
     m_gallery.emplace(std::move(w));
@@ -51,6 +52,7 @@ Json Editor::galleryArgs() const {
 }
 void Editor::closeGallery(bool keep) {
     if (!m_gallery) return;
+    const SmartDone done{*this};
     finishField(true);
     const Json args = galleryArgs();
     const bool some = std::ranges::any_of(m_gallery->effects, [](const Json& e) { return e.at("on").asBool(true); });

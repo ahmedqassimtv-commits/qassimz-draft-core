@@ -57,5 +57,6 @@
   "customFilter": [["open", "{photo}"], ["act", "dialog.filter", {"type": "custom"}], ["press", "form:a1"], ["type", "-2"], ["key", "Tab"]],
   "lensCorrection": [["open", "{photo}"], ["act", "view.grid"], ["act", "dialog.filter", {"type": "lensCorrection"}], ["pull", "form:distortion.s", 60, 0], ["pull", "form:vignette.s", -60, 0], ["pull", "form:vertical.s", 20, 0]],
   "shapeBlur": [["open", "{photos}/night.jpg"], ["act", "dialog.filter", {"type": "shapeBlur"}], ["press", "form:shape"], ["press", "menu:0:5"]],
+  "smart": [["open", "{photo}"], ["act", "smart.ready"], ["do", "select.rectangle", {"x": 100, "y": 60, "w": 700, "h": 700}], ["do", "filter.run", {"type": "gaussian", "radius": 6}], ["do", "select.none"], ["do", "filter.gallery", {"effects": [{"type": "posterEdges"}]}], ["do", "image.adjust", {"type": "hue", "hue": 40}], ["act", "window.properties"]],
   "plugins": [["act", "app.preferences", {"page": "Plug-ins"}]]
 }

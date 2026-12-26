@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -198,6 +199,45 @@ int qd_photo_liquid_draw(qd_photo_liquid* net, double x, double y, double scale,
     }, 0);
 }
 int qd_photo_liquid_net(qd_photo_liquid* net, double x, double y, double by[3]) { if (!net || !by) return 0; const auto m = net->net.moved(x, y); by[0] = m[0]; by[1] = m[1]; by[2] = net->net.held(x, y); return 1; }
+qd_photo* qd_photo_smart_open(qd_photo* doc, uint32_t layer) {
+    if (!doc) { failed("no document"); return nullptr; }
+    return guarded([&]() -> qd_photo* {
+        const Layer* l = doc->doc.find(layer);
+        if (!l || !l->smart) { failed("the layer is not a smart object"); return nullptr; }
+        auto out = std::make_unique<qd_photo>(Document(*l->smart->inside, "Open"));
+        setPlatformText(out->doc);
+        return out.release();
+    }, nullptr);
+}
+int qd_photo_smart_put(qd_photo* doc, uint32_t layer, qd_photo* inside) {
+    if (!doc || !inside) return failed("no document");
+    return guarded([&] {
+        if (auto r = doc->doc.putInside(layer, inside->doc.state()); !r) return failed(r.error().message);
+        doc->doc.commit("Update Smart Object");
+        return 1;
+    }, 0);
+}
+int qd_photo_smart_replace(qd_photo* doc, uint32_t layer, const char* path) {
+    if (!doc) return failed("no document");
+    return guarded([&] {
+        auto from = openFile(path ? path : "");
+        if (!from) return failed(from.error().message);
+        if (auto r = doc->doc.putInside(layer, std::move(from->state), [&] { const auto n = std::filesystem::path(reinterpret_cast<const char8_t*>(path)).filename().u8string(); return std::string(n.begin(), n.end()); }()); !r) return failed(r.error().message);
+        doc->doc.commit("Replace Contents");
+        return 1;
+    }, 0);
+}
+int qd_photo_smart_place(qd_photo* doc, const char* path, double x, double y) {
+    if (!doc) return failed("no document");
+    return guarded([&] {
+        auto from = openFile(path ? path : "");
+        if (!from) return failed(from.error().message);
+        const auto name = std::filesystem::path(reinterpret_cast<const char8_t*>(path)).stem().u8string();
+        if (auto r = doc->doc.addSmart(std::move(from->state), std::string(name.begin(), name.end()), {static_cast<float>(x), static_cast<float>(y)}); !r) return failed(r.error().message);
+        return 1;
+    }, 0);
+}
+void qd_photo_smart_stage(qd_photo* doc, int below) { if (doc) doc->doc.smartStage(below); }
 int qd_photo_gallery_area(qd_photo* doc, int at[4]) {
     if (!doc || !at) return failed("no document");
     return guarded([&] {

@@ -856,6 +856,7 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                 }
                 if (l.adjust.type == "brightness" && l.adjust.value("legacy") < 0.5) p.blocks["CgEd"] = newBrightness(l.adjust);
             } else if (l.pixels) {
+                if (l.kind == Kind::Smart) addNote(notes, "Smart objects were saved as pixels. Save as .ftd to keep what they hold and their filters.");
                 if (l.kind == Kind::Shape) addNote(notes, "Shapes were saved as pixels. Save as .ftd to keep them editable.");
                 if (l.kind == Kind::Text) p.blocks["TySh"] = textToPsd(l.text, l.at);
                 const Rect r = l.pixels->inked();

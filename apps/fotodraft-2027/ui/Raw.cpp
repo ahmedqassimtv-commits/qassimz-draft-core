@@ -105,7 +105,7 @@ void Editor::openRaw() {
     w.from.reset(qd_photo_raw_open(photo()));
     if (!w.from) { fails(); return; }
     qd_photo_raw_area(w.from.get(), w.area.data());
-    w.now = Json::object();
+    w.now = m_smartAt >= 0 && m_smartArgs.at("raw").isObject() ? m_smartArgs.at("raw") : Json::object();
     w.born = m_clock;
     m_raw.emplace(std::move(w));
     closeMenus();
@@ -115,6 +115,7 @@ void Editor::openRaw() {
 }
 void Editor::closeRaw(bool keep) {
     if (!m_raw) return;
+    const SmartDone done{*this};
     finishField(true);
     const Json now = m_raw->now;
     if (!m_raw->path.empty()) {  // a new picture, which is saved under a name of its own

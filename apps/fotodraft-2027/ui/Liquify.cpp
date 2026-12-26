@@ -43,6 +43,7 @@ void Editor::openLiquify() {
     w.net.reset(qd_photo_liquid_open(photo()));
     if (!w.net) { fails(); return; }
     qd_photo_liquid_area(w.net.get(), w.area.data());
+    if (m_smartAt >= 0 && m_smartArgs.at("strokes").isArray()) (void)qd_photo_liquid_load(w.net.get(), m_smartArgs.at("strokes").dump(0).c_str());
     if (w.size <= 0) w.size = std::clamp(std::round(std::max(w.area[2], w.area[3]) / 12.0), 20.0, 600.0);
     w.zoom = 0;
     w.pull.clear();
@@ -57,6 +58,7 @@ void Editor::openLiquify() {
 }
 void Editor::closeLiquify(bool keep) {
     if (!m_liquid) return;
+    const SmartDone done{*this};
     finishField(true);
     LiquidWork w = std::move(*m_liquid);
     m_liquid.reset();

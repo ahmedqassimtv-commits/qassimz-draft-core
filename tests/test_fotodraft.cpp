@@ -796,6 +796,55 @@ FTEST(fotodraft_filter_gallery_lays_one_on_the_other) {
     FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:layer:0"],["press","gallery:delete"],["press","gallery:eye:0"],["press","gallery:ok"]])").empty() && steps_() == before + 2);
     FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:type:neonGlow"],["press","gallery:colour"],["press","gallery:folder:Artistic"],["press","gallery:folder:Sketch"],["press","gallery:type:halftonePattern"],["press","gallery:cancel"]])").empty() && steps_() == before + 2);
 }
+FTEST(fotodraft_smart_objects_keep_their_filters_and_their_contents) {
+    const Folder f("fotodraft-smart");
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    const auto layer = [&] { return e.info().at("layers").asArray()[0]; };
+    const auto filters = [&] { return layer().at("smart").at("filters"); };
+    const auto steps_ = [&] { return e.info().at("history").size(); };
+    FCHECK(s.run(R"([["new",400,300,"#6496C8"],["do","edit.gradient",{"x0":0,"y0":0,"x1":400,"y1":300,"from":"#201040","to":"#F0D080"}],["act","smart.ready"]])").empty() && layer().at("kind").asString() == "smart");
+    const std::string id = "layer:" + std::to_string(static_cast<int>(layer().at("id").asNumber()));
+    const auto show = [&](const std::string& more) {
+        s.frame();
+        auto r = e.where(id + more);
+        for (const float way : {-1.0f, 1.0f})  // the list is lower than all there is on it
+            for (int i = 0; i < 12 && r.h < 18; ++i) { const auto l = e.where("layers.scroll"); e.wheel(l.x - 60, l.y + l.h / 2, way, 0); s.rest(); r = e.where(id + more); }
+        return r;
+    };
+    const auto press = [&](const std::string& more, bool twice = false) {
+        const auto r = show(more);
+        if (r.h < 18) return false;
+        foto::Mouse m{r.x + r.w / 2, r.y + r.h / 2};
+        e.mouseMove(m, false); e.mouseDown(m); e.mouseUp(m);
+        if (twice) { m.twice = true; e.mouseDown(m); e.mouseUp(m); }
+        s.frame();
+        return true;
+    };
+    // From the menu's dialogs and from the windows, each stays a filter.
+    FCHECK(s.run(R"([["act","dialog.filter",{"type":"gaussian"}]])").empty() && e.key(13, 0) && filters().size() == 1);
+    FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:type:cutout"],["press","gallery:ok"],["act","filter.raw"],["pull","raw:exposure.s",40,0],["press","raw:ok"],["act","dialog.adjust",{"type":"hue"}]])").empty() && e.key(13, 0) && filters().size() == 4);
+    // Opened again with the values they had; Escape changes nothing, OK puts the new ones in its place.
+    const double was = filters().asArray()[0].at("args").at("radius").asNumber();
+    const std::size_t before = steps_();
+    FCHECK(press(".smart0", true) && s.run(R"([["press","form:radius"],["type","9"],["key","Tab"]])").empty() && e.key(27, 0) && filters().asArray()[0].at("args").at("radius").asNumber() == was && steps_() == before);
+    FCHECK(press(".smart0", true) && s.run(R"([["press","form:radius"],["type","9"],["key","Tab"]])").empty() && e.key(13, 0) && filters().size() == 4 && filters().asArray()[0].at("args").at("radius").asNumber() == 9 && steps_() == before + 1);
+    FCHECK(press(".smart1", true) && s.run(R"([["pull","gallery:levels.s",60,0],["press","gallery:ok"]])").empty() && filters().size() == 4);
+    FCHECK(press(".smart2", true));
+    FCHECK(s.run(R"([["press","raw:cancel"]])").empty());
+    FCHECK(steps_() == before + 2);
+    FCHECK(s.run(R"([["act","dialog.filter",{"type":"box"}]])").empty() && e.key(27, 0) && filters().size() == 4);
+    // Hidden, half seen, moved, taken away.
+    FCHECK(press(".smart3.eye") && !filters().asArray()[3].at("on").asBool() && press(".smart.eye") && !layer().at("smart").at("on").asBool() && press(".smart.eye"));
+    FCHECK(press(".smart0.blend") && s.run(R"([["press","form:opacity"],["type","50"],["key","Tab"]])").empty() && e.key(13, 0) && filters().asArray()[0].at("opacity").asNumber() == 0.5);
+    FCHECK(show(".smart0").h > 18 && s.run(("[[\"pull\",\"" + id + ".smart0\",0,-72]]").c_str()).empty() && filters().asArray()[3].at("label").asString() == "Gaussian Blur");
+    FCHECK(s.run(R"([["do","select.rectangle",{"x":10,"y":10,"w":100,"h":100}],["do","smart.mask",{"from":"selection"}]])").empty() && press(".smart.mask") && s.run(R"([["press","menu:0:0"]])").empty());
+    // What it holds, in a tab of its own: Save puts it back.
+    FCHECK(s.run(R"([["act","smart.edit"]])").empty() && e.info().at("layers").asArray()[0].at("kind").asString() == "pixel" && s.run(R"([["do","image.adjust",{"type":"invert"}],["act","file.save"]])").empty() && !e.info().at("dirty").asBool());
+    FCHECK(s.run(R"([["act","file.close"]])").empty() && layer().at("kind").asString() == "smart" && e.info().at("history").asArray().back().asString() == "Update Smart Object" && filters().size() == 4);
+    FCHECK(s.run(R"([["do","smart.layers"]])").empty() && layer().at("kind").asString() == "group");
+}
 FTEST(fotodraft_raw_mends_masks_in_parts_and_has_profiles) {
     const Folder f("fotodraft-raw-more");
     Stage s(f.file("settings.json"));
