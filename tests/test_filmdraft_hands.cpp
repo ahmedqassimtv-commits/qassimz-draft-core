@@ -1475,7 +1475,72 @@ FTEST(filmdraft_a_press_lands_where_it_is_drawn_when_mirrored) {
     d.ed.mouseUp(rx + 60, ry, 0);
     d.paint();
     FCHECK(d.ed.positionForTests() > before);
-}// Waits for an export or a render to let go, running what it posts, and says whether it did in time.
+}
+
+// A window goes with the hand that holds its title, left for left and right for right, in both layouts; and it stays where
+// it was put while its pages are turned.
+FTEST(filmdraft_a_window_goes_with_the_hand_in_both_layouts) {
+    for (const bool mirrored : {false, true}) {
+        Desk d(mirrored ? "fd_hand_window_rtl" : "fd_hand_window");
+        if (!d.ready) return;
+        std::ofstream(d.host.dir + "/preferences.json") << "{\"General/First run\":\"done\",\"Appearance/Right-to-left panel layout\":" << (mirrored ? "true" : "false") << "}";
+        d.ed.reloadPrefsForTests();
+        d.paint();
+        FCHECK(d.ed.rtlLayout() == mirrored);
+        const auto title = [&] {
+            draftui::Rect at{};
+            for (const auto& [name, r] : d.ed.hitPlacesForTests())
+                if (name == "dlg:move") at = r;  // the last one is the window on top
+            return at;
+        };
+        for (const char* page : {"prefs:Labels", "prefs:Appearance"}) {
+            d.ed.command(page);
+            d.paint();
+            const auto from = title();
+            FCHECK(from.w > 100);
+            const float x = from.x + from.w / 2, y = from.y + 15;
+            d.drag(x, y, x + 120, y + 40);
+            d.paint();
+            FCHECK(std::fabs(title().x - from.x - 120) < 1.5f && std::fabs(title().y - from.y - 40) < 1.5f);
+            d.drag(x + 120, y + 40, x - 80, y);
+            d.paint();
+            FCHECK(std::fabs(title().x - from.x + 80) < 1.5f && std::fabs(title().y - from.y) < 1.5f);
+            d.ed.key(fd::KeyEscape, 0);
+            d.paint();
+            FCHECK(d.ed.dialogOpen().empty());
+        }
+        // The window of colours over Preferences: it goes with the hand while Preferences stays where it is, and OK takes it
+        // away as it came, in a moment and not at once.
+        d.ed.command("prefs:Labels");
+        d.paint();
+        const auto under = title();
+        std::string swatch;
+        for (const auto& [name, r] : d.ed.hitPlacesForTests())
+            if (swatch.empty() && name.starts_with("pref:") && name.ends_with(":colour")) swatch = name;
+        FCHECK(!swatch.empty() && d.ed.pressControl(swatch));
+        d.paint();
+        FCHECK(d.ed.dialogOpen() == "colour");
+        const auto from = title();
+        const float x = from.x + from.w / 2, y = from.y + 15;
+        d.drag(x, y, x - 150, y + 60);
+        d.paint();
+        FCHECK(std::fabs(title().x - from.x + 150) < 1.5f && std::fabs(title().y - from.y - 60) < 1.5f);
+        const auto raw = [&] {
+            d.canvas->begin();
+            d.ed.paint(*d.canvas, 1440, 900);
+            FCHECK(d.canvas->end().ok());
+        };
+        FCHECK(d.ed.pressControl("dlg:ok"));
+        raw();
+        FCHECK(d.ed.dialogOpen() == "preferences" && d.ed.overGoingForTests());
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        raw();
+        FCHECK(!d.ed.overGoingForTests());
+        FCHECK(std::fabs(title().x - under.x) < 1.5f && std::fabs(title().y - under.y) < 1.5f);
+    }
+}
+
+// Waits for an export or a render to let go, running what it posts, and says whether it did in time.
 bool workEnds(Cut& t) {
     for (int i = 0; i < 6000 && (t.ed.exporting() || t.ed.rendering()); ++i) {
         t.host.pump();

@@ -345,6 +345,7 @@ public:
         return m_selectedMedia >= 0 ? m_media[std::size_t(m_selectedMedia)].name : std::string();
     }
     float tileZoomForTests() const { return m_tileZoom; }
+    bool overGoingForTests() const { return m_overAt.w > 0; }
     void findForTests(const std::string& words) { m_findWords = words; }
     void focusForTests(const std::string& panel) { m_focus = panel; }
     void keyForTests(const std::string& command, const std::string& key) { m_keys.insert(m_keys.begin(), {command, key}); }
@@ -1943,6 +1944,10 @@ private:
     void rollOn(double seconds);
     draftui::Rect m_dialogAt{};               // where the last paint drew a dialog, for it to go from
     Flow::Clock::time_point m_dialogGoes{};   // since when
+    bool m_dialogOver = false;                // it stood over another one, which is still there when it goes
+    draftui::Rect m_overAt{};                 // where that one went from, and since when
+    Flow::Clock::time_point m_overGoes{};
+    void paintOverGoing();
     void openDialog(const std::string& kind);
     void paintDialog(float w, float h);
     void paintNewProject(const Rect& card);

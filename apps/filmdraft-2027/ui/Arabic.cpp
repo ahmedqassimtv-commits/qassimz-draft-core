@@ -2461,7 +2461,7 @@ constexpr Pair kStrings[] = {
     {"Video Effects", "مؤثرات الفيديو"},
     {"Video Effects › ", "مؤثرات الفيديو › "},
     {"Video info", "معلومات الفيديو"},
-    {"Video tracks", "مسارات الصوت"},
+    {"Video tracks", "مسارات الفيديو"},
     {"Video transition", "انتقال فيديو"},
     {"Videos", "الفيديوهات"},
     {"Vignette", "تظليل الأطراف"},
