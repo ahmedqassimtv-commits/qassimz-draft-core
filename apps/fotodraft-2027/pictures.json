@@ -4,7 +4,7 @@
   "menu": [["open", "{photo}"], ["press", "bar:3"], ["hover", 380, 250]],
   "transform": [["open", "{photo}"], ["do", "shape.new", {"shape": "rectangle", "x": 300, "y": 200, "w": 360, "h": 220, "radius": 30, "fillColour": "#3D6BFC"}], ["act", "edit.transform"], ["drag", 560, 480, 620, 500]],
   "dialog": [["open", "{photo}"], ["act", "dialog.adjust", {"type": "hue"}], ["press", "form:hue"], ["type", "-40"], ["key", "Tab"]],
-  "dock": [["open", "{photo}"], ["pull", "dock.edge", -80, 0], ["pull", "tab.history", 0, 300], ["wheel", 600, 400, 3, "Ctrl"], ["pull", "tab.layers", -40, -200, "hold"]],
+  "dock": [["open", "{photo}"], ["pull", "dock.edge", -80, 0], ["pull", "tab.channels", 0, -300], ["wheel", 600, 400, 3, "Ctrl"], ["pull", "tab.layers", -40, -200, "hold"]],
   "opening": [["open", "{photo}"], ["press", "bar:3"], ["wait", 40]],
   "about": [["open", "{photo}"], ["act", "help.about"], ["wait", 1200]],
   "style": [["open", "{photo}"], ["do", "text.new", {"text": "غروب على النيل", "family": "Vazirmatn", "weight": 800, "size": 150, "x": 330, "y": 120, "colour": "#FFFFFF"}], ["do", "effect.set", {"effect": "dropShadow", "opacity": 0.7, "distance": 14, "size": 22, "angle": 130}], ["do", "effect.set", {"effect": "gradientOverlay", "gradient": {"colours": [[0, "#FF7A18"], [1, "#FFE29A"]]}}], ["act", "style.open", {"effect": "stroke"}]],
