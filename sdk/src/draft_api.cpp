@@ -2064,6 +2064,7 @@ const char* qd_stabilize_analyze(qd_project* p, qd_id seq, qd_id clip, int detai
     } catch (const std::exception& e) { return none(std::string(e.what())); } catch (...) { return none(std::string("unhandled exception")); }
 }
 
+extern "C++" {  // these give C++ things back
 namespace {
 // The beats of the last music that was looked at: another length of the same music is then made at once.
 struct KnownBeats {
@@ -2117,6 +2118,7 @@ double roomAfter(const Sequence& s, qd_id clip) {
     return room;
 }
 }  // namespace
+}
 
 int qd_remix_listen(qd_project* p, qd_id seq, qd_id clip, int only_ask, int (*progress)(double done, void* user), void* user) {
     try {

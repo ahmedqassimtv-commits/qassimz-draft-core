@@ -2036,8 +2036,9 @@ void Editor::command(const std::string& cmd) {
             const Step one(*this);
             for (const ClipView& c : m_clips) {
                 if (!m_selected.count(c.id) || !canRemix(c)) continue;
-                if (cmd == "Revert Remix") !c.pieces.empty() && qd_clip_remix_revert(m_project, m_seq, c.id);
-                else if (c.soundKind != 1 && c.soundKind != 3) qd_clip_set_sound_kind(m_project, m_seq, c.id, 1);  // music, which has a Duration to set
+                if (cmd == "Revert Remix") {
+                    if (!c.pieces.empty()) qd_clip_remix_revert(m_project, m_seq, c.id);
+                } else if (c.soundKind != 1 && c.soundKind != 3) qd_clip_set_sound_kind(m_project, m_seq, c.id, 1);  // music, which has a Duration to set
             }
         }
         edited();
