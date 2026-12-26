@@ -56,6 +56,7 @@ struct ShapeSpec {
 // Draws a text at `scale` with its box's top-left at (0, 0). The platform brings it: the engine's own text on the
 // desktop, the page's in the browser.
 using TextPainter = std::function<Result<Raster>(const TextSpec&, float scale)>;
+using TextSetter = std::function<Result<TextSet>(const TextSpec&, float scale, bool outlines)>;  // where its lines and letters lie; not in the browser
 
 struct Layer {
     LayerId id = 0;
@@ -125,7 +126,9 @@ public:
     int width() const noexcept { return m_now.width; }
     int height() const noexcept { return m_now.height; }
     Rect area() const noexcept { return {0, 0, m_now.width, m_now.height}; }
-    void setTextPainter(TextPainter painter) { m_text = std::move(painter); }
+    void setTextPainter(TextPainter painter, TextSetter setter = {}) { m_text = std::move(painter); m_set = std::move(setter); }
+    Result<TextSet> textPlaces(LayerId id) const;  // in the text's own space; the layer's `at` takes it to the document
+    Result<void> textToShape();                    // the selected text layer becomes a shape layer of its outlines
 
     // ---- the tree
     const Layer* find(LayerId id) const;
@@ -166,7 +169,7 @@ public:
     Result<void> setEffects(LayerId id, Effects effects);
     Result<void> bakeEffects();     // the active layer's effects become its pixels
     LayerId addAdjustment(std::string_view type);
-    Result<LayerId> addText(const TextSpec& spec, Point at);
+    Result<LayerId> addText(const TextSpec& spec, Point at, bool onBaseline = false);  // onBaseline: `at` is where the first line stands
     Result<LayerId> addShape(const ShapeSpec& spec, Point at);
     LayerId addPixels(std::string name, const Rect& r, const uint8_t* rgba);
     // A picture put on a layer: seen only where that layer is (clipped to it, over what already is), or inside it when it
@@ -308,6 +311,7 @@ private:
     std::shared_ptr<const Raster> m_lastSelection;
     Resample m_resample = Resample::Automatic;  // while the picture changes size
     TextPainter m_text;
+    TextSetter m_set;
 
     std::unique_ptr<Stroke> m_stroke;
     void strokeGrew(const Rect& r);

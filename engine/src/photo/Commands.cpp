@@ -200,17 +200,114 @@ ShapeSpec shapeFrom(const Args& a, ShapeSpec s) {
 }
 const char* shapeName(ShapeSpec::Type t) { return t == ShapeSpec::Type::Ellipse ? "ellipse" : t == ShapeSpec::Type::Line ? "line" : t == ShapeSpec::Type::Path ? "path" : "rectangle"; }
 
-TextSpec textFrom(const Args& a, TextSpec t) {
-    if (a.has("text")) t.text = a.text("text");
+template <typename E, size_t N>
+void chosen(const Args& a, const char* k, E& v, const std::array<std::string_view, N>& names) {
+    if (const auto it = std::ranges::find(names, std::string_view(a.has(k) ? a.j.at(k).asString() : std::string())); it != names.end()) v = static_cast<E>(it - names.begin());
+}
+constexpr std::array<std::string_view, 3> kKerning{"metrics", "optical", "none"}, kCaps{"asis", "small", "all"}, kScript{"normal", "super", "sub"}, kWay{"auto", "ltr", "rtl"};
+constexpr std::array<std::string_view, 4> kDigits{"asis", "western", "arabic", "persian"};
+constexpr std::array<std::string_view, 5> kFill{"no", "start", "center", "end", "all"};
+
+void lookFrom(const Args& a, TextLook& t) {
+    const auto num = [&](const char* k, float& v, float lo, float hi) { if (a.has(k)) v = std::clamp(a.f(k, v), lo, hi); };
+    const auto yes = [&](const char* k, bool& v) { v = a.flag(k, v); };
     if (a.has("family") && !a.text("family").empty()) t.family = a.text("family");
     if (a.has("weight")) t.weight = std::clamp(a.i("weight"), 1, 1000);
-    if (a.has("italic")) t.italic = a.flag("italic");
-    if (a.has("size")) t.size = std::clamp(a.f("size"), 1.0f, 5000.0f);
-    if (a.has("leading")) t.leading = std::clamp(a.f("leading"), 0.1f, 10.0f);
-    if (a.has("tracking")) t.tracking = std::clamp(a.f("tracking"), -1000.0f, 10000.0f);
-    if (a.has("boxWidth")) t.boxWidth = std::max(0.0f, a.f("boxWidth"));
-    if (a.has("align")) t.align = a.text("align") == "center" ? "center" : a.text("align") == "end" ? "end" : "start";
     if (a.has("colour")) t.colour = a.colour("colour");
+    num("size", t.size, 1, 5000); num("leading", t.leading, 0.1f, 10); num("pitch", t.pitch, 0, 5000); num("tracking", t.tracking, -1000, 10000); num("kern", t.kern, -1000, 10000);
+    num("wide", t.wide, 0.01f, 10); num("high", t.high, 0.01f, 10); num("raise", t.raise, -5000, 5000);
+    yes("italic", t.italic); yes("bolder", t.bolder); yes("slanted", t.slanted); yes("underline", t.underline); yes("struck", t.struck);
+    chosen(a, "kerning", t.kerning, kKerning); chosen(a, "caps", t.caps, kCaps); chosen(a, "script", t.script, kScript); chosen(a, "digits", t.digits, kDigits);
+    if (a.has("features")) t.features = a.text("features").substr(0, 400);
+    if (a.has("language")) t.language = a.text("language").substr(0, 20);
+    if (a.has("feature")) {  // one of them, put on, off, or left to the font: "+dlig", "-liga", "dlig"
+        std::string f = a.text("feature"), rest;
+        const char how = f.empty() ? ' ' : f[0];
+        const std::string tag = how == '+' || how == '-' ? f.substr(1) : f;
+        for (size_t i = 0; i < t.features.size();) {
+            const size_t e = std::min(t.features.find(' ', i), t.features.size());
+            const std::string one = t.features.substr(i, e - i), bare = one.substr(one.starts_with('-') ? 1 : 0, 4);
+            if (!one.empty() && bare != tag) rest += (rest.empty() ? "" : " ") + one;
+            i = e + 1;
+        }
+        if (how == '+' || how == '-') rest += (rest.empty() ? "" : " ") + std::string(how == '-' ? "-" : "") + tag;
+        t.features = rest;
+    }
+}
+void paraFrom(const Args& a, TextPara& p) {
+    const auto num = [&](const char* k, float& v) { if (a.has(k)) v = std::clamp(a.f(k, v), -5000.0f, 5000.0f); };
+    if (a.has("align")) { const std::string w = a.text("align"); p.align = w == "center" || w == "end" || w == "left" || w == "right" ? w : "start"; p.fill = TextPara::Fill::No; }
+    chosen(a, "fill", p.fill, kFill); chosen(a, "way", p.way, kWay);
+    num("left", p.left); num("right", p.right); num("first", p.first); num("before", p.before); num("after", p.after);
+    if (a.has("kashida")) p.kashida = std::clamp(a.f("kashida"), 0.0f, 1.0f);
+    p.hyphens = a.flag("hyphens", p.hyphens);
+}
+Json lookJson(const TextLook& t) {
+    Json j = Json::object();
+    j["family"] = Json(t.family); j["weight"] = Json(t.weight); j["italic"] = Json(t.italic); j["size"] = Json(t.size); j["leading"] = Json(t.leading); j["pitch"] = Json(t.pitch); j["tracking"] = Json(t.tracking); j["kern"] = Json(t.kern);
+    j["kerning"] = Json(std::string(kKerning[static_cast<size_t>(t.kerning)])); j["wide"] = Json(t.wide); j["high"] = Json(t.high); j["raise"] = Json(t.raise); j["colour"] = Json(hex(t.colour));
+    j["bolder"] = Json(t.bolder); j["slanted"] = Json(t.slanted); j["underline"] = Json(t.underline); j["struck"] = Json(t.struck);
+    j["caps"] = Json(std::string(kCaps[static_cast<size_t>(t.caps)])); j["script"] = Json(std::string(kScript[static_cast<size_t>(t.script)])); j["digits"] = Json(std::string(kDigits[static_cast<size_t>(t.digits)]));
+    j["features"] = Json(t.features); j["language"] = Json(t.language);
+    return j;
+}
+Json paraJson(const TextPara& p) {
+    Json j = Json::object();
+    j["align"] = Json(p.align); j["fill"] = Json(std::string(kFill[static_cast<size_t>(p.fill)])); j["way"] = Json(std::string(kWay[static_cast<size_t>(p.way)]));
+    j["left"] = Json(p.left); j["right"] = Json(p.right); j["first"] = Json(p.first); j["before"] = Json(p.before); j["after"] = Json(p.after); j["kashida"] = Json(p.kashida); j["hyphens"] = Json(p.hyphens);
+    return j;
+}
+
+// With "from" and "to" the letters between them are dressed, and the paragraphs they are in set; without, all of it.
+TextSpec textFrom(const Args& a, TextSpec t) {
+    if (a.has("text")) {  // what stays at both ends keeps its look
+        const std::string next = a.text("text");
+        size_t head = 0, tail = 0;
+        while (head < next.size() && head < t.text.size() && next[head] == t.text[head]) ++head;
+        while (head > 0 && head < next.size() && (static_cast<unsigned char>(next[head]) & 0xC0) == 0x80) --head;
+        while (head > 0 && head < t.text.size() && (static_cast<unsigned char>(t.text[head]) & 0xC0) == 0x80) --head;
+        while (tail < next.size() - head && tail < t.text.size() - head && next[next.size() - 1 - tail] == t.text[t.text.size() - 1 - tail]) ++tail;
+        while (tail > 0 && (static_cast<unsigned char>(next[next.size() - tail]) & 0xC0) == 0x80) --tail;
+        const size_t from = lettersOf(std::string_view(t.text).substr(0, head)), to = lettersOf(std::string_view(t.text).substr(0, t.text.size() - tail));
+        typeOver(t, from, to, std::string_view(next).substr(head, next.size() - tail - head));
+    }
+    const size_t all = lettersOf(t.text);
+    const size_t from = a.has("from") ? static_cast<size_t>(std::max(0, a.i("from"))) : 0, to = a.has("to") ? static_cast<size_t>(std::max(0, a.i("to"))) : all;
+    if (from < to || !a.has("from")) dress(t, from, to, [&](TextLook& l) { lookFrom(a, l); });
+    const bool sets = std::ranges::any_of(std::array{"align", "fill", "way", "left", "right", "first", "before", "after", "kashida", "hyphens"}, [&](const char* k) { return a.has(k); });
+    if (sets) {
+        if (t.para.align == "start") t.para.align = t.align;
+        if (!a.has("from")) { paraFrom(a, t.para); for (TextPara& p : t.paras) paraFrom(a, p); }
+        else {
+            size_t first = 0, last = 0, letter = 0, breaks = 0;
+            for (const char c : t.text) { if ((static_cast<unsigned char>(c) & 0xC0) == 0x80) continue; if (c == '\n') { if (letter < from) ++first; if (letter < std::max(to, from + 1) - 1 || letter < from) ++last; ++breaks; } ++letter; }
+            if (t.paras.empty()) t.paras.assign(breaks + 1, t.para); else t.paras.resize(breaks + 1, t.paras.back());
+            for (size_t i = first; i <= std::min(last, breaks); ++i) paraFrom(a, t.paras[i]);
+        }
+        t.align = t.para.align;
+    }
+    if (a.has("paras") && a.j.at("paras").isArray()) { t.paras.clear(); for (const Json& j : a.j.at("paras").asArray()) { TextPara p; paraFrom(Args{j}, p); t.paras.push_back(p); } }
+    if (a.has("spans") && a.j.at("spans").isArray()) {
+        t.spans.clear();
+        for (const Json& j : a.j.at("spans").asArray()) {
+            TextSpan p{static_cast<size_t>(std::max(0, Args{j}.i("from"))), static_cast<size_t>(std::max(0, Args{j}.i("to"))), t};
+            if (j.contains("look")) lookFrom(Args{j.at("look")}, p.look);
+            p.end = std::min(p.end, all);
+            if (p.begin < p.end && (t.spans.empty() || p.begin >= t.spans.back().end)) t.spans.push_back(std::move(p));
+        }
+    }
+    if (a.has("boxWidth")) t.boxWidth = std::max(0.0f, a.f("boxWidth"));
+    if (a.has("boxHeight")) t.boxHeight = std::max(0.0f, a.f("boxHeight"));
+    if (a.has("warp")) {
+        const Args w{a.j.at("warp")};
+        if (w.has("style")) { const std::string n = w.text("style"); t.warp.style = std::ranges::find(kWarps, std::string_view(n)) != kWarps.end() ? n : "none"; }
+        t.warp.bend = std::clamp(w.f("bend", t.warp.bend), -1.0f, 1.0f);
+        t.warp.across = std::clamp(w.f("across", t.warp.across), -1.0f, 1.0f);
+        t.warp.down = std::clamp(w.f("down", t.warp.down), -1.0f, 1.0f);
+        t.warp.upright = w.flag("upright", t.warp.upright);
+    }
+    t.vertical = a.flag("vertical", t.vertical);
+    t.sharp = a.flag("sharp", t.sharp);
     return t;
 }
 
@@ -371,7 +468,15 @@ const std::vector<Command>& table() {
              return d.applyAdjustment(grey);
          }},
         {{"image.equalize", "Equalize"}, [](D d, A) { return d.equalize(); }},
-        {{"text.new", "New Text"}, [](D d, A a) { return done(d.addText(textFrom(a, {}), a.point())); }},
+        {{"text.new", "New Text"}, [](D d, A a) { return done(d.addText(textFrom(a, {}), a.point(), a.flag("baseline"))); }},
+        {{"text.type", "Edit Text"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || l->kind != Kind::Text) return makeError("the layer is not text");
+             TextSpec t = l->text;
+             typeOver(t, static_cast<size_t>(std::max(0, a.i("from"))), static_cast<size_t>(std::max(0, a.i("to"))), a.text("insert"));
+             return d.setText(l->id, t);
+         }},
+        {{"text.shape", "Convert to Shape"}, [](D d, A) { return d.textToShape(); }},
         {{"text.set", "Edit Text"}, [](D d, A a) -> Result<void> {
              const Layer* l = d.find(idOf(d, a));
              if (!l || l->kind != Kind::Text) return makeError("the layer is not text");
@@ -569,10 +674,17 @@ Json adjustJson(const Adjustment& a, bool whole = true) {
     return j;
 }
 Json textJson(const TextSpec& t) {
-    Json j = Json::object();
-    j["text"] = Json(t.text); j["family"] = Json(t.family); j["weight"] = Json(t.weight); j["italic"] = Json(t.italic);
-    j["size"] = Json(t.size); j["leading"] = Json(t.leading); j["tracking"] = Json(t.tracking); j["boxWidth"] = Json(t.boxWidth);
-    j["align"] = Json(t.align); j["colour"] = Json(hex(t.colour));
+    Json j = lookJson(t), para = paraJson(t.para);
+    if (t.para.align == "start") para["align"] = Json(t.align);
+    for (const auto& [k, v] : para.asObject()) j[k] = v;
+    j["text"] = Json(t.text); j["boxWidth"] = Json(t.boxWidth); j["boxHeight"] = Json(t.boxHeight); j["vertical"] = Json(t.vertical); j["sharp"] = Json(t.sharp);
+    if (!t.spans.empty()) {
+        Json all = Json::array();
+        for (const TextSpan& p : t.spans) { Json one = Json::object(); one["from"] = Json(static_cast<double>(p.begin)); one["to"] = Json(static_cast<double>(p.end)); one["look"] = lookJson(p.look); all.push(std::move(one)); }
+        j["spans"] = std::move(all);
+    }
+    if (!t.paras.empty()) { Json all = Json::array(); for (const TextPara& p : t.paras) all.push(paraJson(p)); j["paras"] = std::move(all); }
+    if (t.warp.style != "none") { Json w = Json::object(); w["style"] = Json(t.warp.style); w["bend"] = Json(t.warp.bend); w["across"] = Json(t.warp.across); w["down"] = Json(t.warp.down); w["upright"] = Json(t.warp.upright); j["warp"] = std::move(w); }
     return j;
 }
 Json shapeJson(const ShapeSpec& s, bool withPath) {

@@ -854,7 +854,35 @@ Result<void> Document::setShape(LayerId id, const ShapeSpec& spec) {
     touchAll();
     return repaint(*l);
 }
-Result<LayerId> Document::addText(const TextSpec& spec, Point at) {
+Result<TextSet> Document::textPlaces(LayerId id) const {
+    const Layer* l = find(id);
+    if (!l || l->kind != Kind::Text) return error("the layer is not text");
+    if (!m_set) return error("this build cannot set text");
+    return m_set(l->text, 1, false);
+}
+Result<void> Document::textToShape() {
+    const Layer* a = active();
+    if (!a || a->kind != Kind::Text) return error("the layer is not text");
+    if (a->locked) return error("\"" + a->name + "\" is locked");
+    if (!m_set) return error("this build cannot set text");
+    auto set = m_set(a->text, 1, true);
+    if (!set) return set.error();
+    if (set->shapes.empty()) return error("there is nothing written yet");
+    Layer& l = *findNow(a->id);
+    l.kind = Kind::Shape;
+    l.shape = {};
+    l.shape.type = ShapeSpec::Type::Path;
+    l.shape.fill = set->shapes.front().colour;  // one shape has one colour: the first letter's
+    float r = 0, b = 0;
+    for (const TextShape& s : set->shapes) for (const Contour& c : s.contours) { for (const Point& p : c) { r = std::max(r, p.x); b = std::max(b, p.y); } l.shape.path.push_back(c); }
+    l.shape.w = r;
+    l.shape.h = b;
+    l.text = {};
+    touchAll();
+    return repaint(l);
+}
+Result<LayerId> Document::addText(const TextSpec& spec, Point at, bool onBaseline) {
+    if (onBaseline && m_set) if (auto set = m_set(spec, 1, false); set.ok() && !set->lines.empty()) at.y -= set->lines.front().baseline;
     Layer l;
     l.kind = Kind::Text;
     l.name = spec.text.empty() ? freeName("Text") : titleOf(spec.text);
@@ -1593,6 +1621,7 @@ Result<void> Document::takeSnapshot(std::string name, ShotFrom from) {
     if (from == ShotFrom::Merged) {
         Document whole(m_now, "");
         whole.m_text = m_text;
+        whole.m_set = m_set;
         if (auto done = whole.flattenAll(); !done) return done;
         s = whole.m_now;
     } else if (from == ShotFrom::Layer) {

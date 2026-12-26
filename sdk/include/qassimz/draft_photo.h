@@ -161,6 +161,14 @@ QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 QD_API qd_photo* qd_photo_open(const char* path_utf8);
 QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
 QD_API const char* qd_photo_notes_json(qd_photo* doc);
+/* Where the letters of a text layer lie, in its own space: {"at": [a, b, c, d, e, f] to the document, "left", "top", "right",
+ * "bottom", "more": not all of it fits its box, "lines": [{"begin", "end": letters counted as code points, "top", "bottom",
+ * "baseline", "left", "right", "rtl", "places": where the caret stands before each letter and after the last}]}. */
+QD_API const char* qd_photo_text_json(qd_photo* doc, uint32_t layer);
+/* What a font has: {"glyphs": [[glyph, letter or 0, "name"]], "features": ["liga", ...]}. */
+QD_API const char* qd_photo_font_json(const char* family, int weight, int italic);
+/* One glyph, width * height bytes: how much of each pixel it covers. */
+QD_API int qd_photo_glyph(const char* family, int weight, int italic, unsigned glyph, int width, int height, uint8_t* cover);
 /* Photoshop's brush files (.abr). Reading gives {"brushes": [{"name", "group", "brush"}], "notes": ["..."]}, or "" when it
  * is none; the tips and patterns it holds are known from then on. Writing takes such a list. */
 QD_API const char* qd_photo_brushes_read(const char* path_utf8);

@@ -91,7 +91,7 @@ Point bent(const TextWarp& warp, Point p, float bx, float by, float bw, float bh
     // In a box from -1 to 1 both ways; bent top to bottom, the two change places first and after.
     float u = (p.x - bx) / bw * 2 - 1, v = (p.y - by) / bh * 2 - 1, tall = bh / bw;
     if (warp.upright) { std::swap(u, v); tall = 1 / tall; }
-    const float b = std::clamp(warp.bend, -1.0f, 1.0f), dome = 1 - u * u, side = 1 - v * v;
+    const float b = std::clamp(warp.bend, -1.0f, 1.0f), dome = std::max(0.0f, 1 - u * u), side = std::max(0.0f, 1 - v * v);  // what hangs out of the box goes on straight
     float x = u, y = v;
     const std::string& s = warp.style;
     if (s == "arc") {  // along a circle: at 1 the block is half of it

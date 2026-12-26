@@ -24,6 +24,7 @@
 #include <fribidi.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_MULTIPLE_MASTERS_H
 #include FT_OUTLINE_H
 #include <hb-ot.h>
 #include <hb.h>
@@ -47,14 +48,27 @@ struct Faces {
     FT_Library lib = nullptr;
     std::map<std::string, Face> all;
     Faces() { FT_Init_FreeType(&lib); }
-    Face* at(const std::string& path) {
-        if (const auto it = all.find(path); it != all.end()) return it->second.ft ? &it->second : nullptr;
-        Face& f = all[path];
+    // One file may hold every weight between two: each asked for is a face of its own.
+    Face* at(const std::string& path, int weight) {
+        const std::string key = path + "#" + (varies(path) ? std::to_string(weight) : std::string());
+        if (const auto it = all.find(key); it != all.end()) return it->second.ft ? &it->second : nullptr;
+        Face& f = all[key];
         if (path.empty() || FT_New_Face(lib, path.c_str(), 0, &f.ft) != 0) { f.ft = nullptr; return nullptr; }
         hb_blob_t* blob = hb_blob_create_from_file(path.c_str());
         hb_face_t* face = hb_face_create(blob, 0);
         f.hb = hb_font_create(face);
         f.em = static_cast<float>(std::max(1u, hb_face_get_upem(face)));
+        if (varies(path)) {
+            FT_MM_Var* var = nullptr;
+            if (FT_Get_MM_Var(f.ft, &var) == 0) {
+                std::vector<FT_Fixed> at_(var->num_axis);
+                for (FT_UInt i = 0; i < var->num_axis; ++i) at_[i] = var->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't') ? std::clamp<FT_Fixed>(static_cast<FT_Fixed>(weight) * 65536, var->axis[i].minimum, var->axis[i].maximum) : var->axis[i].def;
+                FT_Set_Var_Design_Coordinates(f.ft, var->num_axis, at_.data());
+                FT_Done_MM_Var(lib, var);
+            }
+            const hb_variation_t v{HB_TAG('w', 'g', 'h', 't'), static_cast<float>(weight)};
+            hb_font_set_variations(f.hb, &v, 1);
+        }
         hb_font_set_scale(f.hb, 65536, 65536);  // positions in 1/65536 of an em
         hb_font_extents_t e{};
         if (hb_font_get_h_extents(f.hb, &e) && e.ascender > 0) { f.ascent = static_cast<float>(e.ascender) / 65536; f.descent = static_cast<float>(-e.descender) / 65536; }
@@ -62,6 +76,22 @@ struct Faces {
         hb_blob_destroy(blob);
         return &f;
     }
+
+private:
+    bool varies(const std::string& path) {
+        const auto [it, fresh] = m_varies.try_emplace(path, false);
+        if (!fresh || path.empty()) return it->second;
+        FT_Face face = nullptr;
+        if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) return false;
+        FT_MM_Var* var = nullptr;
+        if (FT_HAS_MULTIPLE_MASTERS(face) && FT_Get_MM_Var(face, &var) == 0) {
+            for (FT_UInt i = 0; i < var->num_axis; ++i) it->second = it->second || var->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't');
+            FT_Done_MM_Var(lib, var);
+        }
+        FT_Done_Face(face);
+        return it->second;
+    }
+    std::map<std::string, bool> m_varies;
 };
 Faces& faces() { static Faces* f = new Faces(); return *f; }  // kept to the end of the program
 
@@ -213,17 +243,17 @@ private:
     int faceFor(const TextLook& l, char32_t c) {
         const auto key = std::make_tuple(l.family, l.weight, l.italic);
         auto it = m_first.find(key);
-        if (it == m_first.end()) it = m_first.emplace(key, index(text::resolveFont(l.family, l.weight, l.italic))).first;
+        if (it == m_first.end()) it = m_first.emplace(key, index(text::resolveFont(l.family, l.weight, l.italic), l.weight)).first;
         const int own = it->second;
         if (own >= 0 && (c < 32 || FT_Get_Char_Index(m_faces[static_cast<size_t>(own)]->ft, c))) return own;
         const auto other = m_other.find({c, l.weight, l.italic});
         if (other != m_other.end()) return other->second >= 0 ? other->second : own;
-        const int f = index(text::fallbackFont(c, l.weight, l.italic));
+        const int f = index(text::fallbackFont(c, l.weight, l.italic), l.weight);
         m_other[{c, l.weight, l.italic}] = f;
         return f >= 0 ? f : own;
     }
-    int index(const std::string& path) {
-        Face* f = faces().at(path);
+    int index(const std::string& path, int weight) {
+        Face* f = faces().at(path, weight);
         if (!f) return -1;
         const auto it = std::ranges::find(m_faces, f);
         if (it != m_faces.end()) return static_cast<int>(it - m_faces.begin());
@@ -332,7 +362,7 @@ private:
             const auto* chars = reinterpret_cast<const FriBidiChar*>(shown.data());
             fribidi_get_bidi_types(chars, static_cast<FriBidiStrIndex>(n), types.data());
             fribidi_get_bracket_types(chars, static_cast<FriBidiStrIndex>(n), types.data(), brackets.data());
-            fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), static_cast<FriBidiStrIndex>(n), &base, levels.data());
+            (void)fribidi_get_par_embedding_levels_ex(types.data(), brackets.data(), static_cast<FriBidiStrIndex>(n), &base, levels.data());
         } else if (base == FRIBIDI_PAR_ON) base = !out.lines.empty() && out.lines.back().rtl ? FRIBIDI_PAR_RTL : FRIBIDI_PAR_LTR;
         const bool rtl = FRIBIDI_IS_RTL(base);
         for (size_t i = 0; i < n; ++i) v[i].level = levels[i];
@@ -417,6 +447,10 @@ private:
             size_t end = i;
             while (end < line.size() && !isSpace(line[end].c)) ++end;
             Place best{0, 0};
+            // The name of God keeps its own shape.
+            std::u32string word;
+            for (size_t k = i; k < end; ++k) if (!isMark(line[k].c)) word += line[k].c;
+            if (word.ends_with(U"لله")) { i = end; continue; }
             for (size_t k = i; k < end; ++k) {
                 if (isMark(line[k].c)) continue;
                 size_t next = k + 1;
@@ -595,7 +629,7 @@ std::vector<GlyphInfo> glyphsOf(const std::string& family, int weight, bool ital
     const std::string path = text::resolveFont(family, weight, italic);
     const std::lock_guard lock(g_mutex);
     std::vector<GlyphInfo> out;
-    Face* f = faces().at(path);
+    Face* f = faces().at(path, weight);
     if (!f) return out;
     std::set<unsigned> seen;
     const auto add = [&](unsigned g, char32_t c) {
@@ -614,7 +648,7 @@ std::vector<uint8_t> glyphPicture(const std::string& family, int weight, bool it
     std::vector<uint8_t> out(static_cast<size_t>(std::max(0, w)) * std::max(0, h));
     const std::string path = text::resolveFont(family, weight, italic);
     const std::lock_guard lock(g_mutex);
-    Face* f = faces().at(path);
+    Face* f = faces().at(path, weight);
     if (!f || out.empty()) return out;
     const float size = static_cast<float>(h) * 0.62f, advance = static_cast<float>(hb_font_get_glyph_h_advance(f->hb, glyph)) / 65536 * size, x0 = (static_cast<float>(w) - advance) / 2, y0 = static_cast<float>(h) * 0.68f;
     std::vector<Contour> all;

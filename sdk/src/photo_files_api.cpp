@@ -1,4 +1,5 @@
 // EffectDraft Suite - C API of photo documents: files (desktop only).
+#include <algorithm>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -16,6 +17,8 @@
 #include "qd/photo/Brush.h"
 #include "qd/photo/Card.h"
 #include "qd/photo/Files.h"
+#include "qd/photo/Type.h"
+#include "qd/text/Text.h"
 
 using namespace qd;
 using namespace qd::photo;
@@ -30,7 +33,7 @@ std::string listOf(const std::vector<std::string>& notes) {
 } // namespace
 
 namespace qd::photo::api {
-void setPlatformText(Document& doc) { doc.setTextPainter(engineText()); }
+void setPlatformText(Document& doc) { doc.setTextPainter(engineText(), [](const TextSpec& s, float scale, bool outlines) { return setText(s, scale, outlines); }); }
 } // namespace qd::photo::api
 
 extern "C" {
@@ -82,6 +85,41 @@ int qd_photo_brushes_write(const char* path, const char* json) {
         f.close();
         return f ? 1 : failed("the file could not be written");
     }, 0);
+}
+const char* qd_photo_text_json(qd_photo* doc, uint32_t layer) {
+    if (!doc) { failed("no document"); return ""; }
+    return guarded([&]() -> const char* {
+        auto set = doc->doc.textPlaces(layer);
+        if (!set) { failed(set.error().message); return ""; }
+        const Affine m = doc->doc.find(layer)->at;
+        Json j = Json::object(), lines = Json::array();
+        j["at"] = Json(Json::Array{Json(m.a), Json(m.b), Json(m.c), Json(m.d), Json(m.e), Json(m.f)});
+        j["left"] = Json(set->left); j["top"] = Json(set->top); j["right"] = Json(set->right); j["bottom"] = Json(set->bottom); j["more"] = Json(set->more);
+        for (const TextLine& l : set->lines) {
+            Json one = Json::object(), places = Json::array();
+            one["begin"] = Json(static_cast<double>(l.begin)); one["end"] = Json(static_cast<double>(l.end)); one["top"] = Json(l.top); one["bottom"] = Json(l.bottom); one["baseline"] = Json(l.baseline); one["left"] = Json(l.left); one["right"] = Json(l.right); one["rtl"] = Json(l.rtl);
+            for (const float x : l.places) places.push(Json(x));
+            one["places"] = std::move(places);
+            lines.push(std::move(one));
+        }
+        j["lines"] = std::move(lines);
+        return keep(j.dump(0));
+    }, "");
+}
+const char* qd_photo_font_json(const char* family, int weight, int italic) {
+    return guarded([&]() -> const char* {
+        const std::string name = family ? family : "";
+        Json j = Json::object(), glyphs = Json::array(), features = Json::array();
+        for (const GlyphInfo& g : glyphsOf(name, weight, italic != 0)) glyphs.push(Json(Json::Array{Json(static_cast<double>(g.glyph)), Json(static_cast<double>(g.letter)), Json(g.name)}));
+        for (const std::string& f : text::fontFeatures(text::resolveFont(name, weight, italic != 0))) features.push(Json(f));
+        j["glyphs"] = std::move(glyphs);
+        j["features"] = std::move(features);
+        return keep(j.dump(0));
+    }, "{}");
+}
+int qd_photo_glyph(const char* family, int weight, int italic, unsigned glyph, int w, int h, uint8_t* cover) {
+    if (!cover || w < 1 || h < 1 || w > 2048 || h > 2048) return failed("not a size");
+    return guarded([&] { std::ranges::copy(glyphPicture(family ? family : "", weight, italic != 0, glyph, w, h), cover); return 1; }, 0);
 }
 const char* qd_photo_notes_json(qd_photo* doc) { return doc ? doc->notes.c_str() : "[]"; }
 
