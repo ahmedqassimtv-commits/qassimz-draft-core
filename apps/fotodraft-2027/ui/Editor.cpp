@@ -557,6 +557,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("dialog.adjust")) adjustForm(arg("type"));
     else if (is("dialog.filter")) filterForm(arg("type"));
     else if (is("dialog.sharpen")) sharpenForm();
+    else if (is("filter.raw")) openRaw();
     else if (is("dialog.imageSize")) imageForm();
     else if (is("dialog.canvasSize")) canvasForm();
     else if (is("dialog.selection")) selectionForm(arg("how"));
@@ -863,6 +864,7 @@ bool Editor::key(int vk, unsigned mods) {
         else if (vk == kEnter) closeForm(true);
         return true;
     }
+    if (m_raw) { if (vk == kSpace) { m_space = true; redraw(); } return rawKey(vk, mods); }
     if (m_typing) {
         if (typeKey(vk, mods)) return true;
     }
@@ -972,7 +974,7 @@ void Editor::character(std::uint32_t c) {
         const std::string t = f.text;
         if (apply) apply(t, false);
         redraw();
-    } else if (m_typing && !m_form && !m_style) {
+    } else if (m_typing && !m_form && !m_style && !m_raw) {
         const auto [from, to] = chosen();
         typeIn(utf8(c), from, to);
     }

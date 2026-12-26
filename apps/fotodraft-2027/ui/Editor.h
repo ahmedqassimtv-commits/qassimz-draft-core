@@ -559,6 +559,67 @@ private:
     void warpForm();
     bool typeAct(const std::string& ui, const qd::Json& args);
     bool typeChecked(const Row& k) const;
+    // ---- the Camera Raw window (Raw.cpp)
+    struct RawGone { void operator()(qd_photo_raw* p) const; };
+    struct RawShot { std::string key, marked; Pixels px; std::vector<std::uint8_t> flags; int stamp = 0; };  // a picture that was made, and what for
+    struct RawWork {
+        std::unique_ptr<qd_photo_raw, RawGone> from;
+        std::array<int, 4> area{};
+        double born = 0;
+        qd::Json now;                            // the settings
+        std::vector<qd::Json> before, after;     // to go back to, and forth
+        bool held = false, slow = false;         // a control is held; the picture takes long to make
+        std::string page = "edit", tool, curve = "parts", mixTab = "mixer", mix = "hue", wheel = "three", upright = "off";
+        std::vector<std::string> open{"light", "color"};
+        bool byHue = false, whole = true, darkClip = false, lightClip = false, grid = false, overlay = true, erase = false;
+        std::size_t hue = 0;
+        int spot = 0, mask = -1, compare = 0;    // compare: 0 after, 1 a line between, 2 side by side, 3 before
+        float split = 0.5f, brushFeather = 0.5f, brushFlow = 1;
+        double brush = 160, zoom = 0, panX = 0, panY = 0;  // zoom 0: all of it
+        std::map<std::string, float> scroll;
+        Rect view{};
+        RawShot shot, was;
+        std::array<std::uint32_t, 768> counts{};
+        std::string pull;                        // what the pointer moves on the picture
+        std::array<double, 2> panFrom{};
+        float pressX = 0, pressY = 0;
+        double pullFrom = 0, pullX = 0, pullY = 0;
+        qd::Json start;
+    };
+    void openRaw();
+    void closeRaw(bool keep);
+    void recallRaw();
+    void keepRaw();
+    const qd::Json& rawEntry(std::string_view id, bool mask) const;
+    qd::Json* rawMask();
+    double rawNumber(const std::string& id, bool mask = false);
+    void rawChange(const std::function<void(qd::Json&)>& change, bool live);
+    void rawSet(const std::string& id, double v, bool live, bool mask = false);
+    void rawTake(const qd::Json& settings, bool over);
+    bool rawKey(int vk, unsigned mods);
+    double rawScale() const;
+    void rawZoom(double to, float x, float y);
+    std::array<double, 2> rawCorner() const;
+    std::array<double, 2> rawAt(float x, float y) const;
+    std::array<float, 2> rawTo(double x, double y) const;
+    void rawPicture(RawShot& shot, const qd::Json& settings, const Rect& r, double fromX, double fromY, bool counts, int show);
+    void rawView(const Rect& r);
+    void dotted(const Rect& r);
+    Cursor rawCursor() const;
+    void rawDown(const Mouse& m);
+    void rawDrag(const Mouse& m);
+    void rawUp(const Mouse& m);
+    void rawHandles();
+    float rawRow(const qd::Json& value, float x, float y, float w, bool mask = false, const std::string& label = {});  // where it ended
+    float rawGroup(std::string_view panel, std::string_view group, float x, float y, float w);
+    void rawWheel(const std::string& id, const Rect& r);
+    void rawTabs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& tabs, const std::string& now, const Rect& r, std::function<void(const std::string&)> pick);
+    void rawHistogram(const Rect& r);
+    float rawPanel(std::string_view id, float x, float y, float w);
+    void rawMaskAct(const std::string& what);
+    float rawMasks(float x, float y, float w);
+    float rawPresets(float x, float y, float w);
+    void drawRaw();
     // ---- brushes (Brushes.cpp)
     static bool brushes(std::string_view tool);     // the tools that paint with the chosen brush
     qd::Json brushNow(std::string_view tool) const;  // the brush as it paints now, for the engine
@@ -767,6 +828,9 @@ private:
     int m_glyphsMade = 0, m_charStyle = -1, m_paraStyle = -1;
     float m_glyphSize = 44, m_glyphScroll = 0, m_characterScroll = 0, m_paragraphScroll = 0, m_charStyleScroll = 0, m_paraStyleScroll = 0;
 
+    std::optional<RawWork> m_raw;
+    qd::Json m_rawTable, m_rawKept, m_rawLast, m_rawCopied;
+    std::map<int, Pixels> m_rawWheels;
     std::optional<Field> m_field;
     std::optional<opening::Opening> m_about;  // open while it holds one
     double m_aboutBorn = 0;

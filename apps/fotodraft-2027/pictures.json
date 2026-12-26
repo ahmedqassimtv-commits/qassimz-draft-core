@@ -41,5 +41,9 @@
   "typing": [["open", "{photo}"], ["press", "tool:type"], ["click", 500, 300], ["type", "Golden light 2027"], ["key", "Shift+Ctrl+Left"], ["act", "panel.character"]],
   "paragraph": [["new", 1400, 900, "#FFFFFF"], ["act", "panel.paragraph"], ["do", "text.new", {"text": "بسم الله الرحمن الرحيم، هذا نص عربي طويل يملأ السطر حتى حافتيه، ونرى كيف تمتد الحروف بالكشيدة في مواضعها الصحيحة دون أن ينكسر الاتصال بينها. And a few words of English 123 in the middle of it.", "size": 44, "boxWidth": 860, "boxHeight": 420, "x": 240, "y": 160, "fill": "start", "kashida": 0.7}], ["act", "type.select"]],
   "glyphs": [["new", 1400, 900, "#FFFFFF"], ["act", "panel.glyphs"], ["do", "text.new", {"text": "fi 1/2 Rgfl", "family": "EB Garamond", "size": 160, "x": 200, "y": 240}], ["press", "tool:type"]],
-  "warpText": [["open", "{photo}"], ["do", "text.new", {"text": "FotoDraft", "weight": 700, "size": 220, "colour": "#FFFFFF", "x": 360, "y": 300}], ["act", "type.warp"]]
+  "warpText": [["open", "{photo}"], ["do", "text.new", {"text": "FotoDraft", "weight": 700, "size": 220, "colour": "#FFFFFF", "x": 360, "y": 300}], ["act", "type.warp"]],
+  "raw": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:auto"], ["press", "raw:panel:effects"]],
+  "rawGrading": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:grading"], ["pull", "raww:shadow", -40, 6], ["pull", "raww:high", 30, -20], ["key", "Q"]],
+  "rawMask": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:page:masks"], ["press", "raw:mask.new"], ["press", "menu:0:6"], ["drag", 620, 320, 800, 430], ["pull", "rawm:exposure.s", 50, 0]],
+  "rawCurve": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:curve"], ["press", "raw:curve:all"], ["press", "raw:curveShape"], ["press", "menu:0:2"], ["press", "raw:grey"], ["press", "raw:panel:mixer"]]
 }
