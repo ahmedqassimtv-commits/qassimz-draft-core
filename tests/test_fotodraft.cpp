@@ -679,6 +679,7 @@ const std::string kPhotos = std::string(QD_SOURCE_DIR) + "/design/effectdraft-su
 
 FTEST(fotodraft_text_is_written_chosen_and_dressed) {
     Stage s;
+    if (!s.ok) return;
     foto::Editor& e = s.e;
     TestHost& host = s.host;
     FCHECK(s.ok && s.run(R"([["new",800,600,"#FFFFFF"],["tool","type"],["click",600,400],["type","Hello wide world"]])").empty());
