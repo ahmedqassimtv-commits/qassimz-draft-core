@@ -409,6 +409,7 @@ const std::vector<Command>& table() {
         {{"select.grow", "Grow"}, [](D d, A a) { return d.growSelection(std::clamp(a.i("tolerance", 32), 0, 255), false, a.flag("allLayers")); }},
         {{"select.alike", "Similar"}, [](D d, A a) { return d.growSelection(std::clamp(a.i("tolerance", 32), 0, 255), true, a.flag("allLayers")); }},
         {{"edit.fill", "Fill"}, [](D d, A a) {
+             if (a.text("colour") == "like") return d.fillLike();
              Colour c = a.colour("colour");
              if (a.has("opacity")) c[3] = static_cast<uint8_t>(std::lround(c[3] * std::clamp(a.f("opacity"), 0.0f, 1.0f)));
              return d.fillWith(c, a.flag("keepClear"));
@@ -421,6 +422,11 @@ const std::vector<Command>& table() {
          }},
         {{"edit.clear", "Clear"}, [](D d, A) { return d.clearPixels(); }},
         {{"edit.bucket", "Paint Bucket"}, [](D d, A a) { return d.bucket(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.colour("colour")); }},
+        {{"edit.eraseLike", "Magic Eraser"}, [](D d, A a) { return d.eraseLike(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.flag("allLayers"), a.num("opacity", 1)); }},
+        {{"edit.patch", "Patch"}, [](D d, A a) { return d.patch(a.i("dx"), a.i("dy"), a.flag("there")); }},
+        {{"edit.fillLike", "Content-Aware Fill"}, [](D d, A) { return d.fillLike(); }},
+        {{"edit.redEye", "Red Eye"}, [](D d, A a) { return d.mendEyes(a.point(), a.num("pupil", 0.5f), a.num("darken", 0.5f)); }},
+        {{"history.source", "History Source"}, [](D d, A a) { return d.historySource(a.i("snapshot", -1), a.i("step", -1)); }, false},
         {{"edit.gradient", "Gradient"}, [](D d, A a) { return d.drawGradient(a.text("kind") == "radial" ? GradientKind::Radial : GradientKind::Linear, a.point("x0", "y0"), a.point("x1", "y1"), a.colour("from"), a.colour("to", {255, 255, 255, 255})); }},
         {{"filter.blur", "Gaussian Blur"}, [](D d, A a) {
              Filter f;
@@ -670,6 +676,7 @@ Json describe(const Document& doc) {
     Json shots = Json::array();
     for (const std::string& n : doc.snapshots()) shots.push(Json(n));
     out["snapshots"] = std::move(shots);
+    out["historySource"] = Json(Json::Array{Json(doc.historyFrom()[0]), Json(doc.historyFrom()[1])});
     if (!s.guides.empty()) out["guides"] = guidesToJson(s.guides);
     Json sel = Json::array();
     for (const LayerId id : s.selected) sel.push(Json(static_cast<double>(id)));

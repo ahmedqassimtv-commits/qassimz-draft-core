@@ -137,6 +137,7 @@ public:
     std::string script(const qd::Json& steps);
     void trace(bool on) { m_trace = on; }  // script() names each step on stderr before it runs
     const qd::Json& info() const { return m_info; }
+    qd::Json brush() const { return brushNow(m_tool); }  // as it paints now
     std::string lastMessage() const { return m_toast; }
     bool offers(const std::string& id) const { return std::ranges::find(m_hits, id, &Hit::id) != m_hits.end(); }  // a control of this name is on the window
     Rect where(const std::string& id) const { const auto it = std::ranges::find(m_hits, id, &Hit::id); return it == m_hits.end() ? Rect{} : it->r; }
@@ -669,6 +670,9 @@ private:
         float across = 1, down = 1;
         float cropW = 1080, cropH = 1080, cropPpi = 72;  // Crop to a size
         std::string cropFill = "clear";                  // what the page gets where it grows: clear | back
+        bool aligned = true, patchThere = false, toHistory = false;  // Clone Stamp; Patch: what is selected mends the place it is taken to; Eraser
+        float pupil = 50, darken = 50;                                // Red Eye
+        std::string pattern = "effectdraft-paper";                    // Pattern Stamp
         std::string eraser = "brush";  // brush | pencil | block
         std::string mode = "new", family = "Vazirmatn", align = "start";
         int weight = 400;

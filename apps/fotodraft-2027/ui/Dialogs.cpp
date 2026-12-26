@@ -435,7 +435,7 @@ void Editor::fillForm() {
     f.title = "Fill";
     FormItem i;
     i.kind = Item::Choice; i.key = "with"; i.label = "Contents"; i.text = "front";
-    i.choices = {{"front", "Foreground colour"}, {"back", "Background colour"}, {"#000000", "Black"}, {"#808080", "50% grey"}, {"#FFFFFF", "White"}};
+    i.choices = {{"front", "Foreground colour"}, {"back", "Background colour"}, {"like", "Content-Aware"}, {"#000000", "Black"}, {"#808080", "50% grey"}, {"#FFFFFF", "White"}};
     f.items.push_back(i);
     i = {}; i.key = "opacity"; i.label = "Opacity"; i.unit = "%"; i.min = 1; i.max = 100; i.value = 100; f.items.push_back(i);
     i = {}; i.kind = Item::Check; i.key = "keep"; i.label = "Keep what is transparent"; f.items.push_back(i);

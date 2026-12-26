@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "qd/photo/Brush.h"
+#include "qd/photo/Commands.h"
 #include "qd/photo/Document.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -287,4 +288,100 @@ BTEST(photo_brush_defined_from_a_picture) {
     BCHECK(t.ok() && (*t)->width >= 49 && (*t)->width <= 52 && (*t)->height >= 20 && (*t)->height <= 22);
     Document empty = page(50, 50);
     BCHECK(!tipFrom(empty, "Nothing").ok());
+}
+
+BTEST(photo_brush_tools_that_mend_and_carry) {
+    const auto picture = [] {  // stripes of two greys that get lighter to the right, and a red spot
+        Document d = page(200, 160);
+        std::vector<uint8_t> px;
+        for (int y = 0; y < 160; ++y)
+            for (int x = 0; x < 200; ++x) {
+                const auto v = static_cast<uint8_t>((y / 4 % 2 ? 60 : 110) + x / 2);
+                const bool spot = std::hypot(x - 100, y - 80) < 8;
+                px.insert(px.end(), {spot ? uint8_t{230} : v, spot ? uint8_t{20} : v, spot ? uint8_t{20} : v, 255});
+            }
+        d.addPixels("Stripes", {0, 0, 200, 160}, px.data());
+        return d;
+    };
+    const auto mended = [&](const Document& d, int by) {
+        const Document clean = picture();
+        double worst = 0;
+        int far = 0;
+        for (int y = 66; y < 95; ++y)
+            for (int x = 86; x < 115; ++x) { const int want = (y / 4 % 2 ? 60 : 110) + x / 2; const Px p = at(d, x, y); const double off = std::max({std::abs(p[0] - want), std::abs(p[1] - want), std::abs(p[2] - want)}); worst = std::max(worst, off); far += off > by; }
+        if (far > 25) std::printf("  %d pixels are more than %d off, the worst %.0f\n", far, by, worst);
+        return far <= 25;
+    };
+    {   // from a place that was chosen: the stripes go on, and the light is this place's, not that one's
+        Document d = picture();
+        BCHECK(d.strokeBegin(Ink::Heal, {.size = 26, .hardness = 1}, kBlack, {100, 80}, 1, {-50, 0}).ok() && d.strokeEnd());
+        BCHECK(mended(d, 6));
+    }
+    for (const bool pieces : {true, false}) {  // and from one it finds itself
+        Document d = picture();
+        Brush b{.size = 26, .hardness = 1};
+        b.pieces = pieces;
+        BCHECK(d.strokeBegin(Ink::Spot, b, kBlack, {100, 80}).ok() && d.strokeEnd());
+        BCHECK(mended(d, 8));
+    }
+    {   // the same for what is selected
+        Document d = picture();
+        BCHECK(run(d, "select.rectangle", *Json::parse(R"({"x":88,"y":68,"w":24,"h":24})")).ok() && run(d, "edit.patch", *Json::parse(R"({"dx":-48,"dy":0})")).ok());
+        BCHECK(mended(d, 6));
+        Document f = picture();
+        BCHECK(run(f, "select.rectangle", *Json::parse(R"({"x":88,"y":68,"w":24,"h":24})")).ok() && run(f, "edit.fillLike", {}).ok());
+        BCHECK(mended(f, 8));
+        Document none = picture();
+        BCHECK(!run(none, "edit.fillLike", {}).ok());
+    }
+    {   // a pattern, and the picture as it was
+        Document d = page();
+        BCHECK(!d.strokeBegin(Ink::Pattern, {.size = 40}, kBlack, {60, 60}).ok());
+        Brush b{.size = 60, .hardness = 1};
+        b.pattern = "effectdraft-checks";
+        draw(d, b, {{{60, 60}, {}}}, kBlack, Ink::Pattern);
+        BCHECK(at(d, 50, 50)[0] != at(d, 66, 50)[0]);
+        Document h = picture();
+        const auto was = h.flat({0, 0, 200, 160});
+        draw(h, {.size = 300, .hardness = 1}, {{{100, 80}, {}}}, kRed);
+        h.commit("Red");
+        BCHECK(at(h, 10, 10)[0] == 200);
+        BCHECK(run(h, "history.source", *Json::parse(R"({"step":0})")).ok());
+        BCHECK(run(h, "history.source", *Json::parse(R"({"snapshot":7})")).ok() == false);
+    }
+    {   // smudged: red is drawn out over the white beside it
+        Document d = page();
+        std::vector<uint8_t> px;
+        for (int i = 0; i < 50 * 50; ++i) px.insert(px.end(), {200, 0, 0, 255});
+        d.addPixels("Red", {40, 70, 50, 50}, px.data());
+        BCHECK(run(d, "layer.mergeDown", {}).ok());
+        draw(d, {.size = 30, .hardness = 1, .opacity = 0.5f, .spacing = 0.05f}, {{{65, 95}, {}}, {{130, 95}, {}}}, kBlack, Ink::Smudge);
+        BCHECK(at(d, 96, 95)[1] < 60 && at(d, 114, 95)[1] > 20 && at(d, 114, 95)[1] < 220 && at(d, 160, 95)[1] == 255);
+        // The Mixer Brush lays the front colour, and takes on what it goes over.
+        Document m = page();
+        draw(m, {.size = 30, .hardness = 1, .spacing = 0.05f, .wet = 0, .load = 1}, {{{65, 95}, {}}, {{130, 95}, {}}}, kRed, Ink::Mix);
+        BCHECK(near(at(m, 100, 95), {200, 30, 30, 255}, 4));
+    }
+    {   // only what is like the colour under the middle changes, or goes
+        Document d = page(200, 100, {40, 90, 200, 255});
+        std::vector<uint8_t> px;
+        for (int i = 0; i < 100 * 100; ++i) px.insert(px.end(), {230, 200, 60, 255});
+        d.addPixels("Half", {100, 0, 100, 100}, px.data());
+        BCHECK(run(d, "layer.mergeDown", {}).ok());
+        Document gone(d.state(), "Copy");
+        draw(d, {.size = 80, .hardness = 1, .tolerance = 0.2f}, {{{80, 50}, {}}}, {220, 30, 30, 255}, Ink::Replace);
+        BCHECK(at(d, 80, 50)[0] > at(d, 80, 50)[2] && near(at(d, 110, 50), {230, 200, 60, 255}));
+        draw(gone, {.size = 80, .hardness = 1, .tolerance = 0.2f}, {{{80, 50}, {}}}, kBlack, Ink::Backdrop);
+        BCHECK(at(gone, 80, 50)[3] == 0 && at(gone, 110, 50)[3] == 255);
+        Document magic = page(200, 100, {40, 90, 200, 255});
+        BCHECK(run(magic, "edit.eraseLike", *Json::parse(R"({"x":5,"y":5,"tolerance":10})")).ok() && at(magic, 150, 50)[3] == 0);
+    }
+    {   // red eyes
+        Document d = page(300, 200, {200, 160, 140, 255});
+        std::vector<uint8_t> px;
+        for (int y = 0; y < 20; ++y) for (int x = 0; x < 20; ++x) px.insert(px.end(), {220, 40, 40, static_cast<uint8_t>(std::hypot(x - 9.5, y - 9.5) < 7 ? 255 : 0)});
+        d.addPixels("Eye", {140, 90, 20, 20}, px.data());
+        BCHECK(run(d, "layer.mergeDown", {}).ok() && run(d, "edit.redEye", *Json::parse(R"({"x":151,"y":101})")).ok());
+        BCHECK(at(d, 150, 100)[0] < 60 && near(at(d, 120, 100), {200, 160, 140, 255}, 0) && !run(d, "edit.redEye", *Json::parse(R"({"x":20,"y":20})")).ok());
+    }
 }

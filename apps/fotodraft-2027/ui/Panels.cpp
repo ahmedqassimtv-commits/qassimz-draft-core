@@ -513,14 +513,25 @@ void Editor::drawHistory(const Rect& r) {
     const float h = 28, foot = 36, above = static_cast<float>(shots.size()) * h + 9;
     const Rect list{r.x, r.y, r.w, r.h - foot};
     m_c->pushClip(list);
+    // Which of them the History Brush brings back: a mark in the box before it, put there by a press.
+    std::array<int, 2> from{0, -1};
+    if (m_info.contains("historySource")) for (std::size_t i = 0; i < 2; ++i) from[i] = static_cast<int>(m_info.at("historySource").asArray()[i].asNumber());
+    const auto source = [&](const Rect& b, const std::string& id, const char* what, int i, bool on) {
+        const Rect k{b.x + 5, b.y + 4, 18, 18};
+        if (on) icon("history-brush", {k.x + 1, k.y + 1, 16, 16}, C::textStrong);
+        else { m_c->strokeRoundRect({k.x + 3, k.y + 3, 12, 12}, 2, 1, hot(id) ? C::text : C::divider); }
+        Hit& h = hit(k, id);
+        h.tip = "What the History Brush paints from";
+        h.down = [this, what, i](const Mouse&) { run("history.source", object({{what, Json(i)}})); };
+    };
     // How it was, kept for as long as it is open; then every step.
     for (std::size_t i = 0; i < shots.size(); ++i) {
         const Rect b{r.x + 6, r.y + 5 + static_cast<float>(i) * h - m_historyScroll, r.w - 18, h - 2};
         if (b.bottom() < list.y || b.y > list.bottom()) continue;
         const std::string id = "snapshot:" + std::to_string(i);
         if (m_shot == static_cast<int>(i)) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft); else lit(b, kSmall.radius, id);
-        icon(i == 0 ? "image" : "copy", {b.x + 8, b.y + 6, 14, 14}, C::textMuted);
-        const Rect words{b.x + 30, b.y, b.w - 36, b.h};
+        icon(i == 0 ? "image" : "copy", {b.x + 30, b.y + 6, 14, 14}, C::textMuted);
+        const Rect words{b.x + 52, b.y, b.w - 58, b.h};
         if (m_field && m_field->id == id + ".name") {
             fieldBox(m_field->id, {words.x - 6, b.y + 1, words.w + 6, b.h - 2}, true);
             editing(words, 12, false, 0);
@@ -537,6 +548,7 @@ void Editor::drawHistory(const Rect& r) {
             finishTool(true);
             if (run("snapshot.go", object({{"index", Json(static_cast<int>(i))}, {"label", Json(name)}}))) m_shot = static_cast<int>(i);
         };
+        source(b, "snapshot:" + std::to_string(i) + ".source", "snapshot", static_cast<int>(i), from[0] == static_cast<int>(i));
     }
     m_c->fillRect({r.x + 10, r.y + above - 1 - m_historyScroll, r.w - 26, 1}, C::divider);
     for (std::size_t i = 0; i < all.size(); ++i) {
@@ -546,9 +558,10 @@ void Editor::drawHistory(const Rect& r) {
         const bool now = static_cast<int>(i) == at, later = static_cast<int>(i) > at;
         if (now && m_shot < 0) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft);
         else lit(b, kSmall.radius, id);
-        icon("history", {b.x + 8, b.y + 6, 14, 14}, later ? C::textOff : C::textMuted);
-        text(all[i].asString(), {b.x + 30, b.y, b.w - 36, b.h}, 12, later ? C::textOff : C::text);
+        icon("history", {b.x + 30, b.y + 6, 14, 14}, later ? C::textOff : C::textMuted);
+        text(all[i].asString(), {b.x + 52, b.y, b.w - 58, b.h}, 12, later ? C::textOff : C::text);
         hit(b, id).down = [this, i](const Mouse&) { finishTool(true); m_shot = -1; run("history.go", object({{"index", Json(static_cast<int>(i))}})); };
+        source(b, "history:" + std::to_string(i) + ".source", "step", static_cast<int>(i), from[1] == static_cast<int>(i));
     }
     m_c->popClip();
     // Nothing under the foot is pressed through it.

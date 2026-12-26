@@ -16,7 +16,7 @@ using qd::Json;
 
 namespace {
 bool paints(const std::string& t) {
-    return t == "brush" || t == "pencil" || t == "eraser" || t == "stamp" || t == "patternStamp" || t == "historyBrush" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge";
+    return t == "brush" || t == "pencil" || t == "eraser" || t == "stamp" || t == "patternStamp" || t == "historyBrush" || t == "mixer" || t == "smudge" || t == "heal" || t == "remove" || t == "healingBrush" || t == "replace" || t == "backgroundEraser" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge";
 }
 bool selects(const std::string& t) { return t == "marquee" || t == "ellipseMarquee" || t == "lasso" || t == "polygonLasso"; }
 bool draws(const std::string& t) { return t == "rectangle" || t == "ellipse" || t == "line"; }
@@ -316,6 +316,26 @@ void Editor::viewDown(const Mouse& m) {
         }
         return;  // the layer moves once the pointer does
     }
+    if (tool == "patch") {
+        // Inside what is selected the press takes it to where it should be mended from; outside, a new outline is drawn.
+        bool in = false;
+        if (m_info.at("selection").isArray() && mode == "new") {
+            const Json& b = m_info.at("selection");
+            in = x >= b.asArray()[0].asNumber() && y >= b.asArray()[1].asNumber() && x < b.asArray()[0].asNumber() + b.asArray()[2].asNumber() && y < b.asArray()[1].asNumber() + b.asArray()[3].asNumber();
+        }
+        if (in) m_drag.handle = 1; else m_drag.points.push_back({x, y});
+        return;
+    }
+    if (tool == "redEye") {
+        run("edit.redEye", object({{"x", Json(x)}, {"y", Json(y)}, {"pupil", Json(m_opt.pupil / 100)}, {"darken", Json(m_opt.darken / 100)}}));
+        m_drag.on = false;
+        return;
+    }
+    if (tool == "magicEraser") {
+        run("edit.eraseLike", object({{"x", Json(x)}, {"y", Json(y)}, {"tolerance", Json(m_opt.tolerance)}, {"contiguous", Json(m_opt.contiguous)}, {"allLayers", Json(m_opt.allLayers)}, {"opacity", Json(m_opt.opacity / 100)}}));
+        m_drag.on = false;
+        return;
+    }
     if (tool == "lasso") { m_drag.points.push_back({x, y}); return; }
     if (tool == "polygonLasso") {
         if (polygon) {
@@ -336,19 +356,19 @@ void Editor::viewDown(const Mouse& m) {
         return;
     }
     if (paints(tool)) {
-        if (tool == "stamp" && (m.mods & ModAlt)) {
+        if ((tool == "stamp" || tool == "healingBrush") && (m.mods & ModAlt)) {
             m_cloneFrom = {{x, y}};
             m_cloneOffset.reset();
             m_drag.on = false;
             say("Copying from here. Paint where it should go.");
             return;
         }
-        if ((tool == "brush" || tool == "pencil") && turnedOn("general.brushLayer") && !m_info.at("onMask").asBool())
+        if ((tool == "brush" || tool == "pencil" || tool == "mixer") && turnedOn("general.brushLayer") && !m_info.at("onMask").asBool())
             if (const Json* a = activeLayer(); a && a->at("kind").asString() != "pixel") run("layer.new");
-        if (tool == "stamp" && !m_cloneFrom) { m_drag.on = false; say("Alt+click where to copy from first"); return; }
-        if (tool == "stamp" && !m_cloneOffset) m_cloneOffset = {{(*m_cloneFrom)[0] - x, (*m_cloneFrom)[1] - y}};
-        const bool local = !brushes(tool);
-        const int ink = tool == "brush" || tool == "pencil" ? QD_INK_PAINT : tool == "eraser" ? QD_INK_ERASE : tool == "stamp" ? QD_INK_CLONE : tool == "blur" ? QD_INK_BLUR : tool == "sharpen" ? QD_INK_SHARPEN
+        if ((tool == "stamp" || tool == "healingBrush") && !m_cloneFrom) { m_drag.on = false; say("Alt+click where to copy from first"); return; }
+        if ((tool == "stamp" || tool == "healingBrush") && (!m_cloneOffset || !m_opt.aligned)) m_cloneOffset = {{(*m_cloneFrom)[0] - x, (*m_cloneFrom)[1] - y}};
+        const bool local = tool == "blur" || tool == "sharpen" || tool == "dodge" || tool == "burn" || tool == "sponge";
+        const int ink = tool == "brush" || tool == "pencil" ? QD_INK_PAINT : tool == "eraser" ? QD_INK_ERASE : tool == "stamp" ? QD_INK_CLONE : tool == "healingBrush" ? QD_INK_HEAL : tool == "heal" || tool == "remove" ? QD_INK_SPOT : tool == "patternStamp" ? QD_INK_PATTERN : tool == "historyBrush" ? QD_INK_HISTORY : tool == "smudge" ? QD_INK_SMUDGE : tool == "mixer" ? QD_INK_MIX : tool == "replace" ? QD_INK_REPLACE : tool == "backgroundEraser" ? QD_INK_BACKDROP : tool == "blur" ? QD_INK_BLUR : tool == "sharpen" ? QD_INK_SHARPEN
                       : tool == "dodge" ? QD_INK_DODGE : tool == "burn" ? QD_INK_BURN : m.mods & ModAlt ? QD_INK_SATURATE : QD_INK_DESATURATE;
         const Json b = local ? object({{"size", Json(m_opt.size)}, {"hardness", Json(0)}, {"opacity", Json(m_opt.strength / 100)}, {"pressureSize", Json(m_opt.pressure)}, {"smooth", Json(true)}}) : brushNow(tool);
         const qd_photo_pen pen{m.pressure, m.tilt, m.leaning, m.turn, 1};
@@ -422,7 +442,10 @@ void Editor::viewDrag(const Mouse& m) {
         qd_photo_transform_to(photo(), 1, 0, 0, 1, dx, dy);
         m_drag.x1 = m_drag.x0 + dx;
         m_drag.y1 = m_drag.y0 + dy;
-    } else if (tool == "lasso") {
+    } else if (tool == "patch" && m_drag.handle == 1) {
+        m_drag.x1 = x;
+        m_drag.y1 = y;
+    } else if (tool == "lasso" || tool == "patch") {
         m_drag.points.push_back({x, y});
     } else if (tool == "box") {
         Box k = m_drag.box;
@@ -565,14 +588,17 @@ void Editor::viewUp(const Mouse& m) {
         refresh();
     } else if (tool == "move") {
         if (d.moved) { qd_photo_transform_end(photo(), 1, m.mods & ModAlt ? "Duplicate" : "Move"); refresh(); }
-    } else if (selects(tool)) {
+    } else if (tool == "patch" && d.handle == 1) {
+        const double dx = std::round(d.x1 - d.x0), dy = std::round(d.y1 - d.y0);
+        if (d.moved && (dx != 0 || dy != 0)) run("edit.patch", object({{"dx", Json(dx)}, {"dy", Json(dy)}, {"there", Json(m_opt.patchThere)}}));
+    } else if (selects(tool) || tool == "patch") {
         if (!d.moved) {  // a click with a selection tool lets go of what is selected
             if (d.mode == "new" && m_info.at("selection").isArray()) run("select.none");
             return;
         }
         const Json how = object({{"mode", Json(d.mode)}, {"feather", Json(m_opt.feather)}, {"antialias", Json(m_opt.antialias)}});
         Json a = how;
-        if (tool == "lasso") a["points"] = pointsOf(d.points);
+        if (tool == "lasso" || tool == "patch") a["points"] = pointsOf(d.points);
         else {
             const bool round = tool == "marquee";  // a rectangle holds whole pixels
             const double l = round ? std::round(x) : x, t = round ? std::round(y) : y;
@@ -581,7 +607,7 @@ void Editor::viewUp(const Mouse& m) {
             a["w"] = Json(round ? std::round(x + w) - l : w);
             a["h"] = Json(round ? std::round(y + h) - t : h);
         }
-        run(tool == "lasso" ? "select.path" : tool == "marquee" ? "select.rectangle" : "select.ellipse", a);
+        run(tool == "lasso" || tool == "patch" ? "select.path" : tool == "marquee" ? "select.rectangle" : "select.ellipse", a);
     } else if (tool == "gradient") {
         if (d.moved) run("edit.gradient", object({{"kind", Json(m_opt.radial ? "radial" : "linear")}, {"x0", Json(d.x0)}, {"y0", Json(d.y0)}, {"x1", Json(d.x1)}, {"y1", Json(d.y1)}, {"from", Json(m_front)}, {"to", Json(m_back)}}));
     } else if (draws(tool)) {

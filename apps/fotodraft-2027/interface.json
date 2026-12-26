@@ -59,28 +59,29 @@
   ],
   "-",
   [
-   {"id": "heal", "en": "Spot Healing Brush", "ar": "فرشة المعالجة", "key": "J", "icon": "heal", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-   {"id": "remove", "en": "Remove", "ar": "إزالة", "key": "J", "icon": "remove", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-   {"id": "healingBrush", "en": "Healing Brush", "ar": "فرشة الترميم", "key": "J", "icon": "heal", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-   {"id": "patch", "en": "Patch", "ar": "رقعة", "key": "J", "icon": "patch", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-   {"id": "redEye", "en": "Red Eye", "ar": "العين الحمرا", "key": "J", "icon": "eye", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "heal", "en": "Spot Healing Brush", "ar": "فرشة المعالجة", "key": "J", "icon": "heal"},
+   {"id": "remove", "en": "Remove", "ar": "إزالة", "key": "J", "icon": "remove"},
+   {"id": "healingBrush", "en": "Healing Brush", "ar": "فرشة الترميم", "key": "J", "icon": "heal"},
+   {"id": "patch", "en": "Patch", "ar": "رقعة", "key": "J", "icon": "patch"},
+   {"id": "redEye", "en": "Red Eye", "ar": "العين الحمرا", "key": "J", "icon": "eye"}
   ],
   [
    {"id": "brush", "en": "Brush", "ar": "فرشة", "key": "B", "icon": "brush"},
    {"id": "pencil", "en": "Pencil", "ar": "قلم رصاص", "key": "B", "icon": "pencil"},
-   {"id": "mixer", "en": "Mixer Brush", "ar": "فرشة خلط", "key": "B", "icon": "mixer", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "replace", "en": "Color Replacement", "ar": "تبديل اللون", "key": "B", "icon": "brush"},
+   {"id": "mixer", "en": "Mixer Brush", "ar": "فرشة خلط", "key": "B", "icon": "mixer"}
   ],
   [
    {"id": "stamp", "en": "Clone Stamp", "ar": "ختم النسخ", "key": "S", "icon": "stamp"},
-   {"id": "patternStamp", "en": "Pattern Stamp", "ar": "ختم الباترن", "key": "S", "icon": "stamp", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "patternStamp", "en": "Pattern Stamp", "ar": "ختم الباترن", "key": "S", "icon": "stamp"}
   ],
   [
-   {"id": "historyBrush", "en": "History Brush", "ar": "فرشة السجل", "key": "Y", "icon": "history-brush", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "historyBrush", "en": "History Brush", "ar": "فرشة السجل", "key": "Y", "icon": "history-brush"}
   ],
   [
    {"id": "eraser", "en": "Eraser", "ar": "ممحاة", "key": "E", "icon": "eraser"},
-   {"id": "backgroundEraser", "en": "Background Eraser", "ar": "ممحاة الخلفية", "key": "E", "icon": "eraser", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"},
-   {"id": "magicEraser", "en": "Magic Eraser", "ar": "ممحاة سحرية", "key": "E", "icon": "eraser", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "backgroundEraser", "en": "Background Eraser", "ar": "ممحاة الخلفية", "key": "E", "icon": "eraser"},
+   {"id": "magicEraser", "en": "Magic Eraser", "ar": "ممحاة سحرية", "key": "E", "icon": "eraser"}
   ],
   [
    {"id": "gradient", "en": "Gradient", "ar": "تدرّج", "key": "G", "icon": "gradient"},
@@ -89,7 +90,7 @@
   [
    {"id": "blur", "en": "Blur", "ar": "تنعيم", "key": null, "icon": "blur"},
    {"id": "sharpen", "en": "Sharpen", "ar": "حدّة", "key": null, "icon": "sharpen"},
-   {"id": "smudge", "en": "Smudge", "ar": "تلطيخ", "key": null, "icon": "smudge", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
+   {"id": "smudge", "en": "Smudge", "ar": "تلطيخ", "key": null, "icon": "smudge"}
   ],
   [
    {"id": "adjustBrush", "en": "Adjustment Brush", "ar": "فرشة التعديل", "key": null, "icon": "adjust-brush", "later": "Not in this version yet", "laterAr": "لسه مش في الإصدار ده"}
@@ -242,7 +243,7 @@
     {"en": "Fill with Foreground Color", "ar": "تعبئة باللون الأمامي", "ui": "edit.fillFront", "key": "Alt+Backspace", "needs": "doc"},
     {"en": "Fill with Background Color", "ar": "تعبئة بلون الخلفية", "ui": "edit.fillBack", "key": "Ctrl+Backspace", "needs": "doc"},
     {"en": "Stroke…", "ar": "رسم إطار…", "ui": "dialog.stroke", "needs": "layer"},
-    {"en": "Content-Aware Fill…", "ar": "تعبئة حسب المحتوى…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Content-Aware Fill", "ar": "تعبئة حسب المحتوى", "do": "edit.fillLike", "needs": "selection"},
     "-",
     {"en": "Content-Aware Scale", "ar": "تكبير حسب المحتوى", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+C"},
     {"en": "Puppet Warp", "ar": "تحريك بالدبابيس", "later": "Not yet", "laterAr": "لسه"},

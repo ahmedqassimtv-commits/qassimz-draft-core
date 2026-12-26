@@ -227,8 +227,14 @@ void Stroke::lay(const Rect& r) {
     }
     std::vector<uint8_t> source;
     std::vector<float> near;
-    if (m_ink == Ink::Clone)
+    if (m_ink == Ink::Clone || m_ink == Ink::Heal)
         source = m_base.read(moved(mine, static_cast<int>(std::lround(m_from.x)), static_cast<int>(std::lround(m_from.y))));
+    else if (m_ink == Ink::Pattern) {
+        if (const PatternPtr p = patternOf(m_brush.pattern)) source = tiled(*p, r, 0, 0, 1, 0).read(r); else return;
+    } else if (m_ink == Ink::History) {
+        if (!m_was) return;
+        source = m_was->read(moved(mine, m_wasX, m_wasY));
+    }
     constexpr float kNear = 1.6f;
     constexpr int kPad = 7;
     const Rect wide{mine.x - kPad, mine.y - kPad, mine.w + 2 * kPad, mine.h + 2 * kPad};
@@ -255,6 +261,25 @@ void Stroke::lay(const Rect& r) {
                     if (m_limits.lockAlpha) over(o, ink, a, true);
                     else o[3] = to8(o[3] * (1 - a));
                     break;
+                case Ink::History: {  // as it was, clear where it was clear
+                    const uint8_t* s = source.data() + i * 4;
+                    const float was = s[3] / 255.0f, now = o[3] / 255.0f, all = now + (was - now) * a;
+                    if (m_limits.lockAlpha || all <= 0) { const float c[3] = {float(s[0]), float(s[1]), float(s[2])}; if (s[3]) over(o, c, a, true); break; }
+                    for (int c = 0; c < 3; ++c) o[c] = to8((o[c] * now * (1 - a) + s[c] * was * a) / all);
+                    o[3] = to8(all * 255);
+                    break;
+                }
+                case Ink::Spot: { constexpr float dark[3] = {20, 20, 20}; over(o, dark, a * 0.45f, true); break; }  // only to be seen; finish() mends it
+                case Ink::Backdrop: if (!m_limits.lockAlpha) o[3] = to8(o[3] * (1 - a)); break;
+                case Ink::Replace: {
+                    if (!o[3]) break;
+                    const std::array<float, 3> hit = blended(m_brush.mode == Blend::Normal ? Blend::Color : m_brush.mode, {o[0] / 255.0f, o[1] / 255.0f, o[2] / 255.0f}, {ink[0] / 255, ink[1] / 255, ink[2] / 255});
+                    const float c[3] = {hit[0] * 255, hit[1] * 255, hit[2] * 255};
+                    over(o, c, a, true);
+                    break;
+                }
+                case Ink::Pattern:
+                case Ink::Heal:
                 case Ink::Clone: {
                     const uint8_t* s = source.data() + i * 4;
                     const float c[3] = {float(s[0]), float(s[1]), float(s[2])};

@@ -1097,6 +1097,88 @@ Result<void> Document::bucket(Point at, int tolerance, bool contiguous, Colour c
     touchAll();
     return {};
 }
+Result<void> Document::eraseLike(Point at, int tolerance, bool contiguous, bool allLayers, float opacity) {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the layer itself, not its mask");
+    const Rect all = area();
+    std::vector<uint8_t> px = allLayers ? flat(all) : t->raster->read({all.x - t->limits.dx, all.y - t->limits.dy, all.w, all.h});
+    paintThrough(*t->raster, similar(px, all, at, tolerance, contiguous), {0, 0, 0, static_cast<uint8_t>(std::lround(std::clamp(opacity, 0.0f, 1.0f) * 255))}, t->limits, true);
+    touchAll();
+    return {};
+}
+Result<void> Document::patch(int byX, int byY, bool there) {
+    if (!m_now.selection) return error("select what is to be mended first");
+    if (!byX && !byY) return {};
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the layer itself, not its mask");
+    const Rect r = selectionBox();
+    const Raster chosen = *m_now.selection;
+    const std::vector<uint8_t> cover = chosen.read(r);
+    if (there) mend(*t->raster, {r.x - t->limits.dx + byX, r.y - t->limits.dy + byY, r.w, r.h}, cover, -byX, -byY);
+    else mend(*t->raster, {r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h}, cover, byX, byY);
+    touchAll();
+    return {};
+}
+Result<void> Document::fillLike() {
+    if (!m_now.selection) return error("select what is to go first");
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the layer itself, not its mask");
+    const Rect r = selectionBox();
+    if (!remade(*t->raster, {r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h}, m_now.selection->read(r), t->raster->inked())) return error("there is not enough round it to fill it from");
+    touchAll();
+    return {};
+}
+Result<void> Document::mendEyes(Point at, float pupil, float darken) {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the layer itself, not its mask");
+    // The red that hangs together with what was pressed, within reach of an eye.
+    const int reach = std::max(12, static_cast<int>(static_cast<float>(std::max(m_now.width, m_now.height)) * (0.02f + 0.06f * std::clamp(pupil, 0.0f, 1.0f))));
+    const int cx = static_cast<int>(std::floor(at.x)), cy = static_cast<int>(std::floor(at.y));
+    const Rect r{cx - reach, cy - reach, 2 * reach + 1, 2 * reach + 1}, mine{r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h};
+    std::vector<uint8_t> px = t->raster->read(mine);
+    const auto red = [&](int x, int y) { const uint8_t* p = px.data() + (static_cast<size_t>(y) * r.w + x) * 4; const float other = static_cast<float>(std::max(p[1], p[2])); return p[3] ? std::clamp((static_cast<float>(p[0]) - other * 1.35f - 12) / 40, 0.0f, 1.0f) : 0.0f; };
+    std::vector<uint8_t> in(static_cast<size_t>(r.w) * r.h);
+    std::vector<std::array<int, 2>> todo;
+    for (int d = 0; d <= reach / 2 && todo.empty(); ++d)  // the nearest red to the press
+        for (int j = -d; j <= d && todo.empty(); ++j) for (int i = -d; i <= d && todo.empty(); ++i) if (red(reach + i, reach + j) > 0.4f) todo.push_back({reach + i, reach + j});
+    if (todo.empty()) return error("there is no red eye here");
+    in[static_cast<size_t>(todo[0][1]) * r.w + todo[0][0]] = 1;
+    while (!todo.empty()) {
+        const auto [x, y] = todo.back();
+        todo.pop_back();
+        for (const auto& [i, j] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+            const int qx = x + i, qy = y + j;
+            if (qx < 0 || qy < 0 || qx >= r.w || qy >= r.h || std::hypot(qx - reach, qy - reach) > reach) continue;
+            uint8_t& seen = in[static_cast<size_t>(qy) * r.w + qx];
+            if (seen || red(qx, qy) <= 0.05f) continue;
+            seen = 1;
+            todo.push_back({qx, qy});
+        }
+    }
+    for (int y = 0; y < r.h; ++y)
+        for (int x = 0; x < r.w; ++x) {
+            if (!in[static_cast<size_t>(y) * r.w + x]) continue;
+            const float k = red(x, y);
+            uint8_t* p = px.data() + (static_cast<size_t>(y) * r.w + x) * 4;
+            const float grey = static_cast<float>(std::min(p[1], p[2])) * (1 - 0.7f * std::clamp(darken, 0.0f, 1.0f));
+            for (int c = 0; c < 3; ++c) p[c] = static_cast<uint8_t>(std::lround(p[c] + (grey - p[c]) * k));
+        }
+    t->raster->write(mine, px.data());
+    touchAll();
+    return {};
+}
+Result<void> Document::historySource(int snapshot, int step) {
+    if (snapshot == 0) m_source.reset();
+    else if (snapshot > 0 && static_cast<size_t>(snapshot) <= m_shots.size()) m_source = m_shots[static_cast<size_t>(snapshot) - 1].state;
+    else if (step >= 0 && static_cast<size_t>(step) < m_history.size()) m_source = m_history[static_cast<size_t>(step)].state;
+    else return error("there is no such point in the history");
+    m_sourceAt = {snapshot >= 0 ? snapshot : -1, snapshot >= 0 ? -1 : step};
+    return {};
+}
 Result<void> Document::drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b) {
     auto t = target();
     if (!t) return t.error();
@@ -1273,7 +1355,21 @@ Result<void> Document::strokeBegin(Ink ink, const Brush& brush, Colour colour, P
     auto t = target();
     if (!t) return t.error();
     if (t->mask && ink != Ink::Paint && ink != Ink::Erase && ink != Ink::Blur) return error("choose the layer itself, not its mask");
+    std::shared_ptr<const Raster> was;
+    int dx = 0, dy = 0;
+    if (ink == Ink::History) {
+        const State& from = m_source ? *m_source : m_opened;
+        const Layer* then = nullptr;
+        const auto look = [&](const auto& self, const std::vector<Layer>& in) -> void { for (const Layer& l : in) { if (l.id == t->layer->id) then = &l; self(self, l.children); } };
+        look(look, from.layers);
+        if (!then || !then->pixels) return error("this layer was not in the picture at that point of its history");
+        was = then->pixels;
+        dx = t->layer->x - then->x;
+        dy = t->layer->y - then->y;
+    }
+    if (ink == Ink::Pattern && !patternOf(brush.pattern)) return error("choose a pattern first");
     m_stroke = std::make_unique<Stroke>(t->raster, ink, brush, colour, t->limits, cloneFrom);
+    if (was) m_stroke->before(std::move(was), dx, dy);
     m_strokeBox = {};
     strokeTo(at, pen);
     return {};

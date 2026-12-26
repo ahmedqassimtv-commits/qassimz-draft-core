@@ -13,21 +13,21 @@
 
 | القسم | شغال | جزئي | ناقص | مش عندنا |
 |---|---|---|---|---|
-| الأدوات | 6 | 20 | 36 | 0 |
+| الأدوات | 9 | 30 | 23 | 0 |
 | File | 5 | 10 | 9 | 1 |
-| Edit | 18 | 7 | 12 | 0 |
+| Edit | 19 | 8 | 11 | 0 |
 | Image | 23 | 9 | 10 | 0 |
 | Layer | 45 | 11 | 12 | 0 |
 | Type | 2 | 2 | 9 | 0 |
 | Select | 10 | 2 | 10 | 0 |
 | Filter | 14 | 7 | 19 | 1 |
 | View | 12 | 4 | 5 | 0 |
-| Plugins وWindow وHelp | 7 | 8 | 14 | 1 |
+| Plugins وWindow وHelp | 8 | 8 | 13 | 1 |
 | الجديد في الإصدار 28 | 2 | 2 | 11 | 1 |
-| من فهرس دروس Tooltorial | 5 | 3 | 37 | 0 |
+| من فهرس دروس Tooltorial | 5 | 4 | 36 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **149** | **89** | **190** | **6** |
+| **المجموع** | **154** | **101** | **174** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -82,28 +82,28 @@
 | Ruler | `tool:ruler` | ناقص | - | 4 |
 | Note | - | ناقص | - | 9 |
 | Count | - | ناقص | - | 9 |
-| Spot Healing Brush | `tool:heal` | ناقص | - | 5 |
-| Healing Brush | `tool:healingBrush` | ناقص | - | 5 |
-| Patch | `tool:patch` | ناقص | - | 5 |
+| Spot Healing Brush | `tool:heal` | جزئي | Sample All Layers، وCreate Texture | 5 |
+| Healing Brush | `tool:healingBrush` | جزئي | Sample All Layers، ومصدر من باترن، وDiffusion | 5 |
+| Patch | `tool:patch` | جزئي | شكل التحديد نفسه يبان وهو بيتسحب، وPatch: Content-Aware | 5 |
 | Content-Aware Move | - | ناقص | - | 5 |
-| Remove | `tool:remove` | ناقص | - | 5 |
-| Red Eye | `tool:redEye` | ناقص | - | 5 |
-| Brush | `tool:brush` | جزئي | محرك الفرش الكامل، وطرق دمج للفرشة، وتنعيم الخط | 5 |
-| Pencil | `tool:pencil` | ناقص | - | 5 |
-| Color Replacement | - | ناقص | - | 5 |
-| Mixer Brush | `tool:mixer` | ناقص | - | 5 |
-| Clone Stamp | `tool:stamp` | جزئي | Aligned، والنسخ من كل الطبقات، ولوحة Clone Source | 5 |
-| Pattern Stamp | `tool:patternStamp` | ناقص | - | 5 |
-| History Brush | `tool:historyBrush` | ناقص | - | 5 |
+| Remove | `tool:remove` | جزئي | على المساحات الكبيرة المعقدة أضعف من بتاع Photoshop، ومفيش Find Distractions | 5 |
+| Red Eye | `tool:redEye` | شغال | - | - |
+| Brush | `tool:brush` | جزئي | الفرش اللي بتتبري والشعر المتحرك بترسم برأس ثابت، وSymmetry بمحور يتحرك، والنعومة مش متقارنة بـ Photoshop نفسه | 5 |
+| Pencil | `tool:pencil` | جزئي | Auto Erase | 5 |
+| Color Replacement | `tool:replace` | جزئي | Limits | 5 |
+| Mixer Brush | `tool:mixer` | جزئي | Clean وLoad بعد كل خط، وSample All Layers | 5 |
+| Clone Stamp | `tool:stamp` | جزئي | النسخ من كل الطبقات، ولوحة Clone Source | 5 |
+| Pattern Stamp | `tool:patternStamp` | جزئي | Impressionist | 5 |
+| History Brush | `tool:historyBrush` | شغال | - | - |
 | Art History Brush | - | ناقص | - | 5 |
 | Eraser | `tool:eraser` | جزئي | Erase to History | 5 |
-| Background Eraser | `tool:backgroundEraser` | ناقص | - | 5 |
-| Magic Eraser | `tool:magicEraser` | ناقص | - | 5 |
+| Background Eraser | `tool:backgroundEraser` | جزئي | Limits | 5 |
+| Magic Eraser | `tool:magicEraser` | شغال | - | - |
 | Gradient | `tool:gradient` | جزئي | خطي ودائري بلونين بس: ناقص Angle وReflected وDiamond ومحرر التدرّج | 6 |
 | Paint Bucket | `tool:bucket` | جزئي | الملء بباترن | 7 |
 | Blur | `tool:blur` | جزئي | العينة من كل الطبقات | 5 |
 | Sharpen | `tool:sharpen` | جزئي | حماية التفاصيل | 5 |
-| Smudge | `tool:smudge` | ناقص | - | 5 |
+| Smudge | `tool:smudge` | جزئي | Sample All Layers | 5 |
 | Dodge | `tool:dodge` | جزئي | Shadows وMidtones وHighlights، وحماية الألوان | 5 |
 | Burn | `tool:burn` | جزئي | نفس اللي فوق | 5 |
 | Sponge | `tool:sponge` | جزئي | اختيار Saturate من الشريط (دلوقتي بـ Alt) | 5 |
@@ -178,7 +178,7 @@
 | Stroke… | `Stroke…` | جزئي | من غير طرق دمج | 5 |
 | Fill (Shift+F5) | `Fill…` | جزئي | من غير باترن ولا طرق دمج | 7 |
 | Sky Replacement | `Sky Replacement…` | ناقص | - | 10 |
-| Content-Aware Fill… | `Content-Aware Fill…` | ناقص | - | 5 |
+| Content-Aware Fill | `Content-Aware Fill` | جزئي | نافذته: اختيار منين ياخد، والنتيجة على طبقة جديدة | 5 |
 | Content-Aware Scale | `Content-Aware Scale` | ناقص | - | 5 |
 | Puppet Warp / Perspective Warp | `Puppet Warp`<br>`Perspective Warp` | ناقص | - | 6 |
 | Free Transform | `Free Transform` | جزئي | Skew وDistort وPerspective وWarp، ونقطة مرجعية، وأرقام في الشريط | 4 |
@@ -191,7 +191,8 @@
 | Transform > Flip Horizontal | `Transform > Flip Horizontal` | شغال | - | - |
 | Transform > Flip Vertical | `Transform > Flip Vertical` | شغال | - | - |
 | Auto-Align / Auto-Blend Layers | `Auto-Align Layers…`<br>`Auto-Blend Layers…` | ناقص | - | 9 |
-| Define Brush / Pattern / Shape | `Define Brush Preset…`<br>`Define Pattern…`<br>`Define Custom Shape…` | ناقص | - | 5 |
+| Define Brush | `Define Brush Preset…` | شغال | - | - |
+| Define Pattern / Shape | `Define Pattern…`<br>`Define Custom Shape…` | ناقص | - | 5 |
 | Purge | `Purge` | ناقص | - | 3 |
 | Presets | `Preset Manager…` | ناقص | - | 8 |
 | Color Settings / Assign Profile / Convert to Profile | `Color Settings…`<br>`Assign Profile…`<br>`Convert to Profile…` | ناقص | - | 2 |
@@ -467,7 +468,7 @@
 | Paths | `Paths` | ناقص | التاب ظاهر ومعطّل | 4 |
 | Gradients | `Gradients` | ناقص | التاب ظاهر ومعطّل | 6 |
 | Actions | `Actions` | ناقص | - | 9 |
-| Brushes / Brush Settings | `Brushes`<br>`Brush Settings` | ناقص | - | 5 |
+| Brushes / Brush Settings | `Brushes`<br>`Brush Settings` | شغال | - | - |
 | Character / Paragraph / Glyphs / Styles | `Character`<br>`Paragraph`<br>`Glyphs`<br>`Panels > Character Panel`<br>`Panels > Paragraph Panel`<br>`Panels > Glyphs Panel`<br>`Panels > Character Styles Panel`<br>`Panels > Paragraph Styles Panel` | ناقص | - | 7 |
 | Clone Source | `Clone Source` | ناقص | - | 5 |
 | Histogram / Info / Navigator | `Histogram`<br>`Info`<br>`Navigator` | جزئي | Histogram للتحديد أو لطبقة، وعينات Color Sampler في Info، ولون إطار Navigator | 6 |
@@ -548,7 +549,7 @@
 | تدقيق إملائي، وبحث واستبدال في النص (درس 107) | - | ناقص | - | 7 |
 | طرق تنعيم حواف النص (درس 108) | `Anti-Alias` | ناقص | - | 7 |
 | استبدال الخطوط الناقصة عند الفتح (درس 110) | `Manage Missing Fonts` | ناقص | - | 7 |
-| كل صفحات Brush Settings: Shape وScattering وTexture وDual وColor وTransfer وPose (درس 116–120) | - | ناقص | - | 5 |
+| كل صفحات Brush Settings: Shape وScattering وTexture وDual وColor وTransfer وPose (درس 116–120) | `Brush Settings` | جزئي | معاني الأرقام من دليل Adobe، ومش متقارنة بخط مرسوم في Photoshop | 5 |
 | رسم متماثل (Symmetry) (درس 133) | - | ناقص | - | 5 |
 | Bitmap وHalftone وDuotone وIndexed (درس 135–137) | - | ناقص | - | 2 |
 | قنوات Spot (درس 140) | - | ناقص | - | 2 |

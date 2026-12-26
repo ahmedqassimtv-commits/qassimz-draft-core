@@ -148,6 +148,7 @@ std::vector<BrushTipPtr>& all() { static std::vector<BrushTipPtr> list = ours();
 // ---- JSON
 constexpr std::array<std::string_view, static_cast<size_t>(Sway::By::Count)> kBy{"off", "fade", "pressure", "tilt", "wheel", "firstWay", "way", "firstTurn", "turn"};
 constexpr std::array<std::string_view, static_cast<size_t>(Grain::Count)> kGrain{"multiply", "subtract", "darken", "overlay", "colorDodge", "colorBurn", "linearBurn", "hardMix", "linearHeight", "height"};
+constexpr std::array<std::string_view, static_cast<size_t>(Brush::Look::Count)> kLook{"always", "once", "back"};
 constexpr std::array<std::string_view, 3> kUnder{"no", "behind", "clear"};
 constexpr std::array<std::string_view, static_cast<size_t>(Brush::Fold::Count)> kFold{"off", "upright", "level", "both", "diagonal", "radial", "mandala"};
 
@@ -195,6 +196,7 @@ void fields(Io& io, B& b) {
     io.part("pose", [&](auto& o) { o.num("pressure", b.pose.pressure); o.num("tilt", b.pose.tilt); o.num("leaning", b.pose.leaning); o.num("turn", b.pose.turn); });
     io.yes("noise", b.noise); io.yes("wetEdges", b.wetEdges); io.yes("buildUp", b.buildUp); io.yes("keepsTexture", b.keepsTexture);
     io.yes("smooth", b.smooth); io.num("smoothing", b.smoothing); io.yes("pulled", b.pulled); io.yes("catchesUp", b.catchesUp); io.yes("catchesUpAtEnd", b.catchesUpAtEnd);
+    io.word("pattern", b.pattern); io.num("wet", b.wet); io.num("load", b.load); io.num("mix", b.mix); io.yes("finger", b.finger); io.num("tolerance", b.tolerance); io.pick("look", b.look, kLook); io.yes("sparesFront", b.sparesFront); io.yes("pieces", b.pieces);
     io.pick("fold", b.fold, kFold); io.num("foldX", b.foldX); io.num("foldY", b.foldY); io.num("folds", b.folds);
 }
 void kept(Sway& s, float most = 1) { s.steps = std::clamp(s.steps, 1, 9999); s.jitter = std::clamp(s.jitter, 0.0f, most); s.least = std::clamp(s.least, 0.0f, 1.0f); }
@@ -238,6 +240,7 @@ Brush brushFromJson(const Json& j, Brush b) {
     b.textureScale = std::clamp(b.textureScale, 0.01f, 10.0f);
     b.smoothing = std::clamp(b.smoothing, 0.0f, 1.0f);
     b.folds = std::clamp(b.folds, 2, 24);
+    for (float* v : {&b.wet, &b.load, &b.mix, &b.tolerance}) *v = std::clamp(*v, 0.0f, 1.0f);
     b.purity = std::clamp(b.purity, -1.0f, 1.0f);
     for (float* v : {&b.hue, &b.saturation, &b.brightness}) *v = std::clamp(*v, 0.0f, 1.0f);
     for (Sway* s : {&b.sizes, &b.angles, &b.rounds, &b.counts, &b.depths, &b.inks, &b.opacities, &b.flows, &b.second.counts}) kept(*s);

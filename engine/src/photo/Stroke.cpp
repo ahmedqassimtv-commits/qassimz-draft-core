@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <numbers>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -119,7 +122,10 @@ Rect Stroke::finish() {
     line(m_corner, m_lastPen);
     if (m_brush.smoothing > 0 && m_brush.catchesUpAtEnd) line(m_hand, m_lastPen);
     if (!m_first.marks) { marks(m_first, false, m_last, m_lastPen); if (m_brush.dual) marks(m_other, true, m_last, m_lastPen); }  // it never went anywhere
-    return laid();
+    const Rect r = laid();
+    if ((m_ink != Ink::Heal && m_ink != Ink::Spot) || m_touched.empty()) return r;
+    heal();
+    return m_touched;
 }
 
 void Stroke::curve(Point by, Point to, const Pen& pen) {
@@ -311,6 +317,8 @@ void Stroke::mark(const Mark& m, bool second, float flow, float most, float dept
             for (size_t i = 0; i < m_stamp.size(); ++i) m_stamp[i] = bitten(m_brush.grain, m_stamp[i], grey[i], depth);
         }
     }
+    if (!second && (m_ink == Ink::Smudge || m_ink == Ink::Mix)) { smear(m, box, flow, colour); return; }
+    if (!second && (m_ink == Ink::Replace || m_ink == Ink::Backdrop)) only(m, box);
     const bool own = !second && m_brush.colours && m_ink == Ink::Paint;
     const float top = 255 * most;
     (second ? m_second : m_cover).edit(box, [&](const Rect& part, uint8_t* p, int stride) {
@@ -337,9 +345,112 @@ void Stroke::mark(const Mark& m, bool second, float flow, float most, float dept
     m_dirty = unite(m_dirty, box);
 }
 
+// The tip drags what it touches along: it holds a picture of what is under it, lays some of it down at the next mark, and
+// takes some of what is there.
+void Stroke::smear(const Mark& m, const Rect& box, float flow, const Colour& colour) {
+    const int ch = m_on->channels(), side = static_cast<int>(std::ceil(m_brush.size * 1.45f)) + 6;  // the same for every mark, however it is turned
+    const Rect mine{box.x - m_limits.dx, box.y - m_limits.dy, box.w, box.h};
+    std::vector<uint8_t> px = m_on->read(mine);
+    std::vector<uint8_t> sel;
+    if (m_limits.selection) sel = m_limits.selection->read(box);
+    const bool fresh = m_carried.empty();
+    // What it holds lies about the middle of the tip, not about the corner of its box, which jumps by whole pixels.
+    const int ox = static_cast<int>(std::floor(m.x)) - box.x, oy = static_cast<int>(std::floor(m.y)) - box.y, half = side / 2;
+    if (fresh) { m_carriedSide = side; m_carried.assign(static_cast<size_t>(side) * side * 4, 0.0f); }
+    const bool mixes = m_ink == Ink::Mix;
+    const float hold = mixes ? m_brush.wet : m_brush.opacity, k0 = colour[0], k1 = colour[1], k2 = colour[2];
+    const float paint = mixes ? m_paintLeft : 0;
+    if (mixes) m_paintLeft = std::max(0.0f, m_paintLeft - (1 - m_brush.load) * 0.02f);  // a brush that was dipped once runs dry
+    for (int y = 0; y < box.h; ++y)
+        for (int x = 0; x < box.w; ++x) {
+            const int cx = x - ox + half, cy = y - oy + half;
+            if (cx < 0 || cy < 0 || cx >= side || cy >= side) continue;
+            const size_t i = static_cast<size_t>(y) * box.w + x;
+            uint8_t* o = px.data() + i * ch;
+            float* b = m_carried.data() + (static_cast<size_t>(cy) * side + cx) * 4;
+            const float a = ch == 4 ? o[3] / 255.0f : 1.0f;
+            const std::array<float, 4> there = ch == 4 ? std::array{o[0] * a, o[1] * a, o[2] * a, a * 255} : std::array{float(o[0]), float(o[0]), float(o[0]), 255.0f};
+            if (fresh) {
+                if (m_brush.finger && !mixes) { b[0] = k0; b[1] = k1; b[2] = k2; b[3] = 255; } else std::copy_n(there.begin(), 4, b);
+                if (!m_brush.finger && !mixes) continue;  // it has only just taken it up
+            }
+            float c = m_stamp[i];
+            if (!sel.empty()) c *= sel[i] / 255.0f;
+            std::array<float, 4> lays{};
+            if (mixes) {
+                const std::array<float, 4> own{k0, k1, k2, 255};
+                const float picked = paint > 0 ? m_brush.wet > 0 ? m_brush.mix : 0.0f : 1.0f;
+                for (size_t q = 0; q < 4; ++q) lays[q] = own[q] * paint * (1 - picked) + b[q] * (1 - paint * (1 - picked));
+            } else for (size_t q = 0; q < 4; ++q) lays[q] = b[q] * hold + there[q] * (1 - hold);
+            const float down = mixes ? c * flow * m_brush.opacity : c;
+            std::array<float, 4> now{};
+            for (size_t q = 0; q < 4; ++q) now[q] = there[q] + (lays[q] - there[q]) * down;
+            const float take = mixes ? m_brush.wet * 0.5f * c : 1.0f;
+            for (size_t q = 0; q < 4; ++q) b[q] = mixes ? b[q] + (there[q] - b[q]) * take : lays[q];
+            if (c <= 0) continue;
+            if (ch == 1) { o[0] = to8(now[0]); continue; }
+            if (m_limits.lockAlpha) { if (now[3] > 0.5f && o[3]) for (size_t q = 0; q < 3; ++q) o[q] = to8(now[q] * 255 / now[3]); continue; }
+            if (now[3] > 0.5f) for (size_t q = 0; q < 3; ++q) o[q] = to8(now[q] * 255 / now[3]);
+            o[3] = to8(now[3]);
+        }
+    m_on->write(mine, px.data());
+    m_dirty = unite(m_dirty, box);
+}
+
+void Stroke::only(const Mark& m, const Rect& box) {
+    const Rect mine{box.x - m_limits.dx, box.y - m_limits.dy, box.w, box.h};
+    if (m_base.channels() != 4) return;
+    const std::vector<uint8_t> px = m_base.read(mine);
+    if (m_brush.look == Brush::Look::Back) m_sought = m_brush.back;
+    else if (m_brush.look == Brush::Look::Always || !m_sought) {
+        const std::vector<uint8_t> at = m_base.read({static_cast<int>(std::floor(m.x)) - m_limits.dx, static_cast<int>(std::floor(m.y)) - m_limits.dy, 1, 1});
+        if (at[3]) m_sought = Colour{at[0], at[1], at[2], 255}; else if (!m_sought) { std::ranges::fill(m_stamp, 0.0f); return; }
+    }
+    const Colour want = *m_sought;
+    const float most = std::max(1.0f, m_brush.tolerance * 255), soft = std::max(6.0f, most * 0.25f);
+    for (size_t i = 0; i < m_stamp.size(); ++i) {
+        if (m_stamp[i] <= 0) continue;
+        const uint8_t* p = px.data() + i * 4;
+        const auto far = [&](const Colour& c) { return static_cast<float>(std::max({std::abs(p[0] - c[0]), std::abs(p[1] - c[1]), std::abs(p[2] - c[2])})); };
+        m_stamp[i] *= std::clamp((most - far(want)) / soft + 0.5f, 0.0f, 1.0f);
+        if (m_brush.sparesFront && m_ink == Ink::Backdrop) m_stamp[i] *= std::clamp((far(m_colour) - 12) / 20, 0.0f, 1.0f);
+    }
+}
+
+void Stroke::heal() {
+    constexpr int kRim = 3;  // the soft edge of what goes is a little of it too
+    const Rect r{m_touched.x - kRim, m_touched.y - kRim, m_touched.w + 2 * kRim, m_touched.h + 2 * kRim}, mine{r.x - m_limits.dx, r.y - m_limits.dy, r.w, r.h};
+    m_touched = r;
+    if (m_on->channels() != 4) return;
+    std::vector<uint8_t> cover = m_cover.read(r);
+    if (m_ink == Ink::Spot) {
+        const std::vector<uint8_t> was = cover;
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x) {
+                uint8_t& c = cover[static_cast<size_t>(y) * r.w + x];
+                if (c) { c = 255; continue; }
+                for (int j = std::max(0, y - kRim); j <= std::min(r.h - 1, y + kRim) && c < 255; ++j)
+                    for (int i = std::max(0, x - kRim); i <= std::min(r.w - 1, x + kRim); ++i)
+                        if (was[static_cast<size_t>(j) * r.w + i]) c = std::max<uint8_t>(c, std::hypot(i - x, j - y) < 2.1f ? 255 : 128);
+            }
+    }
+    if (m_limits.selection) { const std::vector<uint8_t> sel = m_limits.selection->read(r); for (size_t i = 0; i < cover.size(); ++i) cover[i] = static_cast<uint8_t>((cover[i] * sel[i] + 127) / 255); }
+    for (uint8_t& c : cover) c = to8(static_cast<float>(c) * m_brush.opacity);
+    const std::vector<uint8_t> was = m_base.read(mine);
+    m_on->write(mine, was.data());
+    std::array<int, 2> by{static_cast<int>(std::lround(m_from.x)), static_cast<int>(std::lround(m_from.y))};
+    if (m_ink == Ink::Spot) {
+        if (m_brush.pieces && remade(*m_on, mine, cover, m_base.inked())) return;
+        const auto place = likePlace(m_base, mine, cover, m_base.inked());
+        if (!place) return;
+        by = *place;
+    }
+    mend(*m_on, mine, cover, by[0], by[1]);
+}
+
 Rect Stroke::laid() {
     const Rect r = std::exchange(m_dirty, {});
-    if (!r.empty()) lay(r);
+    if (!r.empty() && m_ink != Ink::Smudge && m_ink != Ink::Mix) lay(r);  // those two have painted already
     m_touched = unite(m_touched, r);
     return r;
 }

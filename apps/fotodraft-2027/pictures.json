@@ -35,5 +35,7 @@
   "brushes": [["new", 1200, 800, "#FFFFFF"], ["press", "tool:brush"], ["act", "panel.brushes"], ["press", "brush:3"], ["drag", 200, 300, 800, 380], ["press", "brushes.find"], ["type", "a"], ["press", "brush:7"], ["drag", 200, 480, 800, 440]],
   "brushSettings": [["new", 1200, 800, "#FFFFFF"], ["press", "tool:brush"], ["act", "panel.brushSettings"], ["press", "bs:page:shapes"], ["drag", 200, 300, 800, 380], ["press", "bs:page:tip"]],
   "brushPicker": [["new", 1200, 800, "#FFFFFF"], ["press", "tool:brush"], ["press", "opt:fold"], ["press", "menu:0:1"], ["drag", 300, 300, 500, 480], ["press", "opt:tip"]],
+  "mending": [["open", "{photo}"], ["press", "tool:heal"], ["drag", 876, 530, 884, 536], ["tool", "historyBrush"], ["act", "panel.history"]],
+  "mixer": [["open", "{photo}"], ["tool", "mixer"], ["drag", 300, 300, 800, 380], ["tool", "smudge"], ["drag", 300, 500, 800, 560], ["tool", "replace"]],
   "menus": [["open", "{photo}"], ["act", "app.menus"], ["press", "menus.page:Layer"]]
 }

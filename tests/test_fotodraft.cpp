@@ -40,6 +40,7 @@ const std::string kApp = std::string(QD_SOURCE_DIR) + "/apps/fotodraft-2027/";
 struct TestHost final : foto::Host {
     std::optional<foto::Pixels> clip;
     std::string title;
+    int answer = 1;
     int asked = 0;  // how often the interface wanted to be drawn again
     void invalidate() override { ++asked; }
     void setCursor(foto::Cursor) override {}
@@ -47,7 +48,7 @@ struct TestHost final : foto::Host {
     void setTitle(const std::string& t) override { title = t; }
     std::string openFile() override { return {}; }
     std::string saveFile(const std::string&, const std::string&) override { return {}; }
-    int ask(const std::string&, const std::vector<std::string>&) override { return 1; }
+    int ask(const std::string&, const std::vector<std::string>&) override { return answer; }
     void setClipboard(const foto::Pixels& p) override { clip = p; }
     std::optional<foto::Pixels> clipboard() override { return clip; }
     void quit() override {}
@@ -121,7 +122,43 @@ FTEST(fotodraft_keys_do_what_the_menus_say) {
     FCHECK(steps(e, R"([["key","5"]])").empty() && e.info().at("layers").asArray()[0].at("opacity").asNumber() == 0.5);
     // The letter of a group goes round its tools.
     FCHECK(steps(e, R"([["key","B"],["key","M"],["key","M"]])").empty());
-    FCHECK(!steps(e, R"([["tool","heal"]])").empty());  // not made yet, and it says so
+    FCHECK(!steps(e, R"([["tool","quickSelect"]])").empty());  // not made yet, and it says so
+}
+
+FTEST(fotodraft_brushes_are_chosen_made_and_kept) {
+    TestHost host;
+    host.answer = 0;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",400,300,"#FFFFFF"],["tool","brush"]])").empty());
+    // The keys go from one to the next.
+    FCHECK(e.key(0xBE, 0) && e.key(0xBE, 0) && e.brush().at("hardness").asNumber() == 1 && e.brush().at("size").asNumber() == 30);
+    FCHECK(e.key(0xBC, 0) && e.brush().at("hardness").asNumber() == 0);
+    // A brush made of the picture, by the menu: it asks for a name.
+    FCHECK(steps(e, R"([["do","select.rectangle",{"x":20,"y":30,"w":60,"h":40}],["do","edit.fill",{"colour":"#000000"}],["act","brush.define"]])").empty() && e.key(13, 0));
+    FCHECK(e.brush().at("tip").asString().starts_with("own-60x40") && e.brush().at("size").asNumber() == 60);
+}
+
+FTEST(fotodraft_every_tool_that_paints_makes_one_step) {
+    [[maybe_unused]] const Com com;
+    TestHost host;
+    auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1));
+    if (!canvas.ok()) return;
+    draftui::Canvas& c = *canvas.value();
+    (void)c.loadFonts(QD_DRAFTUI_FONTS);
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error));
+    c.begin();
+    e.paint(c, 1440, 900);
+    FCHECK(steps(e, R"([["new",1000,700,"#FFFFFF"],["tool","brush"],["drag",400,300,800,500]])").empty());
+    for (const char* tool : {"brush", "pencil", "replace", "mixer", "patternStamp", "historyBrush", "eraser", "backgroundEraser", "smudge", "heal", "remove"}) {
+        const std::size_t before = e.info().at("history").size();
+        const std::string wrong = steps(e, (std::string(R"([["tool",")") + tool + R"("],["drag",500,380,620,430]])").c_str());
+        if (!wrong.empty() || e.info().at("history").size() != before + 1) std::printf("  %s: %s %s\n", tool, wrong.c_str(), e.lastMessage().c_str());
+        FCHECK(wrong.empty() && e.info().at("history").size() == before + 1);
+    }
+    (void)c.end();
 }
 
 FTEST(fotodraft_dialogs_show_and_put_back) {

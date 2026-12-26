@@ -521,7 +521,7 @@ void Editor::drawOptions(const Rect& r) {
         return;
     }
     const std::string& id = m_tool;
-    const bool brush = brushes(id), local = id == "blur" || id == "sharpen" || id == "dodge" || id == "burn" || id == "sponge";
+    const bool brush = brushes(id), local = id == "blur" || id == "sharpen" || id == "dodge" || id == "burn" || id == "sponge", mends = id == "heal" || id == "remove" || id == "healingBrush" || id == "replace" || id == "backgroundEraser";
     if (id == "marquee" || id == "ellipseMarquee" || id == "lasso" || id == "polygonLasso" || id == "wand") {
         for (const auto& [mode, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"new", "sel-new", "New selection"}, {"add", "sel-add", "Add to the selection (Shift)"}, {"subtract", "sel-sub", "Take away from it (Alt)"}, {"intersect", "sel-int", "Keep only what both hold (Shift+Alt)"}})
             ic(std::string("mode.") + mode, name, tip, [this, m = std::string(mode)] { m_opt.mode = m; }, m_opt.mode == mode);
@@ -565,7 +565,7 @@ void Editor::drawOptions(const Rect& r) {
         x += 6;
         rule();
         btn("transform", "Free Transform", [this] { act("edit.transform"); });
-    } else if (brush || local) {
+    } else if (brush || local || mends) {
         if (fits(54)) {  // the tip and its size; pressed, every brush there is
             const Rect b{x, y, 50, h};
             const bool open = m_picker.has_value();
@@ -585,6 +585,48 @@ void Editor::drawOptions(const Rect& r) {
         }
         if (brush) ic("settings", "brush-settings", "Brush Settings (F5)", [this] { show("brushSettings", true); }, shown("brushSettings"));
         rule();
+        if (mends) {
+            const auto percent = [&](const char* key, const char* name, double start) {
+                if (!fits(measure(name, 13) + 7 + 54)) { x = end; return; }
+                (void)label(name);
+                number(std::string("opt:") + key, "", {x, y, 54, h}, brushAt(key).asNumber(start) * 100, 1, 100, 1, "%", [this, k = std::string(key)](double v, bool) { brushSet(k, Json(v / 100)); });
+                x += 64;
+            };
+            const auto flag = [&](const char* key, const char* name, bool start) { bool v = brushAt(key).isBool() ? brushAt(key).asBool() : start; const float w = measure(name, capsuleFont(r.h - 10)) + 23; if (!fits(w)) { x = end; return; } checkbox(std::string("opt:") + key, name, x, r.y, r.h, v, [this, k = std::string(key), v] { brushSet(k, Json(!v)); }); x += w + 12; };
+            if (id == "heal") {
+                const bool pieces = !brushAt("pieces").isBool() || brushAt("pieces").asBool();
+                pickOne("pieces", "Type:", 124, {{"1", "Content-Aware"}, {"0", "Proximity Match"}}, pieces ? "1" : "0", [this](const std::string& k) { brushSet("pieces", Json(k == "1")); });
+            } else if (id == "healingBrush") chk("aligned", "Aligned", m_opt.aligned);
+            else if (id == "replace" || id == "backgroundEraser") {
+                if (id == "replace") {
+                    const std::string now = brushAt("mode").asString();
+                    pickOne("replaces", "Mode:", 96, {{"hue ", "Hue"}, {"sat ", "Saturation"}, {"norm", "Color"}, {"lum ", "Luminosity"}}, now == "hue " || now == "sat " || now == "lum " ? now : "norm", [this](const std::string& k) { brushSet("mode", Json(k)); });
+                }
+                pickOne("look", "Sampling:", 122, {{"always", "Continuous"}, {"once", "Once"}, {"back", "Background Swatch"}}, brushAt("look").isString() ? brushAt("look").asString() : "always", [this](const std::string& k) { brushSet("look", Json(k)); });
+                percent("tolerance", "Tolerance:", id == "replace" ? 0.3 : 0.5);
+                if (id == "backgroundEraser") flag("sparesFront", "Protect Foreground Color", false);
+            }
+        } else if (id == "patternStamp") {
+            std::vector<std::pair<std::string, std::string>> all;
+            if (auto list = Json::parse(qd_photo_patterns_json())) for (const Json& q : list->asArray()) all.emplace_back(q.at("id").asString(), q.at("name").asString());
+            pickOne("pattern", "Pattern:", 128, all, m_opt.pattern, [this](const std::string& k) { m_opt.pattern = k; });
+        } else if (id == "mixer") {
+            const auto percent = [&](const char* key, const char* name, double start) {
+                if (!fits(measure(name, 13) + 7 + 54)) { x = end; return; }
+                (void)label(name);
+                number(std::string("opt:") + key, "", {x, y, 54, h}, brushAt(key).asNumber(start) * 100, 0, 100, 1, "%", [this, k = std::string(key)](double v, bool) { brushSet(k, Json(v / 100)); });
+                x += 64;
+            };
+            percent("wet", "Wet:", 0.8);
+            percent("load", "Load:", 0.5);
+            percent("mix", "Mix:", 0.5);
+        } else if (id == "smudge") {
+            num("strength", "Strength:", 54, m_opt.strength, 1, 100, "%");
+            const bool on = brushAt("finger").asBool();
+            const float w = measure("Finger Painting", capsuleFont(r.h - 10)) + 23;
+            if (fits(w)) { checkbox("opt:finger", "Finger Painting", x, r.y, r.h, on, [this, on] { brushSet("finger", Json(!on)); }); x += w + 12; }
+        }
+        if (id == "stamp") chk("aligned", "Aligned", m_opt.aligned);
         if (id == "eraser") pickOne("eraser", "Mode:", 84, {{"brush", "Brush"}, {"pencil", "Pencil"}, {"block", "Block"}}, m_opt.eraser, [this](const std::string& k) { m_opt.eraser = k; });
         else if (id == "brush" || id == "pencil") {
             const std::string now = brushAt("under").asString() == "behind" ? "behind" : brushAt("under").asString() == "clear" ? "clear" : brushAt("mode").isString() ? brushAt("mode").asString() : "norm";
@@ -608,12 +650,13 @@ void Editor::drawOptions(const Rect& r) {
                 x += 118;
             } else x = end;
         }
-        if (brush) {
+        if (mends || id == "smudge") {}
+        else if (brush) {
             num("opacity", "Opacity:", 54, m_opt.opacity, 1, 100, "%");
             const bool by = brushAt("transfers").asBool() && brushAt("opacities.by").asString() == "pressure";
             ic("presses", "pressure", "The pen's pressure sets the opacity", [this, by] { brushSet("transfers", Json(true)); brushSet("opacities.by", Json(by ? "off" : "pressure")); }, by);
         } else num("strength", id == "sponge" ? "Flow:" : id == "dodge" || id == "burn" ? "Exposure:" : "Strength:", 54, m_opt.strength, 1, 100, "%");
-        if (brush && id != "pencil") {
+        if (brush && id != "pencil" && id != "smudge") {
             num("flow", "Flow:", 54, m_opt.flow, 1, 100, "%");
             ic("airbrush", "airbrush", "Airbrush: paint goes on coming while the pointer stands still", [this] { brushSet("buildUp", Json(!brushAt("buildUp").asBool())); }, brushAt("buildUp").asBool());
         }
@@ -639,6 +682,17 @@ void Editor::drawOptions(const Rect& r) {
             const bool folded = brushAt("fold").isString() && brushAt("fold").asString() != "off";
             ic("fold", "symmetry", "Symmetry", [this, mx = x, y, h] { foldMenu(mx, y + h + 4); }, folded);
         }
+    } else if (id == "patch") {
+        pickOne("patchWay", "Patch:", 104, {{"source", "Source"}, {"destination", "Destination"}}, m_opt.patchThere ? "destination" : "source", [this](const std::string& k) { m_opt.patchThere = k == "destination"; });
+        btn("patchFill", "Content-Aware Fill", [this] { run("edit.fillLike"); }, false, m_info.contains("selection") && m_info.at("selection").isArray() ? "" : "Draw round what is to go first");
+    } else if (id == "redEye") {
+        num("pupil", "Pupil Size:", 54, m_opt.pupil, 1, 100, "%");
+        num("darken", "Darken Amount:", 54, m_opt.darken, 1, 100, "%");
+    } else if (id == "magicEraser") {
+        num("tolerance", "Tolerance:", 46, m_opt.tolerance, 0, 255, "");
+        chk("contiguous", "Contiguous", m_opt.contiguous);
+        chk("allLayers", "Sample All Layers", m_opt.allLayers);
+        num("opacity", "Opacity:", 54, m_opt.opacity, 1, 100, "%");
     } else if (id == "gradient") {
         if (fits(96)) {
             const Rect b{x, y + 3, 90, 20};
@@ -980,7 +1034,16 @@ void Editor::drawOver() {
             m_c->fillRoundRect(tag, 5, rgba(0x111111E6));
             text(s, tag, 11, C::white, 400, 1, true);
         }
-        else if (t == "lasso") { std::vector<Canvas::Point> p; for (const auto& [x, y] : m_drag.points) p.push_back(P(toScreen(x, y))); if (p.size() > 1) two(p); }
+        else if (t == "patch" && m_drag.handle == 1 && m_drag.moved) {  // where it is taken from
+            const Json& b = m_info.at("selection");
+            if (b.isArray()) {
+                const auto n = [&](std::size_t i) { return b.asArray()[i].asNumber(); };
+                const double dx = m_drag.x1 - m_drag.x0, dy = m_drag.y1 - m_drag.y0;
+                const auto p = toScreen(n(0) + dx, n(1) + dy), q = toScreen(n(0) + n(2) + dx, n(1) + n(3) + dy);
+                two({{p[0], p[1]}, {q[0], p[1]}, {q[0], q[1]}, {p[0], q[1]}, {p[0], p[1]}});
+            }
+        }
+        else if (t == "lasso" || t == "patch") { std::vector<Canvas::Point> p; for (const auto& [x, y] : m_drag.points) p.push_back(P(toScreen(x, y))); if (p.size() > 1) two(p); }
         if (t == "marquee" || t == "ellipseMarquee" || t == "rectangle" || t == "ellipse" || t == "move" || t == "line") {  // the size, or how far, beside the pointer
             const std::string s = trimmed(t == "move" ? m_drag.x1 - m_drag.x0 : std::fabs(m_drag.x1 - m_drag.x0), 0) + (t == "move" ? ", " : " \u00D7 ") + trimmed(t == "move" ? m_drag.y1 - m_drag.y0 : std::fabs(m_drag.y1 - m_drag.y0), 0) + " px";
             const float w = measure(s, 11, 400, true) + 16;
@@ -1042,14 +1105,14 @@ void Editor::drawOver() {
     drawFolds();
     // The brush as large as it paints.
     const std::string t = toolNow(m_mouse.mods);
-    if (m_inside && (m_hot == "view" || (m_held && m_held->id == "view")) && (brushes(t) || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge")) {
+    if (m_inside && (m_hot == "view" || (m_held && m_held->id == "view")) && (brushes(t) || t == "heal" || t == "remove" || t == "healingBrush" || t == "replace" || t == "backgroundEraser" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge")) {
         const float r = std::max(1.0f, static_cast<float>(m_opt.size / 2 * m_docs[m_at].zoom));
         const std::string how = setting("cursors.brush");
         if (how == "tip" && r >= 3) {
             if (!brushes(t) || !drawTip(m_mouse.x, m_mouse.y)) two(round(m_mouse.x, m_mouse.y, r, r));
             if (turnedOn("cursors.cross") && r > 8) { two({{m_mouse.x - 4, m_mouse.y}, {m_mouse.x + 4, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 4}, {m_mouse.x, m_mouse.y + 4}}); }
         } else { two({{m_mouse.x - 6, m_mouse.y}, {m_mouse.x + 6, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 6}, {m_mouse.x, m_mouse.y + 6}}); }
-        if (t == "stamp" && m_cloneFrom) {
+        if ((t == "stamp" || t == "healingBrush") && m_cloneFrom) {
             const auto [px, py] = toDoc(m_mouse.x, m_mouse.y);
             const auto s = m_cloneOffset ? toScreen(px + (*m_cloneOffset)[0], py + (*m_cloneOffset)[1]) : toScreen((*m_cloneFrom)[0], (*m_cloneFrom)[1]);
             two({{s[0] - 7, s[1]}, {s[0] + 7, s[1]}});

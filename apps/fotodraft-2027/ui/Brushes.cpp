@@ -46,7 +46,7 @@ Rect clippedTo(const Rect& a, const Rect& b) {
 }
 }  // namespace
 
-bool Editor::brushes(std::string_view t) { return t == "brush" || t == "pencil" || t == "eraser" || t == "stamp" || t == "patternStamp" || t == "historyBrush"; }
+bool Editor::brushes(std::string_view t) { return t == "brush" || t == "pencil" || t == "eraser" || t == "stamp" || t == "patternStamp" || t == "historyBrush" || t == "mixer" || t == "smudge"; }
 
 // ---------------------------------------------------------------- which brush paints
 Json Editor::brushNow(std::string_view tool) const {
@@ -60,6 +60,16 @@ Json Editor::brushNow(std::string_view tool) const {
     if (tool == "pencil" || (tool == "eraser" && m_opt.eraser == "pencil")) b["pencil"] = Json(true);
     if (tool == "eraser" && m_opt.eraser == "block") { b["pencil"] = Json(true); b["tip"] = Json("effectdraft-block"); b["size"] = Json(std::max(1.0, 16 / m_docs[m_at].zoom)); b["shapes"] = b["scatters"] = b["textured"] = b["dual"] = b["transfers"] = Json(false); b["opacity"] = b["flow"] = Json(1); }
     if (tool != "brush" && tool != "pencil") { b["mode"] = Json("norm"); b["under"] = Json("no"); }
+    if (!brushes(tool)) {  // the tools that mend and replace have a round tip and no more
+        const Json was = b;
+        b = object({{"size", was.at("size")}, {"hardness", was.at("hardness")}, {"pressureSize", Json(m_opt.pressure)}, {"back", Json(m_back)}, {"smooth", Json(true)}});
+        for (const char* k : {"angle", "roundness", "tolerance", "look", "sparesFront", "pieces"}) if (m_brush.isObject() && m_brush.contains(k)) b[k] = m_brush.at(k);
+        if (tool == "remove") b["pieces"] = Json(true);
+        if (tool == "backgroundEraser" && !b.contains("tolerance")) b["tolerance"] = Json(0.5);
+    }
+    if (tool == "patternStamp") b["pattern"] = Json(m_opt.pattern);
+    if (tool == "smudge") { b["opacity"] = Json(m_opt.strength / 100); b["flow"] = Json(1); if (b.at("spacing").asNumber() <= 0) b["spacing"] = Json(0.04); }
+    if (tool == "mixer" && b.at("spacing").asNumber() <= 0) b["spacing"] = Json(0.05);
     if (b.at("fold").isString() && b.at("fold").asString() != "off" && !m_docs.empty()) { b["foldX"] = Json(m_info.at("width").asNumber() / 2); b["foldY"] = Json(m_info.at("height").asNumber() / 2); }
     return b;
 }

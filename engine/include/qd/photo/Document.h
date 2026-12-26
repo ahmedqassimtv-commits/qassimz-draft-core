@@ -203,6 +203,12 @@ public:
     Result<void> defringe(int width);       // the edge takes the colours of what lies further in
     Result<void> clearPixels();
     Result<void> bucket(Point at, int tolerance, bool contiguous, Colour colour);
+    Result<void> eraseLike(Point at, int tolerance, bool contiguous, bool allLayers, float opacity);  // the Magic Eraser
+    Result<void> patch(int byX, int byY, bool there);  // what is selected is mended from `by` away; there: that place from this one
+    Result<void> fillLike();                           // what is selected is made again from what is round it
+    Result<void> mendEyes(Point at, float pupil, float darken);  // red eyes near a point, 0..1 both
+    Result<void> historySource(int snapshot, int step);  // what the History Brush brings back; the one that is not -1
+    std::array<int, 2> historyFrom() const noexcept { return m_sourceAt; }
     Result<void> drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b);
     Result<void> applyAdjustment(const Adjustment& a);
     Result<void> applyFilter(const Filter& f);
@@ -306,6 +312,8 @@ private:
     std::vector<Entry> m_history;
     std::vector<Entry> m_shots;
     State m_opened;
+    std::optional<State> m_source;      // null: as it was opened
+    std::array<int, 2> m_sourceAt{0, -1};
     size_t m_at = 0, m_saved = 0, m_limit = kHistory;
     LayerId m_nextId = 1;
     std::shared_ptr<const Raster> m_lastSelection;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -14,7 +15,7 @@
 
 namespace qd::photo {
 
-enum class Ink : uint8_t { Paint, Erase, Clone, Dodge, Burn, Saturate, Desaturate, Blur, Sharpen, Count };
+enum class Ink : uint8_t { Paint, Erase, Clone, Dodge, Burn, Saturate, Desaturate, Blur, Sharpen, Pattern, History, Smudge, Mix, Heal, Spot, Replace, Backdrop, Count };
 
 // What limits any change to pixels.
 struct Limits {
@@ -34,6 +35,7 @@ public:
     Rect hold();    // the pen stands still and paint goes on coming: another mark where it is, with Build-up on
     Rect finish();  // what smoothing still holds back
     const Rect& touched() const noexcept { return m_touched; }
+    void before(std::shared_ptr<const Raster> was, int dx, int dy) { m_was = std::move(was); m_wasX = dx; m_wasY = dy; }  // what History brings back: that raster's (dx, dy) is this one's corner
 
 private:
     // Where a line of marks has got to: the brush has one, and the second tip of a dual brush another.
@@ -46,6 +48,9 @@ private:
     void lay(const Rect& r);
     void painted(uint8_t* o, const float ink[3], float a, int x, int y) const;
     std::vector<float> textureOver(const Rect& r) const;  // 0..1, one a pixel
+    void smear(const Mark& m, const Rect& box, float flow, const Colour& colour);  // Smudge and the Mixer Brush
+    void only(const Mark& m, const Rect& box);  // leaves of the mark what is like the colour it looks for
+    void heal();     // what was brought here takes on the light of the place
     Rect laid();     // paints what the marks since the last time touched
     float next();    // chance, 0..1: the same stroke makes the same marks
     Colour inkFor(const Pen& pen, int n);
@@ -57,6 +62,12 @@ private:
     BrushTipPtr m_tip, m_tip2;
     PatternPtr m_texture;
     Colour m_colour, m_strokeColour;
+    std::shared_ptr<const Raster> m_was;
+    int m_wasX = 0, m_wasY = 0;
+    std::vector<float> m_carried;  // premultiplied, what the tip has on it
+    int m_carriedSide = 0;
+    float m_paintLeft = 1;
+    std::optional<Colour> m_sought;
     Limits m_limits;
     Point m_from, m_last, m_hand, m_corner;  // where marks have got to, the hand, and the last corner the hand made
     Pen m_lastPen;
@@ -67,6 +78,15 @@ private:
     std::vector<float> m_stamp;
     Rect m_dirty, m_touched;
 };
+
+// Retouching. `cover` is how much of each pixel of `area` is mended, 0..255; `area` is in the raster's own pixels.
+// The pixels there become those `by` further away, with the light and colour the edge of the place asks for.
+void mend(Raster& on, const Rect& area, std::span<const uint8_t> cover, int byX, int byY);
+// How far away the nearest place is whose surroundings are most like those of the hole; nothing when none fits in `within`.
+// The same pixels made again out of small pieces of what is round them, so that lines and textures go on through. False
+// when there is nothing whole enough to take pieces from.
+bool remade(Raster& on, const Rect& area, std::span<const uint8_t> cover, const Rect& within);
+std::optional<std::array<int, 2>> likePlace(const Raster& on, const Rect& area, std::span<const uint8_t> cover, const Rect& within);
 
 // Lays `colour` over `on` as much as `cover` says (document coordinates). Alpha 0 with `erase` takes away instead.
 void paintThrough(Raster& on, const Raster& cover, Colour colour, const Limits& limits, bool erase = false);

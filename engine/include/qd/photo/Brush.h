@@ -117,6 +117,17 @@ struct Brush {
     bool pulled = false;       // it is dragged by a string, and stands still while the string is slack
     bool catchesUp = true, catchesUpAtEnd = true;
 
+    // What only some tools ask for
+    std::string pattern = {};    // Pattern Stamp
+    float wet = 0.8f, load = 0.5f, mix = 0.5f;  // Mixer Brush: how much it picks up, how long its paint lasts, how much of what it lays was picked up
+    bool finger = false;         // Smudge begins with the front colour on it
+    float tolerance = 0.3f;      // Color Replacement, Background Eraser: how unlike the colour under the middle may be
+    enum class Look : uint8_t { Always, Once, Back, Count };
+    Look look = Look::Always;    // where that colour comes from: under each mark, under the first, or the back colour
+    bool sparesFront = false;    // Background Eraser leaves the front colour alone
+
+    bool pieces = true;          // Spot Healing: made again from pieces of what is round it; else the nearest like place
+
     // Symmetry: every mark is made again on the other sides of these axes
     enum class Fold : uint8_t { Off, Upright, Level, Both, Diagonal, Radial, Mandala, Count };
     Fold fold = Fold::Off;

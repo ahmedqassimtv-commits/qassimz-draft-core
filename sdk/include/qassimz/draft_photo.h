@@ -33,7 +33,14 @@ typedef struct qd_photo qd_photo;
 
 enum qd_photo_ink {
     QD_INK_PAINT = 0, QD_INK_ERASE, QD_INK_CLONE, QD_INK_DODGE, QD_INK_BURN, QD_INK_SATURATE, QD_INK_DESATURATE,
-    QD_INK_BLUR, QD_INK_SHARPEN
+    QD_INK_BLUR, QD_INK_SHARPEN,
+    QD_INK_PATTERN,    /* a pattern, by its id in the brush's "pattern" */
+    QD_INK_HISTORY,    /* the layer as it was at history.source, or when the document was opened */
+    QD_INK_SMUDGE, QD_INK_MIX,
+    QD_INK_HEAL,       /* as QD_INK_CLONE, and at the end it takes on the light of the place */
+    QD_INK_SPOT,       /* what was painted over is made again from what is round it, at the end */
+    QD_INK_REPLACE,    /* the colour changes where it is like the one under the middle of the tip */
+    QD_INK_BACKDROP    /* the same is erased */
 };
 typedef struct qd_photo_brush {
     float size;       /* document pixels across */
