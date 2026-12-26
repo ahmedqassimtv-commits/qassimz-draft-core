@@ -13,21 +13,21 @@
 
 | القسم | شغال | جزئي | ناقص | مش عندنا |
 |---|---|---|---|---|
-| الأدوات | 9 | 30 | 23 | 0 |
+| الأدوات | 11 | 29 | 22 | 0 |
 | File | 5 | 10 | 9 | 1 |
 | Edit | 19 | 8 | 11 | 0 |
 | Image | 23 | 9 | 10 | 0 |
 | Layer | 45 | 11 | 12 | 0 |
-| Type | 2 | 2 | 9 | 0 |
+| Type | 6 | 2 | 5 | 0 |
 | Select | 10 | 2 | 10 | 0 |
 | Filter | 14 | 7 | 19 | 1 |
 | View | 12 | 4 | 5 | 0 |
-| Plugins وWindow وHelp | 8 | 8 | 13 | 1 |
+| Plugins وWindow وHelp | 9 | 8 | 12 | 1 |
 | الجديد في الإصدار 28 | 2 | 2 | 11 | 1 |
-| من فهرس دروس Tooltorial | 5 | 4 | 36 | 0 |
+| من فهرس دروس Tooltorial | 5 | 5 | 35 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **154** | **101** | **174** | **6** |
+| **المجموع** | **161** | **101** | **167** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -54,6 +54,8 @@
 | بعد | 115 | 51 |
 
 من الـ 51: العشوائي (السحاب والألياف والحبيبات والبلورات والتنقيط والبعثرة والبلاط والرياح) عمره ما هيتطابق بكسل ببكسل، والمقارنة فيه بالشكل. والتشويهات (Pinch وTwirl وSpherize وZigZag) والتمويه الدائري فرقهم في المتوسط أقل من 3 من 255، على الحواف بس. اللي شكله نفسه مختلف: Ripple وWave وFacet وDiffuse الـ Anisotropic. ومعرض الفلاتر وLens Flare وShadows/Highlights نتايجهم موجودة، وفلاترهم عندنا لسه.
+
+**النص:** ملفات من [psd-tools](https://github.com/psd-tools/psd-tools) و[ag-psd](https://github.com/Agamnentzar/ag-psd) (رخصة MIT، ومش محفوظة في الريبو) فيها طبقات نص حفظها Photoshop بصورتها. الطبقة بتتقرا كنص، وبنكتبها من الأول بمحركنا، ومكان النص ومقاسه بيتقارنوا بالصورة. القياس على اللي خطوطه موجودة بنفس المقاسات (Arial وNoto Sans KR): 32 طبقة من 35 في حدود 2 بكسل، والتلاتة الباقيين الفرق فيهم في الخط اللي تحت الكلام وسمك الـ Bold. اللي اتعرف من القياس واتعمل زيه: أول سطر في الصندوق بينزل بارتفاع حرف d، والمسافات بتضيق لحد 80% قبل ما كلمة تنزل سطر، والتقطيع بالشرطة، والمسافة اللي بعد آخر حرف مش محسوبة، وArc بيثبّت طرفين الحافة اللي تحت.
 
 ## الأدوات
 
@@ -110,8 +112,8 @@
 | Pen / Freeform / Curvature Pen | `tool:pen`<br>`tool:freePen`<br>`tool:curvePen` | ناقص | - | 4 |
 | Add / Delete / Convert Point | - | ناقص | - | 4 |
 | Path Selection / Direct Selection | `tool:pathSelect`<br>`tool:directSelect` | ناقص | - | 4 |
-| Horizontal Type | `tool:type` | جزئي | مؤشر جوه النص وتحديد جزء منه، وتنسيق لكل حرف | 7 |
-| Vertical Type | `tool:verticalType` | ناقص | - | 7 |
+| Horizontal Type | `tool:type` | شغال | - | - |
+| Vertical Type | `tool:verticalType` | شغال | - | - |
 | Type Mask | - | ناقص | - | 7 |
 | Rectangle | `tool:rectangle` | جزئي | أركان مستقلة وتعديل على الصورة | 7 |
 | Ellipse | `tool:ellipse` | شغال | - | - |
@@ -332,17 +334,17 @@
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
 | Add Fonts | `Add Fonts from Draft Fonts…` | ناقص | مستني الخدمة نفسها | 9 |
-| OpenType | `OpenType` | ناقص | - | 7 |
-| Warp Text… | `Warp Text…` | ناقص | - | 7 |
+| OpenType | `OpenType > Standard Ligatures`<br>`OpenType > Contextual Alternates`<br>`OpenType > Discretionary Ligatures`<br>`OpenType > Swash`<br>`OpenType > Oldstyle`<br>`OpenType > Stylistic Alternates`<br>`OpenType > Titling Alternates`<br>`OpenType > Ornaments`<br>`OpenType > Ordinals`<br>`OpenType > Fractions`<br>`OpenType > Tabular Figures`<br>`OpenType > Slashed Zero`<br>`OpenType > Stylistic Set 1`<br>`OpenType > Stylistic Set 2`<br>`OpenType > Stylistic Set 3`<br>`OpenType > Stylistic Set 4`<br>`OpenType > Stylistic Set 5`<br>`OpenType > Stylistic Set 6`<br>`OpenType > Stylistic Set 7`<br>`OpenType > Stylistic Set 8`<br>`OpenType > Stylistic Set 9`<br>`OpenType > Stylistic Set 10`<br>`OpenType > Justification Alternates` | شغال | - | - |
+| Warp Text… | `Warp Text…` | جزئي | Arc متقاس على ملف من Photoshop وطلع زيه، والـ 14 التانيين معمولين بالشكل المعروف ومش متقاسين | 7 |
 | Rasterize Type Layer | `Rasterize Type Layer` | شغال | - | - |
-| Convert to Shape | `Convert to Shape` | ناقص | - | 7 |
+| Convert to Shape | `Convert to Shape` | شغال | - | - |
 | Create Work Path | `Create Work Path` | ناقص | - | 7 |
-| Horizontal / Vertical | `Orientation` | ناقص | - | 7 |
+| Horizontal / Vertical | `Orientation > Horizontal`<br>`Orientation > Vertical` | شغال | - | - |
 | Convert to Paragraph / Point Text | `Convert to Paragraph Text`<br>`Convert to Point Text` | شغال | - | - |
 | Match Font | `Match Font…` | ناقص | - | 10 |
 | Dynamic Text | `Convert to Dynamic Text` | ناقص | - | 7 |
-| Middle Eastern | - | جزئي | الشكل والاتجاه من المحرك، من غير خيارات | 7 |
-| Language Options / Font Preview Size / Update All / Default Styles | `Language Options`<br>`Font Preview Size`<br>`Update All Text Layers`<br>`Load Default Type Styles`<br>`Save Default Type Styles` | ناقص | - | 7 |
+| Middle Eastern | `Language Options > Automatic Direction`<br>`Language Options > Left-to-Right`<br>`Language Options > Right-to-Left`<br>`Language Options > Digits as Typed`<br>`Language Options > Western Digits`<br>`Language Options > Arabic Digits`<br>`Language Options > Persian Digits` | شغال | - | - |
+| Font Preview Size / Update All / Default Styles | `Font Preview Size`<br>`Update All Text Layers`<br>`Load Default Type Styles`<br>`Save Default Type Styles` | ناقص | - | 7 |
 | Paste Lorem Ipsum | `Paste Placeholder Text` | جزئي | بيكتب مكان النص كله، مش عند المؤشر | 7 |
 
 ## Select
@@ -469,7 +471,7 @@
 | Gradients | `Gradients` | ناقص | التاب ظاهر ومعطّل | 6 |
 | Actions | `Actions` | ناقص | - | 9 |
 | Brushes / Brush Settings | `Brushes`<br>`Brush Settings` | شغال | - | - |
-| Character / Paragraph / Glyphs / Styles | `Character`<br>`Paragraph`<br>`Glyphs`<br>`Panels > Character Panel`<br>`Panels > Paragraph Panel`<br>`Panels > Glyphs Panel`<br>`Panels > Character Styles Panel`<br>`Panels > Paragraph Styles Panel` | ناقص | - | 7 |
+| Character / Paragraph / Glyphs / Styles | `Character`<br>`Paragraph`<br>`Glyphs`<br>`Panels > Character Panel`<br>`Panels > Paragraph Panel`<br>`Panels > Glyphs Panel`<br>`Panels > Character Styles Panel`<br>`Panels > Paragraph Styles Panel` | شغال | - | - |
 | Clone Source | `Clone Source` | ناقص | - | 5 |
 | Histogram / Info / Navigator | `Histogram`<br>`Info`<br>`Navigator` | جزئي | Histogram للتحديد أو لطبقة، وعينات Color Sampler في Info، ولون إطار Navigator | 6 |
 | Layer Comps | `Layer Comps` | ناقص | - | 7 |
@@ -547,7 +549,7 @@
 | الخطوط المتغيرة والملونة والإيموجي (درس 99–100) | - | ناقص | - | 7 |
 | نص على مسار ونص جوه شكل (درس 101) | - | ناقص | - | 7 |
 | تدقيق إملائي، وبحث واستبدال في النص (درس 107) | - | ناقص | - | 7 |
-| طرق تنعيم حواف النص (درس 108) | `Anti-Alias` | ناقص | - | 7 |
+| Anti-Alias | `Anti-Alias > None`<br>`Anti-Alias > Smooth` | جزئي | Sharp وCrisp وStrong | 7 |
 | استبدال الخطوط الناقصة عند الفتح (درس 110) | `Manage Missing Fonts` | ناقص | - | 7 |
 | كل صفحات Brush Settings: Shape وScattering وTexture وDual وColor وTransfer وPose (درس 116–120) | `Brush Settings` | جزئي | معاني الأرقام من دليل Adobe، ومش متقارنة بخط مرسوم في Photoshop | 5 |
 | رسم متماثل (Symmetry) (درس 133) | - | ناقص | - | 5 |
@@ -595,8 +597,8 @@
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
-| PSD فتح | - | جزئي | 16-بت بينزل 8، و32-بت بيترفض. النص وSmart Objects بكسلات | 8 |
-| PSD حفظ | - | جزئي | النص والأشكال بكسلات، وجزء من الضبط | 8 |
+| PSD فتح | - | جزئي | 16-بت بينزل 8، و32-بت بيترفض. Smart Objects بكسلات | 8 |
+| PSD حفظ | - | جزئي | الأشكال بكسلات، وجزء من الضبط. النص بيتحفظ نص، وما اتفتحش في Photoshop نفسه لسه | 8 |
 | PSB فتح | - | جزئي | زي PSD | 8 |
 | PSB حفظ | - | ناقص | - | 8 |
 | JPEG, PNG, WebP, TIFF | - | جزئي | 8-بت، ومن غير بيانات وصفية | 8 |
