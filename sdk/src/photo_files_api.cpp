@@ -94,9 +94,9 @@ const char* qd_photo_text_json(qd_photo* doc, uint32_t layer) {
         if (!set) { failed(set.error().message); return ""; }
         const Layer& l = *doc->doc.find(layer);
         const bool stands = l.text.vertical;
-        const float bw = std::max(1.0f, set->right - set->left), bh = std::max(1.0f, set->bottom - set->top);
+        const float bw = std::max(1.0f, set->right - set->left), bh = std::max(1.0f, set->bendBottom - set->bendTop);
         const auto put = [&](Json& to, float x, float y) {
-            const Point p = l.at.at(bent(l.text.warp, {x, y}, set->left, set->top, bw, bh));
+            const Point p = l.at.at(bent(l.text.warp, {x, y}, set->left, set->bendTop, bw, bh));
             to.push(Json(std::round(p.x * 100) / 100));
             to.push(Json(std::round(p.y * 100) / 100));
         };

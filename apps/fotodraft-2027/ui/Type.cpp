@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -63,7 +64,7 @@ std::string utf8(char32_t c) {
 }
 bool isMark(char32_t c) { return (c >= 0x064B && c <= 0x065F) || c == 0x0670 || (c >= 0x0300 && c <= 0x036F) || (c >= 0x0610 && c <= 0x061A) || (c >= 0x06D6 && c <= 0x06ED && c != 0x06DD && c != 0x06DE) || c == 0x200C || c == 0x200D; }
 int sort(char32_t c) {  // letters, spaces and signs each make words of their own
-    if (c == U'\n') return 3;
+    if (c == U'\n' || c == 0x2028) return 3;
     if (c == U' ' || c == U'\t' || c == 0xA0 || c == 0x3000) return 0;
     if (c < 0x30 || (c > 0x39 && c < 0x41) || (c > 0x5A && c < 0x61 && c != U'_') || (c > 0x7A && c < 0xA0) || c == 0x060C || c == 0x061B || c == 0x061F || (c >= 0x2010 && c <= 0x206F)) return 2;
     return 1;
@@ -76,7 +77,7 @@ Json only(const Json& from, const auto& keys) { Json j = Json::object(); for (co
 // ---------------------------------------------------------------- how letters look now
 Json Editor::startType() {
     return *Json::parse(R"({"family":"Vazirmatn","weight":400,"italic":false,"size":72,"leading":1.2,"pitch":0,"tracking":0,"kern":0,"kerning":"metrics","wide":1,"high":1,"raise":0,"bolder":false,"slanted":false,"underline":false,
-        "struck":false,"caps":"asis","script":"normal","digits":"asis","features":"","language":"","align":"start","fill":"no","way":"auto","left":0,"right":0,"first":0,"before":0,"after":0,"kashida":0,"hyphens":false,"sharp":false,"vertical":false})");
+        "struck":false,"caps":"asis","script":"normal","digits":"asis","features":"","language":"","align":"start","fill":"no","way":"auto","left":0,"right":0,"first":0,"before":0,"after":0,"kashida":0,"hyphens":true,"sharp":false,"vertical":false})");
 }
 const Json* Editor::typeLayer() const {
     const Json* l = m_typing ? (m_typing->made ? layerById(m_typing->id) : nullptr) : activeLayer();
@@ -319,7 +320,7 @@ bool Editor::typeKey(int vk, unsigned mods) {
         default: break;
         }
     }
-    if (vk == kEnterKey) { typeIn("\n", from, to); return true; }
+    if (vk == kEnterKey) { typeIn(shift ? "\u2028" : "\n", from, to); return true; }  // with Shift the line ends, the paragraph goes on
     if (vk == kBackKey || vk == kDeleteKey) {
         if (!t.made) return true;
         if (from != to) typeIn("", from, to);
@@ -781,7 +782,9 @@ float Editor::typeParagraph(const std::string& id, float x, float y, float w) {
             openMenu(std::move(rows), d.x, d.bottom() + 4, [this](const Row& q) { typeSet(object({{"digits", Json(q.ui)}}), false); });
         });
     }
-    return y + 34;
+    y += 34;
+    checkbox(id + "hyphens", "Hyphenate", x, y, 22, now.at("hyphens").asBool(), [this, on = now.at("hyphens").asBool()] { typeSet(object({{"hyphens", Json(!on)}}), false); });
+    return y + 30;
 }
 void Editor::drawParagraph(const Rect& r) {
     m_c->pushClip(r);

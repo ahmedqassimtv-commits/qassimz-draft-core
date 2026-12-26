@@ -70,7 +70,7 @@ constexpr std::array<std::string_view, 16> kWarps{"none", "arc", "arcLower", "ar
 Point bent(const TextWarp& warp, Point p, float x, float y, float w, float h);  // p of the box x, y, w, h
 
 struct TextSpec : TextLook {
-    std::string text;
+    std::string text;                   // "\n" ends a paragraph, U+2028 only its line
     float boxWidth = 0, boxHeight = 0;  // above 0: lines break inside it
     std::string align = "start";        // what TextPara says, for a text with one kind of paragraph
     TextPara para;
@@ -104,6 +104,7 @@ struct TextSet {
     std::vector<TextShape> shapes;
     std::vector<TextLine> lines;
     float left = 0, top = 0, right = 0, bottom = 0;  // the block, as set; letters may reach out of it
+    float bendTop = 0, bendBottom = 0;               // from where to where a warp bends it
     bool more = false;                               // not all of it fitted into the box
 };
 // The text at (0, 0), its first baseline an ascent below. `scale` makes it larger without setting it anew.
@@ -111,6 +112,10 @@ Result<TextSet> setText(const TextSpec& spec, float scale = 1, bool outlines = t
 Result<Raster> textRaster(const TextSpec& spec, float scale);
 struct FontStyle { std::string name; int weight = 400; bool italic = false; };
 std::vector<FontStyle> stylesOf(const std::string& family);  // the ones that are installed, the lightest first
+// The name a font's own file gives it, "OpenSans-BoldItalic", and the look such a name means. False: it is not installed,
+// and the look has the family as the name spells it.
+std::string postscriptName(const std::string& family, int weight, bool italic);
+bool fontNamed(const std::string& postscript, TextLook& look);
 struct GlyphInfo { unsigned glyph = 0; char32_t letter = 0; std::string name; };
 // The other shapes the font has for a letter of the text, each with the feature that brings it.
 struct Alternate { std::string feature; unsigned glyph = 0; };

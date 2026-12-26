@@ -30,6 +30,7 @@
 #include <hb-ot.h>
 #include <hb.h>
 
+#include "Hyphens.h"
 #include "qd/photo/Paint.h"
 #include "qd/text/Text.h"
 
@@ -42,7 +43,9 @@ struct Curve { char kind; Point a, b, c; };  // m, l, q, c; in ems, y up
 struct Face {
     FT_Face ft = nullptr;
     hb_font_t* hb = nullptr;
-    float em = 1000, ascent = 0.8f, descent = 0.2f;  // the last two in ems
+    float em = 1000, ascent = 0.8f, descent = 0.2f;  // these and the rest in ems
+    float high = 0.72f, capital = 0.7f, deepest = 0.25f;  // of the letter d; of a capital; how far down anything goes
+    float under = 0.159f, thick = 0.073f, through = 0.26f, throughThick = 0.05f;  // the lines under and through
     std::map<std::pair<unsigned, bool>, std::vector<Curve>> outlines;
 };
 struct Faces {
@@ -73,6 +76,13 @@ struct Faces {
         hb_font_set_scale(f.hb, 65536, 65536);  // positions in 1/65536 of an em
         hb_font_extents_t e{};
         if (hb_font_get_h_extents(f.hb, &e) && e.ascender > 0) { f.ascent = static_cast<float>(e.ascender) / 65536; f.descent = static_cast<float>(-e.descender) / 65536; }
+        const auto tall = [&](FT_ULong c) { const FT_UInt g = FT_Get_Char_Index(f.ft, c); return g && FT_Load_Glyph(f.ft, g, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) == 0 ? static_cast<float>(f.ft->glyph->metrics.horiBearingY) / f.em : 0.0f; };
+        const auto* os2 = static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(f.ft, FT_SFNT_OS2));
+        f.capital = os2 && os2->version >= 2 && os2->version != 0xFFFF && os2->sCapHeight > 0 ? static_cast<float>(os2->sCapHeight) / f.em : tall(U'H') > 0 ? tall(U'H') : 0.7f;
+        f.high = tall(U'd') > 0 ? tall(U'd') : f.capital;
+        if (f.ft->bbox.yMin < 0) f.deepest = static_cast<float>(-f.ft->bbox.yMin) / f.em;
+        if (f.ft->underline_thickness > 0) { f.under = static_cast<float>(-f.ft->underline_position) / f.em; f.thick = static_cast<float>(f.ft->underline_thickness) / f.em; }
+        if (os2 && os2->version != 0xFFFF && os2->yStrikeoutSize > 0) { f.through = static_cast<float>(os2->yStrikeoutPosition) / f.em; f.throughThick = static_cast<float>(os2->yStrikeoutSize) / f.em; }
         hb_face_destroy(face);
         hb_blob_destroy(blob);
         return &f;
@@ -100,7 +110,7 @@ const std::vector<Curve>& outlineOf(Face& f, unsigned glyph, bool bolder) {
     const auto [it, fresh] = f.outlines.try_emplace({glyph, bolder});
     if (!fresh || FT_Load_Glyph(f.ft, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0 || f.ft->glyph->format != FT_GLYPH_FORMAT_OUTLINE) return it->second;
     FT_Outline& o = f.ft->glyph->outline;
-    if (bolder) { const auto by = static_cast<FT_Pos>(f.em / 24); FT_Outline_Embolden(&o, by); FT_Outline_Translate(&o, -by / 2, -by / 2); }
+    if (bolder) { const auto by = static_cast<FT_Pos>(f.em / 36); FT_Outline_Embolden(&o, by); FT_Outline_Translate(&o, -by / 2, -by / 2); }
     struct Into { std::vector<Curve>* v; float em; } into{&it->second, f.em};
     const auto at = [](const FT_Vector* p, void* u) { const float em = static_cast<Into*>(u)->em; return Point{static_cast<float>(p->x) / em, static_cast<float>(p->y) / em}; };
     static const auto point = at;
@@ -126,6 +136,7 @@ std::u32string lettersIn(std::string_view s) {
     return out;
 }
 
+constexpr char32_t kBreak = 0x2028;  // a line ends here, its paragraph does not
 bool isSpace(char32_t c) { return c == U' ' || c == U'\t' || c == 0x3000; }
 bool isMark(char32_t c) { return (c >= 0x064B && c <= 0x065F) || c == 0x0670 || (c >= 0x06D6 && c <= 0x06ED && c != 0x06DD && c != 0x06DE) || (c >= 0x0300 && c <= 0x036F) || (c >= 0x0610 && c <= 0x061A); }
 bool isArabic(char32_t c) { return (c >= 0x0620 && c <= 0x064A) || (c >= 0x066E && c <= 0x06D3) || (c >= 0x0750 && c <= 0x077F) || (c >= 0x08A0 && c <= 0x08C7); }
@@ -135,6 +146,7 @@ bool joinsNext(char32_t c) {  // a letter that holds hands with the one after it
     for (const char32_t alone : {0x0622, 0x0623, 0x0624, 0x0625, 0x0627, 0x0629, 0x062F, 0x0630, 0x0631, 0x0632, 0x0648, 0x0649, 0x0671, 0x0672, 0x0673, 0x0675, 0x0676, 0x0677, 0x0688, 0x0689, 0x068A, 0x068B, 0x068C, 0x068D, 0x068E, 0x068F, 0x0690, 0x0691, 0x0692, 0x0693, 0x0694, 0x0695, 0x0696, 0x0697, 0x0698, 0x0699, 0x06C0, 0x06C3, 0x06C4, 0x06C5, 0x06C6, 0x06C7, 0x06C8, 0x06C9, 0x06CA, 0x06CB, 0x06CD, 0x06CF, 0x06D2, 0x06D3, 0x06D5}) if (c == alone) return false;
     return true;
 }
+bool isLatin(char32_t c) { return (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z'); }
 bool joinsBefore(char32_t c) { return c == 0x0640 || (isArabic(c) && c != 0x0621); }
 bool among(char32_t c, std::u32string_view s) { return s.find(c) != std::u32string_view::npos; }
 
@@ -243,6 +255,16 @@ public:
             m_glyphs.resize(kept);
             m_lineOf.resize(kept);
         }
+        // What a warp bends: from between a capital and the em down to the lowest any letter of the font goes, over all the lines.
+        if (!out.lines.empty() && !m_spec.vertical && m_spec.boxWidth <= 0) {
+            const auto of = [&](const TextLook& l) { const int k = faceFor(l, U'H'); return k < 0 ? std::pair{0.85f, 0.25f} : std::pair{(m_faces[static_cast<size_t>(k)]->capital + 1) / 2, m_faces[static_cast<size_t>(k)]->deepest}; };
+            float up = 0, low = 0;
+            const auto each = [&](const TextLine& t, auto&& fn) { for (size_t i = t.begin; i < std::max(t.end, t.begin + 1); ++i) fn(*looks[std::min(i, looks.size() - 1)]); };
+            each(out.lines.front(), [&](const TextLook& l) { up = std::max(up, of(l).first * l.size * l.high * scale); });
+            each(out.lines.back(), [&](const TextLook& l) { low = std::max(low, of(l).second * l.size * l.high * scale); });
+            out.bendTop = out.lines.front().baseline - up;
+            out.bendBottom = out.lines.back().baseline + low;
+        } else { out.bendTop = out.top; out.bendBottom = out.bottom; }
         if (outlines) draw(out);
         return out;
     }
@@ -300,7 +322,8 @@ private:
             hb_buffer_set_direction(buf, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
             if (!look.language.empty()) hb_buffer_set_language(buf, hb_language_from_string(look.language.c_str(), -1));
             hb_buffer_guess_segment_properties(buf);
-            const auto features = featuresOf(look, look.caps == TextLook::Caps::Small && has(f, "smcp"));
+            auto features = featuresOf(look, look.caps == TextLook::Caps::Small && has(f, "smcp"));
+            if (m_spec.vertical) features.push_back({HB_TAG('v', 'e', 'r', 't'), 1, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END});
             hb_shape(f.hb, buf, features.data(), static_cast<unsigned>(features.size()));
             unsigned n = 0;
             const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buf, &n);
@@ -317,6 +340,8 @@ private:
                     if (!joined) { const float em = look.size * m_scale / 1000; const float more = look.tracking * em + look.kern * em + optical(v, c, next); g.advance += more; if (rtl) g.x += more; }  // letters that hold hands are not pulled apart
                 }
                 if (look.glyph && !isMark(v[c].c)) { const float was = static_cast<float>(pos[i].x_advance) * w; g.id = look.glyph; g.advance += static_cast<float>(hb_font_get_glyph_h_advance(f.hb, look.glyph)) * w - was; }
+                if (look.bolder && !isMark(v[c].c) && !isArabic(v[c].c) && g.advance > 0) g.advance += w * 65536 / 36;  // as much as the letters grew; those that hold hands stay where they were
+                if (v[c].c == kBreak) g.advance = 0;
                 x += g.advance;
                 out.push_back(g);
             }
@@ -381,26 +406,52 @@ private:
 
         // How wide each letter is, to find where the lines break.
         std::vector<float> wide(n, 0);
-        if (n) { float w = 0; for (const Glyph& g : shape(v, 0, n, w)) wide[g.letter - from] += g.advance; }
-        const float box = m_spec.vertical ? 0 : m_spec.boxWidth * m_scale, in = (p.left + p.right) * m_scale;
+        if (n && m_spec.vertical) for (size_t i = 0; i < n; ++i) wide[i] = isMark(v[i].c) ? 0 : v[i].size * (1 + v[i].look->tracking / 1000);  // one under another
+        else if (n) { float w = 0; for (const Glyph& g : shape(v, 0, n, w)) wide[g.letter - from] += g.advance; }
+        const float box = (m_spec.vertical ? m_spec.boxWidth > 0 ? m_spec.boxHeight : 0.0f : m_spec.boxWidth) * m_scale, in = (p.left + p.right) * m_scale;
         std::vector<std::pair<size_t, size_t>> ranges;
+        std::set<size_t> cut, forced;  // lines that end inside a word
+        const bool both = p.fill != TextPara::Fill::No;
+        const float squeeze = both ? 0.2f : 0.0f;  // how much of its spaces a line may give up before a word leaves it
+        float gaps = 0;
         size_t start = 0;
         float acc = 0;
         for (size_t i = 0; i < n;) {
             size_t word = i;
             while (word < n && isSpace(v[word].c)) ++word;
             size_t end = word;
-            while (end < n && !isSpace(v[end].c)) ++end;
+            while (end < n && !isSpace(v[end].c) && v[end].c != kBreak) ++end;
             float gap = 0, w = 0;
             for (size_t k = i; k < word; ++k) gap += wide[k];
             for (size_t k = word; k < end; ++k) w += wide[k];
             const float room = std::max(1.0f, box - in - (ranges.empty() ? p.first * m_scale : 0));
-            if (box > 0 && acc > 0 && acc + gap + w > room + 0.01f) { ranges.push_back({start, i}); start = word; acc = 0; gap = 0; }
+            const auto trail = [&](size_t k) { return !m_spec.vertical && !isArabic(v[k].c) ? (v[k].look->tracking + v[k].look->kern) * v[k].look->size * m_scale / 1000 : 0.0f; };  // what is put after a letter needs no room at the end
+            if (box > 0 && acc > 0 && acc + gap + w - (end > word ? trail(end - 1) : 0.0f) > room + (gaps + gap) * squeeze + 0.01f) {
+                size_t part = 0;
+                if (p.hyphens && !m_spec.vertical && (both || room - acc > 36 * m_scale)) {  // the most of the word that still fits, with its hyphen
+                    size_t a = word, b = end;
+                    while (a < b && !isLatin(v[a].c)) ++a;
+                    while (b > a && !isLatin(v[b - 1].c)) --b;
+                    std::u32string bare;
+                    for (size_t k = a; k < b; ++k) bare += v[k].c;
+                    const float dash = v[word].size * 0.333f;
+                    for (const size_t at : hyphensIn(bare)) { float have = acc + gap + dash; for (size_t k = word; k < a + at; ++k) have += wide[k]; if (have <= room + (gaps + gap) * squeeze) part = a + at; }
+                }
+                if (part) {
+                    cut.insert(ranges.size());
+                    ranges.push_back({start, part});
+                    start = word = part;
+                    w = 0;
+                    for (size_t k = word; k < end; ++k) w += wide[k];
+                } else { ranges.push_back({start, i}); start = word; }
+                acc = gap = gaps = 0;
+            }
             // A word too long for any line breaks where it must.
             if (box > 0 && w > room && acc == 0)
                 for (size_t k = word; k < end; ++k) { if (acc + wide[k] > room && k > start) { ranges.push_back({start, k}); start = k; acc = 0; } acc += wide[k]; }
-            else acc += gap + w;
+            else { acc += gap + w; gaps += gap; }
             i = end;
+            if (i < n && v[i].c == kBreak) { ranges.push_back({start, i}); start = ++i; acc = gaps = 0; forced.insert(ranges.size() - 1); }
         }
         ranges.push_back({start, n});
 
@@ -409,28 +460,32 @@ private:
             auto [a, b] = ranges[li];
             const size_t told = b;  // the spaces at its end belong to it, but take no room
             while (b > a && isSpace(v[b - 1].c)) --b;
-            const bool last = li + 1 == ranges.size();
+            const bool last = li + 1 == ranges.size() || forced.contains(li);
             // The tallest letter of a line says how far it is from the one before.
             float up = 0, down = 0, pitch = 0;
             const auto count = [&](const TextLook& l, const Face& f) { up = std::max(up, f.ascent * l.size * l.high * m_scale); down = std::max(down, f.descent * l.size * l.high * m_scale); pitch = std::max(pitch, (l.pitch > 0 ? l.pitch : l.leading * l.size) * m_scale); };
             for (size_t i = a; i < told; ++i) count(*v[i].look, *m_faces[static_cast<size_t>(v[i].face)]);
             if (a == told) { const TextLook& l = *looks[std::min(from + a, looks.size() - 1)]; const int f = faceFor(l, U' '); if (f < 0) return false; count(l, *m_faces[static_cast<size_t>(f)]); }
-            const float baseline = first ? up : y + pitch;
+            float stands = up;  // in a box the first line hangs by its letter d, not by the room the font asks for
+            if (first && box > 0) { stands = 0; for (size_t i = a; i < std::max(told, a + 1); ++i) { const TextLook& l = *looks[std::min(from + i, looks.size() - 1)]; const int f = i < n ? v[i].face : faceFor(l, U'd'); if (f >= 0) stands = std::max(stands, m_faces[static_cast<size_t>(f)]->high * l.size * l.high * m_scale); } }
+            const float baseline = first ? stands : y + pitch;
             first = false;
             y = baseline;
 
             const float indent = li == 0 ? p.first * m_scale : 0, room = std::max(0.0f, box - in - indent);
             std::vector<Letter> line(v.begin() + static_cast<std::ptrdiff_t>(a), v.begin() + static_cast<std::ptrdiff_t>(b));
+            if (cut.contains(li) && !line.empty()) { Letter dash = line.back(); dash.c = U'-'; line.push_back(dash); }
             float width = 0;
             std::vector<Glyph> glyphs = shape(line, 0, line.size(), width);
-            const bool fills = box > 0 && p.fill != TextPara::Fill::No && (!last || p.fill == TextPara::Fill::All) && width < room;
+            if (box > 0 && !line.empty() && !rtl && !isArabic(line.back().c)) width -= (line.back().look->tracking + line.back().look->kern) * line.back().look->size * m_scale / 1000;
+            const bool fills = box > 0 && p.fill != TextPara::Fill::No && (!last || p.fill == TextPara::Fill::All || width > room) && !m_spec.vertical;
             float spare = 0;
             if (fills) {
-                if (p.kashida > 0) stretch(line, glyphs, width, room, p.kashida);
+                if (p.kashida > 0 && width < room) stretch(line, glyphs, width, room, p.kashida);
                 size_t gaps = 0;
                 for (const Letter& l : line) gaps += isSpace(l.c);
                 if (gaps) spare = (room - width) / static_cast<float>(gaps);
-                if (spare > 0) { float add = 0; for (Glyph& g : glyphs) { g.x += add; if (g.letter - from < n && isSpace(v[g.letter - from].c)) { g.advance += spare; add += spare; } } width = room; }
+                if (spare != 0) { float add = 0; for (Glyph& g : glyphs) { g.x += add; if (g.letter - from < n && isSpace(v[g.letter - from].c)) { g.advance += spare; add += spare; } } width = room; }
             }
             std::string align = p.align;
             if (p.fill != TextPara::Fill::No && last) align = p.fill == TextPara::Fill::Center ? "center" : p.fill == TextPara::Fill::End ? "end" : "start";
@@ -522,10 +577,10 @@ private:
     }
 
     void draw(TextSet& out) {
-        const float bw = std::max(1.0f, out.right - out.left), bh = std::max(1.0f, out.bottom - out.top);
+        const float bw = std::max(1.0f, out.right - out.left), bh = std::max(1.0f, out.bendBottom - out.bendTop);
         const bool bends = m_spec.warp.style != "none";
         const auto put = [&](const Colour& c) -> std::vector<Contour>& { if (out.shapes.empty() || out.shapes.back().colour != c) out.shapes.push_back({c, {}}); return out.shapes.back().contours; };
-        const auto place = [&](Point p) { return bends ? bent(m_spec.warp, p, out.left, out.top, bw, bh) : p; };
+        const auto place = [&](Point p) { return bends ? bent(m_spec.warp, p, out.left, out.bendTop, bw, bh) : p; };
         for (size_t gi = 0; gi < m_glyphs.size(); ++gi) {
             const Glyph& g = m_glyphs[gi];
             const TextLook& l = *g.look;
@@ -568,15 +623,16 @@ private:
                     for (int k = n; k >= 0; --k) c.push_back(place({x0 + (x1 - x0) * static_cast<float>(k) / static_cast<float>(n), y + h}));
                     put(l.colour).push_back(std::move(c));
                 };
-                if (l.underline && x1 > x0) bar(base + s * 0.11f, std::max(1.0f, s * 0.055f));
-                if (l.struck && x1 > x0) bar(base - s * 0.29f, std::max(1.0f, s * 0.055f));
+                const Face& f = *m_faces[static_cast<size_t>(m_glyphs[i].face)];
+                if (l.underline && x1 > x0) bar(base + s * f.under, std::max(1.0f, s * f.thick));
+                if (l.struck && x1 > x0) bar(base - s * f.through, std::max(1.0f, s * f.throughThick));
                 i = j;
             }
     }
 
     // Upright letters one under another, the lines from the right to the left.
     void stand(TextSet& out) {
-        float x = 0, bottom = 0;
+        float x = m_spec.boxWidth > 0 ? m_spec.boxWidth * m_scale - m_spec.size * m_scale / 2 : 0.0f, bottom = 0;  // in a box from its right side
         for (size_t li = 0, gi = 0; li < out.lines.size(); ++li) {
             TextLine& t = out.lines[li];
             float y = 0;
@@ -666,6 +722,49 @@ std::vector<FontStyle> stylesOf(const std::string& family) {
     const auto again = std::ranges::unique(out, {}, [](const FontStyle& s) { return std::pair(s.weight, s.italic); });
     out.erase(again.begin(), again.end());
     return out;
+}
+
+std::string postscriptName(const std::string& family, int weight, bool italic) {
+    const std::string path = text::resolveFont(family, weight, italic);
+    const auto bare = [](std::string_view s) { std::string o; for (const char c : s) if (c != ' ' && c != '-') o += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; return o; };
+    {
+        const std::lock_guard lock(g_mutex);
+        FT_Face f = nullptr;
+        if (!path.empty() && FT_New_Face(faces().lib, path.c_str(), 0, &f) == 0) {
+            const char* name = FT_Get_Postscript_Name(f);
+            const std::string got = name ? name : "";
+            const bool same = f->family_name && bare(f->family_name) == bare(family), varies = FT_HAS_MULTIPLE_MASTERS(f);
+            FT_Done_Face(f);
+            if (same && !varies && !got.empty()) return got;
+        }
+    }
+    std::string out;
+    for (const char c : family) if (c != ' ') out += c;
+    constexpr std::array<const char*, 9> names{"Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black"};
+    const std::string style = names[static_cast<size_t>(std::clamp((weight + 50) / 100, 1, 9) - 1)];
+    return out + "-" + (!italic ? style : style == "Regular" ? std::string("Italic") : style + "Italic");
+}
+bool fontNamed(const std::string& postscript, TextLook& look) {
+    const auto bare = [](std::string_view s) { std::string o; for (const char c : s) if (c != ' ' && c != '-' && c != '_') o += c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; return o; };
+    const std::string all = bare(postscript);
+    static const std::vector<std::string> families = text::fontFamilies();
+    std::string best;
+    for (const std::string& f : families) if (const std::string b = bare(f); !b.empty() && all.starts_with(b) && b.size() > bare(best).size()) best = f;
+    // What is left of the name is the style; "MT" and "PS" are nobody's.
+    const size_t dash = postscript.find('-');
+    std::string style = best.empty() ? (dash == std::string::npos ? "" : bare(postscript.substr(dash + 1))) : all.substr(bare(best).size());
+    const auto has_ = [&](std::string_view w) { return style.find(w) != std::string::npos; };
+    look.weight = has_("thin") || has_("hairline") ? 100 : has_("extralight") || has_("ultralight") ? 200 : has_("semibold") || has_("demi") ? 600 : has_("extrabold") || has_("ultrabold") || has_("heavy") ? 800 : has_("black") ? 900 : has_("light") ? 300 : has_("medium") ? 500 : has_("bold") ? 700 : 400;
+    look.italic = has_("italic") || has_("oblique");
+    // "LatoVF" is not Lato: what is left has to say a style, or nothing.
+    for (const std::string_view w : {"italic", "oblique", "thin", "hairline", "extra", "ultra", "light", "semi", "demi", "bold", "heavy", "black", "medium", "regular", "roman", "normal", "book", "psmt", "mt", "ps", "std", "pro", "vf"}) for (size_t i; (i = style.find(w)) != std::string::npos;) style.erase(i, w.size());
+    if (!best.empty() && style.empty()) { look.family = best; return true; }
+    look.family.clear();  // "MyriadPro" is said "Myriad Pro"
+    std::string own = postscript.substr(0, dash);
+    for (const std::string_view end : {"PSMT", "MT", "TT", "PS"}) if (own.size() > end.size() + 2 && own.ends_with(end)) { own.erase(own.size() - end.size()); break; }
+    for (size_t i = 0; i < own.size(); ++i) { if (i > 0 && own[i] >= 'A' && own[i] <= 'Z' && own[i - 1] >= 'a' && own[i - 1] <= 'z') look.family += ' '; look.family += own[i]; }
+    if (look.family.empty()) look.family = "Vazirmatn";
+    return false;
 }
 
 std::vector<Alternate> alternatesOf(const TextSpec& spec, size_t letter) {

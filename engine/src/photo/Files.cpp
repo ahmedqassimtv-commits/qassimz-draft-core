@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "PsdOut.h"
+#include "TypePsd.h"
 #include "qd/core/SafeFile.h"
 #include "qd/image/Image.h"
 #include "qd/interop/Psd.h"
@@ -587,7 +588,7 @@ bool shapeFromPsd(const psd::Layer& in, const std::shared_ptr<const Raster>& pix
                 std::vector<uint8_t> grey(static_cast<size_t>(part.w));
                 for (int y = 0; y < part.h; ++y) {
                     body->readRow(part.x, part.y + y, part.w, grey.data());
-                    for (int x = 0; x < part.w; ++x) { uint8_t& a = o[(static_cast<size_t>(y) * stride + x) * 4 + 3]; a = static_cast<uint8_t>((a * grey[static_cast<size_t>(x)] + 127) / 255); }
+                    for (int x = 0; x < part.w; ++x) { uint8_t& a = o[static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4 + 3]; a = static_cast<uint8_t>((a * grey[static_cast<size_t>(x)] + 127) / 255); }
                 }
             });
         l.pixels = std::make_shared<const Raster>(std::move(px));
@@ -694,6 +695,7 @@ Result<Opened> openPsd(const std::string& path) {
     for (const psd::Document::Guide& g : doc->guides) out.state.guides.push_back({g.vertical, g.at});
     out.state.height = doc->height;
     if (doc->depth == 16) addNote(out.notes, "The file is 16-bit; it was opened as 8-bit.");
+    std::vector<std::string> missing;  // fonts
     std::vector<std::vector<Layer>> levels(1);  // the groups being read, innermost last
     for (size_t at = 0; at < doc->layers.size(); ++at) {
         const psd::Layer& in = doc->layers[at];
@@ -735,6 +737,10 @@ Result<Opened> openPsd(const std::string& path) {
                 } else {
                     addNote(out.notes, "\"" + in.name + "\" uses an adjustment that is not supported yet; it was left without effect.");
                 }
+            }
+            if (const auto words = in.blocks.find("TySh"); l.kind == Kind::Pixel && words != in.blocks.end()) {
+                if (textFromPsd(words->second, doc->ppi, l.text, l.at, missing)) { l.kind = Kind::Text; l.pixels = pixels[at] ? pixels[at] : std::make_shared<const Raster>(4); }  // as the file drew it, until it is written in
+                else addNote(out.notes, "\"" + in.name + "\" holds text that could not be read; it was opened as pixels.");
             }
             if (l.kind == Kind::Pixel && !shapeFromPsd(in, pixels[at], doc->width, doc->height, l)) {
                 l.pixels = pixels[at] ? pixels[at] : std::make_shared<const Raster>(4);
@@ -795,6 +801,11 @@ Result<Opened> openPsd(const std::string& path) {
         levels.pop_back();
         std::ranges::move(lost, std::back_inserter(levels.back()));
     }
+    if (!missing.empty()) {
+        std::string all;
+        for (const std::string& f : missing) all += (all.empty() ? "" : ", ") + f;
+        addNote(out.notes, "Fonts that are not installed: " + all + ". The text looks as it did until it is changed.");
+    }
     out.state.layers = std::move(levels.front());
     if (out.state.layers.empty()) {
         if (!composite) return makeError("the file holds no picture");
@@ -844,7 +855,8 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                 }
                 if (l.adjust.type == "brightness" && l.adjust.value("legacy") < 0.5) p.blocks["CgEd"] = newBrightness(l.adjust);
             } else if (l.pixels) {
-                if (l.kind != Kind::Pixel) addNote(notes, "Text and shapes were saved as pixels. Save as .ftd to keep them editable.");
+                if (l.kind == Kind::Shape) addNote(notes, "Shapes were saved as pixels. Save as .ftd to keep them editable.");
+                if (l.kind == Kind::Text) p.blocks["TySh"] = textToPsd(l.text, l.at);
                 const Rect r = l.pixels->inked();
                 if (!r.empty()) {
                     p.width = r.w;

@@ -576,7 +576,7 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                         const uint32_t locks = r.u32();
                         rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
-                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx" || key == "CgEd" || key == "fxrp") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
+                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx" || key == "CgEd" || key == "fxrp" || key == "TySh") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.blocks[key] = r.bytes(static_cast<size_t>(len));
                     } else if (isAdjustment(key) && len <= (key == "clrL" ? 64 << 20 : 1 << 20) && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
@@ -1046,7 +1046,7 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
             o.u32(4);
             o.u32(l.locked ? 0x80000007u : 1u);
         }
-        for (const char* key : {"lfx2", "lmfx", "lfxs", "infx", "CgEd"}) {
+        for (const char* key : {"lfx2", "lmfx", "lfxs", "infx", "CgEd", "TySh"}) {
             const auto it = l.blocks.find(key);
             if (it == l.blocks.end()) continue;
             o.str("8BIM"); o.str(key);

@@ -95,11 +95,12 @@ Point bent(const TextWarp& warp, Point p, float bx, float by, float bw, float bh
     const float b = std::clamp(warp.bend, -1.0f, 1.0f), dome = std::max(0.0f, 1 - u * u), side = std::max(0.0f, 1 - v * v);  // what hangs out of the box goes on straight
     float x = u, y = v;
     const std::string& s = warp.style;
-    if (s == "arc") {  // along a circle: at 1 the block is half of it
+    if (s == "arc") {  // along a circle, a half of it at 1: the edge inside keeps its two ends, the one outside grows longer
         if (std::fabs(b) > 1e-3f) {
-            const float turn = b * pi / 2, r = 1 / turn, a = u * turn, d = r - v * tall;  // the middle line keeps its length
+            const float turn = std::fabs(b) * pi / 2, in = 1 / std::sin(turn), a = u * turn, d = in + (1 - (b > 0 ? v : -v)) * tall;
             x = std::sin(a) * d;
-            y = (r - std::cos(a) * d - (b > 0 ? 1.0f : -1.0f) * std::fabs(r) * (1 - std::cos(turn)) / 2) / tall;
+            y = 1 + (std::cos(turn) * in - std::cos(a) * d) / tall;
+            if (b < 0) y = -y;
         }
     } else if (s == "arcLower") y = v + (v + 1) / 2 * b * dome;
     else if (s == "arcUpper") y = v - (1 - v) / 2 * b * dome;

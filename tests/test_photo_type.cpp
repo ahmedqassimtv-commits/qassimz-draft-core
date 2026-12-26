@@ -4,11 +4,18 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "../engine/src/photo/Hyphens.h"
+#include "../engine/src/photo/PsdOut.h"
+#include "../engine/src/photo/TypePsd.h"
+#include "qd/interop/Psd.h"
 #include "qd/photo/Commands.h"
 #include "qd/photo/Document.h"
 #include "qd/photo/Files.h"
@@ -146,4 +153,129 @@ TTEST(photo_type_commands_keep_every_setting) {
     // Typed into: the new letters look as the ones before them, unless they are told otherwise.
     TCHECK(run(d, "text.type", R"({"from":5,"to":5,"insert":"!","underline":true})").ok() && lookAt(d.active()->text, 5).weight == 700 && lookAt(d.active()->text, 5).underline && !lookAt(d.active()->text, 4).underline);
     TCHECK(run(d, "text.shape", "{}").ok() && d.active()->kind == Kind::Shape && !d.active()->shape.path.empty());
+}
+
+// What a program people work in every day does with the same words: its first line in a box hangs by the letter d, its
+// spaces give way before a word does, a long word is cut with a hyphen, and an arc keeps the ends of its lower edge.
+TTEST(photo_type_is_set_as_photoshop_sets_it) {
+    const auto cuts = [](std::u32string_view w) { return hyphensIn(w); };
+    TCHECK(cuts(U"properties") == (std::vector<size_t>{4, 6}) && cuts(U"hyphenation") == (std::vector<size_t>{2, 6}) && cuts(U"table").empty() && cuts(U"كتابات").empty());
+    TextSpec s = spec("dam", 100, 400);
+    const auto top = [](const TextSpec& t) { auto r = textRaster(t, 1); return r ? r->inked().y : -99; };
+    TCHECK(std::abs(top(s)) <= 1);  // the d touches the top of the box
+    s.boxWidth = 0;
+    TCHECK(top(s) > 5);
+    // A line that is a little too long keeps its last word by narrower spaces, when its edges are straight.
+    TextSpec p = spec("one two three four five", 40);
+    const float whole = wide(p);
+    p.boxWidth = whole - 6;
+    TCHECK(set(p, false).lines.size() == 2);
+    p.para.fill = TextPara::Fill::Start;
+    const TextSet kept = set(p, false);
+    TCHECK(kept.lines.size() == 1 && std::fabs(kept.lines[0].right - p.boxWidth) < 1);
+    // Cut with a hyphen, which is drawn and is no letter of the text.
+    TextSpec h = spec("some properties", 40);
+    h.boxWidth = wide(h) - 60;
+    h.para.fill = TextPara::Fill::Start;
+    TCHECK(set(h, false).lines[1].begin == 5);
+    h.para.hyphens = true;
+    const TextSet cut = set(h, false);
+    TCHECK(cut.lines.size() == 2 && (cut.lines[1].begin == 9 || cut.lines[1].begin == 11) && cut.lines.back().end == 15);
+    // A line ended by hand: a new line, the same paragraph.
+    TextSpec b = spec("one\u2028two\nthree");
+    b.para.before = 30;
+    const TextSet broken = set(b, false);
+    TCHECK(broken.lines.size() == 3 && broken.lines[1].begin == 4 && std::fabs((broken.lines[2].baseline - broken.lines[1].baseline) - (broken.lines[1].baseline - broken.lines[0].baseline) - 30) < 0.5f);
+    TextWarp arc{"arc", 0.28f};
+    const Point left = bent(arc, {0, 40}, 0, 0, 200, 40), right = bent(arc, {200, 40}, 0, 0, 200, 40), middle = bent(arc, {100, 40}, 0, 0, 200, 40), corner = bent(arc, {0, 0}, 0, 0, 200, 40);
+    TCHECK(std::hypot(left.x, left.y - 40) < 0.1f && std::hypot(right.x - 200, right.y - 40) < 0.1f && middle.y < 20 && corner.x < -10);
+}
+
+TTEST(photo_type_goes_into_psd_and_comes_back) {
+    TextSpec t = spec("Hello wide (world) \\ 𝄞\nمرحبا بكم\u2028سطر", 44);
+    dress(t, 6, 10, [](TextLook& l) { l.colour = {200, 30, 40, 255}; l.bolder = l.underline = true; l.tracking = 50; l.raise = 6; l.features = "-liga dlig"; });
+    dress(t, 12, 17, [](TextLook& l) { l.script = TextLook::Script::Super; l.pitch = 61; l.wide = 0.8f; l.caps = TextLook::Caps::Small; });
+    t.paras = {TextPara{.align = "center"}, TextPara{.align = "right", .left = 12, .first = 7, .before = 9}};
+    t.para = t.paras[0];
+    t.align = "center";
+    t.warp = {"flag", 0.4f, 0.1f, -0.2f, true};
+    Affine place{0.8, 0.6, -0.6, 0.8, 120, 80};
+    TextSpec back;
+    Affine at;
+    std::vector<std::string> missing;
+    TCHECK(textFromPsd(textToPsd(t, place), 72, back, at, missing));
+    TCHECK(back.text == t.text && back.spans.size() == t.spans.size() && back.paras == t.paras && back.warp.style == "flag" && std::fabs(back.warp.bend - 0.4f) < 1e-4f && back.warp.upright);
+    for (size_t i = 0; i < std::min(back.spans.size(), t.spans.size()); ++i) {
+        TextSpan a = t.spans[i], b = back.spans[i];
+        b.look.family = a.look.family;  // the machine may not have it, and says another
+        b.look.weight = a.look.weight;
+        b.look.italic = a.look.italic;
+        TCHECK(a.begin == b.begin && a.end == b.end && a.look == b.look);
+    }
+    TCHECK(std::fabs(at.a - 0.8) < 1e-5 && std::fabs(at.b - 0.6) < 1e-5 && std::fabs(at.e - 120) < 0.6 && std::fabs(at.f - 80) < 0.6);
+    TextSpec box = spec("inside a box", 30, 220);
+    box.boxHeight = 90;
+    box.para.fill = TextPara::Fill::Start;
+    box.para.hyphens = true;
+    TCHECK(textFromPsd(textToPsd(box, Affine::move(10, 20)), 300, back, at, missing) && std::fabs(back.boxWidth - 220) < 0.01f && std::fabs(back.boxHeight - 90) < 0.01f && back.para.fill == TextPara::Fill::Start && back.para.hyphens && at == Affine::move(10, 20));
+    TCHECK(!textFromPsd(std::vector<uint8_t>(80, 0), 72, back, at, missing));
+
+    // As a file: text again, looking as it did.
+    State st;
+    st.width = 400;
+    st.height = 200;
+    Document d(std::move(st), "New");
+    d.setTextPainter(engineText(), [](const TextSpec& s, float scale, bool outlines) { return setText(s, scale, outlines); });
+    TCHECK(run(d, "text.new", R"({"text":"Type 2027","x":30,"y":120,"baseline":true,"size":60,"colour":"#3366CC"})").ok());
+    const std::string path = (std::filesystem::temp_directory_path() / "qd-type.psd").string();
+    TCHECK(saveFile(d, path).ok());
+    auto o = openFile(path);
+    TCHECK(o.ok() && o->state.layers.size() == 1 && o->state.layers[0].kind == Kind::Text && o->state.layers[0].text.text == "Type 2027" && o->state.layers[0].text.size == 60);
+    if (o) { Document again(std::move(o->state), "Open"); TCHECK(again.flat({0, 0, 400, 200}) == d.flat({0, 0, 400, 200})); }
+    std::filesystem::remove(path);
+}
+
+// A fill layer that is a gradient inside an outline, with no pixels of its own in the file: nothing is seen outside of it.
+TTEST(photo_psd_gradient_fill_keeps_to_its_outline) {
+    PsdOut g;
+    g.u32(16);
+    g.open("null", 3);
+    g.unit("Angl", "#Ang", 90);
+    g.choice("Type", "GrdT", "Lnr ");
+    g.object("Grad", "Grdn", 5);
+    g.words("Nm  ", "Two"); g.choice("GrdF", "GrdF", "CstS"); g.real("Intr", 4096);
+    g.list("Clrs", 2);
+    for (int i = 0; i < 2; ++i) { g.item("Clrt", 4); g.object("Clr ", "RGBC", 3); g.real("Rd  ", 255 * i); g.real("Grn ", 0); g.real("Bl  ", 0); g.choice("Type", "Clry", "UsrS"); g.whole("Lctn", 4096 * i); g.whole("Mdpn", 50); }
+    g.list("Trns", 2);
+    for (int i = 0; i < 2; ++i) { g.item("TrnS", 3); g.unit("Opct", "#Prc", 100); g.whole("Lctn", 4096 * i); g.whole("Mdpn", 50); }
+    PsdOut v;  // four corners, a quarter in from every side
+    v.u32(3); v.u32(0);
+    const auto record = [&](int kind, std::initializer_list<int> words) { v.u16(static_cast<uint32_t>(kind)); size_t n = 0; for (const int w : words) { v.u16(static_cast<uint32_t>(w)); ++n; } for (; n < 12; ++n) v.u16(0); };
+    record(6, {});
+    record(8, {});
+    record(0, {4, 1, 1});
+    for (const auto& [x, y] : std::initializer_list<std::pair<double, double>>{{0.25, 0.25}, {0.75, 0.25}, {0.75, 0.75}, {0.25, 0.75}}) { v.u16(2); for (int k = 0; k < 3; ++k) { v.u32(static_cast<uint32_t>(y * 16777216)); v.u32(static_cast<uint32_t>(x * 16777216)); } }
+    psd::Document f;
+    f.width = 600;
+    f.height = 600;
+    psd::Layer l;
+    l.name = "Fill";
+    l.blocks["CgEd"] = g.b;  // the writer keeps no such blocks: they go in by names it knows, and are renamed in the file
+    l.blocks["infx"] = v.b;
+    f.layers.push_back(std::move(l));
+    f.compositeRows = [](int, int rows, uint8_t* px) { std::fill_n(px, static_cast<size_t>(rows) * 600 * 4, uint8_t{0}); return true; };
+    const std::string path = (std::filesystem::temp_directory_path() / "qd-fill.psd").string();
+    TCHECK(psd::save(path, f).ok());
+    std::string bytes;
+    { std::ifstream in(path, std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(in), {}); }
+    for (const auto& [from, to] : std::initializer_list<std::pair<const char*, const char*>>{{"8BIMCgEd", "8BIMGdFl"}, {"8BIMinfx", "8BIMvmsk"}}) if (const auto i = bytes.find(from); i != std::string::npos) bytes.replace(i, 8, to);
+    { std::ofstream out(path, std::ios::binary); out << bytes; }
+    auto o = openFile(path);
+    TCHECK(o.ok() && o->state.layers.size() == 1);
+    if (o) {
+        const Document d(std::move(o->state), "Open");
+        for (const int y : {20, 120, 300, 580}) TCHECK(d.flat({40, y, 1, 1})[3] == 0 && d.flat({560, y, 1, 1})[3] == 0);
+        for (const int y : {160, 300, 440}) TCHECK(d.flat({300, y, 1, 1})[3] == 255);
+    }
+    std::filesystem::remove(path);
 }
