@@ -2,8 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -21,24 +25,62 @@ const std::vector<AdjustType>& types() {
         {"levels", "Levels", "levels", {{"black", "Shadows", 0, 253, 0, ""}, {"gamma", "Midtones", 0.1, 9.99, 1, ""}, {"white", "Highlights", 2, 255, 255, ""}, {"outBlack", "Output black", 0, 255, 0, ""}, {"outWhite", "Output white", 0, 255, 255, ""},
             {"red.black", "Shadows", 0, 253, 0, "", "red"}, {"red.gamma", "Midtones", 0.1, 9.99, 1, "", "red"}, {"red.white", "Highlights", 2, 255, 255, "", "red"}, {"red.outBlack", "Output black", 0, 255, 0, "", "red"}, {"red.outWhite", "Output white", 0, 255, 255, "", "red"},
             {"green.black", "Shadows", 0, 253, 0, "", "green"}, {"green.gamma", "Midtones", 0.1, 9.99, 1, "", "green"}, {"green.white", "Highlights", 2, 255, 255, "", "green"}, {"green.outBlack", "Output black", 0, 255, 0, "", "green"}, {"green.outWhite", "Output white", 0, 255, 255, "", "green"},
-            {"blue.black", "Shadows", 0, 253, 0, "", "blue"}, {"blue.gamma", "Midtones", 0.1, 9.99, 1, "", "blue"}, {"blue.white", "Highlights", 2, 255, 255, "", "blue"}, {"blue.outBlack", "Output black", 0, 255, 0, "", "blue"}, {"blue.outWhite", "Output white", 0, 255, 255, "", "blue"}}},
+            {"blue.black", "Shadows", 0, 253, 0, "", "blue"}, {"blue.gamma", "Midtones", 0.1, 9.99, 1, "", "blue"}, {"blue.white", "Highlights", 2, 255, 255, "", "blue"}, {"blue.outBlack", "Output black", 0, 255, 0, "", "blue"}, {"blue.outWhite", "Output white", 0, 255, 255, "", "blue"}}, Extra::None, "RGB", {{"red", "Red"}, {"green", "Green"}, {"blue", "Blue"}}},
         {"curves", "Curves", "curves", {}, Extra::Curve},
         {"exposure", "Exposure", "exposure", {{"exposure", "Exposure", -20, 20, 0, ""}, {"offset", "Offset", -0.5, 0.5, 0, ""}, {"gamma", "Gamma", 0.1, 9.99, 1, ""}}},
         {"vibrance", "Vibrance", "vibrance", {{"vibrance", "Vibrance", -100, 100, 0, ""}, {"saturation", "Saturation", -100, 100, 0, ""}}},
-        {"hue", "Hue/Saturation", "hue", {{"hue", "Hue", -180, 180, 0, "\u00B0"}, {"saturation", "Saturation", -100, 100, 0, ""}, {"lightness", "Lightness", -100, 100, 0, ""}, {"colorize", "Colorize", 0, 1, 0, "on"}}},
-        {"balance", "Color Balance", "balance", {{"red", "Cyan to red", -100, 100, 0, ""}, {"green", "Magenta to green", -100, 100, 0, ""}, {"blue", "Yellow to blue", -100, 100, 0, ""}}},
-        {"bw", "Black & White", "bw", {{"reds", "Reds", -200, 300, 40, "%"}, {"yellows", "Yellows", -200, 300, 60, "%"}, {"greens", "Greens", -200, 300, 40, "%"}, {"cyans", "Cyans", -200, 300, 60, "%"}, {"blues", "Blues", -200, 300, 20, "%"}, {"magentas", "Magentas", -200, 300, 80, "%"}}},
-        {"filter", "Photo Filter", "photo-filter", {{"density", "Density", 1, 100, 25, "%"}}, Extra::OneColour},
+        {"hue", "Hue/Saturation", "hue", {{"hue", "Hue", -180, 180, 0, "\u00B0"}, {"saturation", "Saturation", -100, 100, 0, ""}, {"lightness", "Lightness", -100, 100, 0, ""}, {"colorize", "Colorize", 0, 1, 0, "on"},
+            {"reds.hue", "Hue", -180, 180, 0, "\u00B0", "reds"}, {"reds.saturation", "Saturation", -100, 100, 0, "", "reds"}, {"reds.lightness", "Lightness", -100, 100, 0, "", "reds"}, {"reds.from", "Range from", 0, 360, 315, "\u00B0", "reds"}, {"reds.solid", "Whole from", 0, 360, 345, "\u00B0", "reds"}, {"reds.until", "Whole to", 0, 360, 15, "\u00B0", "reds"}, {"reds.to", "Range to", 0, 360, 45, "\u00B0", "reds"},
+            {"yellows.hue", "Hue", -180, 180, 0, "\u00B0", "yellows"}, {"yellows.saturation", "Saturation", -100, 100, 0, "", "yellows"}, {"yellows.lightness", "Lightness", -100, 100, 0, "", "yellows"}, {"yellows.from", "Range from", 0, 360, 15, "\u00B0", "yellows"}, {"yellows.solid", "Whole from", 0, 360, 45, "\u00B0", "yellows"}, {"yellows.until", "Whole to", 0, 360, 75, "\u00B0", "yellows"}, {"yellows.to", "Range to", 0, 360, 105, "\u00B0", "yellows"},
+            {"greens.hue", "Hue", -180, 180, 0, "\u00B0", "greens"}, {"greens.saturation", "Saturation", -100, 100, 0, "", "greens"}, {"greens.lightness", "Lightness", -100, 100, 0, "", "greens"}, {"greens.from", "Range from", 0, 360, 75, "\u00B0", "greens"}, {"greens.solid", "Whole from", 0, 360, 105, "\u00B0", "greens"}, {"greens.until", "Whole to", 0, 360, 135, "\u00B0", "greens"}, {"greens.to", "Range to", 0, 360, 165, "\u00B0", "greens"},
+            {"cyans.hue", "Hue", -180, 180, 0, "\u00B0", "cyans"}, {"cyans.saturation", "Saturation", -100, 100, 0, "", "cyans"}, {"cyans.lightness", "Lightness", -100, 100, 0, "", "cyans"}, {"cyans.from", "Range from", 0, 360, 135, "\u00B0", "cyans"}, {"cyans.solid", "Whole from", 0, 360, 165, "\u00B0", "cyans"}, {"cyans.until", "Whole to", 0, 360, 195, "\u00B0", "cyans"}, {"cyans.to", "Range to", 0, 360, 225, "\u00B0", "cyans"},
+            {"blues.hue", "Hue", -180, 180, 0, "\u00B0", "blues"}, {"blues.saturation", "Saturation", -100, 100, 0, "", "blues"}, {"blues.lightness", "Lightness", -100, 100, 0, "", "blues"}, {"blues.from", "Range from", 0, 360, 195, "\u00B0", "blues"}, {"blues.solid", "Whole from", 0, 360, 225, "\u00B0", "blues"}, {"blues.until", "Whole to", 0, 360, 255, "\u00B0", "blues"}, {"blues.to", "Range to", 0, 360, 285, "\u00B0", "blues"},
+            {"magentas.hue", "Hue", -180, 180, 0, "\u00B0", "magentas"}, {"magentas.saturation", "Saturation", -100, 100, 0, "", "magentas"}, {"magentas.lightness", "Lightness", -100, 100, 0, "", "magentas"}, {"magentas.from", "Range from", 0, 360, 255, "\u00B0", "magentas"}, {"magentas.solid", "Whole from", 0, 360, 285, "\u00B0", "magentas"}, {"magentas.until", "Whole to", 0, 360, 315, "\u00B0", "magentas"}, {"magentas.to", "Range to", 0, 360, 345, "\u00B0", "magentas"}},
+            Extra::None, "Master", {{"reds", "Reds"}, {"yellows", "Yellows"}, {"greens", "Greens"}, {"cyans", "Cyans"}, {"blues", "Blues"}, {"magentas", "Magentas"}}},
+        {"balance", "Color Balance", "balance", {{"red", "Cyan to red", -100, 100, 0, ""}, {"green", "Magenta to green", -100, 100, 0, ""}, {"blue", "Yellow to blue", -100, 100, 0, ""}, {"luminosity", "Preserve Luminosity", 0, 1, 1, "on"},
+            {"shadows.red", "Cyan to red", -100, 100, 0, "", "shadows"}, {"shadows.green", "Magenta to green", -100, 100, 0, "", "shadows"}, {"shadows.blue", "Yellow to blue", -100, 100, 0, "", "shadows"}, {"highlights.red", "Cyan to red", -100, 100, 0, "", "highlights"}, {"highlights.green", "Magenta to green", -100, 100, 0, "", "highlights"}, {"highlights.blue", "Yellow to blue", -100, 100, 0, "", "highlights"}},
+            Extra::None, "Midtones", {{"shadows", "Shadows"}, {"highlights", "Highlights"}}},
+        {"bw", "Black & White", "bw", {{"reds", "Reds", -200, 300, 40, "%"}, {"yellows", "Yellows", -200, 300, 60, "%"}, {"greens", "Greens", -200, 300, 40, "%"}, {"cyans", "Cyans", -200, 300, 60, "%"}, {"blues", "Blues", -200, 300, 20, "%"}, {"magentas", "Magentas", -200, 300, 80, "%"}, {"tint", "Tint", 0, 1, 0, "on"}}, Extra::OneColour},
+        {"mixer", "Channel Mixer", "channel-mixer", {{"mono", "Monochrome", 0, 1, 0, "on"},
+            {"red.red", "Red", -200, 200, 100, "%", "red"}, {"red.green", "Green", -200, 200, 0, "%", "red"}, {"red.blue", "Blue", -200, 200, 0, "%", "red"}, {"red.constant", "Constant", -200, 200, 0, "%", "red"},
+            {"green.red", "Red", -200, 200, 0, "%", "green"}, {"green.green", "Green", -200, 200, 100, "%", "green"}, {"green.blue", "Blue", -200, 200, 0, "%", "green"}, {"green.constant", "Constant", -200, 200, 0, "%", "green"},
+            {"blue.red", "Red", -200, 200, 0, "%", "blue"}, {"blue.green", "Green", -200, 200, 0, "%", "blue"}, {"blue.blue", "Blue", -200, 200, 100, "%", "blue"}, {"blue.constant", "Constant", -200, 200, 0, "%", "blue"},
+            {"grey.red", "Red", -200, 200, 40, "%", "grey"}, {"grey.green", "Green", -200, 200, 40, "%", "grey"}, {"grey.blue", "Blue", -200, 200, 20, "%", "grey"}, {"grey.constant", "Constant", -200, 200, 0, "%", "grey"}},
+            Extra::None, "", {{"red", "Red"}, {"green", "Green"}, {"blue", "Blue"}, {"grey", "Gray"}}},
+        {"selective", "Selective Color", "selective-color", {{"absolute", "Absolute", 0, 1, 0, "on"},
+            {"reds.cyan", "Cyan", -100, 100, 0, "%", "reds"}, {"reds.magenta", "Magenta", -100, 100, 0, "%", "reds"}, {"reds.yellow", "Yellow", -100, 100, 0, "%", "reds"}, {"reds.black", "Black", -100, 100, 0, "%", "reds"},
+            {"yellows.cyan", "Cyan", -100, 100, 0, "%", "yellows"}, {"yellows.magenta", "Magenta", -100, 100, 0, "%", "yellows"}, {"yellows.yellow", "Yellow", -100, 100, 0, "%", "yellows"}, {"yellows.black", "Black", -100, 100, 0, "%", "yellows"},
+            {"greens.cyan", "Cyan", -100, 100, 0, "%", "greens"}, {"greens.magenta", "Magenta", -100, 100, 0, "%", "greens"}, {"greens.yellow", "Yellow", -100, 100, 0, "%", "greens"}, {"greens.black", "Black", -100, 100, 0, "%", "greens"},
+            {"cyans.cyan", "Cyan", -100, 100, 0, "%", "cyans"}, {"cyans.magenta", "Magenta", -100, 100, 0, "%", "cyans"}, {"cyans.yellow", "Yellow", -100, 100, 0, "%", "cyans"}, {"cyans.black", "Black", -100, 100, 0, "%", "cyans"},
+            {"blues.cyan", "Cyan", -100, 100, 0, "%", "blues"}, {"blues.magenta", "Magenta", -100, 100, 0, "%", "blues"}, {"blues.yellow", "Yellow", -100, 100, 0, "%", "blues"}, {"blues.black", "Black", -100, 100, 0, "%", "blues"},
+            {"magentas.cyan", "Cyan", -100, 100, 0, "%", "magentas"}, {"magentas.magenta", "Magenta", -100, 100, 0, "%", "magentas"}, {"magentas.yellow", "Yellow", -100, 100, 0, "%", "magentas"}, {"magentas.black", "Black", -100, 100, 0, "%", "magentas"},
+            {"whites.cyan", "Cyan", -100, 100, 0, "%", "whites"}, {"whites.magenta", "Magenta", -100, 100, 0, "%", "whites"}, {"whites.yellow", "Yellow", -100, 100, 0, "%", "whites"}, {"whites.black", "Black", -100, 100, 0, "%", "whites"},
+            {"neutrals.cyan", "Cyan", -100, 100, 0, "%", "neutrals"}, {"neutrals.magenta", "Magenta", -100, 100, 0, "%", "neutrals"}, {"neutrals.yellow", "Yellow", -100, 100, 0, "%", "neutrals"}, {"neutrals.black", "Black", -100, 100, 0, "%", "neutrals"},
+            {"blacks.cyan", "Cyan", -100, 100, 0, "%", "blacks"}, {"blacks.magenta", "Magenta", -100, 100, 0, "%", "blacks"}, {"blacks.yellow", "Yellow", -100, 100, 0, "%", "blacks"}, {"blacks.black", "Black", -100, 100, 0, "%", "blacks"}},
+            Extra::None, "", {{"reds", "Reds"}, {"yellows", "Yellows"}, {"greens", "Greens"}, {"cyans", "Cyans"}, {"blues", "Blues"}, {"magentas", "Magentas"}, {"whites", "Whites"}, {"neutrals", "Neutrals"}, {"blacks", "Blacks"}}},
+        {"lookup", "Color Lookup", "color-lookup", {}, Extra::Table},
+        {"filter", "Photo Filter", "photo-filter", {{"density", "Density", 1, 100, 25, "%"}, {"luminosity", "Preserve Luminosity", 0, 1, 1, "on"}}, Extra::OneColour},
         {"invert", "Invert", "invert", {}},
         {"posterize", "Posterize", "posterize", {{"levels", "Levels", 2, 255, 4, ""}}},
         {"threshold", "Threshold", "threshold", {{"level", "Threshold level", 1, 255, 128, ""}}},
-        {"gradientMap", "Gradient Map", "gradient-map", {}, Extra::TwoColours},
+        {"gradientMap", "Gradient Map", "gradient-map", {{"reverse", "Reverse", 0, 1, 0, "on"}}, Extra::TwoColours},
     };
     return all;
 }
 
 inline float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
-inline float grey(float r, float g, float b) { return 0.299f * r + 0.587f * g + 0.114f * b; }
+inline float grey(float r, float g, float b) { return 0.3f * r + 0.59f * g + 0.11f * b; }
+// The colour with another brightness: moved there, and drawn towards grey where it would leave 0..1.
+void brighten(float& r, float& g, float& b, float to) {
+    const float d = to - grey(r, g, b);
+    r += d; g += d; b += d;
+    const float y = grey(r, g, b), lo = std::min({r, g, b}), hi = std::max({r, g, b});
+    if (lo < 0) { const float k = y / std::max(1e-6f, y - lo); r = y + (r - y) * k; g = y + (g - y) * k; b = y + (b - y) * k; }
+    if (hi > 1) { const float k = (1 - y) / std::max(1e-6f, hi - y); r = y + (r - y) * k; g = y + (g - y) * k; b = y + (b - y) * k; }
+    r = clamp01(r); g = clamp01(g); b = clamp01(b);
+}
+constexpr std::array<const char*, 6> kHues{"reds", "yellows", "greens", "cyans", "blues", "magentas"};
+constexpr std::array<const char*, 9> kInks{"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"};
 
 struct Hsl { float h, s, l; };
 Hsl toHsl(float r, float g, float b) {
@@ -118,12 +160,28 @@ Adjuster::Adjuster(const Adjustment& a) {
         if (num("legacy") >= 0.5f) {
             // The old way: everything moves by the same amount, then spreads from the middle.
             const float add = num("brightness") / 255, slope = k >= 1 ? 1000.0f : k > 0 ? 1 / (1 - k) : 1 + k;
-            table([&](int, float v) { return (v + add - 0.5f) * slope + 0.5f; });
-        } else if (g != 1.0f || k != 0.0f)
+            constexpr float mid = 127.0f / 255;
+            table([&](int, float v) { return k > 0 ? (v + add - mid) * slope + mid : (v - mid) * slope + mid + add; });
+        } else if (g != 1.0f || k != 0.0f) {
+            // Contrast lifts one side of the middle and lowers the other by 25 levels at most; brightness then slides the
+            // curve along the other diagonal, so black and white stay where they are.
+            const std::array<std::pair<float, float>, 4> bend{{{0, 0}, {63, 63 - 25 * k}, {191, 191 + 25 * k}, {255, 255}}};
+            const float b = num("brightness") / 150, ab = std::fabs(b);
+            std::array<float, 1025> in{}, out{};
+            for (int i = 0; i <= 1024; ++i) {
+                const float v = static_cast<float>(i) / 1024;
+                const float lift = b * v * (1 - v) * 0.5f * (ab * (1.65f * std::pow(v, 0.35f) - std::pow(v, 10.0f)) + (1 - ab) * (1.96f * std::pow(v, 0.4f) + std::pow(v, 4.0f)) + std::pow(v, 1.25f));
+                in[static_cast<size_t>(i)] = v - lift;
+                out[static_cast<size_t>(i)] = curveAt(bend, v * 255) / 255 + lift;
+            }
             table([&](int, float v) {
-                v = std::pow(v, g);
-                return k >= 0 ? v + (v * v * (3 - 2 * v) - v) * k * 1.4f : 0.5f + (v - 0.5f) * (1 + k);
+                const auto at = std::ranges::upper_bound(in, v);
+                if (at == in.begin()) return out.front();
+                if (at == in.end()) return out.back();
+                const auto n = static_cast<size_t>(at - in.begin());
+                return out[n - 1] + (out[n] - out[n - 1]) * (v - in[n - 1]) / std::max(1e-6f, in[n] - in[n - 1]);
             });
+        }
     } else if (a.type == "levels") {
         struct Level { float lo, hi, g, o0, o1; };
         const auto read = [&](const std::string& of) {
@@ -140,8 +198,8 @@ Adjuster::Adjuster(const Adjustment& a) {
         const float k = std::exp2(num("exposure")), o = num("offset"), g = 1 / num("gamma");
         table([&](int, float v) { return std::pow(std::max(0.0f, std::pow(v, 2.2f) * k + o), g / 2.2f); });
     } else if (a.type == "balance") {
-        const float d[3] = {num("red"), num("green"), num("blue")};
-        table([&](int c, float v) { return v + d[c] / 100 * 0.4f * (1 - (2 * v - 1) * (2 * v - 1)); });
+        for (const std::string part : {"shadows.", "", "highlights."}) for (const char* c : {"red", "green", "blue"}) m_more.push_back(num(part + c) / 100);
+        if (std::ranges::any_of(m_more, [](float v) { return v != 0; })) { m_way = Way::Balance; m_n = {num("luminosity")}; }
     } else if (a.type == "invert") {
         table([](int, float v) { return 1 - v; });
     } else if (a.type == "posterize") {
@@ -149,27 +207,57 @@ Adjuster::Adjuster(const Adjustment& a) {
         const float n = std::round(num("levels"));
         // The table is made on whole 8-bit values so a step falls where the document's own values fall.
         for (auto& t : m_table)
-            for (int i = 0; i <= 1024; ++i) t[static_cast<size_t>(i)] = std::min(n - 1, std::floor(std::round(static_cast<float>(i) * 255 / 1024) / 255 * n)) / (n - 1);
+            for (int i = 0; i <= 1024; ++i) t[static_cast<size_t>(i)] = std::min(n - 1, std::floor(std::round(static_cast<float>(i) * 255 / 1024) / 256 * n)) / (n - 1);
     } else if (a.type == "vibrance") {
         m_way = Way::Vibrance;
         m_n = {num("vibrance") / 100, num("saturation") / 100};
     } else if (a.type == "hue") {
         m_way = Way::Hue;
-        m_n = {num("hue"), num("saturation") / 100, num("lightness") / 100, num("colorize")};
+        m_n = {num("hue") / 360, num("saturation") / 100, num("lightness") / 100, num("colorize")};
+        if (m_n[3] < 0.5f)
+            for (const char* name : kHues) {
+                const std::string k = std::string(name) + ".";
+                const Range r{num(k + "from") / 360, num(k + "solid") / 360, num(k + "until") / 360, num(k + "to") / 360, num(k + "hue") / 360, num(k + "saturation") / 100, num(k + "lightness") / 100};
+                if (r.hue != 0 || r.saturation != 0 || r.lightness != 0) { m_ranges.push_back(r); m_way = Way::HueRanges; }
+            }
     } else if (a.type == "bw") {
         m_way = Way::BlackWhite;
-        m_n = {num("reds") / 100, num("yellows") / 100, num("greens") / 100, num("cyans") / 100, num("blues") / 100, num("magentas") / 100};
+        m_n = {num("reds") / 100, num("yellows") / 100, num("greens") / 100, num("cyans") / 100, num("blues") / 100, num("magentas") / 100, num("tint")};
+        m_a = unit(a.light);
     } else if (a.type == "filter") {
         m_way = Way::Filter;
-        m_n = {num("density") / 100};
+        m_n = {num("density") / 100, num("luminosity")};
         m_a = unit(a.light);
     } else if (a.type == "threshold") {
         m_way = Way::Threshold;
         m_n = {(num("level") - 0.5f) / 255};
     } else if (a.type == "gradientMap") {
+        const bool turned = num("reverse") >= 0.5f;
         m_way = Way::Map;
-        m_a = unit(a.dark);
-        m_b = unit(a.light);
+        m_a = unit(turned ? a.light : a.dark);
+        m_b = unit(turned ? a.dark : a.light);
+        if (a.ramp.size() > 1) {
+            m_way = Way::Ramp;
+            m_more.resize(1025 * 3);
+            for (size_t i = 0; i <= 1024; ++i) {
+                const float at = static_cast<float>(turned ? 1024 - i : i) / 1024;
+                size_t k = 1;
+                while (k + 1 < a.ramp.size() && a.ramp[k].first < at) ++k;
+                const float t = clamp01((at - a.ramp[k - 1].first) / std::max(1e-5f, a.ramp[k].first - a.ramp[k - 1].first));
+                const auto one = unit(a.ramp[k - 1].second), two = unit(a.ramp[k].second);
+                for (size_t c = 0; c < 3; ++c) m_more[i * 3 + c] = one[c] + (two[c] - one[c]) * t;
+            }
+        }
+    } else if (a.type == "mixer") {
+        m_way = Way::Mixer;
+        const bool mono = num("mono") >= 0.5f;
+        for (const char* to : {"red.", "green.", "blue."}) for (const char* from : {"red", "green", "blue", "constant"}) m_more.push_back(num((mono ? std::string("grey.") : std::string(to)) + from) / 100);
+    } else if (a.type == "selective") {
+        m_n = {num("absolute")};
+        for (const char* k : kInks) for (const char* ink : {".cyan", ".magenta", ".yellow", ".black"}) m_more.push_back(num(std::string(k) + ink) / 100);
+        if (std::ranges::any_of(m_more, [](float v) { return v != 0; })) m_way = Way::Selective;
+    } else if (a.type == "lookup") {
+        if (a.cube && a.cube->size > 1 && a.cube->rgb.size() == static_cast<size_t>(a.cube->size) * a.cube->size * a.cube->size * 3) { m_way = Way::Cube; m_cube = a.cube; }
     }
 }
 
@@ -204,24 +292,15 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
             b = clamp01(y + (b - y) * k);
             return;
         }
-        case Way::Hue: {
-            Hsl c = toHsl(r, g, b);
-            if (m_n[3] >= 0.5f) {
-                c.h = std::fmod(m_n[0] + 360, 360.0f);
-                c.s = clamp01(0.25f + m_n[1] / 1.34f);
-            } else {
-                c.h = std::fmod(c.h + m_n[0] + 360, 360.0f);
-                c.s = clamp01(m_n[1] > 0 ? c.s / std::max(0.01f, 1 - m_n[1]) : c.s * (1 + m_n[1]));
-            }
-            c.l = clamp01(m_n[2] > 0 ? c.l + (1 - c.l) * m_n[2] : c.l * (1 + m_n[2]));
-            fromHsl(c, r, g, b);
-            return;
-        }
+        case Way::Hue:
+        case Way::HueRanges: hue(r, g, b); return;
         case Way::BlackWhite: {
             const float hi = std::max({r, g, b}), lo = std::min({r, g, b}), mid = r + g + b - hi - lo;
             const float one = hi == r ? m_n[0] : hi == g ? m_n[2] : m_n[4];
             const float two = lo == b ? m_n[1] : lo == r ? m_n[3] : m_n[5];
-            r = g = b = clamp01(lo + (hi - mid) * one + (mid - lo) * two);
+            const float y = clamp01(lo + (hi - mid) * one + (mid - lo) * two);
+            r = g = b = y;
+            if (m_n[6] >= 0.5f) { r = m_a[0]; g = m_a[1]; b = m_a[2]; brighten(r, g, b, y); }
             return;
         }
         case Way::Filter: {
@@ -229,10 +308,7 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
             r *= 1 - k + k * m_a[0];
             g *= 1 - k + k * m_a[1];
             b *= 1 - k + k * m_a[2];
-            const float back = y - grey(r, g, b);
-            r = clamp01(r + back);
-            g = clamp01(g + back);
-            b = clamp01(b + back);
+            if (m_n[1] >= 0.5f) brighten(r, g, b, y);
             return;
         }
         case Way::Threshold: r = g = b = grey(r, g, b) >= m_n[0] ? 1.0f : 0.0f; return;
@@ -243,7 +319,185 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
             b = m_a[2] + (m_b[2] - m_a[2]) * v;
             return;
         }
+        case Way::Ramp: {
+            const float at = clamp01(grey(r, g, b)) * 1024;
+            const auto i = std::min<size_t>(1023, static_cast<size_t>(at));
+            const float t = at - static_cast<float>(i);
+            const float* p = m_more.data() + i * 3;
+            r = p[0] + (p[3] - p[0]) * t;
+            g = p[1] + (p[4] - p[1]) * t;
+            b = p[2] + (p[5] - p[2]) * t;
+            return;
+        }
+        case Way::Balance: {
+            // How much of a tone a pixel is follows its lightness; each tone pulls the channels its own way.
+            const float l = (std::max({r, g, b}) + std::min({r, g, b})) / 2, was = grey(r, g, b);
+            const float low = clamp01((l - 0.333f) / -0.25f + 0.5f) * 0.7f, high = clamp01((l + 0.333f - 1) / 0.25f + 0.5f) * 0.7f, mid = clamp01((l - 0.333f) / 0.25f + 0.5f) * clamp01((l + 0.333f - 1) / -0.25f + 0.5f) * 0.7f;
+            float* const c[3] = {&r, &g, &b};
+            for (size_t i = 0; i < 3; ++i) *c[i] = clamp01(*c[i] + m_more[i] * low + m_more[3 + i] * mid + m_more[6 + i] * high);
+            if (m_n[0] >= 0.5f) brighten(r, g, b, was);
+            return;
+        }
+        case Way::Mixer: {
+            const float in[3] = {r, g, b};
+            const auto row = [&](size_t i) { return clamp01(in[0] * m_more[i] + in[1] * m_more[i + 1] + in[2] * m_more[i + 2] + m_more[i + 3]); };
+            r = row(0);
+            g = row(4);
+            b = row(8);
+            return;
+        }
+        case Way::Selective: selective(r, g, b); return;
+        case Way::Cube: m_cube->apply(r, g, b); return;
     }
+}
+
+void Adjuster::hue(float& r, float& g, float& b) const noexcept {
+    const auto lighter = [](float v, float by) { return clamp01(by > 0 ? v + (1 - v) * by : v * (1 + by)); };
+    const auto stronger = [](float s, float by) { return clamp01(by > 0 ? s / (1.01f - by) : s * (1 + by)); };
+    if (m_n[3] >= 0.5f) {
+        Hsl c = toHsl(r, g, b);
+        c.h = std::fmod(m_n[0] + 1, 1.0f) * 360;
+        c.s = clamp01(m_n[1]);
+        c.l = lighter(c.l, m_n[2]);
+        fromHsl(c, r, g, b);
+        return;
+    }
+    r = lighter(r, m_n[2]);
+    g = lighter(g, m_n[2]);
+    b = lighter(b, m_n[2]);
+    Hsl c = toHsl(r, g, b);
+    float turn = m_n[0], more = 0, light = 0;
+    const float at = c.h / 360;
+    const auto on = [](float v) { return v - std::floor(v); };
+    for (const Range& k : m_ranges) {
+        const float h = on(at - k.from), up = on(k.solid - k.from), down = on(k.until - k.from), end = on(k.to - k.from);
+        const float in = h < up ? h / std::max(1e-6f, up) : h <= down ? 1.0f : h <= end ? (end - h) / std::max(1e-6f, end - down) : 0.0f;
+        turn += k.hue * in;
+        light = std::clamp(light + k.lightness * in, -1.0f, 1.0f);
+        const float s = k.saturation, add = s > 0 ? s * (1 - std::pow(1 - in, 1.5f / (1.05f - s * s * s * s))) : s * in;
+        // Two ranges over each other add up as how many times more, so half and half again make two thirds.
+        const auto times = [](float v) { return v > 0 ? v / std::max(1e-4f, 1 - v) : v; };
+        const float sum = times(more) + times(add);
+        more = sum > 0 ? sum / (1 + sum) : std::max(-1.0f, sum);
+    }
+    if (light != 0) {
+        // A range's own lightness keeps to its colours: grey has none to change.
+        const float hi = std::max({r, g, b}), lo = std::min({r, g, b}), s = hi > 0 ? (hi - lo) / hi : 0;
+        float v = hi, t = s;
+        if (light > 0) t = s * (1 - light);
+        else {
+            const float d = 1 / (s + 1e-3f);
+            v = clamp01(hi * (1 + light * s));
+            t = clamp01(1 + (d - 1) / (std::fabs(light) - d + 1e-3f));
+        }
+        const float k = hi > lo ? t / std::max(1e-6f, s) : 0, m = v / std::max(1e-6f, hi);
+        r = v - (hi - r) * k * m;
+        g = v - (hi - g) * k * m;
+        b = v - (hi - b) * k * m;
+        c = toHsl(clamp01(r), clamp01(g), clamp01(b));
+    }
+    c.h = on(c.h / 360 + turn) * 360;
+    c.s = stronger(stronger(c.s, m_n[1]), more);
+    fromHsl(c, r, g, b);
+}
+
+// Each range is the part of a colour that stands out of its neighbours; what is asked of its inks is done to that part,
+// of what there is of the ink (relative) or as it is (absolute).
+void Adjuster::selective(float& r, float& g, float& b) const noexcept {
+    const float hi = std::max({r, g, b}), lo = std::min({r, g, b}), mid = r + g + b - hi - lo;
+    const float in[3] = {r, g, b};
+    const float part[9] = {hi == r ? hi - mid : 0, lo == b ? mid - lo : 0, hi == g ? hi - mid : 0, lo == r ? mid - lo : 0, hi == b ? hi - mid : 0, lo == g ? mid - lo : 0,
+                           std::max(0.0f, lo - 0.5f) * 2, 1 - std::fabs(hi - 0.5f) - std::fabs(lo - 0.5f), std::max(0.0f, 0.5f - hi) * 2};
+    float add[3] = {};
+    for (size_t k = 0; k < 9; ++k) {
+        if (part[k] <= 0) continue;
+        const float black = m_more[k * 4 + 3];
+        for (size_t c = 0; c < 3; ++c) {
+            const float ink = m_more[k * 4 + c], by = (-1 - ink) * black - ink;
+            add[c] += std::clamp(m_n[0] >= 0.5f ? by : by * (1 - in[c]), -in[c], 1 - in[c]) * part[k];
+        }
+    }
+    r = clamp01(r + add[0]);
+    g = clamp01(g + add[1]);
+    b = clamp01(b + add[2]);
+}
+
+// ---------------------------------------------------------------- tables
+void Cube::apply(float& r, float& g, float& b) const noexcept {
+    const float in[3] = {r, g, b};
+    size_t at[3];
+    float t[3];
+    for (size_t c = 0; c < 3; ++c) {
+        const float v = clamp01((in[c] - low[c]) / std::max(1e-6f, high[c] - low[c])) * static_cast<float>(size - 1);
+        at[c] = std::min(static_cast<size_t>(size - 2), static_cast<size_t>(v));
+        t[c] = v - static_cast<float>(at[c]);
+    }
+    const size_t step[3] = {3, static_cast<size_t>(size) * 3, static_cast<size_t>(size) * size * 3};
+    // From the nearest corner to the farthest, along the channel that has gone the farthest first.
+    std::array<size_t, 3> order{0, 1, 2};
+    std::ranges::sort(order, [&](size_t x, size_t y) { return t[x] > t[y]; });
+    const float* p = rgb.data() + at[0] * step[0] + at[1] * step[1] + at[2] * step[2];
+    float out[3];
+    for (size_t c = 0; c < 3; ++c) out[c] = p[c] * (1 - t[order[0]]);
+    for (size_t k = 0; k < 3; ++k) {
+        p += step[order[k]];
+        const float w = t[order[k]] - (k < 2 ? t[order[k + 1]] : 0);
+        for (size_t c = 0; c < 3; ++c) out[c] += p[c] * w;
+    }
+    r = clamp01(out[0]);
+    g = clamp01(out[1]);
+    b = clamp01(out[2]);
+}
+
+std::optional<Cube> cubeFromText(std::string_view text) {
+    Cube c;
+    std::string line;
+    const auto numbers = [&](size_t from, std::array<float, 3>& v) {
+        const char* p = line.c_str() + from;
+        for (float& x : v) {
+            char* end = nullptr;
+            x = std::strtof(p, &end);
+            if (end == p || !std::isfinite(x)) return false;
+            p = end;
+        }
+        return true;
+    };
+    size_t want = 0;
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find_first_of("\r\n", at), text.size());
+        line.assign(text.substr(at, end - at));
+        at = end + 1;
+        const size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#') continue;
+        line.erase(0, first);
+        std::array<float, 3> v{};
+        if (line.starts_with("TITLE")) {
+            const size_t a = line.find('"'), b = line.rfind('"');
+            if (a != std::string::npos && b > a) c.name = line.substr(a + 1, std::min<size_t>(200, b - a - 1));
+        } else if (line.starts_with("LUT_3D_SIZE")) {
+            c.size = std::atoi(line.c_str() + 11);
+            if (c.size < 2 || c.size > 129) return std::nullopt;
+            want = static_cast<size_t>(c.size) * c.size * c.size * 3;
+            c.rgb.reserve(want);
+        } else if (line.starts_with("DOMAIN_MIN")) { if (!numbers(10, c.low)) return std::nullopt; }
+        else if (line.starts_with("DOMAIN_MAX")) { if (!numbers(10, c.high)) return std::nullopt; }
+        else if (line.starts_with("LUT_1D_SIZE")) return std::nullopt;
+        else if (std::isdigit(static_cast<unsigned char>(line[0])) || line[0] == '-' || line[0] == '+' || line[0] == '.') {
+            if (!numbers(0, v) || c.rgb.size() >= want) return std::nullopt;
+            c.rgb.insert(c.rgb.end(), v.begin(), v.end());
+        }
+    }
+    if (!want || c.rgb.size() != want) return std::nullopt;
+    return c;
+}
+std::string cubeToText(const Cube& c) {
+    std::string s = "TITLE \"" + c.name + "\"\nLUT_3D_SIZE " + std::to_string(c.size) + "\n";
+    char b[96];
+    const auto three = [&](const char* before, const float* v) { std::snprintf(b, sizeof b, "%s%.6f %.6f %.6f\n", before, static_cast<double>(v[0]), static_cast<double>(v[1]), static_cast<double>(v[2])); s += b; };
+    three("DOMAIN_MIN ", c.low.data());
+    three("DOMAIN_MAX ", c.high.data());
+    for (size_t i = 0; i + 2 < c.rgb.size(); i += 3) three("", c.rgb.data() + i);
+    return s;
 }
 
 void Adjuster::apply(std::span<uint8_t> rgba) const noexcept {

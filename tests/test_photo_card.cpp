@@ -74,14 +74,14 @@ std::vector<uint8_t> drawn(const Document& d, double zoom) {
     return out;
 }
 // The same document by the processor and by the card; says what differs.
-bool alike(const Document& d, const char* what, double zoom = 1, double some = 0) {
+bool alike(const Document& d, const char* what, double zoom = 1, double some = 0, bool byCard = true) {
     card::use(false);
     const auto plain = drawn(d, zoom);
     card::use(true);
     const long long before = card::done().flattened;
     const auto quick = drawn(d, zoom);
     const Apart a = apart(plain, quick);
-    const bool asked = card::done().flattened > before, same = a.part <= some;
+    const bool asked = card::done().flattened > before == byCard, same = a.part <= some;
     if (!asked || !same) std::printf("  %s: %s, at most %d apart, %.5f%% by more than one\n", what, asked ? "drawn by the card" : "NOT drawn by the card", a.most, a.part * 100);
     return asked && same;
 }
@@ -137,7 +137,9 @@ KTEST(photo_card_follows_the_tree) {
         for (size_t i = 0; i < t.values.size(); ++i) a.set(t.values[i].name, t.values[i].start + (t.values[i].max - t.values[i].start) * (i % 2 ? 0.2 : 0.35));
         if (t.id == "curves") a.points = {{0, 0}, {80, 40}, {180, 220}, {255, 255}};
         KCHECK(d.setAdjustment(d.active()->id, a).ok());
-        KCHECK(alike(d, std::string(t.id).c_str(), 1, t.id == "threshold" ? 0.0005 : 0));
+        // Those a table or a few numbers do not say are the processor's, and the card has to hand the picture back.
+        const bool whole = d.active()->adjuster->way() <= Adjuster::Way::Map;
+        KCHECK(alike(d, std::string(t.id).c_str(), 1, t.id == "threshold" ? 0.0005 : 0, whole));
     }
 }
 

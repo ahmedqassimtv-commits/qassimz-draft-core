@@ -62,6 +62,7 @@ public:
             const auto clips = nodes.subspan(i + 1, end - i - 1);
             i = end;
             if (!base.visible) continue;
+            if (base.knockout != Node::Knockout::None || !base.shapes) { fits = false; return; }
             if (!base.clipsBlendTogether && !base.adjust && base.paints.empty() && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, d);
             else layer(base, clips, d);
         }
@@ -214,6 +215,7 @@ private:
         const Reg after(*this);
         step(Copy, after.n, d);
         const auto way = static_cast<uint32_t>(n.adjust->way());
+        if (n.adjust->way() > Adjuster::Way::Map) { fits = false; return; }
         if (n.adjust->way() != Adjuster::Way::Nothing) {
             adjustments.push_back(steps.size() + 3);
             step(Adjust, after.n, 0, static_cast<uint32_t>(tables.size()), 0, 0, way);

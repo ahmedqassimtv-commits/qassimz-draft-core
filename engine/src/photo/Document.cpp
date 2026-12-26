@@ -76,7 +76,7 @@ void stampOf(const Layer& l, const Layer& from, std::vector<int64_t>& stamp, std
     raster(l.pixels);
     add(group ? l.x : 0); add(group ? l.y : 0);
     add(l.mask && l.mask->enabled);
-    if (l.mask) { raster(l.mask->grey); add(l.mask->x - (group ? 0 : from.x)); add(l.mask->y - (group ? 0 : from.y)); real(l.mask->density); }
+    if (l.mask) { raster(l.mask->grey); add(l.mask->x - (group ? 0 : from.x)); add(l.mask->y - (group ? 0 : from.y)); real(l.mask->density); real(l.mask->feather); }
     if (!group) return;
     for (const Layer& c : l.children) {
         add(c.visible); add(c.clipped); add(c.clipsTogether); add(static_cast<int>(c.blend)); real(c.opacity); real(c.fill);
@@ -110,7 +110,7 @@ ShapeReader shapeOf(const Layer& l, const Rect& needed) {
             if (!px || !px->readRow(r.x, r.y + y, r.w, row.data())) { std::fill_n(grey, r.w, uint8_t{0}); continue; }
             for (int x = 0; x < r.w; ++x) grey[x] = row[static_cast<size_t>(x) * 4 + 3];
             if (!mask) continue;
-            mask->grey->readRow(r.x - mask->x, r.y + y - mask->y, r.w, veil.data());
+            mask->seen()->readRow(r.x - mask->x, r.y + y - mask->y, r.w, veil.data());
             for (int x = 0; x < r.w; ++x) grey[x] = static_cast<uint8_t>(static_cast<float>(grey[x]) * (1 - mask->density + mask->density * static_cast<float>(veil[static_cast<size_t>(x)]) / 255) + 0.5f);
         }
     };
@@ -136,6 +136,16 @@ int reachOf(const Layer& l) { return hasEffects(l) ? static_cast<int>(std::ceil(
 
 } // namespace
 
+const Raster* LayerMask::seen() const {
+    if (feather <= 0 || !grey) return grey.get();
+    if (!soft || softOf != grey || softBy != feather) {
+        soft = std::make_shared<const Raster>(feathered(*grey, feather));
+        softOf = grey;
+        softBy = feather;
+    }
+    return soft.get();
+}
+
 std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
     std::vector<Node> out;
     out.reserve(layers.size());
@@ -144,15 +154,19 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
         n.group = l.kind == Kind::Group;
         n.raster = l.pixels.get();
         n.at = {halved(l.x, level), halved(l.y, level), 0, 0};
+        if (!l.shapes && l.pixels && hasEffects(l)) { const Rect r = l.pixels->inked(); n.at.w = halved(r.right(), level); n.at.h = halved(r.bottom(), level); }  // its rectangle is its shape then
         n.adjust = l.kind == Kind::Adjustment ? l.adjuster.get() : nullptr;
         n.visible = l.visible;
         n.clipped = l.clipped;
         n.clipsBlendTogether = l.clipsTogether;
+        n.knockout = l.knockout;
+        n.shapes = l.shapes;
+        n.background = l.background;
         n.opacity = l.opacity;
         n.fill = l.fill;
         n.blend = l.blend;
         if (l.mask) {
-            n.mask.raster = l.mask->grey.get();
+            n.mask.raster = l.mask->seen();
             n.mask.at = {halved(l.mask->x, level), halved(l.mask->y, level), 0, 0};
             n.mask.outside = l.mask->grey->outside();
             n.mask.density = l.mask->density;
@@ -1594,6 +1608,7 @@ std::vector<Layer*> Document::chainTo(LayerId id) {
 void Document::touch(const Rect& changed) {
     if (changed.empty()) return;
     Rect r = changed;
+    if (const Layer* a = active(); a && a->mask && m_now.onMask && a->mask->feather > 0) r = grownBy(r, 3 * static_cast<int>(std::ceil(a->mask->feather)) + 1);
     if (!m_now.selected.empty())
         for (const Layer* l : chainTo(m_now.selected.back())) {
             if (!hasEffects(*l)) continue;

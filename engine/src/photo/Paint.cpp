@@ -396,4 +396,64 @@ Raster softened(const Raster& grey8, const Rect& within, float radius) {
     return out;
 }
 
+Raster feathered(const Raster& grey, float by) {
+    const Rect inked = grey.inked();
+    if (by <= 0 || inked.empty()) return grey;
+    const int reach = static_cast<int>(std::ceil(by)), pad = 3 * reach, w = inked.w + 2 * pad, h = inked.h + 2 * pad;
+    // A mean over whole pixels is a little wider than it says, so its half is found for which three of them spread by `by`.
+    double low = 0.5, high = reach;
+    const auto spread = [&](double half) {
+        double all = 0, sum = 0;
+        for (int c = -reach - 1; c <= reach + 1; ++c) { const double o = std::max(0.0, std::min(c + 0.5, half) - std::max(c - 0.5, -half)); all += o; sum += o * c * c; }
+        return 3 * sum / all;
+    };
+    const double want = static_cast<double>(by) * by;
+    if (spread(low) < want) for (int i = 0; i < 40; ++i) { const double mid = (low + high) / 2; (spread(mid) < want ? low : high) = mid; }
+    else high = low;
+    const double half = high;
+    const float outside = grey.outside();
+    std::vector<float> px(static_cast<size_t>(w) * h), other(px.size());
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(inked.h), 16, [&](size_t from, size_t to) {
+        std::vector<uint8_t> row(static_cast<size_t>(inked.w));
+        for (size_t y = from; y < to; ++y) {
+            grey.readRow(inked.x, inked.y + static_cast<int>(y), inked.w, row.data());
+            float* o = px.data() + (y + static_cast<size_t>(pad)) * w + pad;
+            for (size_t x = 0; x < row.size(); ++x) o[x] = row[x] - outside;
+        }
+    });
+    // Three means along the rows, then the same along the columns by turning the picture over.
+    const auto along = [&](const std::vector<float>& in, std::vector<float>& turned, int width, int height) {
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(height), 16, [&](size_t from, size_t to) {
+            std::vector<double> sum(static_cast<size_t>(width) + 1), line(static_cast<size_t>(width));
+            for (size_t y = from; y < to; ++y) {
+                const float* r = in.data() + y * static_cast<size_t>(width);
+                std::copy_n(r, width, line.begin());
+                for (int pass = 0; pass < 3; ++pass) {
+                    for (size_t x = 0; x < line.size(); ++x) sum[x + 1] = sum[x] + line[x];
+                    const auto upTo = [&](double at) {
+                        at = std::clamp(at, 0.0, static_cast<double>(width));
+                        const auto c = std::min(static_cast<size_t>(at), line.size() - 1);
+                        return sum[c] + (at - static_cast<double>(c)) * (sum[c + 1] - sum[c]);
+                    };
+                    std::vector<double> next(line.size());
+                    for (size_t x = 0; x < line.size(); ++x) { const double c = static_cast<double>(x) + 0.5; next[x] = (upTo(c + half) - upTo(c - half)) / (2 * half); }
+                    line.swap(next);
+                }
+                for (size_t x = 0; x < line.size(); ++x) turned[x * static_cast<size_t>(height) + y] = static_cast<float>(line[x]);
+            }
+        });
+    };
+    along(px, other, w, h);
+    along(other, px, h, w);
+    Raster out(1, grey.outside());
+    std::vector<uint8_t> bytes(static_cast<size_t>(w) * 64);
+    for (int y = 0; y < h; y += 64) {
+        const int n = std::min(64, h - y);
+        for (size_t i = 0, all = static_cast<size_t>(w) * n; i < all; ++i) bytes[i] = static_cast<uint8_t>(std::clamp(px[static_cast<size_t>(y) * w + i] + outside, 0.0f, 255.0f) + 0.5f);
+        out.write({inked.x - pad, inked.y - pad + y, w, n}, bytes.data());
+    }
+    out.prune();
+    return out;
+}
+
 } // namespace qd::photo

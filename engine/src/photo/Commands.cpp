@@ -87,11 +87,15 @@ Result<void> setLayer(Document& d, const Args& a) {
             if (a.has("open")) l.open = a.flag("open");
             if (a.has("opacity")) l.opacity = std::clamp(a.f("opacity"), 0.0f, 1.0f);
             if (a.has("fill")) l.fill = std::clamp(a.f("fill"), 0.0f, 1.0f);
+            if (a.has("knockout")) l.knockout = a.text("knockout") == "deep" ? Node::Knockout::Deep : a.text("knockout") == "shallow" ? Node::Knockout::Shallow : Node::Knockout::None;
+            if (a.has("clipsTogether")) l.clipsTogether = a.flag("clipsTogether");
+            if (a.has("shapes")) l.shapes = a.flag("shapes");
             if (a.has("blend") && (mode != Blend::PassThrough || l.kind == Kind::Group)) l.blend = mode;
             if (l.mask) {
                 if (a.has("maskEnabled")) l.mask->enabled = a.flag("maskEnabled");
                 if (a.has("maskLinked")) l.mask->linked = a.flag("maskLinked");
                 if (a.has("maskDensity")) l.mask->density = std::clamp(a.f("maskDensity"), 0.0f, 1.0f);
+                if (a.has("maskFeather")) l.mask->feather = std::clamp(a.f("maskFeather"), 0.0f, 1000.0f);
             }
         });
         if (!r) return r;
@@ -440,7 +444,7 @@ const std::vector<Command>& table() {
 std::string labelFor(const Command& c, const Args& a) {
     if (a.has("label") && !a.text("label").empty()) return a.text("label");
     if (c.info.name == "layer.set") {
-        constexpr std::pair<const char*, const char*> what[] = {{"opacity", "Opacity Change"}, {"fill", "Fill Opacity Change"}, {"blend", "Blending Change"}, {"visible", "Layer Visibility"}, {"name", "Name Change"}, {"clipped", "Clipping Mask"}, {"locked", "Lock Layer"}, {"lockAlpha", "Lock Transparency"}, {"maskEnabled", "Layer Mask Visibility"}, {"maskDensity", "Mask Density"}};
+        constexpr std::pair<const char*, const char*> what[] = {{"opacity", "Opacity Change"}, {"fill", "Fill Opacity Change"}, {"blend", "Blending Change"}, {"visible", "Layer Visibility"}, {"name", "Name Change"}, {"clipped", "Clipping Mask"}, {"locked", "Lock Layer"}, {"lockAlpha", "Lock Transparency"}, {"maskEnabled", "Layer Mask Visibility"}, {"maskDensity", "Mask Density"}, {"maskFeather", "Mask Feather"}, {"knockout", "Blending Options"}, {"clipsTogether", "Blending Options"}, {"shapes", "Blending Options"}};
         for (const auto& [key, label] : what)
             if (a.has(key)) return label;
     }
@@ -539,6 +543,9 @@ Json settings(const Layer& l, bool whole) {
     j["visible"] = Json(l.visible); j["locked"] = Json(l.locked); j["lockAlpha"] = Json(l.lockAlpha);
     j["clipped"] = Json(l.clipped); j["open"] = Json(l.open);
     if (!l.clipsTogether) j["clipsTogether"] = Json(false);
+    if (!l.shapes) j["shapes"] = Json(false);
+    if (l.background) j["background"] = Json(true);
+    if (l.knockout != Node::Knockout::None) j["knockout"] = Json(l.knockout == Node::Knockout::Deep ? "deep" : "shallow");
     j["opacity"] = Json(l.opacity); j["fill"] = Json(l.fill); j["blend"] = Json(std::string(blendPsdKey(l.blend)));
     if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust);
     if (l.kind == Kind::Text) j["text"] = textJson(l.text);
@@ -546,7 +553,7 @@ Json settings(const Layer& l, bool whole) {
     if (l.effects) j["effects"] = effectsJson(*l.effects);
     if (l.mask) {
         Json m = Json::object();
-        m["enabled"] = Json(l.mask->enabled); m["linked"] = Json(l.mask->linked); m["density"] = Json(l.mask->density);
+        m["enabled"] = Json(l.mask->enabled); m["linked"] = Json(l.mask->linked); m["density"] = Json(l.mask->density); m["feather"] = Json(l.mask->feather);
         j["mask"] = std::move(m);
     }
     return j;
@@ -559,6 +566,9 @@ void readSettings(const Json& j, Layer& l) {
     l.visible = a.flag("visible", true); l.locked = a.flag("locked"); l.lockAlpha = a.flag("lockAlpha");
     l.clipped = a.flag("clipped"); l.open = a.flag("open", true);
     l.clipsTogether = a.flag("clipsTogether", true);
+    l.shapes = a.flag("shapes", true);
+    l.background = a.flag("background");
+    l.knockout = a.text("knockout") == "deep" ? Node::Knockout::Deep : a.text("knockout") == "shallow" ? Node::Knockout::Shallow : Node::Knockout::None;
     l.opacity = std::clamp(a.f("opacity", 1), 0.0f, 1.0f); l.fill = std::clamp(a.f("fill", 1), 0.0f, 1.0f);
     l.blend = blendFromPsdKey(a.text("blend"));
     if (l.blend == Blend::PassThrough && l.kind != Kind::Group) l.blend = Blend::Normal;
@@ -753,6 +763,7 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
                 mask.x = k.i("x"); mask.y = k.i("y");
                 mask.enabled = k.flag("enabled", true); mask.linked = k.flag("linked", true);
                 mask.density = std::clamp(k.f("density", 1), 0.0f, 1.0f);
+                mask.feather = std::clamp(k.f("feather", 0), 0.0f, 1000.0f);
                 if (mask.grey) l.mask = std::move(mask);
             }
             if (e.at("at").isArray() && e.at("at").asArray().size() == 6) {

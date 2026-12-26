@@ -44,7 +44,12 @@ struct Layer {
         Rows rows;                  // for save(), instead of `grey`
         uint8_t outside = 0;
         bool present = false, enabled = true, linked = true;
+        float density = 1, feather = 0;              // of the painted mask
+        float outlineDensity = 1, outlineFeather = 0;  // of the layer's outline as a mask
     } mask;
+    enum class Knockout : uint8_t { None, Shallow, Deep } knockout = Knockout::None;
+    bool shapes = true;      // its transparency shapes what is clipped to it and its effects ("tsly")
+    bool background = false; // the document's Background
     // Blocks kept as the file holds them, for whoever understands them: "SoCo" (a solid colour), "GdFl" and
     // "PtFl" (a gradient, a pattern), "vmsk" / "vsms" (an
     // outline), "vstk" and "vscg" (a shape's stroke and its paint), "lfx2", "lmfx" and "lfxs" (layer effects: one of a

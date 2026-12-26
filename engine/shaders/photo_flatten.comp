@@ -99,8 +99,30 @@ float dither() {
     return float((h ^ (h >> 16)) & 0xffffu) / 65536.0;
 }
 
+// Row::put: where fill weakens the colour, the change it makes is what fill had scaled down already.
+vec4 put(uint m, uint rule, vec4 d, vec4 s, float fill, float shown) {
+    float a = s.a * fill * shown;
+    if (rule == 0u || fill >= 1.0 || m == 18u) {
+        if (rule != 0u && fill < 1.0) { s.rgb = weaken(rule, s.rgb, fill); a = s.a * shown; }
+        if (m == 1u) a = a > dither() ? 1.0 : 0.0;
+        return over(m, d, s.rgb, a);
+    }
+    if (fill <= 0.0 || a <= 0.0) return d;
+    if (d.a > 0.0) s.rgb += (d.rgb + (mixed(m, d.rgb, weaken(rule, s.rgb, fill)) - d.rgb) / fill - s.rgb) * d.a;
+    d = over(0u, d, s.rgb, a);
+    return vec4(clamp(d.rgb, 0.0, 1.0), d.a);
+}
+
 // ---- adjustments: engine/src/photo/Adjust.cpp
-float grey(vec3 c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
+float grey(vec3 c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
+vec3 lighter(vec3 v, float by) { return clamp(by > 0.0 ? v + (1.0 - v) * by : v * (1.0 + by), 0.0, 1.0); }
+vec3 brighten(vec3 c, float to) {
+    c += to - grey(c);
+    float y = grey(c), lo = least(c), hi = most(c);
+    if (lo < 0.0) c = y + (c - y) * (y / max(1e-6, y - lo));
+    if (hi > 1.0) c = y + (c - y) * ((1.0 - y) / max(1e-6, hi - y));
+    return clamp(c, 0.0, 1.0);
+}
 float look(uint t, float v) {
     float at = clamp(v, 0.0, 1.0) * 1024.0;
     uint i = uint(at);
@@ -116,15 +138,15 @@ vec3 adjusted(uint way, uint t, vec3 c) {
             return clamp(y + (c - y) * k, 0.0, 1.0);
         }
         case 3u: {
+            if (F(t + 3u) < 0.5) c = lighter(c, F(t + 2u));
             float hi = most(c), lo = least(c), l = (hi + lo) / 2.0, d = hi - lo, h = 0.0, s = 0.0;
             if (d > 0.0) {
                 s = min(1.0, d / max(1e-6, 1.0 - abs(2.0 * l - 1.0)));
                 h = 60.0 * (hi == c.r ? mod((c.g - c.b) / d + 6.0, 6.0) : hi == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0);
             }
-            float n0 = F(t), n1 = F(t + 1u), n2 = F(t + 2u);
-            if (F(t + 3u) >= 0.5) { h = mod(n0 + 360.0, 360.0); s = clamp(0.25 + n1 / 1.34, 0.0, 1.0); }
-            else { h = mod(h + n0 + 360.0, 360.0); s = clamp(n1 > 0.0 ? s / max(0.01, 1.0 - n1) : s * (1.0 + n1), 0.0, 1.0); }
-            l = clamp(n2 > 0.0 ? l + (1.0 - l) * n2 : l * (1.0 + n2), 0.0, 1.0);
+            float n0 = F(t), n1 = F(t + 1u);
+            if (F(t + 3u) >= 0.5) { h = mod(n0 + 1.0, 1.0) * 360.0; s = clamp(n1, 0.0, 1.0); l = lighter(vec3(l), F(t + 2u)).x; }
+            else { h = fract(h / 360.0 + n0) * 360.0; s = clamp(n1 > 0.0 ? s / (1.01 - n1) : s * (1.0 + n1), 0.0, 1.0); }
             float chroma = (1.0 - abs(2.0 * l - 1.0)) * s, k = h / 60.0, x = chroma * (1.0 - abs(mod(k, 2.0) - 1.0)), m = l - chroma / 2.0;
             int side = int(k) % 6;
             vec3 v = side == 0 ? vec3(chroma, x, 0) : side == 1 ? vec3(x, chroma, 0) : side == 2 ? vec3(0, chroma, x) : side == 3 ? vec3(0, x, chroma) : side == 4 ? vec3(x, 0, chroma) : vec3(chroma, 0, x);
@@ -133,12 +155,13 @@ vec3 adjusted(uint way, uint t, vec3 c) {
         case 4u: {
             float hi = most(c), lo = least(c), mid = c.r + c.g + c.b - hi - lo;
             float one = hi == c.r ? F(t) : hi == c.g ? F(t + 2u) : F(t + 4u), two = lo == c.b ? F(t + 1u) : lo == c.r ? F(t + 3u) : F(t + 5u);
-            return vec3(clamp(lo + (hi - mid) * one + (mid - lo) * two, 0.0, 1.0));
+            float y = clamp(lo + (hi - mid) * one + (mid - lo) * two, 0.0, 1.0);
+            return F(t + 6u) >= 0.5 ? brighten(vec3(F(t + 8u), F(t + 9u), F(t + 10u)), y) : vec3(y);
         }
         case 5u: {
             float k = F(t), y = grey(c);
             c *= 1.0 - k + k * vec3(F(t + 8u), F(t + 9u), F(t + 10u));
-            return clamp(c + (y - grey(c)), 0.0, 1.0);
+            return F(t + 1u) >= 0.5 ? brighten(c, y) : c;
         }
         case 6u: return vec3(grey(c) >= F(t) ? 1.0 : 0.0);
         case 7u: {
@@ -168,17 +191,13 @@ void main() {
             case 6u: {  // a layer over what is below: opacity, fill
                 vec4 c = R[s];
                 if (c.a <= 0.0) break;
-                float a = c.a * F(at + 4u) * shown, fill = F(at + 5u);
-                if (rule == 0u) a *= fill; else if (fill < 1.0) c.rgb = weaken(rule, c.rgb, fill);
-                if (m == 1u) a = a > dither() ? 1.0 : 0.0;
-                R[d] = over(m, R[d], c.rgb, a);
+                R[d] = put(m, rule, R[d], c, F(at + 5u), F(at + 4u) * shown);
                 break;
             }
             case 7u: {  // the same as if it were solid
                 vec4 c = R[s];
                 if (c.a <= 0.0) break;
-                float fill = F(at + 5u);
-                R[d] = over(m, R[d], rule == 0u ? c.rgb : weaken(rule, c.rgb, fill), rule == 0u ? fill : 1.0);
+                R[d] = put(m, rule, R[d], vec4(c.rgb, 1), F(at + 5u), 1.0);
                 break;
             }
             case 8u: R[d] = fade(R[d], R[s], (extra != 0u ? R[from].a : 1.0) * F(at + 4u) * shown); break;

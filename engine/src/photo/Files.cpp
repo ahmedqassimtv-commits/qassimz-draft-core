@@ -114,8 +114,135 @@ struct Writer {
 };
 
 // False when the block says something our adjustment cannot.
+constexpr std::array<const char*, 6> kHueRanges{"reds.", "yellows.", "greens.", "cyans.", "blues.", "magentas."};
+constexpr std::array<const char*, 9> kInkRanges{"reds.", "yellows.", "greens.", "cyans.", "blues.", "magentas.", "whites.", "neutrals.", "blacks."};
 bool adjustFromPsd(const std::string& key, const std::vector<uint8_t>& data, Adjustment& a) {
     Bytes r{data};
+    const auto described = [&](size_t skip) {
+        if (data.size() <= skip) return Json();
+        auto j = psd::readDescriptor(std::span(data).subspan(skip));
+        return j ? std::move(*j) : Json();
+    };
+    const auto three = [](double x, double y, double z) { const auto v = [](double k) { return static_cast<uint8_t>(std::lround(std::clamp(k, 0.0, 255.0))); }; return std::array<uint8_t, 3>{v(x), v(y), v(z)}; };
+    if (key == "CgEd") {
+        const Json j = described(4);
+        if (!j.at("Brgh").isNumber()) return false;  // the others say it in a block of their own
+        a.type = "brightness";
+        a.set("brightness", j.at("Brgh").asNumber());
+        a.set("contrast", j.at("Cntr").asNumber());
+        a.set("legacy", j.at("useLegacy").asBool() ? 1 : 0);
+        return true;
+    }
+    if (key == "vibA") {
+        const Json j = described(4);
+        a.type = "vibrance";
+        a.set("vibrance", j.at("vibrance").asNumber());
+        a.set("saturation", j.at("Strt").asNumber());
+        return j.isObject();
+    }
+    if (key == "blwh") {
+        const Json j = described(4);
+        a.type = "bw";
+        for (const auto& [name, k] : std::initializer_list<std::pair<const char*, const char*>>{{"reds", "Rd"}, {"yellows", "Yllw"}, {"greens", "Grn"}, {"cyans", "Cyn"}, {"blues", "Bl"}, {"magentas", "Mgnt"}}) a.set(name, j.at(k).asNumber());
+        a.set("tint", j.at("useTint").asBool() ? 1 : 0);
+        if (const Json& c = j.at("tintColor"); c.isObject()) a.light = three(c.at("Rd").asNumber(), c.at("Grn").asNumber(), c.at("Bl").asNumber());
+        return j.isObject();
+    }
+    if (key == "blnc") {
+        a.type = "balance";
+        for (const std::string part : {"shadows.", "", "highlights."}) for (const char* c : {"red", "green", "blue"}) a.set(part + c, r.i16());
+        a.set("luminosity", r.u8());
+        return true;
+    }
+    if (key == "mixr") {
+        a.type = "mixer";
+        r.u16();
+        const bool mono = r.u16() != 0;
+        a.set("mono", mono);
+        for (const std::string to : {"red.", "green.", "blue."}) {
+            if (!r.has(10)) break;
+            int v[5];
+            for (int& k : v) k = r.i16();
+            for (int i = 0; i < 4; ++i) a.set((mono ? std::string("grey.") : to) + std::array{"red", "green", "blue", "constant"}[static_cast<size_t>(i)], v[i < 3 ? i : 4]);
+            if (mono) break;
+        }
+        return true;
+    }
+    if (key == "selc") {
+        a.type = "selective";
+        r.u16();
+        a.set("absolute", r.u16() ? 1 : 0);
+        for (int i = 0; i < 4; ++i) r.u16();
+        for (const std::string k : kInkRanges) for (const char* ink : {"cyan", "magenta", "yellow", "black"}) a.set(k + ink, r.i16());
+        return true;
+    }
+    if (key == "phfl") {
+        a.type = "filter";
+        const int version = r.u16();
+        const auto lab = [&](double L, double A, double B) {  // to sRGB, by way of the D50 white the file means
+            const double fy = (L + 16) / 116, fx = fy + A / 500, fz = fy - B / 200;
+            const auto f = [](double t) { return t > 6.0 / 29 ? t * t * t : (t - 4.0 / 29) * 108 / 841; };
+            const double X = 0.9642 * f(fx), Y = f(fy), Z = 0.8249 * f(fz);
+            const auto g = [](double v) { v = std::clamp(v, 0.0, 1.0); return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055); };
+            a.light = three(g(3.1339 * X - 1.6169 * Y - 0.4906 * Z), g(-0.9785 * X + 1.9160 * Y + 0.0333 * Z), g(0.0720 * X - 0.2290 * Y + 1.4057 * Z));
+        };
+        if (version == 3) {
+            const auto fixed = [&] { const int hi = r.u16(), lo = r.u16(); return static_cast<double>(static_cast<int32_t>(static_cast<uint32_t>(hi) << 16 | static_cast<uint32_t>(lo))) / 65536; };
+            const double X = fixed(), Y = fixed(), Z = fixed();
+            const auto g = [](double v) { v = std::clamp(v, 0.0, 1.0); return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055); };
+            a.light = three(g(3.1339 * X - 1.6169 * Y - 0.4906 * Z), g(-0.9785 * X + 1.9160 * Y + 0.0333 * Z), g(0.0720 * X - 0.2290 * Y + 1.4057 * Z));
+        } else {
+            const int space = r.u16();
+            const double x = r.i16(), y = r.i16(), z = r.i16();
+            r.u16();
+            if (space == 7) lab(x / 100, y / 100, z / 100);
+            else if (space == 0) a.light = three((static_cast<int>(x) & 0xFFFF) / 257.0, (static_cast<int>(y) & 0xFFFF) / 257.0, (static_cast<int>(z) & 0xFFFF) / 257.0);
+            else return false;
+        }
+        r.u16();
+        a.set("density", r.u16());
+        a.set("luminosity", r.u8() ? 1 : 0);
+        return true;
+    }
+    if (key == "grdm") {
+        a.type = "gradientMap";
+        const int version = r.u16();
+        a.set("reverse", r.u8() ? 1 : 0);
+        r.u8();
+        if (version == 3) { r.u16(); r.u16(); }  // how it goes from stop to stop
+        const int letters = r.u16() << 16 | r.u16();
+        if (letters < 0 || !r.has(static_cast<size_t>(letters) * 2)) return false;
+        r.at += static_cast<size_t>(letters) * 2;
+        const int stops = r.u16();
+        for (int i = 0; i < stops && i < 200 && r.has(20); ++i) {
+            const int hi = r.u16(), at = hi << 16 | r.u16(), midHi = r.u16(), mid = midHi << 16 | r.u16(), space = r.u16();
+            const double x = r.u16() / 257.0, y = r.u16() / 257.0, z = r.u16() / 257.0;
+            r.u16(); r.u16();
+            if (space != 0) return false;
+            const auto c = three(x, y, z);
+            const float place = std::clamp(static_cast<float>(at) / 4096, 0.0f, 1.0f);
+            if (!a.ramp.empty() && mid != 50) {
+                const auto& [p, q] = a.ramp.back();
+                a.ramp.emplace_back(p + (place - p) * static_cast<float>(mid) / 100, three((q[0] + c[0]) / 2.0, (q[1] + c[1]) / 2.0, (q[2] + c[2]) / 2.0));
+            }
+            a.ramp.emplace_back(place, c);
+        }
+        if (a.ramp.size() < 2) return false;
+        a.dark = a.ramp.front().second;
+        a.light = a.ramp.back().second;
+        return true;
+    }
+    if (key == "clrL") {
+        const Json j = described(6);
+        a.type = "lookup";
+        if (!j.isObject()) return false;
+        if (j.at("LUT3DFileData").isString())
+            if (auto c = cubeFromText(j.at("LUT3DFileData").asString())) {
+                if (c->name.empty()) { const std::string n = j.at("Nm").asString(); c->name = n.substr(n.find_last_of("/\\") + 1); }
+                a.cube = std::make_shared<const Cube>(std::move(*c));
+            }
+        return a.cube || !j.contains("LUT3DFileData");  // one that nothing was chosen for does nothing
+    }
     if (key == "nvrt") { a.type = "invert"; return true; }
     if (key == "post") { a.type = "posterize"; a.set("levels", r.u16()); return true; }
     if (key == "thrs") { a.type = "threshold"; a.set("level", r.u16()); return true; }
@@ -154,11 +281,12 @@ bool adjustFromPsd(const std::string& key, const std::vector<uint8_t>& data, Adj
         const int ch = r.i16(), cs = r.i16(), cl = r.i16(), h = r.i16(), s = r.i16(), l = r.i16();
         a.set("colorize", colorize);
         a.set("hue", colorize ? (ch > 180 ? ch - 360 : ch) : h);
-        a.set("saturation", colorize ? (cs - 25) * 1.34 : s);
+        a.set("saturation", colorize ? cs : s);
         a.set("lightness", colorize ? cl : l);
         for (int range = 0; range < 6 && r.has(14); ++range) {  // the six colour ranges
-            for (int i = 0; i < 4; ++i) r.u16();
-            if (r.i16() | r.i16() | r.i16()) return false;
+            const std::string k = kHueRanges[static_cast<size_t>(range)];
+            for (const char* v : {"from", "solid", "until", "to"}) a.set(k + v, r.u16());
+            for (const char* v : {"hue", "saturation", "lightness"}) a.set(k + v, r.i16());
         }
         return true;
     }
@@ -213,13 +341,9 @@ bool adjustToPsd(const Adjustment& a, std::string& key, std::vector<uint8_t>& da
         const bool colorize = a.value("colorize") >= 0.5;
         w.u16(2); w.u8(colorize); w.u8(0);
         const int h = n("hue"), s = n("saturation"), l = n("lightness");
-        w.u16(colorize ? (h + 360) % 360 : 0); w.u16(colorize ? static_cast<int>(std::lround(std::clamp(25 + s / 1.34, 0.0, 100.0))) : 25); w.u16(colorize ? l : 0);
+        w.u16(colorize ? (h + 360) % 360 : 0); w.u16(colorize ? std::max(0, s) : 25); w.u16(colorize ? l : 0);
         w.u16(colorize ? 0 : h); w.u16(colorize ? 0 : s); w.u16(colorize ? 0 : l);
-        constexpr int range[6][4] = {{315, 345, 15, 45}, {15, 45, 75, 105}, {75, 105, 135, 165}, {135, 165, 195, 225}, {195, 225, 255, 285}, {255, 285, 315, 345}};
-        for (const auto& r : range) {
-            for (const int v : r) w.u16(v);
-            w.u16(0); w.u16(0); w.u16(0);
-        }
+        for (const std::string k : kHueRanges) for (const char* v : {"from", "solid", "until", "to", "hue", "saturation", "lightness"}) w.u16(n(k + v));
     } else if (a.type == "curves") {
         const std::array<const Adjustment::Points*, 4> all{&a.points, &a.single[0], &a.single[1], &a.single[2]};
         int which = 0;
@@ -237,6 +361,25 @@ bool adjustToPsd(const Adjustment& a, std::string& key, std::vector<uint8_t>& da
     } else if (a.type == "brightness" && a.value("legacy") >= 0.5) {
         key = "brit";
         w.u16(n("brightness")); w.u16(n("contrast")); w.u16(127); w.u16(0);
+    } else if (a.type == "balance") {
+        key = "blnc";
+        for (const std::string part : {"shadows.", "", "highlights."}) for (const char* c : {"red", "green", "blue"}) w.u16(n(part + c));
+        w.u8(n("luminosity"));
+        w.u8(0);
+    } else if (a.type == "mixer") {
+        key = "mixr";
+        const bool mono = a.value("mono") >= 0.5;
+        w.u16(1); w.u16(mono);
+        for (const std::string to : {"red.", "green.", "blue."}) {
+            const std::string k = mono ? std::string("grey.") : to;
+            w.u16(n(k + "red")); w.u16(n(k + "green")); w.u16(n(k + "blue")); w.u16(0); w.u16(n(k + "constant"));
+        }
+        for (int i = 0; i < 5; ++i) w.u16(0);
+    } else if (a.type == "selective") {
+        key = "selc";
+        w.u16(1); w.u16(a.value("absolute") >= 0.5);
+        for (int i = 0; i < 4; ++i) w.u16(0);
+        for (const std::string k : kInkRanges) for (const char* ink : {"cyan", "magenta", "yellow", "black"}) w.u16(n(k + ink));
     } else return false;
     data = std::move(w.b);
     return true;
@@ -464,6 +607,9 @@ Result<Opened> openPsd(const std::string& path) {
         l.lockAlpha = in.lockAlpha;
         l.clipped = in.clipped;
         l.clipsTogether = in.clipsTogether;
+        l.shapes = in.shapes;
+        l.background = in.background;
+        l.knockout = in.knockout == psd::Layer::Knockout::Deep ? Node::Knockout::Deep : in.knockout == psd::Layer::Knockout::Shallow ? Node::Knockout::Shallow : Node::Knockout::None;
         l.opacity = in.opacity;
         l.fill = in.fill;
         l.blend = blendFromPsdKey(in.blendKey);
@@ -479,7 +625,8 @@ Result<Opened> openPsd(const std::string& path) {
             l.x = in.left;
             l.y = in.top;
             if (!in.adjustKey.empty()) {
-                if (Adjustment a; adjustFromPsd(in.adjustKey, in.adjustData, a)) {
+                const auto newer = in.blocks.find("CgEd");  // says brightness and contrast with more than the old block can
+                if (Adjustment a; (in.adjustKey == "brit" && newer != in.blocks.end() && adjustFromPsd("CgEd", newer->second, a)) || adjustFromPsd(in.adjustKey, in.adjustData, a = {})) {
                     l.kind = Kind::Adjustment;
                     l.adjust = std::move(a);
                 } else {
@@ -499,12 +646,25 @@ Result<Opened> openPsd(const std::string& path) {
             m.y = in.mask.top;
             m.enabled = in.mask.enabled;
             m.linked = in.mask.linked;
+            m.density = in.mask.density;
+            m.feather = in.mask.feather;
             l.mask = std::move(m);
         }
         if (outlined)
             if (const auto path = outlineOf(in, doc->width, doc->height); path && path->enabled) {
                 Raster g = path->simple ? cover(path->paths, {-doc->width, -doc->height, 3 * doc->width, 3 * doc->height}, path->evenOdd ? Rule::EvenOdd : Rule::NonZero) : *path->grey;
-                if (l.mask && l.mask->enabled) {
+                if (in.mask.outlineFeather > 0) g = feathered(g, in.mask.outlineFeather);
+                if (const float d = in.mask.outlineDensity; d < 1) {
+                    Raster faded(1, static_cast<uint8_t>(std::lround(255 - d * (255 - g.outside()))));
+                    faded.edit(g.tiles(), [&](const Rect& part, uint8_t* p, int stride) {
+                        for (int y = 0; y < part.h; ++y) {
+                            g.readRow(part.x, part.y + y, part.w, p + static_cast<size_t>(y) * stride);
+                            for (int x = 0; x < part.w; ++x) { uint8_t& v = p[static_cast<size_t>(y) * stride + x]; v = static_cast<uint8_t>(std::lround(255 - d * (255 - v))); }
+                        }
+                    });
+                    g = std::move(faded);
+                }
+                if (l.mask && l.mask->enabled && l.mask->feather <= 0 && l.mask->density >= 1) {
                     const LayerMask old = *l.mask;
                     g.edit(g.tiles(), [&](const Rect& part, uint8_t* p, int stride) {
                         std::vector<uint8_t> row(static_cast<size_t>(part.w));

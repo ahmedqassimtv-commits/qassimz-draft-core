@@ -2,7 +2,7 @@
 // Draft Core engine - the "descriptor" of Photoshop files: named, typed values nested in one another, which newer
 // parts of a .psd are written in (fill colours, strokes, layer effects, text). Read into JSON:
 //   objects and lists as they are; numbers, percentages and measures as numbers; enumerations as their value's name;
-//   text as UTF-8; references, raw data and other rarities as null.
+//   text as UTF-8; raw data as a string of its bytes; references and other rarities as null.
 #include <cstdint>
 #include <span>
 

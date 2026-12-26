@@ -34,6 +34,10 @@ struct LayerMask {
     int x = 0, y = 0;
     bool enabled = true, linked = true;
     float density = 1;
+    float feather = 0;                  // pixels its edges are softened by, 0..1000; `grey` stays as it was painted
+    const Raster* seen() const;         // `grey`, softened
+    mutable std::shared_ptr<const Raster> soft, softOf;  // made when first seen, from `softOf` by `softBy`
+    mutable float softBy = 0;
 };
 
 struct ShapeSpec {
@@ -70,6 +74,9 @@ struct Layer {
     std::string name;
     bool visible = true, locked = false, lockAlpha = false, clipped = false, open = true;
     bool clipsTogether = true;  // what is clipped to it blends with it as a group
+    Node::Knockout knockout = Node::Knockout::None;
+    bool shapes = true;         // its transparency shapes what is clipped to it and its effects
+    bool background = false;    // the document's Background
     float opacity = 1, fill = 1;
     Blend blend = Blend::Normal;  // PassThrough for a new group
     std::shared_ptr<const Raster> pixels;  // null for groups and adjustments

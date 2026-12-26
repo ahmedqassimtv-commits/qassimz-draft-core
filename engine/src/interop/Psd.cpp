@@ -389,13 +389,14 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
             // Each layer record takes at least 34 bytes, so a count the remaining bytes cannot hold is a corrupt file.
             if (static_cast<size_t>(count) * 34 > r.size() - r.pos()) return makeError("corrupt layer count");
             struct ChanInfo { int16_t id; uint64_t len; };
-            struct Rec { Layer layer; int w = 0, h = 0; std::vector<ChanInfo> chans; std::string groupKey; };
+            struct Rec { Layer layer; int w = 0, h = 0; std::vector<ChanInfo> chans; std::string groupKey; int maskChannel = -2; };
             std::vector<Rec> recs(static_cast<size_t>(count));
             for (auto& rec : recs) {
                 const int32_t top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
                 // Layers may lie partly off the canvas, but no side can be longer than the format allows.
-                const int64_t lw = int64_t(right) - left, lh = int64_t(bottom) - top;
-                if (lw < 0 || lh < 0 || lw > maxSide || lh > maxSide) return makeError("corrupt layer bounds");
+                // Turned round, they are an empty layer: Photoshop writes such ones.
+                const int64_t lw = std::max<int64_t>(0, int64_t(right) - left), lh = std::max<int64_t>(0, int64_t(bottom) - top);
+                if (lw > maxSide || lh > maxSide) return makeError("corrupt layer bounds");
                 rec.layer.top = top; rec.layer.left = left;
                 rec.w = static_cast<int>(lw); rec.h = static_cast<int>(lh);
                 const int nch = r.u16();
@@ -417,12 +418,34 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                 if (maskLen >= 18) {
                     auto& m = rec.layer.mask;
                     const int32_t mt = r.i32(), ml = r.i32(), mb = r.i32(), mr = r.i32();
-                    const int64_t mw = int64_t(mr) - ml, mh = int64_t(mb) - mt;
-                    if (mw < 0 || mh < 0 || mw > maxSide || mh > maxSide) return makeError("corrupt layer mask bounds");
+                    const auto place = [&](int32_t t, int32_t l, int32_t b, int32_t w) {
+                        const int64_t mw = std::max<int64_t>(0, int64_t(w) - l), mh = std::max<int64_t>(0, int64_t(b) - t);
+                        if (mw > maxSide || mh > maxSide) return false;
+                        m.top = t; m.left = l; m.width = static_cast<int>(mw); m.height = static_cast<int>(mh);
+                        return true;
+                    };
+                    if (!place(mt, ml, mb, mr)) return makeError("corrupt layer mask bounds");
                     m.present = true;
-                    m.top = mt; m.left = ml; m.width = static_cast<int>(mw); m.height = static_cast<int>(mh);
                     m.outside = r.u8();
-                    const uint8_t maskFlags = r.u8();
+                    uint8_t maskFlags = r.u8();
+                    const bool more = (maskFlags & 16) != 0;
+                    // A layer with an outline too has both together in this mask, and the painted one by itself in another.
+                    if (maskLen >= 36 && std::ranges::any_of(rec.chans, [](const ChanInfo& c) { return c.id == -3; })) {
+                        maskFlags = r.u8();
+                        m.outside = r.u8();
+                        const int32_t rt = r.i32(), rl = r.i32(), rb = r.i32(), rr = r.i32();
+                        rec.maskChannel = -3;
+                        if (!place(rt, rl, rb, rr)) return makeError("corrupt layer mask bounds");
+                    }
+                    else if (maskFlags & 8) m.present = false;  // only the outline, drawn: nothing was painted
+                    if (more && r.pos() < maskEnd) {
+                        const uint8_t which = r.u8();
+                        const auto real = [&] { const double v = std::bit_cast<double>(r.u64()); return static_cast<float>(std::isfinite(v) ? std::clamp(v, 0.0, 1000.0) : 0.0); };
+                        if (which & 1) m.density = r.u8() / 255.0f;
+                        if (which & 2) m.feather = real();
+                        if (which & 4) m.outlineDensity = r.u8() / 255.0f;
+                        if (which & 8) m.outlineFeather = real();
+                    }
                     m.linked = (maskFlags & 1) == 0;
                     m.enabled = (maskFlags & 2) == 0;
                 }
@@ -454,13 +477,20 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                         }
                     } else if (key == "iOpa" && len >= 1) {
                         rec.layer.fill = r.u8() / 255.0f;
+                    } else if (key == "tsly" && len >= 1) {
+                        rec.layer.shapes = r.u8() != 0;
+                    } else if (key == "knko" && len >= 1) {
+                        const uint8_t how = r.u8();
+                        rec.layer.knockout = how == 1 ? Layer::Knockout::Shallow : how == 2 ? Layer::Knockout::Deep : Layer::Knockout::None;
+                    } else if (key == "lnsr" && len >= 4) {
+                        rec.layer.background = r.str(4) == "bgnd";
                     } else if (key == "clbl" && len >= 1) {
                         rec.layer.clipsTogether = r.u8() != 0;
                     } else if (key == "lspf" && len >= 4) {
                         const uint32_t locks = r.u32();
                         rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
-                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
+                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx" || key == "CgEd") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.blocks[key] = r.bytes(static_cast<size_t>(len));
                     } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
@@ -480,7 +510,7 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                 std::array<std::optional<Plane>, 4> planes;
                 for (const ChanInfo& ch : rec.chans) {
                     const size_t end = r.endOf(ch.len);
-                    if (const Layer::Mask& m = layer.mask; ch.id == -2 && m.present && m.width > 0 && m.height > 0 && ch.len >= 2) {
+                    if (const Layer::Mask& m = layer.mask; ch.id == rec.maskChannel && m.present && m.width > 0 && m.height > 0 && ch.len >= 2) {
                         const int comp = r.u16();
                         auto plane = Plane::open(f, r.pos(), end, comp, m.width, m.height, doc.depth, psb);
                         const Rows rows = [&](int, int n, uint8_t* out) { return plane->next(n, out, 1); };

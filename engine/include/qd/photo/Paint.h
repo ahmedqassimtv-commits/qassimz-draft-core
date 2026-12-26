@@ -70,6 +70,8 @@ void sharpen(Raster& on, const Rect& area, float radius, float amount, const Lim
 std::vector<uint8_t> blurred(std::span<const uint8_t> rgba, int w, int h, float radius);
 // The three running means that make a blur of `sigma`: a mean of 2r + 1 pixels each, across and then down.
 std::array<int, 3> meanRadii(float sigma);
+// A mask with its edges softened by `by` pixels: three means one after the other, each twice as wide, with parts of pixels.
+Raster feathered(const Raster& grey, float by);
 // A grey plane softened by `radius`; past its edges it counts as `outside`.
 Raster softened(const Raster& grey, const Rect& within, float radius);
 

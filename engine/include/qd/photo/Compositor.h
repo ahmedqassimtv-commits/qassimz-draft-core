@@ -72,6 +72,9 @@ struct Node {
     bool visible = true;
     bool clipped = false;    // clipped to the first unclipped layer below it
     bool clipsBlendTogether = true;  // the layers clipped to this one paint on it first, then the lot blends once
+    enum class Knockout : uint8_t { None, Shallow, Deep } knockout = Knockout::None;  // its shape shows what is under its group, or under everything
+    bool shapes = true;      // its transparency is its shape; false: everywhere is, for its clipped layers and effects
+    bool background = false; // the document's Background: what is under everything
     float opacity = 1.0f;    // the whole layer
     float fill = 1.0f;       // its pixels only
     Blend blend = Blend::Normal;
