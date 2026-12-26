@@ -440,7 +440,7 @@ void Program::showOpening(HINSTANCE inst) {
     m_progress = std::make_unique<start::Progress>(std::vector<start::Progress::Stage>{{"interface", 0.4}, {"fonts", 1.2}, {"tools", 0.5}, {"picture", 0.5}}, start::readTimes(startTimes()));
     m_progress->begin("interface", "Loading the interface\u2026");
     start::Window::Look look;
-    look.title = L"FotoDraft";
+    look.title = L"FotoDraft is opening";  // the build that is handed out is watched for it
     look.width = opening::Opening::kWidth;
     look.height = opening::Opening::kHeight;
     look.radius = opening::Opening::kRadius;
