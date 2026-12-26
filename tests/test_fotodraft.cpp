@@ -759,6 +759,26 @@ FTEST(fotodraft_camera_raw_develops_and_makes_one_step) {
     Stage again((folder / "settings.json").string());  // a preset of one's own is there the next time
     FCHECK(again.run(R"([["new",60,40,"#646464"],["act","filter.raw"],["press","raw:page:presets"],["press","raw:presets:User Presets"],["press","raw:own:0"],["press","raw:own:0.x"],["key","Escape"]])").empty());
 }
+FTEST(fotodraft_liquify_bends_undoes_and_makes_one_step) {
+    const Folder f("fotodraft-liquify");
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    const auto steps_ = [&] { return e.info().at("history").size(); };
+    FCHECK(s.run(R"([["new",400,300,"#646464"],["do","shape.new",{"shape":"rectangle","x":100,"y":80,"w":200,"h":140,"fillColour":"#E06400"}],["do","layer.stamp"]])").empty());
+    const std::size_t before = steps_();
+    // Escape leaves the picture, and OK with nothing done to it makes no step.
+    FCHECK(s.run(R"([["act","filter.liquify"],["drag",500,300,600,340]])").empty() && e.key(27, 0) && steps_() == before);
+    FCHECK(s.run(R"([["act","filter.liquify"],["press","liquid:ok"]])").empty() && steps_() == before);
+    // What was done and all taken back is nothing.
+    FCHECK(s.run(R"([["act","filter.liquify"],["drag",500,300,600,340],["key","Ctrl+Z"],["press","liquid:ok"]])").empty() && steps_() == before);
+    FCHECK(s.run(R"([["act","filter.liquify"],["press","liquid:all"],["press","liquid:invert"],["press","liquid:mesh"],["key","F"],["drag",500,300,600,340],["key","D"],["drag",500,300,540,320],["key","W"],["drag",420,300,520,340],["key","Ctrl+Z"],["key","Ctrl+Shift+Z"],["key","B"],["pull","liquid:view",3,0,"hold"],["wait",200],["key","O"],["pull","liquid:size.s",30,0],["pull","liquid:pressure.s",-40,0],["press","liquid:pin"]])").empty());
+    FCHECK(s.run(R"([["press","liquid:fade"]])").empty() && e.key(13, 0) && steps_() == before);
+    FCHECK(s.run(R"([["key","W"],["drag",420,300,520,340],["press","liquid:whole"],["press","liquid:whole"],["key","Ctrl+1"],["key","Ctrl+0"],["key","Ctrl+Z"],["press","liquid:whole"],["press","liquid:whole"],["key","Ctrl+Shift+Z"],["press","liquid:ok"]])").empty() && steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Liquify");
+    // The same again from the menu, and the mesh of the last time in the window.
+    FCHECK(s.run(R"([["act","filter.last"]])").empty() && steps_() == before + 2);
+    FCHECK(s.run(R"([["act","filter.liquify"],["press","liquid:last"],["press","liquid:restore"],["press","liquid:last"],["press","liquid:cancel"]])").empty() && steps_() == before + 2);
+}
 FTEST(fotodraft_raw_mends_masks_in_parts_and_has_profiles) {
     const Folder f("fotodraft-raw-more");
     Stage s(f.file("settings.json"));

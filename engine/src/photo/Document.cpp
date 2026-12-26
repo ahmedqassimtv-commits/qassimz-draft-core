@@ -1362,6 +1362,21 @@ Result<void> Document::applyRaw(const Raw& raw) {
     putFiltered(*t, r, develop(raw, fixed.of(raw, *from), {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}));
     return {};
 }
+Result<void> Document::applyLiquify(std::span<const LiquidStroke> strokes) {
+    auto from = rawSource();
+    if (!from) return from.error();
+    auto t = target();
+    if (!t) return t.error();
+    LiquidNet net(from->area());
+    bool pin = true;
+    for (const LiquidStroke& s : strokes) { net.play(s); if (!s.points.empty()) pin = s.pin; }
+    if (net.plain()) return error("nothing was changed");
+    Rect r = from->area();
+    if (m_now.selection) r = intersect(r, selectionBox());
+    if (r.empty()) return error("the selection holds nothing of this layer");
+    putFiltered(*t, r, liquified(net, *from, {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}, pin));
+    return {};
+}
 Result<Document::Whole> Document::wholeLayer() {
     auto t = target();
     if (!t) return t.error();
