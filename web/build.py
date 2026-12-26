@@ -9,7 +9,7 @@ import pathlib, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DIST = ROOT / 'web' / 'dist'
 SOURCES = ['web/photo_api.cpp', 'sdk/src/photo_api.cpp', 'engine/src/core/Json.cpp',
-           *(f'engine/src/photo/{f}.cpp' for f in ('Adjust', 'Arrange', 'Brush', 'Commands', 'Compositor', 'Document', 'Effects', 'Filters', 'FiltersMore', 'Geometry', 'Heal', 'Paint', 'Pattern', 'Raster', 'Raw', 'RawMore', 'Stroke', 'TypeSpec'))]
+           *(f'engine/src/photo/{f}.cpp' for f in ('Adjust', 'Arrange', 'Brush', 'Commands', 'Compositor', 'Document', 'Effects', 'Filters', 'FiltersMore', 'Geometry', 'Heal', 'Liquify', 'Paint', 'Pattern', 'Raster', 'Raw', 'RawMore', 'Stroke', 'TypeSpec'))]
 
 
 def run(*args):

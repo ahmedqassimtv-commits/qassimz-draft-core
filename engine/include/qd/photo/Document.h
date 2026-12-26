@@ -23,6 +23,7 @@
 #include "qd/photo/Geometry.h"
 #include "qd/photo/Paint.h"
 #include "qd/photo/Raster.h"
+#include "qd/photo/Liquify.h"
 #include "qd/photo/Raw.h"
 #include "qd/photo/Type.h"
 
@@ -207,6 +208,7 @@ public:
     Result<void> applyFilter(const Filter& f);
     // The layer developed: `made` is given its pixels, all of them, and writes those of an area inside them.
     Result<void> applyRaw(const Raw& raw);
+    Result<void> applyLiquify(std::span<const LiquidStroke> strokes);
     // For a filter plug-in: this layer as large as the document, what is chosen of it (empty: all), where it may change.
     struct Whole { int w = 0, h = 0; std::vector<uint8_t> rgba, selection; Rect may; };
     Result<Whole> wholeLayer();
