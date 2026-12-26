@@ -29,7 +29,7 @@ void Editor::paintClipFrame(const Rect& r, const ClipView* c, double local, cons
 // The picture of a clip's file at `at` seconds of the file.
 void Editor::paintSourceFrame(const Rect& r, const ClipView* c, double at, const std::string& said) {
     {
-        if (!m_stills) m_stills.reset(qd_stills_new(256));
+        keepStills(256);
         const std::uint8_t* px = nullptr;
         int w = 0, h = 0;
         const int high = std::clamp(int(std::ceil(r.h * m_c->scale().factor() / 90)) * 90, 90, 720);

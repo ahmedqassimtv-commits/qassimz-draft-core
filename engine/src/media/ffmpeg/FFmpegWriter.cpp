@@ -19,6 +19,8 @@ extern "C" {
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
 #include "qd/media/Palette.h"
+#include "qd/color/ColorManagement.h"
+#include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/media/Media.h"
 
@@ -105,20 +107,20 @@ public:
         // What the render path can fill, checked before anything is allocated. It hands the encoder 8-bit RGBA in
         // Rec.709, display-encoded; a file that declares anything else is labelled as data it does not hold, and that
         // is the one thing an export must never do quietly.
-        if (s.primaries != EncodePrimaries::Rec709)
+        if (s.hdr()) {  // from the linear picture, not from the 8-bit one
+            if (s.primaries != EncodePrimaries::Rec2020 || s.matrix != EncodeMatrix::BT2020NCL || s.range != EncodeRange::Limited)
+                return makeError(std::string("an HDR file in ") + transferName(s.transfer) + " is Rec.2020, in video range");
+            if (s.bitDepth < 10) return makeError(std::string("an HDR file in ") + transferName(s.transfer) + " needs 10 bits a channel");
+        } else if (s.primaries != EncodePrimaries::Rec709)
             return makeError(std::string("this export cannot fill ") + primariesName(s.primaries) +
                              " primaries: the render path is Rec.709. Convert with the Color Space Transform effect "
                              "and export a Rec.709 file.");
-        if (s.transfer == EncodeTransfer::PQ || s.transfer == EncodeTransfer::HLG)
-            return makeError(std::string("this export cannot fill ") + transferName(s.transfer) +
-                             ": an HDR transfer needs more than the 8-bit SDR render path this build has, and the "
-                             "file would declare what the pixels are not.");
         if (s.transfer == EncodeTransfer::Linear)
             return makeError(
                 "this export cannot fill a linear transfer: the render path hands the encoder display-encoded values");
         if (s.bitDepth != 8 && s.bitDepth != 10 && s.bitDepth != 12)
             return makeError("bit depth " + std::to_string(s.bitDepth) + " is not 8, 10 or 12");
-        if (s.bitDepth > 8)
+        if (s.bitDepth > 8 && !s.hdr())
             QD_WARN("exporting {} bits from the 8-bit render path: the extra bits carry no extra precision", s.bitDepth);
         av_log_set_level(AV_LOG_ERROR);
         // The container the caller named, or the one FFmpeg reads from the file name. Naming it matters where an
@@ -319,7 +321,7 @@ public:
         // RGB -> YUV with the matrix and range the file declares, instead of a fixed BT.709 / limited pair: the tags
         // of the stream and the conversion here have to agree, or the file says one thing and holds another.
         const AVPixelFormat to = AVPixelFormat(m_vframe->format);
-        Converter c(sws_getContext(m_settings.width, m_settings.height, AV_PIX_FMT_RGBA, m_settings.width, m_settings.height, to, SWS_BICUBIC, nullptr, nullptr, nullptr));
+        Converter c(sws_getContext(m_settings.width, m_settings.height, m_settings.hdr() ? AV_PIX_FMT_RGBA64LE : AV_PIX_FMT_RGBA, m_settings.width, m_settings.height, to, SWS_BICUBIC, nullptr, nullptr, nullptr));
         if (c)  // the render path's RGB is Rec.709
             sws_setColorspaceDetails(c.get(), sws_getCoefficients(SWS_CS_ITU709), 1, sws_getCoefficients(swsMatrix(m_settings.matrix)),
                                      m_settings.range == EncodeRange::Full ? 1 : 0, 0, 1 << 16, 1 << 16);
@@ -330,6 +332,7 @@ public:
         if (!m_venc) return makeError("this export has no video stream (audio only)");
         if (frame.width() != m_settings.width || frame.height() != m_settings.height)
             return makeError("frame size does not match export settings");
+        if (m_settings.hdr()) return prepareHdr(frame);
         // Flatten onto black (unless the file holds what is see-through) then convert to 8-bit sRGB.
         // Rows padded to 64 bytes plus slack: swscale's SIMD reads whole vectors past a row's last pixel.
         const int stride = ((frame.width() * 4 + 63) / 64) * 64;
@@ -345,17 +348,9 @@ public:
                 for (int c = 0; c < 3; ++c) px[c] = static_cast<uint8_t>(px[c] * a);
             }
         }
-        auto made = std::make_shared<Picture>();
+        auto made = emptyPicture();
+        if (!made) return makeError("out of memory");
         AVFrame* to = made->frame;
-        if (!to) return makeError("out of memory");
-        to->format = m_vframe->format;
-        to->width = m_vframe->width;
-        to->height = m_vframe->height;
-        to->color_primaries = m_vframe->color_primaries;
-        to->color_trc = m_vframe->color_trc;
-        to->colorspace = m_vframe->colorspace;
-        to->color_range = m_vframe->color_range;
-        if (av_frame_get_buffer(to, 0) < 0) return makeError("out of memory");
         if (to->format == AV_PIX_FMT_PAL8) {
             const Indexed few = indexColours(rgba.data(), frame.width(), frame.height(), stride, !m_keepsAlpha ? Cover::Whole : m_ditherAlpha ? Cover::Dithered : Cover::HardEdges);
             for (int y = 0; y < frame.height(); ++y)
@@ -368,6 +363,52 @@ public:
         const uint8_t* src[4] = {rgba.data(), nullptr, nullptr, nullptr};
         const int srcStride[4] = {stride, 0, 0, 0};
         sws_scale(sws.get(), src, srcStride, 0, frame.height(), to->data, to->linesize);
+        std::lock_guard lock(m_converters);
+        m_free.push_back(std::move(sws));
+        return std::shared_ptr<PreparedFrame>(std::move(made));
+    }
+
+    std::shared_ptr<Picture> emptyPicture() const {
+        auto made = std::make_shared<Picture>();
+        AVFrame* to = made->frame;
+        if (!to) return nullptr;
+        to->format = m_vframe->format;
+        to->width = m_vframe->width;
+        to->height = m_vframe->height;
+        to->color_primaries = m_vframe->color_primaries;
+        to->color_trc = m_vframe->color_trc;
+        to->colorspace = m_vframe->colorspace;
+        to->color_range = m_vframe->color_range;
+        return av_frame_get_buffer(to, 0) < 0 ? nullptr : made;
+    }
+
+    // The linear picture over black, in Rec.2020, by the curve the file declares, at 16 bits for the converter.
+    Result<std::shared_ptr<PreparedFrame>> prepareHdr(const Image& frame) {
+        const color::Mat3x3 m = color::primariesMatrix(color::Primaries::Rec709, color::Primaries::Rec2020);
+        const color::Transfer curve = m_settings.transfer == EncodeTransfer::PQ ? color::Transfer::PQ : color::Transfer::HLG;
+        const std::size_t w = std::size_t(frame.width()), h = std::size_t(frame.height()), across = (w + 7) / 8 * 8;  // pixels a row takes
+        std::vector<uint16_t> px((across * h + 16) * 4);
+        const Image& in = frame;
+        JobSystem::instance().parallelFor(0, h, 8, [&](std::size_t from, std::size_t to) {
+            for (std::size_t y = from; y < to; ++y) {
+                const float* s = in.row(int(y));
+                uint16_t* d = px.data() + y * across * 4;
+                for (std::size_t x = 0; x < w; ++x, s += 4, d += 4) {
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const float light = std::max(0.0f, m[c * 3] * s[0] + m[c * 3 + 1] * s[1] + m[c * 3 + 2] * s[2]);
+                        d[c] = uint16_t(std::lround(std::clamp(color::encode(curve, light), 0.0f, 1.0f) * 65535.0f));
+                    }
+                    d[3] = 65535;
+                }
+            }
+        });
+        auto made = emptyPicture();
+        if (!made) return makeError("out of memory");
+        Converter sws = converter();
+        if (!sws) return makeError("colour conversion for the encoder could not be set up");
+        const uint8_t* src[4] = {reinterpret_cast<const uint8_t*>(px.data()), nullptr, nullptr, nullptr};
+        const int srcStride[4] = {int(across * 8), 0, 0, 0};
+        sws_scale(sws.get(), src, srcStride, 0, frame.height(), made->frame->data, made->frame->linesize);
         std::lock_guard lock(m_converters);
         m_free.push_back(std::move(sws));
         return std::shared_ptr<PreparedFrame>(std::move(made));

@@ -206,7 +206,7 @@ void Editor::paintLumetri(const Rect& b) {
     if (m_lumSettings) return paintLumetriSettings({b.x, b.y + 38, b.w, b.h - 38});
 
     // Whose picture it is, and which cut of it: the file behind the clip, and the clip on the timeline, which is what is graded.
-    const std::string name = m_clipInfo.at("name").asString(), file = m_clipInfo.at("mediaPath").isString() ? m_clipInfo.at("mediaPath").asString() : std::string();
+    const std::string name = m_clipInfo.at("name").asString(), file = m_clipInfo.at("media").isString() ? m_clipInfo.at("media").asString() : std::string();
     const Rect head{b.x, b.y, b.w, 112};
     const float wide = b.w - 2 * S::stripInset, first = std::floor(wide * 0.42f);
     for (int i = 0; i < 2; ++i) {
@@ -827,10 +827,14 @@ void Editor::paintLumetri(const Rect& b) {
     }
     m_c->popClip();
     m_lumLength = y - top + 8;
+    lumetriBar(body, firstHit);
+}
+
+void Editor::lumetriBar(const Rect& body, std::size_t firstHit) {
     clipHits(firstHit, body);
     if (m_lumLength > body.h) {
         const float h = std::max(24.f, body.h * body.h / m_lumLength), room = body.h - h;
-        const Rect knob{b.right() - 11, body.y + m_lumScroll / (m_lumLength - body.h) * room, 6, h};
+        const Rect knob{body.right() - 11, body.y + m_lumScroll / (m_lumLength - body.h) * room, 6, h};
         m_c->fillRoundRect(knob, 3, T(lit("lum:scroll", C::textMuted, C::controlRaised)));
         hit({knob.x - 4, body.y, 14, body.h}, "lum:scroll").down = [this, room, all = m_lumLength - body.h](const Mouse& m) {
             startDrag([this, room, all, y0 = m.y, s0 = m_lumScroll](const Mouse& mm) { m_lumScroll = s0 + (mm.y - y0) / std::max(1.f, room) * all; }, nullptr, Cursor::Arrow);
@@ -923,39 +927,100 @@ void Editor::lookMade(bool wait) {
     m_host.invalidate();
 }
 
-// How the panel behaves, and the ways to the colour of what comes in and what it is cut in.
+// How the panel behaves, and the colour of what comes in and of what it is cut in.
 void Editor::paintLumetriSettings(const Rect& b) {
-    const float left = b.x + S::stripInset;
-    float y = b.y + 12;
-    text("Panel", {left, y, b.w - 40, 14}, 12, C::textStrong, 600);
-    y += 26;
+    const float left = b.x + S::stripInset, wide = b.w - S::stripInset - 18, half = std::floor(wide * 0.46f);
+    const std::size_t firstHit = m_nextHits.size();
+    hit(b, "lum:list");
+    m_c->pushClip(b);
+    m_lumScroll = std::clamp(m_lumScroll, 0.f, std::max(0.f, m_lumLength - b.h));
+    const float top = b.y - m_lumScroll;
+    float y = top + 12;
+    const auto part = [&](const char* title) {
+        text(title, {left, y, wide, 14}, 12, C::textStrong, 600);
+        y += 26;
+    };
+    const auto rule = [&] {
+        m_c->fillRect({b.x, y, b.w, 1}, T(C::barBorder));
+        y += 14;
+    };
+    const auto label = [&](const char* name, bool can = true) { text(name, {left, y + 5, half - 8, 14}, 12, can ? C::textMuted : C::textOff); };
+    const Rect side{left + half, 0, wide - half, 24};
+    const auto field = [&] { return Rect{side.x, y, side.w, side.h}; };
+    const auto button = [&](const char* name, bool can, const std::string& why, std::function<void()> go) {
+        const std::string id = std::string("lum:go:") + name;
+        const Rect r{left, y, std::min(wide, measure(shownText(name), 12) + 24), S::control};
+        m_c->fillRoundRect(r, 4, T(can && hot(id) ? C::controlRaised : C::field));
+        m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
+        text(name, {r.x, r.y + 5, r.w, 14}, 12, can ? C::text : C::textOff, 400, 1);
+        auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
+        if (can) h.down = [go = std::move(go)](const Mouse&) { go(); };
+        else h.tipWhy = why;
+        y += r.h + 14;
+    };
+    const auto shownAgain = [this] {  // the same frame in other colours
+        closeSource();
+        edited();
+        if (m_pb) qd_playback_refresh(m_pb);
+    };
+
+    part("Panel");
     bool solo = prefBool("Lumetri", "Solo Mode", true);
     checkBox("lum:solo", left, y, solo, "Solo Mode: one part open at a time", true, [this](bool v) { m_prefs[prefKey("Lumetri", "Solo Mode")] = v; savePrefs(); });
-    y += 40;
-    for (const auto& [title, about, label, cmd] : {std::tuple{"Source clip", "The colour a file is read in", "Interpret Footage…", "Interpret Footage…"},
-                                                   std::tuple{"Sequence", "Its frame, its rate and its working colour", "Sequence Settings…", "Sequence Settings…"}}) {
-        m_c->fillRect({b.x, y - 14, b.w, 1}, T(C::barBorder));
-        text(title, {left, y, b.w - 40, 14}, 12, C::textStrong, 600);
-        text(about, {left, y + 20, b.w - 2 * S::stripInset, 14}, 12, C::textMuted);
-        const float w = measure(shownText(label), 12) + 24;
-        const Rect r{left, y + 42, w, S::control};
-        const bool source = std::string_view(title) == "Source clip";
-        std::vector<qd_id> own;  // the item of the Project panel this clip comes from
-        if (source && m_clipInfo.at("mediaPath").isString())
-            for (const MediaView& m : m_media)
-                if (m.path == m_clipInfo.at("mediaPath").asString()) own = {m.id};
-        const bool can = source ? !own.empty() : enabled(cmd);
-        m_c->fillRoundRect(r, 4, T(can && hot(std::string("lum:go:") + cmd) ? C::controlRaised : C::field));
-        m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
-        text(label, {r.x, r.y + 5, r.w, 14}, 12, can ? C::text : C::textOff, 400, 1);
-        auto& h = hit(r, std::string("lum:go:") + cmd, can ? Cursor::Hand : Cursor::Arrow);
-        if (can) h.down = [this, c = std::string(cmd), own](const Mouse&) {
-            if (!own.empty()) m_picked = own;
-            command(c);
-        };
-        else h.tipWhy = source ? shownText("This clip has no file of its own.") : shownText(disabledReason(cmd));
-        y += 96;
+    y += 28;
+
+    rule();
+    part("Project");
+    bool follows = qd_project_detects_color(m_project) == 1;
+    checkBox("lum:detect", left, y, follows, "Auto Detect Log Video Color Space", true, [this, shownAgain](bool v) {
+        if (qd_project_set_detect_color(m_project, v)) shownAgain();
+    });
+    y += 28;
+
+    rule();
+    part("Source clip");
+    const std::string file = m_clipInfo.at("media").isString() ? m_clipInfo.at("media").asString() : std::string();
+    const auto of = std::ranges::find_if(m_media, [&](const MediaView& m) { return !file.empty() && m.path == file; });
+    const bool own = of != m_media.end(), picture = own && of->online && of->hasVideo;
+    label("Media Color Space", picture);
+    if (picture && !of->linearLight) {
+        int at = colorSpacePlace(of->colorOverride);
+        choiceField("lum:space", field(), colorSpaceChoices(*of), at, [this, file, shownAgain](int to) {
+            const char* const one = file.c_str();
+            if (qd_media_set_color_space(m_project, &one, 1, colorSpaceAt(to).c_str()) != 1) m_host.ask("Media Color Space", std::string(qd_last_error()), 1);
+            else shownAgain();
+        });
+    } else {
+        picker("lum:space", field(), picture ? "Linear" : "", false);
     }
+    y += 34;
+    const qd_id item = own ? of->id : 0;
+    button("Interpret Footage…", own, shownText("This clip has no file of its own."), [this, item] {
+        m_picked = {item};
+        command("Interpret Footage…");
+    });
+
+    rule();
+    part("Sequence");
+    label("Working Color Space");
+    picker("lum:working", field(), "Rec. 709", false);
+    y += 34;
+    const char* method = nullptr;
+    bool tone = qd_sequence_tone_map(m_project, m_seq, &method) == 1;
+    int how = toneMethodPlace(method ? method : "");
+    const auto set = [this, shownAgain](bool on, int by) {
+        if (qd_sequence_set_tone_map(m_project, m_seq, on, toneMethodId(by).c_str()) == 1) shownAgain();
+    };
+    checkBox("lum:tone", left, y + 4, tone, "Auto Tone Map Media", true, [set, how](bool on) { set(on, how); });
+    y += 32;
+    label("Tone Mapping Method", tone);
+    if (tone) choiceField("lum:method", field(), toneMethods(), how, [set](int by) { set(true, by); });
+    else picker("lum:method", field(), toneMethods()[std::size_t(how)], false);
+    y += 34;
+    button("Sequence Settings…", enabled("Sequence Settings…"), shownText(disabledReason("Sequence Settings…")), [this] { command("Sequence Settings…"); });
+    m_c->popClip();
+    m_lumLength = y - top;
+    lumetriBar(b, firstHit);
 }
 
 // What Auto measured, used by half as it comes, and by as much as the slider says.

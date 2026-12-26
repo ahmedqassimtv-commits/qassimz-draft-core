@@ -749,6 +749,20 @@ QD_API int qd_media_set_offline(qd_project* p, const char* const* paths, int cou
 /* Interpret Footage: the file read at fps_num / fps_den frames a second (0: its own rate), its alpha left out or turned
  * round. Clips keep their place and length and begin on the same frame. One undo step. qd_panel_json: "interpret". */
 QD_API int qd_media_interpret(qd_project* p, const char* path, int fps_num, int fps_den, int ignore_alpha, int invert_alpha);
+/* ---- colour management
+ * The colour space a file is read in. [{"id","name","brighter"}]: what it can be set to ("brighter": it holds light over
+ * white, so tone mapping is for it). set: files read as `space`, "" = as the file says; one undo step. qd_panel_json gives
+ * every picture's "colorSpace" (read as), "fileColorSpace" (what the file and its camera say) and "colorOverride". */
+QD_API const char* qd_media_color_spaces_json(void);
+QD_API int qd_media_set_color_space(qd_project* p, const char* const* paths, int count, const char* space);
+/* Whether "as the file says" takes in the log a camera wrote down, P3 and Rec.601. On in a new project; a project from
+ * before keeps it off, and its look with it. */
+QD_API int qd_project_detects_color(qd_project* p);
+QD_API int qd_project_set_detect_color(qd_project* p, int on);
+/* Tone mapping of media brighter than white as it is read: on or off, and the method: "channel" (each channel by the
+ * curve), "hue" (the hue kept), "max" (all channels by the brightest). get: returns whether it is on. */
+QD_API int qd_sequence_tone_map(qd_project* p, qd_id seq, const char** method);
+QD_API int qd_sequence_set_tone_map(qd_project* p, qd_id seq, int on, const char* method);
 /* Reads again every file that changed on disk, or could not be read before. Returns how many were let go. */
 QD_API int qd_media_refresh(qd_project* p);
 /* Scene Edit Detection: the media times in [from, to) where a new shot begins, into times. sensitivity 0..1.
@@ -793,11 +807,17 @@ QD_API unsigned qd_stills_revision(qd_stills* s);
  * 2 the nearest one within `within` seconds stands in while it is made, 0 none yet, -1 the file has no picture there.
  * rgba (w*4 bytes a row) stays good until the next call. */
 QD_API int qd_stills_get(qd_stills* s, const char* path, double time, double within, int height, const uint8_t** rgba, int* w, int* h);
+/* The colour space a file's pictures are read in (qd_media_color_spaces_json; "" = the file's own). Another one than before
+ * lets go of the ones made. */
+QD_API void qd_stills_color(qd_stills* s, const char* path, const char* space);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */
 QD_API int qd_media_thumbnail(const char* path, double time, int max_w, int max_h,
                               uint8_t* rgba, int stride, int* out_w, int* out_h);
+/* The same, the file read in the colour space `space` ("" = the file's own). */
+QD_API int qd_media_thumbnail_in(const char* path, const char* space, double time, int max_w, int max_h,
+                                 uint8_t* rgba, int stride, int* out_w, int* out_h);
 
 /* ---- design tokens (the FilmDraft Pro design system, built into the engine)
  * Every token of a theme ("dark", "light", "wireframe") as one flat JSON object {name: value}, with references

@@ -52,6 +52,24 @@ private:
     std::vector<AnimatedProperty<Vec2>> m_motion;  // where the clips stood, in the order `each` meets them
 };
 
+class ToneCommand final : public Command {
+public:
+    ToneCommand(Sequence& seq, bool on, color::ToneMap method) : m_seq(seq), m_on(on), m_method(method) {}
+    std::string name() const override { return "Sequence Settings"; }
+    Result<void> redo() override { swap(); return {}; }
+    void undo() override { swap(); }
+
+private:
+    void swap() {
+        std::swap(m_seq.toneMapMedia, m_on);
+        std::swap(m_seq.toneMethod, m_method);
+        m_seq.touch();
+    }
+    Sequence& m_seq;
+    bool m_on;
+    color::ToneMap m_method;
+};
+
 class NameCommand final : public Command {
 public:
     NameCommand(Sequence& seq, std::string to) : m_seq(seq), m_from(seq.name), m_to(std::move(to)) {}
@@ -93,6 +111,12 @@ Result<void> Editor::setSequenceFormat(Sequence& seq, const Format& to, bool sca
     if (to.width == seq.width && to.height == seq.height && to.frameRate.fps == seq.frameRate.fps && to.sampleRate == seq.audioFormat.sampleRate)
         return {};
     return m_history.push(std::make_unique<FormatCommand>(seq, to, scaleMotion));
+}
+
+Result<void> Editor::setSequenceToneMap(Sequence& seq, bool on, color::ToneMap method) {
+    if (method != color::ToneMap::Filmic && method != color::ToneMap::HuePreserving && method != color::ToneMap::MaxRgb) return makeError("unknown tone mapping method");
+    if (seq.toneMapMedia == on && seq.toneMethod == method) return {};
+    return m_history.push(std::make_unique<ToneCommand>(seq, on, method));
 }
 
 Result<void> Editor::renameSequence(Sequence& seq, const std::string& name) {

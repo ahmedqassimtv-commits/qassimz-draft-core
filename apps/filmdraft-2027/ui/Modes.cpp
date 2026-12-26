@@ -961,7 +961,9 @@ void Editor::paintExportPage(const Rect& a) {
         ry += 46;
         if (all) {
             if (row->codec == "hevc" || row->codec == "av1") {
-                checkBox("exp:depth", lx, ry, m_exportFlags["depth"], "Render at Maximum Depth", true);
+                bool ten = true;  // HDR is 10 bits, whatever the box says
+                const bool hdr = row->codec == "hevc" && m_exportChoice["space"] > 0;
+                checkBox("exp:depth", lx, ry, hdr ? ten : m_exportFlags["depth"], "Render at Maximum Depth", !hdr);
                 ry += 40;
             }
             choiceRow("Interpolation", "exp:interp", {"Frame Sampling", "Frame Blending", "Optical Flow"}, "interp");
@@ -979,7 +981,8 @@ void Editor::paintExportPage(const Rect& a) {
                 else for (const Coding& one : kDnx) codings.push_back(one.name);
                 choiceRow("Video Codec", "exp:coding", codings, "coding");
             }
-            fixedRow("Color Space", "Rec. 709", "Files are written in Rec. 709.", false);
+            if (row->codec == "hevc") choiceRow("Color Space", "exp:space", {"Rec. 709", "Rec. 2100 HLG", "Rec. 2100 PQ"}, "space");
+            else fixedRow("Color Space", "Rec. 709", "Files are written in Rec. 709.", false);
             heading("Bitrate Settings");
             if (byProfile) {
                 fixedRow("Bitrate", "Set by the profile", "This format's profile sets its bitrate.", false);
@@ -1387,7 +1390,7 @@ std::pair<int, int> Editor::exportFrame() {
 }
 
 // What the page puts on for this file alone, as qd_export_options.extras takes it; "" for nothing.
-std::string Editor::exportExtras(const std::string& group) {
+std::string Editor::exportExtras(const std::string& group, const std::string& codec) {
     Json x = Json::object();
     if (group == "video") {
         const int at = m_exportChoice["size"], own = int(exportWidths(m_seqW, m_seqH).size());
@@ -1404,6 +1407,7 @@ std::string Editor::exportExtras(const std::string& group) {
         }
         if (const int level = m_exportChoice["level"]; level > 0 && level <= int(std::size(kLevels))) x["level"] = int(std::lround(std::atof(kLevels[level - 1]) * 10));
         if (m_exportFlags["depth"]) x["depth"] = 10;
+        if (const int space = m_exportChoice["space"]; codec == "hevc" && space > 0) x["hdr"] = space == 2 ? "pq" : "hlg";
         if (m_exportFlags["alpha"]) x["alpha"] = true;
         if (m_exportFlags["alpha"] && m_exportChoice["transparency"] == 0) x["alphaDither"] = true;
         if (m_exportFlags["useproxies"]) x["useProxies"] = true;
@@ -1605,7 +1609,7 @@ void Editor::exportFromPage(bool queued) {
         const std::size_t dot = path.size() - f.extension.size() - 1;
         landed = {path.substr(0, dot) + "_L" + path.substr(dot), path.substr(0, dot) + "_R" + path.substr(dot)};
     }
-    rest.extras = exportExtras(f.group);
+    rest.extras = exportExtras(f.group, f.codec);
     const auto [rangeIn, rangeOut] = exportSpan();
     const bool inOut = rangeIn > 0 || rangeOut < m_duration;
     const double from = inOut ? rangeIn : 0.0;

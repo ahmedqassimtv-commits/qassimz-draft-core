@@ -179,8 +179,8 @@ private:
     // True if the frame at t shows a Draft Link anywhere (directly or inside a nested sequence).
     bool showsLink(const Sequence& seq, Time t, int depth = 0) const;
 
-    Result<std::shared_ptr<MediaReader>> mediaReader(const std::string& path) {
-        return m_useProxies ? m_project.media.reader(path) : m_project.media.originalReader(path);
+    Result<std::shared_ptr<MediaReader>> mediaReader(const std::string& path, color::ToneMap tone = color::ToneMap::Filmic) {
+        return m_useProxies ? m_project.media.reader(path, tone) : m_project.media.originalReader(path, tone);
     }
 
     Project& m_project;

@@ -258,8 +258,8 @@ public:
     // `outWidth` x `outHeight` is the size it comes out at: the frame's own, or that with its pixels made square.
     // Some decoders leave the frame's own tags empty where the file has them, so `file` is asked second.
     SwsContext* prepare(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info, AVPixelFormat dst,
-                        int outWidth, int outHeight) {
-        Key key{f.width, f.height, outWidth, outHeight, f.format, dst, SWS_CS_DEFAULT, false};
+                        int outWidth, int outHeight, bool rawCodes = false) {
+        Key key{f.width, f.height, outWidth, outHeight, f.format, dst, SWS_CS_DEFAULT, false, false};
         const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f.format));
         // RGB has no matrix, a palette holds RGB, and grey has no colour difference to convert: swscale's own handling
         // of those stays as it is.
@@ -269,21 +269,24 @@ public:
             const AVColorRange range = f.color_range != AVCOL_RANGE_UNSPECIFIED ? f.color_range : file.color_range;
             key.matrix = matrixOf(f, file, info);
             key.fullRange = range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
+            key.rawCodes = rawCodes && !key.fullRange;
         }
         if (m_ctx && key == m_key) return m_ctx.get();
         m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), outWidth, outHeight, dst,
                                    outWidth < f.width ? SWS_AREA : SWS_BICUBIC, nullptr, nullptr, nullptr));
         m_key = key;
+        // rawCodes: a picture in video range as the codes it is written in, 64 staying 64 of 1023 and nothing over 940 cut:
+        // brightness is read as if it were full range, and the colour, which spans 896 codes to its 876, is brought to it.
         if (m_ctx && yuv)
-            sws_setColorspaceDetails(m_ctx.get(), sws_getCoefficients(key.matrix), key.fullRange ? 1 : 0,
-                                     sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+            sws_setColorspaceDetails(m_ctx.get(), sws_getCoefficients(key.matrix), key.fullRange || key.rawCodes ? 1 : 0,
+                                     sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, key.rawCodes ? (1 << 16) * 876 / 896 : 1 << 16);
         return m_ctx.get();
     }
 
 private:
     struct Key {
         int width = 0, height = 0, outWidth = 0, outHeight = 0, src = 0, dst = 0, matrix = 0;
-        bool fullRange = false;
+        bool fullRange = false, rawCodes = false;
         bool operator==(const Key&) const = default;
     };
     struct Free { void operator()(SwsContext* c) const { sws_freeContext(c); } };
@@ -306,7 +309,8 @@ private:
         }
         // Not said. HDR and wide-gamut material is BT.2020; the rest goes by size, the way players and editors read
         // it: high definition is BT.709, standard definition is BT.601.
-        if (info.colorPrimaries == "bt2020" || info.colorTransfer == "smpte2084" || info.colorTransfer == "arib-std-b67")
+        if (info.colorPrimaries == "bt2020" || info.colorTransfer == "smpte2084" || info.colorTransfer == "arib-std-b67" ||
+            info.colorSpace == "rec2020" || info.colorSpace.starts_with("rec2100"))
             return SWS_CS_BT2020;
         return f.width >= 1280 || f.height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601;
     }
@@ -533,6 +537,9 @@ public:
             }
             if (const char* n = av_color_primaries_name(v->dec->color_primaries)) m_info.colorPrimaries = n;
             if (const char* n = av_color_transfer_name(v->dec->color_trc)) m_info.colorTransfer = n;
+            if (!m_info.isStill) m_camera = color::cameraSpaceOf(path);
+            m_info.fileColorSpace = m_camera.empty() ? color::mediaSpaceOfTags(m_info.colorPrimaries, m_info.colorTransfer, true).id : m_camera;
+            setColor({});
             v->timed = true;
             m_places.push_back(std::make_unique<Place>());
             m_places.front()->file = std::move(v);
@@ -567,6 +574,7 @@ public:
     // ---- smart rendering: compressed frames, from a demuxer of their own (decoding is not disturbed)
     Result<CompressedFormat> compressedFormat() override {
         if (!m_presentation.asCoded()) return makeError("the frames are shown turned or with other pixels than they are coded");
+        if (!m_space.plain()) return makeError("the frames are shown in other colours than they are coded");
         std::lock_guard lk(m_rawMutex);
         if (auto r = openRaw(); !r) return r.error();
         return m_rawFormat;
@@ -574,6 +582,7 @@ public:
 
     Result<CompressedFrame> compressedVideo(Time t) override {
         if (!m_presentation.asCoded()) return makeError("the frames are shown turned or with other pixels than they are coded");
+        if (!m_space.plain()) return makeError("the frames are shown in other colours than they are coded");
         std::lock_guard lk(m_rawMutex);
         if (auto r = openRaw(); !r) return r.error();
         const double fps = m_info.frameRate.fps.toDouble();
@@ -603,6 +612,20 @@ public:
     }
 
     const MediaInfo& info() const override { return m_info; }
+
+    void setColor(const color::MediaColor& how) override {
+        const color::MediaSpace before = color::mediaSpaceOfTags(m_info.colorPrimaries, m_info.colorTransfer, false);
+        const color::MediaSpace* set = m_info.sceneLinear ? nullptr : color::findMediaSpace(how.space);
+        if (!set && how.detect && !m_info.sceneLinear) set = color::findMediaSpace(m_camera);
+        m_space = set ? *set : color::mediaSpaceOfTags(m_info.colorPrimaries, m_info.colorTransfer, how.detect && !m_info.sceneLinear);
+        m_spaceSet = set != nullptr;
+        m_spaceAsBefore = !set && m_space.id == before.id && m_space.primaries == before.primaries;
+        m_tone = how.tone;
+        m_info.colorSpace = m_space.id;
+        m_info.brighter = m_space.brighter;
+        m_info.interpretation = m_space.id == before.id ? "" : m_space.id;  // for the keys pictures are kept under
+        if (m_space.brighter && m_tone != color::ToneMap::Filmic) m_info.interpretation += std::string("t") + color::toneMapName(m_tone);
+    }
 
     // Decoding goes in order and one frame at a time; turning a decoded frame into a picture does not, and for 4K it is
     // the longer half. So only the decoder is behind the lock: playback's workers convert side by side, and the frames a
@@ -902,8 +925,7 @@ private:
     ConstImagePtr asCoded(const std::shared_ptr<AVFrame>& f, int width) const {
         const bool plain = f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_NV12;
         if (width || !plain || m_info.isStill || !m_presentation.asCoded() || f->linesize[0] <= 0 || f->linesize[1] <= 0 ||
-            av_frame_get_side_data(f.get(), AV_FRAME_DATA_ICC_PROFILE) || m_info.colorTransfer == "smpte2084" ||
-            m_info.colorTransfer == "arib-std-b67" || m_info.colorPrimaries == "bt2020")
+            av_frame_get_side_data(f.get(), AV_FRAME_DATA_ICC_PROFILE) || !m_space.plain())
             return nullptr;
         return std::make_shared<Image>(Image::fromPlanes(std::make_shared<FramePlanes>(f, *m_video->stream->codecpar, m_info), f->width, f->height));
     }
@@ -922,6 +944,11 @@ private:
             outW = width, outH = height;
         }
         std::shared_ptr<Image> img;
+        // Read as something else than standard video. A photo's own profile goes before what its tags say, not before what a
+        // person set. What was read this way before colour management keeps the depth it had then.
+        const AVFrameSideData* const icc = m_spaceSet ? nullptr : av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE);
+        const bool other = !m_space.plain() && !planarFloat && (m_spaceAsBefore || !icc), whole = other && !m_spaceAsBefore;
+        bool done = false;  // turned into the working space on the way
         if (planarFloat) {
             // Scene-linear float (OpenEXR): planar G, B, R, (A). EXR stores premultiplied colour.
             img = std::make_shared<Image>(f->width, f->height);
@@ -934,9 +961,9 @@ private:
                 float* d = img->row(y);
                 for (int x = 0; x < f->width; ++x, d += 4) { d[0] = r[x]; d[1] = g[x]; d[2] = b[x]; d[3] = a ? a[x] : 1.0f; }
             }
-        } else if (desc && desc->comp[0].depth > 8) {
+        } else if (whole || (desc && desc->comp[0].depth > 8)) {
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
-            SwsContext* sws = toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE, w, h);
+            SwsContext* sws = toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE, w, h, whole && m_space.rawCodes);
             if (!sws) return nullptr;
             // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
             // or widths that aren't a multiple of 8 write past the end of the buffer.
@@ -955,7 +982,15 @@ private:
                 return t;
             }();
             img = std::make_shared<Image>(Image::uninitialized(outW, outH));
-            for (int y = 0; y < outH; ++y) {
+            if (other && !icc) {
+                const color::MediaDecoder decoder(m_space, m_tone);
+                JobSystem::instance().parallelFor(0, std::size_t(outH), 16, [&](std::size_t from, std::size_t to) {
+                    for (std::size_t y = from; y < to; ++y)
+                        decoder.row(reinterpret_cast<const uint16_t*>(px.data()) + y * std::size_t(stride16 / 2), img->row(int(y)), outW);
+                });
+                done = true;
+            }
+            for (int y = 0; y < outH && !done; ++y) {
                 const uint16_t* s = reinterpret_cast<const uint16_t*>(px.data()) + static_cast<size_t>(y) * (stride16 / 2);
                 float* d = img->row(y);
                 for (int x = 0; x < outW; ++x, s += 4, d += 4) {
@@ -983,14 +1018,13 @@ private:
             }
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
-        if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {
+        if (const AVFrameSideData* sd = icc) {
             if (std::lock_guard lk(m_convertMutex); m_info.iccProfile.empty()) m_info.iccProfile.assign(sd->data, sd->data + sd->size);
             if (auto r = color::applyIccProfile(*img, sd->data, sd->size); !r)
                 QD_WARN("ICC profile ignored: {}", r.error().message);
         }
-        // HDR video (PQ / HLG) -> linear scene light in the working space.
-        if (m_info.colorTransfer == "smpte2084" || m_info.colorTransfer == "arib-std-b67" || m_info.colorPrimaries == "bt2020")
-            color::decodeVideoColor(*img, m_info.colorPrimaries, m_info.colorTransfer);
+        // HDR video, camera log, other primaries -> linear light in the working space.
+        if (!done && (other || (planarFloat && !m_space.plain()))) color::MediaDecoder(m_space, m_tone).apply(*img);
         return img;
     }
 
@@ -1050,6 +1084,10 @@ private:
     CompressedFormat m_rawFormat;
 
     MediaInfo m_info;
+    std::string m_camera;                                  // the camera's log, where it wrote it down
+    color::MediaSpace m_space;                             // what the pictures are read as
+    bool m_spaceSet = false, m_spaceAsBefore = true;       // not by the tags; as every reader did before there was a choice
+    color::ToneMap m_tone = color::ToneMap::Filmic;
     Presentation m_presentation;
     std::vector<std::unique_ptr<Place>> m_places;          // the first is the one the file was opened with, and stays
     std::condition_variable m_placeFree;

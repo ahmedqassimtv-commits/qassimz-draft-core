@@ -8,7 +8,7 @@ namespace qd {
 
 std::string Interpretation::tag() const {
     if (plain()) return {};
-    return std::to_string(fps.num) + "/" + std::to_string(fps.den) + (ignoreAlpha ? "i" : "") + (invertAlpha ? "v" : "");
+    return std::to_string(fps.num) + "/" + std::to_string(fps.den) + (ignoreAlpha ? "i" : "") + (invertAlpha ? "v" : "") + (colorSpace.empty() ? "" : "c" + colorSpace);
 }
 
 namespace {
@@ -21,9 +21,12 @@ public:
             m_info.frameRate = FrameRate{how.fps};
             m_info.duration = m_info.duration / m_rate;
         }
-        m_info.interpretation = how.tag();
+        m_info.interpretation = how.tag() + m_info.interpretation;
     }
     const MediaInfo& info() const override { return m_info; }
+    void setColor(const color::MediaColor& how) override {  // said to the file's reader before it was wrapped
+        m_inner->setColor(how);
+    }
     Result<ConstImagePtr> videoFrame(Time t) override { return shown(m_inner->videoFrame(t * m_rate)); }
     Result<ConstImagePtr> videoFrameAt(Time t, int width, int height) override { return shown(m_inner->videoFrameAt(t * m_rate, width, height)); }
     void prepare(Time t) override { m_inner->prepare(t * m_rate); }

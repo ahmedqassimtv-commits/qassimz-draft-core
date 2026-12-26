@@ -52,6 +52,9 @@ struct ProjectPanel {
     // Files made offline on purpose: they are there, or not, and are not read until they are linked again.
     std::set<std::string> offline;
     std::map<std::string, Interpretation> interpret;  // by path; only what is not plain
+    // Auto Detect Log: files are read in the space their camera wrote down, P3 and Rec.601 too. A project from before there
+    // was a choice does not have it, and looks as it did.
+    bool detectColor = false;
     // True if `bin` is `ancestor` or sits somewhere inside it.
     bool binInside(ObjectId bin, ObjectId ancestor) const;
 

@@ -159,6 +159,17 @@ class QcoreStillReader final : public MediaReader {
 public:
     QcoreStillReader(MediaInfo info, ConstImagePtr image) : m_info(std::move(info)), m_image(std::move(image)) {}
     const MediaInfo& info() const override { return m_info; }
+    void setColor(const color::MediaColor& how) override {
+        const color::MediaSpace* as = how.space.empty() ? nullptr : color::findMediaSpace(how.space);
+        if (!as) return;
+        m_info.colorSpace = as->id;
+        m_info.brighter = as->brighter;
+        if (as->brighter && how.tone != color::ToneMap::Filmic) m_info.interpretation = std::string("t") + color::toneMapName(how.tone);
+        if (as->plain()) return;
+        auto out = std::make_shared<Image>(*m_image);
+        color::MediaDecoder(*as, how.tone).apply(*out);
+        m_image = std::move(out);
+    }
     Result<ConstImagePtr> videoFrame(Time) override { return m_image; }
     Result<AudioBuffer> audio(Time, size_t, AudioFormat) override { return makeError("a still image has no audio"); }
 
@@ -279,6 +290,7 @@ Result<std::unique_ptr<MediaReader>> openQcoreStill(const std::string& path, boo
     info.bitDepth = 16;  // decoded at 16 bits per channel, whatever the file stored
     info.orientation = static_cast<int>(d.orientation_reported());
     info.colorPrimaries = "bt709";  // pixels arrive in sRGB, the working primaries
+    info.colorSpace = info.fileColorSpace = "rec709";
     for (const std::byte b : d.embedded_profile()) info.iccProfile.push_back(static_cast<std::uint8_t>(b));
     std::string xmp(reinterpret_cast<const char*>(d.xmp().data()), d.xmp().size());
     if (xmp.empty()) xmp = scanXmpPacket(readHead(path, kXmpScanBytes));

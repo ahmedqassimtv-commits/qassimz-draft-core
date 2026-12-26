@@ -343,7 +343,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
                                       std::to_string(quality) + ":" + std::to_string(int(nrs.backend)),
                                   [&](Time at) { return renderFrame(*ns, at, nrs); });
     }
-    auto reader = mediaReader(clip.mediaPath);
+    auto reader = mediaReader(clip.mediaPath, seq.toneMap());
     if (!reader) {
         std::error_code ec;
         const bool missing = m_project.media.isOffline(clip.mediaPath) ||
@@ -703,7 +703,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     // worked on at the size it is shown, a power of two smaller, as a preview at half resolution is.
     float sourceQuality = quality;
     if (forDisplay && clip.kind == Clip::Kind::Media)
-        if (auto reader = mediaReader(clip.mediaPath); reader && reader.value()->info().width > 0 && reader.value()->info().height > 0) {
+        if (auto reader = mediaReader(clip.mediaPath, seq.toneMap()); reader && reader.value()->info().width > 0 && reader.value()->info().height > 0) {
             const auto needsWhole = [](const NodePtr& fx) {
                 const std::string type = fx->typeName();
                 return type == "fx.keying.track_matte_key" || type == "fx.time.echo" || type == "fx.distort.warp_stabilizer" ||
@@ -1447,7 +1447,8 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         ~Originals() { r.m_useProxies = was; r.m_useDiskCache = disk; }
     } originals{*this, m_useProxies, m_useDiskCache};
     m_useProxies = opts.useProxies;
-    m_useDiskCache = opts.usePreviews;
+    const bool hdr = es.hdr();  // the picture's light over white goes into the file: nothing may come in 8 bits on the way
+    m_useDiskCache = opts.usePreviews && !hdr;
     {
         std::lock_guard lk(m_interpMutex);
         m_interpCache.clear();  // in-between source frames may come from proxies
@@ -1495,7 +1496,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     RenderSettings asked;
     asked.quality = quality;
     asked.keepAlpha = writer.keepsAlpha();
-    asked.eightBit = true;  // every writer takes its pictures in 8 bits
+    asked.eightBit = !hdr;  // every other writer takes its pictures in 8 bits
     // Render ahead on worker threads (each with its own Renderer) while this thread encodes in order.
     int workers = opts.renderWorkers > 0 ? opts.renderWorkers : perf::currentProfile().renderWorkers;
     workers = int(std::clamp<int64_t>(workers, 1, std::min<int64_t>(8, total)));
@@ -1522,7 +1523,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         for (int i = 0; i < workers; ++i) {
             renderers.push_back(std::make_unique<Renderer>(m_project));
             renderers.back()->setUseProxies(opts.useProxies);
-            renderers.back()->setUseDiskCache(opts.usePreviews);
+            renderers.back()->setUseDiskCache(opts.usePreviews && !hdr);
         }
         for (int i = 0; i < workers; ++i) {
             pool.emplace_back([&, i] {
@@ -1643,7 +1644,7 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     if (c.motion.cropped(lt) || c.motion.antiFlicker.valueAt(lt) > 0) return false;
     if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.fadeAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
     auto info = m_project.media.probe(c.mediaPath);
-    if (!info || !info.value().hasVideo || info.value().isStill) return false;
+    if (!info || !info.value().hasVideo || info.value().isStill || !info.value().interpretation.empty()) return false;  // shown as it is not coded
     const MediaInfo& mi = info.value();
     if (mi.width != seq.width || mi.height != seq.height || !(mi.frameRate.fps == seq.frameRate.fps)) return false;
     *path = c.mediaPath;
@@ -1682,7 +1683,10 @@ uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq, uint64_t also
     auto& o = j.asObject();
     for (const char* k : {"id", "name", "start", "volumeDb", "pan", "audioEffects", "useAudio", "maintainPitch", "link", "markers"}) o.erase(k);
     if (clip.kind == Clip::Kind::Media)  // Interpret Footage changes the picture and not the clip
-        if (const auto info = m_project.media.probe(clip.mediaPath); info && !info.value().interpretation.empty()) o["interpretation"] = info.value().interpretation;
+        if (const auto info = m_project.media.probe(clip.mediaPath); info) {
+            if (!info.value().interpretation.empty()) o["interpretation"] = info.value().interpretation;
+            if (info.value().brighter && seq.toneMap() != color::ToneMap::Filmic) o["toneMap"] = color::toneMapName(seq.toneMap());
+        }
     if (o.count("effects"))
         for (auto& e : o["effects"].asArray())
             if (e.isObject()) e.asObject().erase("id");

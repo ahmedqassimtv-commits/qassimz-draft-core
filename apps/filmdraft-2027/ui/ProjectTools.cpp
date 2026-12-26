@@ -589,7 +589,10 @@ bool Editor::openToolDialog(const std::string& kind) {
         int w = 0, h = 0, num = 0, den = 0, rate = 0;
         if (!m_seq || !qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate)) return false;
         d.w = 420;
-        d.h = 274;
+        d.h = 390;
+        const char* method = nullptr;
+        d.flag["tone"] = qd_sequence_tone_map(m_project, m_seq, &method) == 1;
+        d.choice["tone"] = toneMethodPlace(method ? method : "");
         d.text["w"] = std::to_string(w);
         d.text["h"] = std::to_string(h);
         d.choice["rate"] = -1;
@@ -720,6 +723,15 @@ void Editor::paintToolDialog(const Rect& card) {
         choiceField("dlg:sound", field(2), sounds, d.choice["sound"]);
         checkBox("dlg:scale", x, row(3) + 4, d.flag["scale"], "Scale motion effects proportionally");
         text("Clips keep their times.", {x, row(4) + 2, card.w - 32, 14}, 11, C::textFaint);
+        m_c->fillRect({x, row(5) - 6, card.w - 32, 1}, T(C::divider));
+        const auto under = [&](int i) { return row(5) + 8 + float(i) * 34; };
+        text("Working Color Space", {x, under(0) + 5, 134, 14}, 12, C::textMuted);
+        const Rect side{card.x + 158, 0, card.w - 174, 24};
+        picker("dlg:working", {side.x, under(0), side.w, 24}, "Rec. 709", false);
+        checkBox("dlg:tone", x, under(1) + 5, d.flag["tone"], "Auto Tone Map Media");
+        text("Tone Mapping Method", {x, under(2) + 5, 134, 14}, 12, d.flag["tone"] ? C::textMuted : C::textOff);
+        if (d.flag["tone"]) choiceField("dlg:method", {side.x, under(2), side.w, 24}, toneMethods(), d.choice["tone"]);
+        else picker("dlg:method", {side.x, under(2), side.w, 24}, toneMethods()[std::size_t(d.choice["tone"])], false);
     } else if (d.kind == "find") {
         dialogFrame(card, "Find");
         const float cw = 128, full = card.w - 32 - 2 * (cw + 8);
@@ -901,9 +913,13 @@ bool Editor::acceptToolDialog() {
     if (d.kind == "seq-settings") {
         const int i = d.choice.at("rate");
         const int num = i < 0 ? std::atoi(d.text.at("num").c_str()) : kRates[std::size_t(i)].num, den = i < 0 ? std::atoi(d.text.at("den").c_str()) : kRates[std::size_t(i)].den;
-        if (qd_sequence_set_format(m_project, m_seq, std::atoi(d.text.at("w").c_str()), std::atoi(d.text.at("h").c_str()), num, den,
-                                   kSound[std::size_t(d.choice.at("sound"))], d.flag.at("scale")) != 1)
-            return say(lastError());  // the numbers stay to be put right
+        {
+            const Step one(*this);
+            if (qd_sequence_set_format(m_project, m_seq, std::atoi(d.text.at("w").c_str()), std::atoi(d.text.at("h").c_str()), num, den,
+                                       kSound[std::size_t(d.choice.at("sound"))], d.flag.at("scale")) != 1 ||
+                qd_sequence_set_tone_map(m_project, m_seq, d.flag.at("tone"), toneMethodId(d.choice.at("tone")).c_str()) != 1)
+                return say(lastError());  // the numbers stay to be put right
+        }
         close();
         newFormat();
         return true;

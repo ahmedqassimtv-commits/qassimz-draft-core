@@ -747,7 +747,7 @@ void PlaybackEngine::scoutLoop() {
         for (const Next& n : next) {
             if (m_quit) return;
             gone[n.clip] = n.revision;
-            if (auto reader = m_project->media.reader(n.media); reader && reader.value()->info().hasVideo) reader.value()->prepare(n.at);
+            if (auto reader = m_project->media.reader(n.media, m_seq->toneMap()); reader && reader.value()->info().hasVideo) reader.value()->prepare(n.at);
         }
     }
 }

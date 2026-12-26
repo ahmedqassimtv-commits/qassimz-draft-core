@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "qd/audio/AudioBuffer.h"
+#include "qd/color/ColorManagement.h"
 #include "qd/core/Result.h"
 #include "qd/core/Time.h"
 #include "qd/image/Image.h"
@@ -30,6 +31,9 @@ struct MediaInfo {
     bool sceneLinear = false;         // EXR etc.: values are already linear light
     std::string colorPrimaries;       // "bt709", "bt2020", ...
     std::string colorTransfer;        // "bt709", "smpte2084" (PQ), "arib-std-b67" (HLG), ...
+    std::string colorSpace;           // what it is read as (color::mediaSpaces): set by hand, or the file's own
+    std::string fileColorSpace;       // what the file and its camera say, whatever it is read as
+    bool brighter = false;            // read as something with light over white: tone mapping changes its picture
     std::vector<uint8_t> iccProfile;  // embedded ICC profile (photos), applied on decode
     std::string videoDecoder;         // what decodes the video: "h264" (CPU) or "h264 (d3d11va)" (GPU)
     // Stills opened by the qcore image readers (qd/media/StillImage.h):
@@ -111,6 +115,8 @@ class MediaReader {
 public:
     virtual ~MediaReader() = default;
     virtual const MediaInfo& info() const = 0;
+    // How its colours are to be read. Said once, before the first picture is asked for.
+    virtual void setColor(const color::MediaColor&) {}
     // Frame displayed at media time t (seconds from start). Seeks as needed.
     virtual Result<ConstImagePtr> videoFrame(Time t) = 0;
     // The frame for a window that shows it at `width` x `height`, smaller than it is: a reader that can make it at that
@@ -134,7 +140,8 @@ inline constexpr bool kGplEncodersByDefault = false;
 #endif
 
 // What an exported file declares it holds. The render path is 8-bit RGBA, Rec.709 primaries, display-encoded, so
-// the defaults are exactly that and the writer refuses anything it cannot fill (FFmpegWriter::open). These are
+// the defaults are exactly that and the writer refuses anything it cannot fill (FFmpegWriter::open). HLG and PQ are filled
+// from the linear picture itself, in Rec.2020 and 10 bits or more: white is 75 % HLG and 203 cd/m2. These are
 // separate types from qd::color's working-space ones on purpose: they are what a container can declare, not what a
 // colour transform can target.
 enum class EncodePrimaries { Rec709, Rec2020, DisplayP3 };
@@ -184,6 +191,7 @@ struct EncodeSettings {
     EncodeTransfer transfer = EncodeTransfer::BT709;
     EncodeMatrix matrix = EncodeMatrix::BT709;
     EncodeRange range = EncodeRange::Limited;
+    bool hdr() const { return transfer == EncodeTransfer::PQ || transfer == EncodeTransfer::HLG; }
     // Bits per channel the encoder is given. 8 is what the render path produces; 10 and 12 are honoured when the
     // encoder has a pixel format of that depth (ProRes and DNxHR always run at 10 or 12), and refused when it has
     // none, rather than handing it 8-bit data under a 10-bit name.

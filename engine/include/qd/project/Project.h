@@ -27,12 +27,13 @@ namespace qd {
 class MediaPool {
 public:
     // Reader for `path`, or for its proxy when proxies are switched on and one exists.
-    Result<std::shared_ptr<MediaReader>> reader(const std::string& path);
+    // `tone`: how a file that holds light over white (HDR, camera log) is brought under it; the same reader for all others.
+    Result<std::shared_ptr<MediaReader>> reader(const std::string& path, color::ToneMap tone = color::ToneMap::Filmic);
     // Always the original file (export, probing real duration/format).
-    Result<std::shared_ptr<MediaReader>> originalReader(const std::string& path);
+    Result<std::shared_ptr<MediaReader>> originalReader(const std::string& path, color::ToneMap tone = color::ToneMap::Filmic);
     Result<MediaInfo> probe(const std::string& path);
     // A reader of its own for work beside the project (a scan, a measurement), giving the file as the project reads it.
-    Result<std::unique_ptr<MediaReader>> openOwn(const std::string& path) const;
+    Result<std::unique_ptr<MediaReader>> openOwn(const std::string& path, color::ToneMap tone = color::ToneMap::Filmic) const;
     void clear();
 
     // Proxies: small, edit-friendly copies used for playback (like Premiere's "Toggle Proxies").
@@ -45,6 +46,8 @@ public:
     bool isOffline(const std::string& path) const;
     // Files read as something else than they say (Interpret Footage). Opens every file again: call it as refresh().
     void setInterpretations(std::map<std::string, Interpretation> how);
+    // Whether what a file says of its colours takes in the camera's log, P3 and Rec.601 (ProjectPanel::detectColor).
+    void setDetectColor(bool on);
     // Opens again, when next asked for, every file that changed on disk since it was opened, and every one that could
     // not be opened. Nothing may be reading: call it with the project's lock held for writing. Returns how many.
     size_t refresh();
@@ -53,7 +56,9 @@ public:
     bool useProxies() const { return m_useProxies; }
 
 private:
-    Result<std::shared_ptr<MediaReader>> open(const std::string& path, const std::string& standsFor = {});  // standsFor: a proxy's original
+    // m_mutex is held. standsFor: a proxy's original.
+    Result<std::shared_ptr<MediaReader>> open(const std::string& path, const std::string& standsFor, color::ToneMap tone);
+    Result<std::shared_ptr<MediaReader>> openAs(const std::string& path, const Interpretation& how, const color::MediaColor& color);
     mutable std::mutex m_mutex;
     struct Open {
         std::shared_ptr<MediaReader> reader;
@@ -64,6 +69,7 @@ private:
     std::map<std::string, Open> m_readers;
     std::set<std::string> m_offline;
     std::map<std::string, Interpretation> m_interpret;
+    bool m_detectColor = false;
     std::map<std::string, std::string> m_proxies;
     std::atomic<bool> m_useProxies{false};
 };
@@ -440,6 +446,8 @@ public:
         int sampleRate = 48000;
     };
     Result<void> setSequenceFormat(Sequence& seq, const Format& to, bool scaleMotion);
+    // Tone mapping of media brighter than white: on or off, and by which method (Filmic, HuePreserving, MaxRgb).
+    Result<void> setSequenceToneMap(Sequence& seq, bool on, color::ToneMap method);
     Result<void> renameSequence(Sequence& seq, const std::string& name);
     // Refused for the last sequence of the project and for one that lies in another.
     Result<void> removeSequence(ObjectId seq);
@@ -506,6 +514,8 @@ public:
     // Interpret Footage. Clips keep their place and length and begin on the same frame of the file; subclips keep their
     // frames. Refused when a clip would need more of the file than there is at the new rate.
     Result<void> interpretMedia(const std::string& path, const Interpretation& how);
+    Result<void> setMediaColorSpace(const std::vector<std::string>& paths, const std::string& space);  // "": the file's own
+    Result<void> setDetectColor(bool on);  // of the project; see ProjectPanel
     // New bin; an empty name gives Premiere's "Bin", "Bin 01", "Bin 02"...
     Result<ObjectId> addBin(const std::string& name = {}, ObjectId parent = 0);
     // A bin that shows whatever in the project matches `words`.

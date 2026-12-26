@@ -813,6 +813,9 @@ private:
         double in = 0;
         double assumedFps = 0, fileFps = 0;  // Interpret Footage: the rate it is read at (0: its own), and its own
         bool ignoreAlpha = false, invertAlpha = false;
+        // The colour space it is read in, what the file and its camera say, and what was set by hand ("": nothing).
+        std::string colorSpace, fileColorSpace, colorOverride;
+        bool linearLight = false;
         float x = -1, y = -1;  // its place in the freeform view, in tiles
     };
     struct BinView {
@@ -847,6 +850,7 @@ private:
         int w = 0, h = 0;
         bool asked = false;
         std::uint64_t stamp = 0;
+        std::string space;  // the colour space it was asked for in
     };
     // A monitor's picture as it lies on the graphics card (0: it is in memory, in m_frame or m_src.frame).
     struct CardPicture { void* handle = nullptr; unsigned long long serial = 0; };
@@ -1139,6 +1143,7 @@ private:
     std::pair<std::string, int> m_curveHeld{"", -1};
     int m_curveChannel = 0;
     float m_lumScroll = 0, m_lumLength = 0;
+    void lumetriBar(const Rect& body, std::size_t firstHit);  // the scroll bar and the wheel of the page it lies beside
     bool m_lumSettings = false, m_lumThree = false;  // the panel's second page; HSL Secondary corrected with three wheels
     // The look on the clip's own picture: made beside the interface, the last one shown until the next is ready.
     struct LookPicture {
@@ -2243,6 +2248,8 @@ private:
     void restoreOpenSequences();  // Preferences > Timeline > Restore open sequences
     void closeSequence(qd_id seq);
     Color sequenceColour() const;  // of its label in the project
+    void keepStills(int megabytes);  // the store of small pictures, told what colour space each file is read in
+    void tellStills();
     struct StillsCloser { void operator()(qd_stills* s) const { qd_stills_free(s); } };
     std::unique_ptr<qd_stills, StillsCloser> m_stills;  // the pictures on the clips
     void paintPictures(const ClipView& c, const Rect& area);
@@ -2427,6 +2434,14 @@ private:
     bool openInterpret();  // Interpret Footage
     void paintInterpret(const Rect& card);
     bool acceptInterpret(const Dialog& d);
+    static std::string spaceToRead(const MediaView& m);  // for a picture made away from the project; "": as the file is
+    // The colour spaces a file can be read in: the file's own first, then the engine's list. Place 0 is no override.
+    std::vector<std::string> colorSpaceChoices(const MediaView& m) const;
+    static int colorSpacePlace(const std::string& id);
+    static std::string colorSpaceAt(int place);
+    static const std::vector<std::string>& toneMethods();  // the names; toneMethodId gives what the engine calls one
+    static std::string toneMethodId(int place);
+    static int toneMethodPlace(const std::string& id);
     // Transcription.cpp: speech into captions, and captions from a file
     bool openTranscribe(int item);  // an item of the Project panel, or -1 for the sequence
     void paintTranscribe(const Rect& card);
@@ -2913,7 +2928,7 @@ private:
     void openPresetManager();
     void paintPresetManager(const Rect& card);
     float m_presetScroll = 0;
-    std::string exportExtras(const std::string& group);
+    std::string exportExtras(const std::string& group, const std::string& codec);
     static bool captionTrack(const TrackView& t);
     void writeCaptionsFile(const std::string& path);
     void queueAlso(const std::string& path, const char* format, const qd::Json& extras);

@@ -1378,6 +1378,27 @@ Result<void> Editor::setSpeedKeys(Sequence& seq, ObjectId clipId, TimeRemapCurve
     });
 }
 
+Result<void> Editor::setMediaColorSpace(const std::vector<std::string>& paths, const std::string& space) {
+    m_history.openGroup();
+    Result<void> r;
+    for (const std::string& path : paths) {
+        Interpretation how;
+        if (const auto it = m_project->panel.interpret.find(path); it != m_project->panel.interpret.end()) how = it->second;
+        how.colorSpace = space;
+        if (r = interpretMedia(path, how); !r) break;
+    }
+    m_history.closeGroup("Override Media Color Space");
+    return r;
+}
+
+Result<void> Editor::setDetectColor(bool on) {
+    if (m_project->panel.detectColor == on) return {};
+    return editPanel("Auto Detect Log", [on](ProjectPanel& p) -> Result<void> {
+        p.detectColor = on;
+        return {};
+    });
+}
+
 Result<void> Editor::interpretMedia(const std::string& path, const Interpretation& how) {
     if (how.fps < Rational(0) || (how.fps > Rational(0) && (how.fps < Rational(1) || how.fps > Rational(240)))) return makeError("a frame rate from 1 to 240");
     if (how.ignoreAlpha && how.invertAlpha) return makeError("the alpha is left out or turned round, not both");
@@ -1385,6 +1406,8 @@ Result<void> Editor::interpretMedia(const std::string& path, const Interpretatio
     if (!now) return now.error();
     const MediaInfo& info = now.value();
     if (!info.hasVideo) return makeError("this file has no picture");
+    if (!how.colorSpace.empty() && !color::findMediaSpace(how.colorSpace)) return makeError("unknown colour space " + how.colorSpace);
+    if (!how.colorSpace.empty() && info.sceneLinear) return makeError("this file holds linear light");
     Interpretation before;
     if (const auto it = m_project->panel.interpret.find(path); it != m_project->panel.interpret.end()) before = it->second;
     if (before == how) return {};

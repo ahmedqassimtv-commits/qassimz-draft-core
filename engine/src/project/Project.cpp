@@ -16,24 +16,24 @@
 namespace qd {
 
 // ---------------------------------------------------------------- MediaPool
-Result<std::shared_ptr<MediaReader>> MediaPool::reader(const std::string& path) {
+Result<std::shared_ptr<MediaReader>> MediaPool::reader(const std::string& path, color::ToneMap tone) {
+    std::unique_lock lock(m_mutex);
     if (m_useProxies) {
         std::string proxy;
-        {
-            std::lock_guard lock(m_mutex);
-            auto p = m_proxies.find(path);
-            if (p != m_proxies.end()) proxy = p->second;
-        }
+        if (auto p = m_proxies.find(path); p != m_proxies.end()) proxy = p->second;
         if (!proxy.empty()) {
-            auto r = open(proxy, path);
+            auto r = open(proxy, path, tone);
             if (r) return r;
             QD_WARN("proxy unavailable ({}), using original", proxy);
         }
     }
-    return open(path);
+    return open(path, {}, tone);
 }
 
-Result<std::shared_ptr<MediaReader>> MediaPool::originalReader(const std::string& path) { return open(path); }
+Result<std::shared_ptr<MediaReader>> MediaPool::originalReader(const std::string& path, color::ToneMap tone) {
+    std::lock_guard lock(m_mutex);
+    return open(path, {}, tone);
+}
 
 void MediaPool::setProxy(const std::string& original, const std::string& proxy) {
     std::lock_guard lock(m_mutex);
@@ -53,16 +53,38 @@ std::map<std::string, std::string> MediaPool::proxies() const {
     return m_proxies;
 }
 
-Result<std::shared_ptr<MediaReader>> MediaPool::open(const std::string& path, const std::string& standsFor) {
-    std::lock_guard lock(m_mutex);
-    const auto how = m_interpret.find(standsFor.empty() ? path : standsFor);  // a proxy is read as its original is
-    const std::string key = how == m_interpret.end() ? path : path + "|" + how->second.tag();
-    auto it = m_readers.find(key);
+Result<std::shared_ptr<MediaReader>> MediaPool::open(const std::string& path, const std::string& standsFor, color::ToneMap tone) {
     if (m_offline.contains(path)) return makeError("this file was made offline");
-    if (it != m_readers.end()) return it->second.reader;
+    const auto it = m_interpret.find(standsFor.empty() ? path : standsFor);  // a proxy is read as its original is
+    Interpretation how = it == m_interpret.end() ? Interpretation{} : it->second;
+    color::MediaColor color{how.colorSpace, m_detectColor, color::ToneMap::Filmic};
+    if (!standsFor.empty()) {
+        auto proxy = openAs(path, {}, color::MediaColor{});
+        if (!proxy) return proxy;
+        // One that says its own colours (made by a camera) is read by them. One made here was written from the original's
+        // pictures as a plain reader gives them: HDR already brought to Rec.709, all else in the original's own codes.
+        const MediaInfo made = proxy.value()->info();
+        if (color::mediaSpaceOfTags(made.colorPrimaries, made.colorTransfer, true).plain())
+            if (auto original = open(standsFor, {}, color::ToneMap::Filmic)) {
+                const MediaInfo& of = original.value()->info();
+                if (color::mediaSpaceOfTags(of.colorPrimaries, of.colorTransfer, false).plain()) color.space = of.colorSpace;
+                else if (how.colorSpace.empty() && (tone == color::ToneMap::Filmic || !of.brighter)) color = {"rec709", false, tone};
+                else return open(standsFor, {}, tone);  // it cannot be had from the proxy
+            }
+    }
+    auto r = openAs(path, how, color);
+    if (!r || tone == color::ToneMap::Filmic || !r.value()->info().brighter) return r;
+    color.tone = tone;
+    return openAs(path, how, color);
+}
+
+Result<std::shared_ptr<MediaReader>> MediaPool::openAs(const std::string& path, const Interpretation& how, const color::MediaColor& color) {
+    const std::string key = path + "|" + how.tag() + "|" + color.space + (color.detect ? "|d|" : "||") + color::toneMapName(color.tone);
+    if (const auto it = m_readers.find(key); it != m_readers.end()) return it->second.reader;
     auto r = openMediaReader(path);
     if (!r) return r.error();
-    if (how != m_interpret.end()) r.value() = interpreted(std::move(r.value()), how->second);
+    r.value()->setColor(color);
+    r.value() = interpreted(std::move(r.value()), how);
     const std::shared_ptr<MediaReader> opened = std::move(r.value());
     std::error_code ec;
     const auto file = std::filesystem::u8path(path);
@@ -74,14 +96,17 @@ Result<std::shared_ptr<MediaReader>> MediaPool::open(const std::string& path, co
     return opened;
 }
 
-Result<std::unique_ptr<MediaReader>> MediaPool::openOwn(const std::string& path) const {
+Result<std::unique_ptr<MediaReader>> MediaPool::openOwn(const std::string& path, color::ToneMap tone) const {
     Interpretation how;
+    bool detect = false;
     {
         std::lock_guard lock(m_mutex);
+        detect = m_detectColor;
         if (const auto it = m_interpret.find(path); it != m_interpret.end()) how = it->second;
     }
     auto r = openMediaReader(path);
     if (!r) return r.error();
+    r.value()->setColor({how.colorSpace, detect, tone});
     return interpreted(std::move(r.value()), how);
 }
 
@@ -103,6 +128,13 @@ bool MediaPool::isOffline(const std::string& path) const {
 void MediaPool::setInterpretations(std::map<std::string, Interpretation> how) {
     std::lock_guard lock(m_mutex);
     m_interpret = std::move(how);
+    m_readers.clear();
+}
+
+void MediaPool::setDetectColor(bool on) {
+    std::lock_guard lock(m_mutex);
+    if (m_detectColor == on) return;
+    m_detectColor = on;
     m_readers.clear();
 }
 
@@ -301,6 +333,7 @@ Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
         p->panel = std::move(panel.value());
         p->media.setOffline(p->panel.offline);
         p->media.setInterpretations(p->panel.interpret);
+        p->media.setDetectColor(p->panel.detectColor);
     }
     if (j.contains("proxies"))
         for (const auto& [o, pv] : j.at("proxies").asObject()) p->media.setProxy(o, pv.asString());
@@ -955,6 +988,8 @@ Result<ClipPtr> Editor::nestClips(Sequence& seq, const std::vector<ObjectId>& cl
     ns->frameRate = seq.frameRate;
     ns->audioFormat = seq.audioFormat;
     ns->background = Color(0, 0, 0, 0);
+    ns->toneMapMedia = seq.toneMapMedia;
+    ns->toneMethod = seq.toneMethod;
     auto addTracks = [&](const std::vector<size_t>& idx, const std::vector<TrackPtr>& from, std::vector<TrackPtr>& to) {
         for (size_t k = 0; k < idx.size(); ++k) {
             auto t = std::make_shared<Track>();

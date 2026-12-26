@@ -27,6 +27,12 @@ Chroma chroma(Primaries p) {
     case Primaries::SGamut3Cine: return {0.766, 0.275, 0.225, 0.800, 0.089, -0.087, D65x, D65y};
     case Primaries::ArriWG3: return {0.6840, 0.3130, 0.2210, 0.8480, 0.0861, -0.1020, D65x, D65y};
     case Primaries::VGamut: return {0.730, 0.280, 0.165, 0.840, 0.100, -0.030, D65x, D65y};
+    case Primaries::CinemaGamut: return {0.740, 0.270, 0.170, 1.140, 0.080, -0.100, D65x, D65y};
+    case Primaries::ArriWG4: return {0.7347, 0.2653, 0.1424, 0.8576, 0.0991, -0.0308, D65x, D65y};
+    case Primaries::DGamut: return {0.710, 0.310, 0.210, 0.880, 0.090, -0.080, D65x, D65y};
+    case Primaries::FGamutC: return {0.7347, 0.2653, 0.0263, 0.9737, 0.1173, -0.0224, D65x, D65y};
+    case Primaries::Rec601Ntsc: return {0.630, 0.340, 0.310, 0.595, 0.155, 0.070, D65x, D65y};
+    case Primaries::Rec601Pal: return {0.640, 0.330, 0.290, 0.600, 0.150, 0.060, D65x, D65y};
     }
     return chroma(Primaries::Rec709);
 }
@@ -87,6 +93,8 @@ float tonemap(ToneMap t, float x) {
         float v = x * 0.6f;
         return std::clamp((v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f), 0.0f, 1.0f);
     }
+    case ToneMap::HuePreserving:
+    case ToneMap::MaxRgb: return tonemap(ToneMap::Filmic, x);  // the curve they share (toneMapRgb puts it to three channels)
     }
     return x;
 }
@@ -114,6 +122,40 @@ void forEachPixel(Image& img, F&& f) {
 
 } // namespace
 
+const char* toneMapName(ToneMap t) {
+    switch (t) {
+    case ToneMap::None: return "none";
+    case ToneMap::Reinhard: return "reinhard";
+    case ToneMap::Filmic: return "channel";
+    case ToneMap::HuePreserving: return "hue";
+    case ToneMap::MaxRgb: return "max";
+    }
+    return "channel";
+}
+ToneMap toneMapNamed(const std::string& name, ToneMap otherwise) {
+    for (const ToneMap t : {ToneMap::None, ToneMap::Reinhard, ToneMap::Filmic, ToneMap::HuePreserving, ToneMap::MaxRgb})
+        if (name == toneMapName(t)) return t;
+    return otherwise;
+}
+
+void toneMapRgb(ToneMap t, float c[3]) {
+    if (t == ToneMap::None) return;
+    if (t == ToneMap::MaxRgb) {
+        const float top = std::max({c[0], c[1], c[2]});
+        if (top <= 0) return;
+        const float k = tonemap(t, top) / top;
+        c[0] *= k, c[1] *= k, c[2] *= k;
+        return;
+    }
+    if (t == ToneMap::HuePreserving) {
+        const float top = std::max({c[0], c[1], c[2]}), low = std::min({c[0], c[1], c[2]});
+        const float to = tonemap(t, top), from = tonemap(t, low), k = top > low ? (to - from) / (top - low) : 0.0f;
+        for (int i = 0; i < 3; ++i) c[i] = from + (c[i] - low) * k;
+        return;
+    }
+    for (int i = 0; i < 3; ++i) c[i] = tonemap(t, c[i]);
+}
+
 const std::vector<ColorSpace>& colorSpaces() {
     static const std::vector<ColorSpace> list = {
         {"srgb", "sRGB", Primaries::Rec709, Transfer::SRGB},
@@ -132,6 +174,17 @@ const std::vector<ColorSpace>& colorSpaces() {
         {"slog3-sgamut3cine", "Sony S-Log3 / S-Gamut3.Cine", Primaries::SGamut3Cine, Transfer::SLog3},
         {"logc3-awg3", "ARRI LogC3 / Wide Gamut 3", Primaries::ArriWG3, Transfer::LogC3},
         {"vlog-vgamut", "Panasonic V-Log / V-Gamut", Primaries::VGamut, Transfer::VLog},
+        // New ones go behind: the Color Space Transform effect keeps its choice by place.
+        {"slog2-sgamut", "Sony S-Log2 / S-Gamut", Primaries::SGamut3, Transfer::SLog2},
+        {"clog2-cgamut", "Canon Log 2 / Cinema Gamut", Primaries::CinemaGamut, Transfer::CLog2},
+        {"clog3-cgamut", "Canon Log 3 / Cinema Gamut", Primaries::CinemaGamut, Transfer::CLog3},
+        {"logc4-awg4", "ARRI LogC4 / Wide Gamut 4", Primaries::ArriWG4, Transfer::LogC4},
+        {"dlog-dgamut", "DJI D-Log / D-Gamut", Primaries::DGamut, Transfer::DLog},
+        {"flog-fgamut", "Fujifilm F-Log / F-Gamut", Primaries::Rec2020, Transfer::FLog},
+        {"flog2-fgamut", "Fujifilm F-Log2 / F-Gamut", Primaries::Rec2020, Transfer::FLog2},
+        {"flog2-fgamutc", "Fujifilm F-Log2 / F-Gamut C", Primaries::FGamutC, Transfer::FLog2},
+        {"nlog-ngamut", "Nikon N-Log / N-Gamut", Primaries::Rec2020, Transfer::NLog},
+        {"applelog", "Apple Log", Primaries::Rec2020, Transfer::AppleLog},
     };
     return list;
 }
@@ -177,6 +230,37 @@ float decode(Transfer t, float v) {
     case Transfer::ACEScct:
         return v <= 0.155251141552511f ? float((v - 0.0729055341958355) / 10.5402377416545)
                                         : float(std::pow(2.0, v * 17.52 - 9.72));
+    case Transfer::SLog2: {  // the paper's curve is over the picture (64..940) and over 90% white
+        const double y = (v * 1023.0 - 64.0) / 876.0;
+        return float((y >= 0.030001222851889303 ? std::pow(10.0, (y - 0.646596) / 0.432699) - 0.037584 : (y - 0.030001222851889303) / 5.0) * 219.0 / 155.0 * 0.9);
+    }
+    case Transfer::CLog2: {
+        const double d = v - 0.092864125, x = (std::pow(10.0, std::abs(d) / 0.24136077) - 1.0) / 87.09937546 * 0.9;
+        return float(d < 0 ? -x : x);
+    }
+    case Transfer::CLog3:
+        return float(0.9 * (v < 0.097465473f ? -(std::pow(10.0, (0.12783901 - v) / 0.36726845) - 1.0) / 14.98325
+                            : v <= 0.15277891f ? (v - 0.12512219) / 1.9754798
+                                               : (std::pow(10.0, (v - 0.12240537) / 0.36726845) - 1.0) / 14.98325));
+    case Transfer::LogC4: {
+        const double a = 2231.8263090676883, b = 0.9071358748778103, c = 0.09286412512218964, s = 0.1135972086105891, t = -0.01805699611991131;
+        return v >= 0 ? float((std::exp2(14.0 * (v - c) / b + 6.0) - 64.0) / a) : float(v * s + t);
+    }
+    case Transfer::DLog:
+        return v <= 0.14f ? float((v - 0.0929) / 6.025) : float((std::pow(10.0, 3.89616 * v - 2.27752) - 0.0108) / 0.9892);
+    case Transfer::FLog:
+        return v < 0.100537775223865f ? float((v - 0.092864) / 8.735631) : float((std::pow(10.0, (v - 0.790453) / 0.344676) - 0.009468) / 0.555556);
+    case Transfer::FLog2:
+        return v < 0.100686685370811f ? float((v - 0.092864) / 8.799461) : float((std::pow(10.0, (v - 0.384316) / 0.245281) - 0.064829) / 5.555556);
+    case Transfer::NLog: {
+        const double c = v * 1023.0;
+        return v < 452.0f / 1023.0f ? float(std::pow(c / 650.0, 3.0) - 0.0075) : float(std::exp((c - 619.0) / 150.0));
+    }
+    case Transfer::AppleLog: {
+        const double r0 = -0.05641088, rt = 0.01, sigma = 47.28711236, beta = 0.00964052, gamma = 0.08550479, delta = 0.69336945;
+        const double pt = sigma * (rt - r0) * (rt - r0);
+        return v >= pt ? float(std::exp2((v - delta) / gamma) - beta) : v >= 0 ? float(std::sqrt(v / sigma) + r0) : float(r0);
+    }
     }
     return v;
 }
@@ -208,6 +292,33 @@ float encode(Transfer t, float x) {
     case Transfer::ACEScct:
         return x <= 0.0078125f ? float(10.5402377416545 * x + 0.0729055341958355)
                                : float((std::log2(std::max(x, 1e-10f)) + 9.72) / 17.52);
+    case Transfer::SLog2: {
+        const double l = x / 0.9 * 155.0 / 219.0;
+        const double y = l >= 0 ? 0.432699 * std::log10(l + 0.037584) + 0.646596 : l * 5.0 + 0.030001222851889303;
+        return float((y * 876.0 + 64.0) / 1023.0);
+    }
+    case Transfer::CLog2: {
+        const double y = 0.24136077 * std::log10(std::abs(x) / 0.9 * 87.09937546 + 1.0);
+        return float(0.092864125 + (x < 0 ? -y : y));
+    }
+    case Transfer::CLog3: {
+        const double l = x / 0.9;
+        return l < -0.014 ? float(0.12783901 - 0.36726845 * std::log10(1.0 - 14.98325 * l))
+               : l <= 0.014 ? float(1.9754798 * l + 0.12512219)
+                            : float(0.36726845 * std::log10(14.98325 * l + 1.0) + 0.12240537);
+    }
+    case Transfer::LogC4: {
+        const double a = 2231.8263090676883, b = 0.9071358748778103, c = 0.09286412512218964, s = 0.1135972086105891, t = -0.01805699611991131;
+        return x >= t ? float((std::log2(a * x + 64.0) - 6.0) / 14.0 * b + c) : float((x - t) / s);
+    }
+    case Transfer::DLog: return x <= 0.0078f ? float(6.025 * x + 0.0929) : float(std::log10(x * 0.9892 + 0.0108) * 0.256663 + 0.584555);
+    case Transfer::FLog: return x < 0.00089f ? float(8.735631 * x + 0.092864) : float(0.344676 * std::log10(0.555556 * x + 0.009468) + 0.790453);
+    case Transfer::FLog2: return x < 0.000889f ? float(8.799461 * x + 0.092864) : float(0.245281 * std::log10(5.555556 * x + 0.064829) + 0.384316);
+    case Transfer::NLog: return float((x < 0.328f ? 650.0 * std::cbrt(x + 0.0075) : 150.0 * std::log(x) + 619.0) / 1023.0);
+    case Transfer::AppleLog: {
+        const double r0 = -0.05641088;
+        return x >= 0.01f ? float(0.08550479 * std::log2(x + 0.00964052) + 0.69336945) : x >= r0 ? float(47.28711236 * (x - r0) * (x - r0)) : 0.0f;
+    }
     }
     return x;
 }
@@ -218,10 +329,10 @@ void transform(Image& img, const ColorSpace& in, const ColorSpace& out, ToneMap 
     forEachPixel(img, [&](float* c) {
         float l[3];
         for (int i = 0; i < 3; ++i) l[i] = decode(in.transfer, linearToSrgb(c[i]));  // working value -> code value -> scene light
-        for (int i = 0; i < 3; ++i) {
-            float v = (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2]) * gain;
-            c[i] = srgbToLinear(encode(out.transfer, tonemap(tm, v)));
-        }
+        float v[3];
+        for (int i = 0; i < 3; ++i) v[i] = (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2]) * gain;
+        toneMapRgb(tm, v);
+        for (int i = 0; i < 3; ++i) c[i] = srgbToLinear(encode(out.transfer, v[i]));
     });
 }
 
@@ -255,13 +366,7 @@ Result<void> applyIccProfile(Image& img, const uint8_t* profile, size_t size) {
 }
 
 void decodeVideoColor(Image& img, const std::string& primaries, const std::string& transfer) {
-    ColorSpace in{"", "", primaries == "bt2020" ? Primaries::Rec2020 : Primaries::Rec709,
-                  transfer == "smpte2084" ? Transfer::PQ : transfer == "arib-std-b67" ? Transfer::HLG : Transfer::BT1886};
-    const ColorSpace& out = *findColorSpace("srgb");
-    // HDR on an SDR (Rec.709) sequence: tone map the highlights, like an NLE's default HDR->SDR conversion.
-    const ToneMap tm = (in.transfer == Transfer::PQ || in.transfer == Transfer::HLG) ? ToneMap::Filmic : ToneMap::None;
-    if (in.transfer == Transfer::BT1886) in.transfer = Transfer::SRGB;  // SDR: keep the pipeline's standard decode
-    transform(img, in, out, tm, 0);
+    MediaDecoder(mediaSpaceOfTags(primaries, transfer, false), ToneMap::Filmic).apply(img);
 }
 
 } // namespace qd::color

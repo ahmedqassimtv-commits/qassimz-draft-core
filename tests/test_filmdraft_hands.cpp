@@ -4454,3 +4454,72 @@ FTEST(filmdraft_music_is_made_to_fit) {
     d.ed.command("Revert Remix");
     FCHECK(is(d.at(clip), 0, 24));
 }
+
+// Colour management: the Color part of Sequence Settings, the space of a file in Interpret Footage, and the Settings page of
+// the colour panel.
+FTEST(filmdraft_colour_management_page) {
+    Desk d("qd_fd_colour_page");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const std::string file = d.host.dir + "/shot.mp4";
+    {
+        qd::EncodeSettings es;
+        es.width = 160, es.height = 90;
+        es.frameRate = qd::FrameRate{qd::Rational(25)};
+        es.videoCodec = "mpeg4";
+        es.hardware = qd::HardwareMode::Off;
+        es.withAudio = false;
+        auto w = qd::createMediaWriter(file, es);
+        FCHECK(w.ok());
+        if (!w) return;
+        for (int i = 0; i < 10; ++i) (void)w.value()->writeVideo(qd::Image(160, 90, qd::Color(0.2f, 0.2f, 0.2f, 1)));
+        FCHECK(w.value()->finish().ok());
+    }
+    d.ed.importFilesForTests({file});
+    const auto pressed = [&](const char* id) { const auto [px, py] = d.spot(id); d.ed.mouseMove(px, py, 0, false); d.ed.mouseDown(px, py, 0, false, 0); d.ed.mouseUp(px, py, 0); d.paint(); };
+    const auto space = [&] { return qd::Json::parse(qd_panel_json(p)).value().at("items").asArray().at(0).at("colorSpace").asString(); };
+    const auto tone = [&] { const char* m = nullptr; const int on = qd_sequence_tone_map(p, d.seq, &m); return std::to_string(on) + (m ? m : ""); };
+    const auto has = [&](const char* id) { float x = 0, y = 0; return d.ed.controlPoint(id, &x, &y); };
+    FCHECK(space() == "rec709" && tone() == "1channel");
+    // Sequence Settings: the method while tone mapping is on; off, it stays there and cannot be opened. One step to undo.
+    d.ed.command("Sequence Settings…");
+    d.paint();
+    d.host.answers = {"=Hue Preservation"};
+    pressed("dlg:method");
+    pressed("dlg:tone");
+    d.host.answers = {"=Max RGB"};
+    pressed("dlg:method");
+    FCHECK(d.host.answers.size() == 1);
+    d.host.answers.clear();
+    pressed("dlg:ok");
+    FCHECK(d.ed.dialogForTests().empty() && tone() == "0hue");
+    d.ed.command("Undo");
+    FCHECK(tone() == "1channel");
+    // Interpret Footage: the file is read as camera log.
+    FCHECK(d.ed.selectMediaForTests(file));
+    d.ed.command("Interpret Footage…");
+    d.paint();
+    d.host.answers = {"=Sony S-Log3 / S-Gamut3.Cine"};
+    pressed("dlg:space");
+    pressed("dlg:ok");
+    FCHECK(d.ed.dialogForTests().empty() && space() == "slog3-sgamut3cine");
+    // The page of the colour panel does the same for the clip that is chosen.
+    const qd_id clip = qd_clip_add_media(p, d.seq, d.v, file.c_str(), 6.0, 0, 0.4);
+    FCHECK(clip != 0);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({clip});
+    d.ed.command("Draft Color");
+    d.paint();
+    pressed("lum:tab:settings");
+    FCHECK(has("lum:space") && has("lum:method") && has("lum:detect"));
+    d.host.answers = {"0"};
+    pressed("lum:space");
+    FCHECK(space() == "rec709");
+    pressed("lum:tone");
+    FCHECK(tone() == "0channel");
+    pressed("lum:detect");
+    FCHECK(qd_project_detects_color(p) == 0);
+    d.ed.command("Undo");
+    FCHECK(qd_project_detects_color(p) == 1);
+    FCHECK(d.host.asks.empty());
+}

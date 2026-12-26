@@ -921,6 +921,8 @@ Json Sequence::toJson() const {
     j["sampleRate"] = audioFormat.sampleRate;
     j["channels"] = audioFormat.channels;
     j["background"] = valueToJson(background);
+    if (!toneMapMedia) j["toneMapMedia"] = false;
+    if (toneMethod != color::ToneMap::Filmic) j["toneMethod"] = color::toneMapName(toneMethod);
     Json v = Json::array(), a = Json::array();
     for (const auto& t : videoTracks) v.push(t->toJson());
     for (const auto& t : audioTracks) a.push(t->toJson());
@@ -962,6 +964,9 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
     s->audioFormat.sampleRate = static_cast<int>(j.at("sampleRate").asInt(48000));
     s->audioFormat.channels = static_cast<int>(j.at("channels").asInt(2));
     valueFromJson(j.at("background"), s->background);
+    s->toneMapMedia = j.at("toneMapMedia").asBool(true);
+    s->toneMethod = color::toneMapNamed(j.at("toneMethod").asString());
+    if (s->toneMethod == color::ToneMap::None || s->toneMethod == color::ToneMap::Reinhard) s->toneMethod = color::ToneMap::Filmic;
     for (const auto& tj : j.at("videoTracks").asArray()) {
         auto t = Track::fromJson(tj);
         if (!t) return t.error();

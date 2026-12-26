@@ -51,7 +51,7 @@ struct qd_stills {
     qd_stills& operator=(const qd_stills&) = delete;
 
     struct Kept { StillPtr still; std::uint64_t used = 0; };
-    struct Open { std::string path; std::unique_ptr<qd::MediaReader> reader; };  // no reader: the file does not open
+    struct Open { std::string path, space; std::unique_ptr<qd::MediaReader> reader; };  // no reader: the file does not open
 
     // What to make next. Only what was asked for lately counts: a drawing asks again for all it shows, so what the view
     // has left behind is dropped. Within a file time goes forward, because going back costs the decoder a seek.
@@ -70,21 +70,28 @@ struct qd_stills {
         return true;
     }
 
-    qd::MediaReader* readerFor(const std::string& path) {
+    std::string spaceOf(const std::string& path) const {  // m is held
+        const auto it = spaces.find(path);
+        return it == spaces.end() ? std::string() : it->second;
+    }
+
+    qd::MediaReader* readerFor(const std::string& path, const std::string& space) {
+        readers.remove_if([&](const Open& o) { return o.path == path && o.space != space; });
         for (auto it = readers.begin(); it != readers.end(); ++it)
             if (it->path == path) {
                 readers.splice(readers.begin(), readers, it);
                 return readers.front().reader.get();
             }
         auto got = qd::openMediaReader(path);
-        readers.push_front({path, got ? std::move(got.value()) : nullptr});
+        if (got && !space.empty()) got.value()->setColor({space, false, qd::color::ToneMap::Filmic});
+        readers.push_front({path, space, got ? std::move(got.value()) : nullptr});
         if (readers.size() > 4) readers.pop_back();
         return readers.front().reader.get();
     }
 
-    Still make(const Key& k) {
+    Still make(const Key& k, const std::string& space) {
         Still s;
-        qd::MediaReader* reader = readerFor(k.path);
+        qd::MediaReader* reader = readerFor(k.path, space);
         if (!reader || !reader->info().hasVideo || reader->info().width <= 0 || reader->info().height <= 0) return s;
         const qd::MediaInfo& info = reader->info();
         const double t = info.isStill ? 0 : std::clamp(static_cast<double>(k.ms) / 1000, 0.0, std::max(0.0, info.duration.toDouble() - 0.001));
@@ -103,21 +110,24 @@ struct qd_stills {
     void run() {
         for (;;) {
             Key k;
+            std::string space;
             {
                 std::unique_lock lock(m);
                 wake.wait(lock, [this] { return stop || !wanted.empty(); });
                 if (stop) return;
                 if (!next(k)) continue;
                 making = k;
+                space = spaceOf(k.path);
             }
             auto made = std::make_shared<Still>();
             try {
-                *made = make(k);
+                *made = make(k, space);
             } catch (const std::exception&) {
                 *made = {};  // a file that breaks its decoder has no picture; the drawing shows the clip without one
             }
             std::lock_guard lock(m);
             making = {};
+            if (space != spaceOf(k.path)) continue;  // read in another space meanwhile: it is asked for again
             bytes += made->px.size();
             kept[k] = {std::move(made), ++clock};
             while (bytes > budget && kept.size() > 1) {
@@ -135,6 +145,7 @@ struct qd_stills {
     bool stop = false;
     std::map<Key, Clock::time_point> wanted;
     std::map<Key, Kept> kept;
+    std::map<std::string, std::string> spaces;  // by path; none: the file's own
     std::size_t bytes = 0;
     std::uint64_t clock = 0;
     Key last, making;
@@ -190,6 +201,23 @@ int qd_stills_get(qd_stills* s, const char* path, double time, double within, in
         return best ? 2 : 0;
     } catch (...) {
         return 0;
+    }
+}
+
+void qd_stills_color(qd_stills* s, const char* path, const char* space) {
+    if (!s || !path) return;
+    try {
+        std::lock_guard lock(s->m);
+        const std::string to = space ? space : "";
+        if (s->spaceOf(path) == to) return;
+        if (to.empty()) s->spaces.erase(path);
+        else s->spaces[path] = to;
+        for (auto it = s->kept.lower_bound(Key{path, 0, 0}); it != s->kept.end() && it->first.path == path;) {
+            s->bytes -= it->second.still->px.size();
+            it = s->kept.erase(it);
+        }
+        ++s->revision;
+    } catch (...) {
     }
 }
 

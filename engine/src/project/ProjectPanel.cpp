@@ -83,10 +83,12 @@ Json ProjectPanel::toJson() const {
             if (how.fps > Rational(0)) o["fps"] = timeToJson(how.fps);
             if (how.ignoreAlpha) o["ignoreAlpha"] = true;
             if (how.invertAlpha) o["invertAlpha"] = true;
+            if (!how.colorSpace.empty()) o["colorSpace"] = how.colorSpace;
             ij2.push(std::move(o));
         }
         j["interpret"] = std::move(ij2);
     }
+    if (detectColor) j["detectColor"] = true;
     return j;
 }
 
@@ -125,8 +127,10 @@ Result<ProjectPanel> ProjectPanel::fromJson(const Json& j) {
             if (how.fps < Rational(0) || how.fps > Rational(1000)) return makeError("a file read at an impossible rate");
             how.ignoreAlpha = o.at("ignoreAlpha").asBool(false);
             how.invertAlpha = o.at("invertAlpha").asBool(false);
+            if (o.contains("colorSpace") && color::findMediaSpace(o.at("colorSpace").asString())) how.colorSpace = o.at("colorSpace").asString();
             if (!how.plain()) p.interpret[o.at("path").asString()] = how;
         }
+    p.detectColor = j.contains("detectColor") && j.at("detectColor").asBool(false);
     // A bin or item pointing at a bin that is not there goes to the top level rather than vanishing.
     for (auto& b : p.bins)
         if (b.parent && (!p.findBin(b.parent) || b.parent == b.id)) b.parent = 0;
@@ -154,6 +158,10 @@ private:
         }
         if (m_project.panel.interpret != panel.interpret) {
             m_project.media.setInterpretations(panel.interpret);
+            for (const auto& s : m_project.sequences) s->touch();
+        }
+        if (m_project.panel.detectColor != panel.detectColor) {
+            m_project.media.setDetectColor(panel.detectColor);
             for (const auto& s : m_project.sequences) s->touch();
         }
         m_project.panel = panel;

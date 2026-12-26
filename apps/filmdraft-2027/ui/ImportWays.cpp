@@ -136,6 +136,7 @@ std::string Editor::ingested(const std::string& path, int way, const std::string
     }
     const std::string at = textOf(free(".mov"));
     qd_project* p = qd_project_new("ingest");
+    qd_project_set_detect_color(p, 0);  // camera log is copied as it is, not turned into Rec.709
     const int num = int(std::lround(info.fps * 1001)), den = 1001;  // 23.976, 29.97 and the whole rates alike
     const bool whole = std::fabs(info.fps - std::round(info.fps)) < 0.002;
     const qd_id seq = qd_sequence_add(p, "ingest", info.width & ~1, info.height & ~1, whole ? int(std::lround(info.fps)) : (num + 500) / 1000 * 1000, whole ? 1 : den);

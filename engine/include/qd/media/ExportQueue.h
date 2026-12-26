@@ -49,7 +49,7 @@ struct ExportJobRequest {
     bool smartRender = true;
     // What the page puts over, under and around the sequence for this file alone; nothing in it = the sequence as it is.
     // "width", "height", "scaling" ("fit", "fill", "stretch"), "fps" [num, den], "interpolation" 0 | 1 | 2, "level" (H.264:
-    // 41 = 4.1), "depth" (10), "useProxies", "metadata" {key: text}, "onlyTrack" (id of one audio track), "noCaptions", "reframe",
+    // 41 = 4.1), "depth" (10), "hdr" (HEVC: "hlg" or "pq"), "useProxies", "metadata" {key: text}, "onlyTrack" (id of one audio track), "noCaptions", "reframe",
     // "look" {"path", "amount"}, "sdr" {"brightness", "contrast", "knee"}, "limiter" {"least", "most"}, "image" {"path",
     // "size" of the frame's height or, "absolute", of its own points, "opacity", "place", "x", "y"}, "text" {"text", "suffix", "format" 0 words | 1 the file seen | 2 without its
     // ending | 3 the file made, "font", "size", "opacity", "place", "x", "y"}, "timecode" {"source" "sequence" | "media", "offset"

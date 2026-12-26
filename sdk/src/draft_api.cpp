@@ -417,6 +417,8 @@ qd_project* qd_project_new(const char* name) {
     try {
     auto p = std::make_shared<Project>();
     p->name = name ? name : "Untitled";
+    p->panel.detectColor = true;
+    p->media.setDetectColor(true);
     return new qd_project(p);
     } catch (const std::exception& e) { g_error = e.what(); return nullptr; } catch (...) { g_error = "unhandled exception"; return nullptr; }
 }
@@ -1585,7 +1587,7 @@ int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone
         path = c->mediaPath;
         at = c->sourceTime(t).toDouble();
     }
-    auto reader = p->project->media.openOwn(path);
+    auto reader = p->project->media.openOwn(path, s->toneMap());
     if (!reader) return fail(reader);
     const MediaInfo& info = reader.value()->info();
     if (!info.hasVideo) return fail("no picture in this file");
@@ -2823,9 +2825,16 @@ int qd_media_waveform(const char* path, int points_per_second, float* peaks, int
 
 int qd_media_thumbnail(const char* path, double time, int maxW, int maxH, uint8_t* rgba, int stride, int* outW,
                        int* outH) {
+    return qd_media_thumbnail_in(path, "", time, maxW, maxH, rgba, stride, outW, outH);
+}
+
+int qd_media_thumbnail_in(const char* path, const char* space, double time, int maxW, int maxH, uint8_t* rgba, int stride, int* outW,
+                          int* outH) {
+    try {
     if (!path || maxW <= 0 || maxH <= 0) return fail("invalid thumbnail request");
     auto reader = openMediaReader(path);
     if (!reader) return fail(reader);
+    if (space && *space) reader.value()->setColor({space, false, color::ToneMap::Filmic});
     const MediaInfo& info = reader.value()->info();
     if (!info.hasVideo || info.width <= 0 || info.height <= 0) return fail("no picture in this file");
     const double k = std::min({1.0, double(maxW) / info.width, double(maxH) / info.height});
@@ -2841,6 +2850,7 @@ int qd_media_thumbnail(const char* path, double time, int maxW, int maxH, uint8_
     if (src.width() == w && src.height() == h) src.toRGBA8(rgba, stride);
     else ops::thumbnail(src, w, h).toRGBA8(rgba, stride);
     return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
 // ---- project and Project panel
@@ -3004,6 +3014,7 @@ const char* qd_panel_json(qd_project* p) {
             h["fps"] = how->second.fps.toDouble();
             h["ignoreAlpha"] = how->second.ignoreAlpha;
             h["invertAlpha"] = how->second.invertAlpha;
+            if (!how->second.colorSpace.empty()) o["colorOverride"] = how->second.colorSpace;
             if (const auto info = p->project->media.probe(m.path); info && info.value().fileRate > Rational(0)) h["fileFps"] = info.value().fileRate.toDouble();
             o["interpret"] = std::move(h);
         }
@@ -3019,6 +3030,11 @@ const char* qd_panel_json(qd_project* p) {
             o["hasVideo"] = i.hasVideo;
             o["hasAudio"] = i.hasAudio;
             o["still"] = i.isStill;
+            if (i.hasVideo) {
+                o["colorSpace"] = i.colorSpace;
+                o["fileColorSpace"] = i.fileColorSpace;
+                o["linearLight"] = i.sceneLinear;
+            }
             o["videoCodec"] = i.videoCodec;
             o["audioCodec"] = i.audioCodec;
             o["sampleRate"] = static_cast<int64_t>(i.sampleRate);
@@ -3090,7 +3106,72 @@ int qd_media_interpret(qd_project* p, const char* path, int fps_num, int fps_den
     try {
     if (!p || !path) return fail("null project or path");
     if (fps_num < 0 || (fps_num > 0 && fps_den <= 0)) return fail("a frame rate from 1 to 240");
-    auto r = p->editor->interpretMedia(path, {fps_num > 0 ? Rational(fps_num, fps_den) : Rational(0), ignore_alpha != 0, invert_alpha != 0});
+    Interpretation how;
+    if (const auto it = p->project->panel.interpret.find(path); it != p->project->panel.interpret.end()) how = it->second;  // its colour space stays
+    how.fps = fps_num > 0 ? Rational(fps_num, fps_den) : Rational(0);
+    how.ignoreAlpha = ignore_alpha != 0;
+    how.invertAlpha = invert_alpha != 0;
+    auto r = p->editor->interpretMedia(path, how);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_media_color_spaces_json(void) {
+    try {
+    static thread_local std::string out;
+    Json a = Json::array();
+    for (const auto& s : color::mediaSpaces()) {
+        Json o = Json::object();
+        o["id"] = s.id;
+        o["name"] = s.name;
+        o["brighter"] = s.brighter;
+        a.push(std::move(o));
+    }
+    out = a.dump(0);
+    return out.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+int qd_media_set_color_space(qd_project* p, const char* const* paths, int count, const char* space) {
+    try {
+    if (!p) return fail("null project");
+    std::vector<std::string> all;
+    for (int i = 0; paths && i < count; ++i)
+        if (paths[i]) all.emplace_back(paths[i]);
+    auto r = p->editor->setMediaColorSpace(all, space ? space : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_project_detects_color(qd_project* p) {
+    try {
+    return p && p->project->panel.detectColor ? 1 : 0;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_project_set_detect_color(qd_project* p, int on) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->setDetectColor(on != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_tone_map(qd_project* p, qd_id seq, const char** method) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::shared_lock pl(p->project->lock);
+    if (method) *method = color::toneMapName(s->toneMethod);
+    return s->toneMapMedia ? 1 : 0;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_set_tone_map(qd_project* p, qd_id seq, int on, const char* method) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->setSequenceToneMap(*s, on != 0, color::toneMapNamed(method ? method : "", color::ToneMap::None));
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }

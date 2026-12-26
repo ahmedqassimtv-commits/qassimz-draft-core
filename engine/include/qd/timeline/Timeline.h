@@ -329,6 +329,10 @@ public:
     FrameRate frameRate{Rational(30, 1)};
     AudioFormat audioFormat;
     Color background{0, 0, 0, 1};
+    // Media that holds light over white (HDR, camera log) is brought under it as it is read, or keeps it.
+    bool toneMapMedia = true;
+    color::ToneMap toneMethod = color::ToneMap::Filmic;
+    color::ToneMap toneMap() const { return toneMapMedia ? toneMethod : color::ToneMap::None; }
     std::vector<TrackPtr> videoTracks; // index 0 = bottom (V1)
     std::vector<TrackPtr> audioTracks; // A1, A2...
 

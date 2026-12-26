@@ -255,6 +255,7 @@ Result<std::unique_ptr<MediaWriter>> createMediaWriter(const std::string& path, 
     Error err;
     // A caller that asked for the separate encoder process gets that process or an error: falling back to another
     // encoder here would write a file under a name whose quality setting then does nothing.
+    if (settings.useExternalEncoder && settings.hdr()) return makeError("the separate encoder program takes pictures in 8 bits, and HDR needs 10");
     if (settings.useExternalEncoder) return createExternalEncoderWriter(path, settings, err);
     auto w = createFFmpegWriter(path, settings, err);
     if (!w) return err;

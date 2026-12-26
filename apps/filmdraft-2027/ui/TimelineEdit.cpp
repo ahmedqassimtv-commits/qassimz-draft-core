@@ -818,7 +818,7 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
 // other along it. They stand under the name, at the picture's own shape.
 void Editor::paintPictures(const ClipView& c, const Rect& area) {
     if (c.media.empty() || area.h < 12 || area.w < 3 || !shows("Show Video Thumbnails")) return;
-    if (!m_stills) m_stills.reset(qd_stills_new(96));
+    keepStills(96);
     if (!m_stills) return;
     const float left = std::max(area.x, m_tlArea.x), right = std::min(area.right(), m_tlArea.right());
     if (right <= left) return;

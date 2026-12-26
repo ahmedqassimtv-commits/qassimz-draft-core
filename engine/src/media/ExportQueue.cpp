@@ -80,6 +80,15 @@ Result<void> applyPageSettings(const ExportJobRequest& req, const ExportFormat& 
     if (x.isObject()) {
         e.level = static_cast<int>(std::clamp<int64_t>(x.at("level").asInt(0), 0, 62));
         if (const int64_t depth = x.at("depth").asInt(8); depth == 10 || depth == 12) e.bitDepth = static_cast<int>(depth);
+        if (const std::string hdr = x.at("hdr").asString(); !hdr.empty()) {
+            if (hdr != "hlg" && hdr != "pq") return makeError("HDR: hlg or pq");
+            if (f.codec != "hevc" && f.codec != "libx265") return makeError("HDR files are written in HEVC");
+            if (f.externalEncoder) return makeError("no encoder on this machine writes HEVC in 10 bits");  // the separate program takes 8
+            e.transfer = hdr == "pq" ? EncodeTransfer::PQ : EncodeTransfer::HLG;
+            e.primaries = EncodePrimaries::Rec2020;
+            e.matrix = EncodeMatrix::BT2020NCL;
+            e.bitDepth = std::max(e.bitDepth, 10);
+        }
         e.alpha = x.at("alpha").asBool(false);
         e.ditherAlpha = x.at("alphaDither").asBool(false);
         e.separateChannels = x.at("separateChannels").asBool(false);

@@ -645,11 +645,16 @@ void Editor::refresh() {
             m.ignoreAlpha = how.at("ignoreAlpha").asBool();
             m.invertAlpha = how.at("invertAlpha").asBool();
         }
+        m.colorSpace = it.at("colorSpace").isString() ? it.at("colorSpace").asString() : std::string();
+        m.fileColorSpace = it.at("fileColorSpace").isString() ? it.at("fileColorSpace").asString() : std::string();
+        m.colorOverride = it.at("colorOverride").isString() ? it.at("colorOverride").asString() : std::string();
+        m.linearLight = it.at("linearLight").asBool(false);
         m.audioCodec = it.at("audioCodec").isString() ? it.at("audioCodec").asString() : std::string();
         const Json& on = it.at("online");
         m.online = on.isNumber() ? on.asNumber() != 0 : on.asBool(true);
         m_media.push_back(m);
     }
+    tellStills();
     if (m_selectedMedia >= int(m_media.size())) m_selectedMedia = -1;
     for (auto it = m_selected.begin(); it != m_selected.end();)
         it = std::none_of(m_clips.begin(), m_clips.end(), [&](const ClipView& c) { return c.id == *it; }) ? m_selected.erase(it) : std::next(it);
@@ -1193,28 +1198,31 @@ void Editor::dropFiles(const std::vector<std::string>& paths, float x, float y) 
 }
 
 void Editor::askThumb(const MediaView& m) {
+    const std::string space = spaceToRead(m);
     {
         std::lock_guard lock(m_thumbMutex);
         Thumb& t = m_thumbs[m.path];
-        if (t.asked || !m.hasVideo) return;
+        if ((t.asked && t.space == space) || !m.hasVideo) return;
         t.asked = true;
+        t.space = space;
     }
     const std::string path = m.path;
     const double at = std::min(1.0, m.duration / 2);
-    m_background.run([this, path, at] {  // decoding never runs on the interface thread
+    m_background.run([this, path, at, space] {  // decoding never runs on the interface thread
         int w = 0, h = 0;
         std::vector<std::uint8_t> px;
-        if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
+        if (qd_media_thumbnail_in(path.c_str(), space.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
             const int allocW = w, allocH = h;
             px.resize(std::size_t(allocW) * std::size_t(allocH) * 4);
             // The second call reports the size it actually wrote. If that is not the size the buffer was made for, the
             // buffer no longer matches the picture and a paint would read past its end - so it is dropped instead.
-            if (qd_media_thumbnail(path.c_str(), at, 320, 180, px.data(), allocW * 4, &w, &h) != 1 || w != allocW || h != allocH)
+            if (qd_media_thumbnail_in(path.c_str(), space.c_str(), at, 320, 180, px.data(), allocW * 4, &w, &h) != 1 || w != allocW || h != allocH)
                 px.clear();
         }
         {
             std::lock_guard lock(m_thumbMutex);
             Thumb& t = m_thumbs[path];
+            if (t.space != space) return;  // read in another colour space meanwhile
             t.px = std::move(px);
             t.w = w;
             t.h = h;
@@ -1261,7 +1269,9 @@ void Editor::openInSource(int index) {
     }
     m_opening = std::make_shared<SourceOpening>();
     m_opening->made = m_src;
-    m_opening->thread = std::thread([o = m_opening.get(), m, quality = m_sourceQuality, loop = shows("Loop", false)] {
+    const char* method = nullptr;
+    const int toneMap = qd_sequence_tone_map(m_project, m_seq, &method);
+    m_opening->thread = std::thread([o = m_opening.get(), m, follows = qd_project_detects_color(m_project), toneMap, method, quality = m_sourceQuality, loop = shows("Loop", false)] {
         SourceMonitor& s = o->made;
         qd_media_info info{};
         if (!qd_media_probe(m.path.c_str(), &info)) {
@@ -1284,6 +1294,13 @@ void Editor::openInSource(int index) {
             const auto [num, den] = rateOf(m.assumedFps);
             qd_media_interpret(s.project, m.path.c_str(), m.assumedFps > 0 ? num : 0, den, m.ignoreAlpha, m.invertAlpha);
         }
+        // Its colours as the project reads them, under the open sequence's tone mapping.
+        qd_project_set_detect_color(s.project, follows);
+        if (!m.colorOverride.empty()) {
+            const char* const file = m.path.c_str();
+            qd_media_set_color_space(s.project, &file, 1, m.colorOverride.c_str());
+        }
+        if (method) qd_sequence_set_tone_map(s.project, s.seq, toneMap, method);
         const qd_id v = qd_track_add(s.project, s.seq, QD_TRACK_VIDEO), a = qd_track_add(s.project, s.seq, QD_TRACK_AUDIO);
         qd_id ids[4];
         qd_clip_add_media_linked(s.project, s.seq, s.hasVideo ? v : 0, s.hasAudio ? a : 0, m.path.c_str(), 0, s.base, s.duration, ids, 4);

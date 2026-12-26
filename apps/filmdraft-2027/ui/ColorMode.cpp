@@ -867,7 +867,7 @@ const Editor::GridPicture* Editor::gridPicture(const ClipView& c, int high, bool
     high = std::clamp((high + 15) / 16 * 16, 48, 240);
     if (g.high == high && g.edit == m_editStamp && g.file == c.media) return &g;
     if (one || (m_drag && !g.px.empty())) return &g;
-    if (!m_stills) m_stills.reset(qd_stills_new(96));
+    keepStills(96);
     if (!m_stills || c.media.empty()) return &g;
     const double in = c.duration / 2, at = c.sourceIn + in * std::fabs(c.speed);
     const std::uint8_t* px = nullptr;

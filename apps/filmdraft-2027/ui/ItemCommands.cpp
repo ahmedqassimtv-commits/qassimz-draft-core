@@ -118,13 +118,63 @@ double Editor::fileSeconds(const std::string& path) const {
     return 1;
 }
 
+// ---------------------------------------------------------------- colour spaces
+namespace {
+struct Space { std::string id, name; };
+const std::vector<Space>& spaces() {
+    static const std::vector<Space> all = [] {
+        std::vector<Space> out;
+        const auto j = qd::Json::parse(qd_media_color_spaces_json());
+        if (j && j.value().isArray())
+            for (const qd::Json& s : j.value().asArray()) out.push_back({s.at("id").asString(), s.at("name").asString()});
+        return out;
+    }();
+    return all;
+}
+} // namespace
+
+int Editor::colorSpacePlace(const std::string& id) {
+    const auto it = std::ranges::find(spaces(), id, &Space::id);
+    return it == spaces().end() ? 0 : int(it - spaces().begin()) + 1;
+}
+std::string Editor::colorSpaceAt(int place) { return place > 0 && place <= int(spaces().size()) ? spaces()[std::size_t(place - 1)].id : std::string(); }
+
+std::vector<std::string> Editor::colorSpaceChoices(const MediaView& m) const {
+    // What the file would be read as without a hand on it: its camera's word counts only where the project follows it.
+    const std::string own = m.colorOverride.empty() ? m.colorSpace : m.fileColorSpace;
+    const int at = colorSpacePlace(own);
+    std::vector<std::string> out{shownText("From the file") + ": " + (at ? spaces()[std::size_t(at - 1)].name : std::string("Rec. 709"))};
+    for (const Space& s : spaces()) out.push_back(s.name);
+    return out;
+}
+
+// A file whose own word is enough is left to its reader: a photo has a profile that no space here stands for.
+std::string Editor::spaceToRead(const MediaView& m) { return !m.colorOverride.empty() ? m.colorOverride : m.colorSpace == "rec709" ? std::string() : m.colorSpace; }
+
+void Editor::keepStills(int megabytes) {
+    if (m_stills) return;
+    m_stills.reset(qd_stills_new(megabytes));
+    tellStills();
+}
+void Editor::tellStills() {
+    if (!m_stills) return;
+    for (const MediaView& m : m_media) qd_stills_color(m_stills.get(), m.path.c_str(), spaceToRead(m).c_str());
+}
+
+const std::vector<std::string>& Editor::toneMethods() {
+    static const std::vector<std::string> names{"By Channel", "Hue Preservation", "Max RGB"};
+    return names;
+}
+std::string Editor::toneMethodId(int place) { return place == 1 ? "hue" : place == 2 ? "max" : "channel"; }
+int Editor::toneMethodPlace(const std::string& id) { return id == "hue" ? 1 : id == "max" ? 2 : 0; }
+
 // ---------------------------------------------------------------- Interpret Footage
 bool Editor::openInterpret() {
     const MediaView& m = m_media[std::size_t(pickedMedia().front())];
     Dialog d;
     d.kind = "interpret";
     d.w = 400;
-    d.h = 280;
+    d.h = 344;
     char t[24];
     const double own = m.fileFps > 0 ? m.fileFps : m.fps;
     std::snprintf(t, sizeof t, "%.3f", own);
@@ -136,6 +186,7 @@ bool Editor::openInterpret() {
     d.choice["rate"] = m.assumedFps > 0;
     d.choice["still"] = m.still;
     d.choice["alpha"] = m.invertAlpha ? 2 : m.ignoreAlpha ? 1 : 0;
+    d.choice["space"] = colorSpacePlace(m.colorOverride);
     m_dialog = d;
     m_host.invalidate();
     return true;
@@ -164,13 +215,28 @@ void Editor::paintInterpret(const Rect& card) {
     const char* ways[] = {"Use", "Ignore", "Invert"};
     for (int i = 0; i < 3; ++i)
         radio("dlg:alpha" + std::to_string(i), x + float(i) * 110, card.y + 172, d.choice["alpha"] == i, ways[i], [this, i] { m_dialog->choice["alpha"] = i; });
-    text("Clips keep their place and length.", {x, card.y + 202, card.w - 32, 14}, 11, C::textFaint);
+    text("Media Color Space", {x, card.y + 208, 200, 13}, 11, C::textFaint, 600);
+    const auto of = std::ranges::find(m_media, d.text["path"], &MediaView::path);
+    if (of != m_media.end()) {
+        const auto spaces = colorSpaceChoices(*of);
+        const Rect at{x, card.y + 228, card.w - 32, 24};
+        if (of->linearLight) picker("dlg:space", at, "Linear", false);
+        else choiceField("dlg:space", at, spaces, d.choice["space"]);
+    }
+    text("Clips keep their place and length.", {x, card.y + 266, card.w - 32, 14}, 11, C::textFaint);
 }
 
 bool Editor::acceptInterpret(const Dialog& d) {
     const bool own = d.choice.at("still") == 1 || d.choice.at("rate") == 0;
     const auto [num, den] = rateOf(std::atof(d.text.at("fps").c_str()));
-    if (qd_media_interpret(m_project, d.text.at("path").c_str(), own ? 0 : num, den, d.choice.at("alpha") == 1, d.choice.at("alpha") == 2) != 1) {
+    const char* const file = d.text.at("path").c_str();
+    bool done = false;
+    {
+        const Step one(*this);
+        done = qd_media_interpret(m_project, file, own ? 0 : num, den, d.choice.at("alpha") == 1, d.choice.at("alpha") == 2) == 1 &&
+               qd_media_set_color_space(m_project, &file, 1, colorSpaceAt(d.choice.at("space")).c_str()) == 1;
+    }
+    if (!done) {
         m_host.ask("Interpret Footage", std::string(qd_last_error()), 1);
         return false;  // the numbers stay to be put right
     }
