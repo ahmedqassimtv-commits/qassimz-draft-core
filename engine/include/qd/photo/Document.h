@@ -77,6 +77,7 @@ struct Layer {
     Node::Knockout knockout = Node::Knockout::None;
     bool shapes = true;         // its transparency shapes what is clipped to it and its effects
     bool background = false;    // the document's Background
+    std::shared_ptr<const Blending> blending;  // null: as it comes
     float opacity = 1, fill = 1;
     Blend blend = Blend::Normal;  // PassThrough for a new group
     std::shared_ptr<const Raster> pixels;  // null for groups and adjustments

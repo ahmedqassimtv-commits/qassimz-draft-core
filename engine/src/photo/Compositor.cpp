@@ -190,6 +190,36 @@ public:
             const auto clips = nodes.subspan(i + 1, end - i - 1);
             i = end;
             if (!base.visible) continue;
+            place(base, clips, dst);
+        }
+    }
+
+    // One layer with what is clipped to it, where its blending ranges let it be seen and in the channels it changes.
+    void place(const Node& base, std::span<const Node> clips, std::vector<Pixel>& dst) const {
+        if (!base.blending) return compose(base, clips, dst);
+        const std::vector<Pixel> before(dst);
+        compose(base, clips, dst);
+        std::vector<Pixel> own;
+        if (base.adjust) own = before; else content(base, own);
+        const auto seen = [](const Blending::Range& r, float v) {
+            v *= 255;
+            const float up = v >= r[1] ? 1.0f : v < r[0] ? 0.0f : (v - r[0] + 0.5f) / static_cast<float>(r[1] - r[0] + 1);
+            const float down = v <= r[2] ? 1.0f : v > r[3] ? 0.0f : (r[3] - v + 0.5f) / static_cast<float>(r[3] - r[2] + 1);
+            return std::min(up, down);
+        };
+        const auto all = [&](const std::array<Blending::Range, 4>& r, const Pixel& p) { return seen(r[0], lum({p.r, p.g, p.b})) * seen(r[1], p.r) * seen(r[2], p.g) * seen(r[3], p.b); };
+        for (size_t i = 0; i < dst.size(); ++i) {
+            Pixel d = before[i];
+            fade(d, dst[i], (own[i].a > 0 ? all(base.blending->self, own[i]) : 1.0f) * (before[i].a > 0 ? all(base.blending->under, before[i]) : 1.0f));
+            if (!base.blending->channels[0]) d.r = before[i].r;
+            if (!base.blending->channels[1]) d.g = before[i].g;
+            if (!base.blending->channels[2]) d.b = before[i].b;
+            dst[i] = d;
+        }
+    }
+
+    void compose(const Node& base, std::span<const Node> clips, std::vector<Pixel>& dst) const {
+        {
             if (ground.wanted && base.knockout != Node::Knockout::None && !base.adjust) knock(base, clips, dst);
             else if (!base.clipsBlendTogether && !base.adjust && base.paints.empty() && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, dst);
             else layer(base, clips, dst);
@@ -260,7 +290,7 @@ private:
             for (const Paint& p : n.paints) if (p.place == Paint::Place::Under) lay(p, dst, n.opacity);
             for (int i = 0; i < m_width; ++i) put(n, m, rule, on[static_cast<size_t>(i)], solid[static_cast<size_t>(i)], n.opacity, i);
             for (const Paint& p : n.paints) if (p.place == Paint::Place::Inside) lay(p, on, n.opacity);
-            if (!n.clipsBlendTogether) for (const Node& c : clips) if (c.visible) layer(c, {}, on);
+            if (!n.clipsBlendTogether) for (const Node& c : clips) if (c.visible) place(c, {}, on);
         }
         for (int i = 0; i < m_width; ++i) fade(dst[static_cast<size_t>(i)], on[static_cast<size_t>(i)], own[static_cast<size_t>(i)].a * mask[i] * outline[i]);
     }
@@ -280,7 +310,7 @@ private:
             put(base, m, rule, after[static_cast<size_t>(i)], s, 1, i);
         }
         for (const Node& c : clips)
-            if (c.visible) layer(c, {}, after);
+            if (c.visible) place(c, {}, after);
         for (int i = 0; i < m_width; ++i)
             fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], (base.shapes ? own[static_cast<size_t>(i)].a : 1.0f) * base.opacity * mask[i] * outline[i]);
     }
@@ -299,8 +329,9 @@ private:
         }
         for (int i = 0; i < m_width; ++i) {
             float a = p.opacity * strength;
-            if (p.cover) a *= grey[static_cast<size_t>(i)] / 255.0f;
-            if (a <= 0.0f) continue;
+            const bool glows = p.steps && p.style == 5;  // through its colours by how much of it there is
+            if (p.cover && !glows) a *= grey[static_cast<size_t>(i)] / 255.0f;
+            if (a <= 0.0f || (glows && !grey.empty() && !grey[static_cast<size_t>(i)])) continue;
             Rgb c{p.colour[0], p.colour[1], p.colour[2]};
             if (p.picture) {
                 const uint8_t* q = colours.data() + static_cast<size_t>(i) * 4;
@@ -316,6 +347,7 @@ private:
                     case 2: t = std::atan2(v, u) / 6.2831853f; t = t < 0 ? 1.0f + t : t; break;                      // angle
                     case 3: t = std::fabs(u); break;                                                        // reflected
                     case 4: t = std::max(std::fabs(u), std::fabs(v)); break;                                // diamond
+                    case 5: t = grey.empty() ? 0.0f : 1.0f - grey[static_cast<size_t>(i)] / 255.0f; break;
                     default: t = u; break;
                 }
                 const auto& s = p.steps[static_cast<size_t>(std::clamp(t, 0.0f, 1.0f) * 1024.0f + 0.5f)];
@@ -369,7 +401,7 @@ private:
         }
         if (!n.clipsBlendTogether)  // each on what is there by now, not on the base alone
             for (const Node& c : clips)
-                if (c.visible) layer(c, {}, within);
+                if (c.visible) place(c, {}, within);
         if (!n.paintsAsGroup)
             for (const Paint& p : n.paints)
                 if (p.place == Paint::Place::Inside) lay(p, within, 1);
@@ -429,7 +461,7 @@ private:
         std::vector<Pixel> solid(base);
         for (Pixel& p : solid) p.a = p.a > 0.0f ? 1.0f : 0.0f;
         for (const Node& c : clips)
-            if (c.visible) layer(c, {}, solid);
+            if (c.visible) place(c, {}, solid);
         for (size_t i = 0; i < base.size(); ++i)
             if (base[i].a > 0.0f) base[i] = {solid[i].r, solid[i].g, solid[i].b, base[i].a};
     }

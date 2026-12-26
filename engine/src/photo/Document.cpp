@@ -164,6 +164,7 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
         n.clipsBlendTogether = l.clipsTogether;
         n.knockout = l.knockout;
         n.shapes = l.shapes;
+        n.blending = l.blending.get();
         n.background = l.background;
         n.opacity = l.opacity;
         n.fill = l.fill;

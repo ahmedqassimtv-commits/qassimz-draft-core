@@ -58,10 +58,11 @@ void Editor::drawForm() {
     const bool preview = m_form->changed != nullptr && m_form->cancelled != nullptr;
     if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000099));  // a preview keeps the picture as it is
     const float w = 360, pad = 20;
-    const auto heightOf = [](const FormItem& i) { return i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Anchor ? 88.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
+    const FormItem* const part = m_form->find("part");
+    const auto heightOf = [part](const FormItem& i) { return !i.part.empty() && part && i.part != part->text ? 0.0f : i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Anchor ? 88.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
     float h = 52 + 58;
     for (const FormItem& i : m_form->items) h += heightOf(i);
-    const bool list = m_form->items.size() > 12;  // the shortcuts: two columns of text
+    const bool list = m_form->items.size() > 12 && !part;  // the shortcuts: two columns of text
     if (list) h = std::min(m_h - 60, 620.0f);
     const float wide = list ? std::min(m_w - 60, 760.0f) : w;
     if (m_form->x < 0) { m_form->x = preview && m_view.w > 0 ? std::max(12.0f, m_view.right() - wide - 24) : std::round((m_w - wide) / 2); m_form->y = preview && m_view.w > 0 ? m_view.y + 24 : std::round((m_h - h) / 2); }
@@ -98,6 +99,7 @@ void Editor::drawForm() {
     }
     for (std::size_t n = 0; n < m_form->items.size(); ++n) {
         const FormItem& i = m_form->items[n];
+        if (heightOf(i) <= 0) continue;
         const Rect q{r.x + pad, y, r.w - 2 * pad, 28};
         const std::string id = "form:" + i.key;
         switch (i.kind) {
@@ -216,9 +218,18 @@ void Editor::adjustForm(const std::string& type) {
         Form f;
         f.title = t.at("label").asString();
         if (t.at("curve").asBool()) { FormItem i; i.kind = Item::Curve; i.key = "points"; i.points = {{0, 0}, {255, 255}}; f.items.push_back(i); }
-        for (const Json& v : t.at("values").asArray()) {
-            if (v.contains("channel")) continue;
+        if (t.contains("parts")) {
             FormItem i;
+            i.kind = Item::Choice;
+            i.key = "part";
+            i.label = "Of";
+            for (const Json& p : t.at("parts").asArray()) i.choices.emplace_back(p.asArray()[0].asString().empty() ? "-" : p.asArray()[0].asString(), p.asArray()[1].asString());
+            i.text = i.choices.front().first;
+            f.items.push_back(i);
+        }
+        for (const Json& v : t.at("values").asArray()) {
+            FormItem i;
+            if (t.contains("parts") && v.at("unit").asString() != "on") i.part = v.contains("channel") ? v.at("channel").asString() : "-";
             i.key = v.at("name").asString();
             i.label = v.at("label").asString();
             i.unit = v.at("unit").asString();
@@ -233,6 +244,7 @@ void Editor::adjustForm(const std::string& type) {
         previewCommand("image.adjust", [type](const Form& k) {
             Json j = object({{"type", Json(type)}});
             for (const FormItem& i : k.items) {
+                if (i.key == "part") continue;
                 if (i.kind == Item::Colour) j[i.key] = Json(i.text);
                 else if (i.kind == Item::Curve) { Json p = Json::array(); for (const auto& [x, y] : i.points) p.push(Json(Json::Array{Json(x), Json(y)})); j[i.key] = std::move(p); }
                 else j[i.key] = Json(i.value);

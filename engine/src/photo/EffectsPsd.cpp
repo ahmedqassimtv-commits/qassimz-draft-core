@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "qd/core/Json.h"
+#include "PsdOut.h"
 #include "qd/interop/PsdDescriptor.h"
 #include "qd/photo/Pattern.h"
 
@@ -128,16 +129,19 @@ Effect effectIn(Type t, const Json& e, float light, float altitude, std::vector<
     k.size = number(e, t == Type::Stroke ? "Sz" : "blur", 0, 0, 250);
     k.spread = number(e, "Ckmt", 0, 0, 100) / 100;
     k.knocksOut = e.at("layerConceals").asBool(true);
-    if (!straight(e.at("TrnS")) || !straight(e.at("MpgS"))) note(notes, "Curved contours of layer effects were opened as straight ones.");
+    for (const char* c : {"TrnS", "MpgS"}) {
+        if (straight(e.at(c)) || (t == Type::Bevel)) continue;
+        // A corner is where the curve breaks; two points a hair apart say it as well.
+        for (const Json& p : e.at(c).at("Crv").asArray()) if (k.contour.size() < 32) k.contour.emplace_back(number(p, "Hrzn", 0, 0, 255), number(p, "Vrtc", 0, 0, 255));
+        std::ranges::stable_sort(k.contour, {}, [](const auto& p) { return p.first; });
+    }
+    if (t == Type::Bevel && !straight(e.at("TrnS"))) note(notes, "Gloss contours of bevels are not drawn yet.");
     if (number(e, "Nose", 0, 0, 100) > 0 || number(e, "ShdN", 0, 0, 100) > 0) note(notes, "Noise in layer effects is not drawn yet.");
     if (t == Type::OuterGlow || t == Type::InnerGlow) {
         k.range = number(e, "Inpr", 50, 1, 100) / 100;
         k.fromCentre = e.at("glwS").asString() == "SrcC";
-        if (e.contains("Grad")) {  // the colour next to the edge stands for all of it
-            note(notes, "Glows with a gradient were opened with one colour.");
-            const auto c = gradientOf(e, notes).colours.front().second;
-            k.colour = {c[0], c[1], c[2], 255};
-        }
+        k.precise = e.at("GlwT").asString() == "PrBL";
+        if (e.contains("Grad")) { k.useGradient = true; k.gradient = gradientOf(e, notes); }
     }
     if (t == Type::Satin) k.invert = e.at("Invr").asBool();
     if (t == Type::GradientOverlay) k.gradient = gradientOf(e, notes);
@@ -160,7 +164,9 @@ Effect effectIn(Type t, const Json& e, float light, float altitude, std::vector<
         k.soften = number(e, "Sftn", 0, 0, 16);
         k.up = e.at("bvlD").asString() != "Out";
         k.hard = e.at("bvlT").asString() == "PrBL";
-        if (e.at("bvlS").asString() != "InrB") note(notes, "Bevels outside the shape were opened as inner ones.");
+        const std::string style = e.at("bvlS").asString();
+        k.bevel = style == "OtrB" ? Effect::Bevel::Outer : style == "Embs" ? Effect::Bevel::Emboss : style == "PlEb" ? Effect::Bevel::Pillow : Effect::Bevel::Inner;
+        if (style == "strokeEmboss") note(notes, "Bevels of a stroke were opened as inner ones.");
         if (e.at("useShape").asBool() || e.at("useTexture").asBool()) note(notes, "Bevel contours and textures are not drawn yet.");
     }
     return k;
@@ -168,38 +174,15 @@ Effect effectIn(Type t, const Json& e, float light, float altitude, std::vector<
 
 // ---- writing: the same named, typed values
 
-class Out {
+class Out : public PsdOut {
 public:
-    std::vector<uint8_t> b;
-    void u8(uint8_t v) { b.push_back(v); }
-    void u32(uint32_t v) { for (int s = 24; s >= 0; s -= 8) u8(static_cast<uint8_t>(v >> s)); }
-    void raw(std::string_view s) { b.insert(b.end(), s.begin(), s.end()); }
-    void f64(double v) { const auto n = std::bit_cast<uint64_t>(v); u32(static_cast<uint32_t>(n >> 32)); u32(static_cast<uint32_t>(n)); }
-    void key(std::string k) {  // up to four letters are padded and need no length
-        if (k.size() <= 4) { k.resize(4, ' '); u32(0); } else u32(static_cast<uint32_t>(k.size()));
-        raw(k);
-    }
-    void text(std::string_view ascii) {
-        u32(static_cast<uint32_t>(ascii.size()) + 1);
-        for (const char c : ascii) { u8(0); u8(static_cast<uint8_t>(c)); }
-        u8(0); u8(0);
-    }
-    void open(const std::string& cls, uint32_t items) { text(""); key(cls); u32(items); }
-    void object(const char* k, const std::string& cls, uint32_t items) { key(k); raw("Objc"); open(cls, items); }
-    void list(const char* k, uint32_t items) { key(k); raw("VlLs"); u32(items); }
-    void item(const std::string& cls, uint32_t items) { raw("Objc"); open(cls, items); }
-    void flag(const char* k, bool v) { key(k); raw("bool"); u8(v); }
-    void real(const char* k, double v) { key(k); raw("doub"); f64(v); }
-    void whole(const char* k, int v) { key(k); raw("long"); u32(static_cast<uint32_t>(v)); }
-    void unit(const char* k, const char* u, double v) { key(k); raw("UntF"); raw(u); f64(v); }
-    void choice(const char* k, const char* type, const std::string& v) { key(k); raw("enum"); key(type); key(v); }
-    void words(const char* k, std::string_view v) { key(k); raw("TEXT"); text(v); }
     void colour(const char* k, const Colour& c) { object(k, "RGBC", 3); real("Rd", c[0]); real("Grn", c[1]); real("Bl", c[2]); }
-    void contour(const char* k) {
+    void contour(const char* k, const std::vector<std::pair<float, float>>& points) {
         object(k, "ShpC", 2);
-        words("Nm", "Linear");
-        list("Crv", 2);
-        for (const double v : {0.0, 255.0}) { item("CrPt", 2); real("Hrzn", v); real("Vrtc", v); }
+        words("Nm", points.size() > 1 ? "Custom" : "Linear");
+        list("Crv", points.size() > 1 ? static_cast<uint32_t>(points.size()) : 2);
+        if (points.size() > 1) { for (const auto& [x, y] : points) { item("CrPt", 2); real("Hrzn", x); real("Vrtc", y); } }
+        else for (const double v : {0.0, 255.0}) { item("CrPt", 2); real("Hrzn", v); real("Vrtc", v); }
     }
 };
 
@@ -231,27 +214,29 @@ void effectOut(Out& o, const Effect& e, const std::string& cls, const char* key)
         case Type::InnerShadow:
             mode("Md", e.blend); colour("Clr", e.colour); unit("Opct", "#Prc", e.opacity * 100); flag("uglg", false); unit("lagl", "#Ang", e.angle);
             unit("Dstn", "#Pxl", e.distance); unit("Ckmt", "#Pxl", e.spread * 100); unit("blur", "#Pxl", e.size); unit("Nose", "#Prc", 0); flag("AntA", false);
-            add([&] { in.contour("TrnS"); });
+            add([&] { in.contour("TrnS", e.type == Type::Bevel ? std::vector<std::pair<float, float>>{} : e.contour); });
             if (e.type == Type::DropShadow) flag("layerConceals", e.knocksOut);
             break;
         case Type::OuterGlow:
         case Type::InnerGlow:
-            mode("Md", e.blend); colour("Clr", e.colour); unit("Opct", "#Prc", e.opacity * 100); pick("GlwT", "BETE", "SfBL"); unit("Ckmt", "#Pxl", e.spread * 100); unit("blur", "#Pxl", e.size);
+            mode("Md", e.blend);
+            if (e.useGradient) add([&] { gradientOut(in, e.gradient); }); else colour("Clr", e.colour);
+            unit("Opct", "#Prc", e.opacity * 100); pick("GlwT", "BETE", e.precise ? "PrBL" : "SfBL"); unit("Ckmt", "#Pxl", e.spread * 100); unit("blur", "#Pxl", e.size);
             if (e.type == Type::InnerGlow) pick("glwS", "IGSr", e.fromCentre ? "SrcC" : "SrcE");
             unit("Nose", "#Prc", 0); unit("ShdN", "#Prc", 0); flag("AntA", false);
-            add([&] { in.contour("TrnS"); });
+            add([&] { in.contour("TrnS", e.type == Type::Bevel ? std::vector<std::pair<float, float>>{} : e.contour); });
             unit("Inpr", "#Prc", e.range * 100);
             break;
         case Type::Bevel:
             mode("hglM", e.blend); colour("hglC", e.colour); unit("hglO", "#Prc", e.opacity * 100); mode("sdwM", e.shadeBlend); colour("sdwC", e.shade); unit("sdwO", "#Prc", e.shadeOpacity * 100);
-            pick("bvlT", "bvlT", e.hard ? "PrBL" : "SfBL"); pick("bvlS", "BESl", "InrB"); flag("uglg", false); unit("lagl", "#Ang", e.angle); unit("Lald", "#Ang", e.altitude); unit("srgR", "#Prc", e.depth * 100);
+            pick("bvlT", "bvlT", e.hard ? "PrBL" : "SfBL"); pick("bvlS", "BESl", std::array{"InrB", "OtrB", "Embs", "PlEb"}[static_cast<size_t>(e.bevel)]); flag("uglg", false); unit("lagl", "#Ang", e.angle); unit("Lald", "#Ang", e.altitude); unit("srgR", "#Prc", e.depth * 100);
             unit("blur", "#Pxl", e.size); pick("bvlD", "BESs", e.up ? "In" : "Out");
-            add([&] { in.contour("TrnS"); });
+            add([&] { in.contour("TrnS", e.type == Type::Bevel ? std::vector<std::pair<float, float>>{} : e.contour); });
             flag("antialiasGloss", false); unit("Sftn", "#Pxl", e.soften); flag("useShape", false); flag("useTexture", false);
             break;
         case Type::Satin:
             mode("Md", e.blend); colour("Clr", e.colour); flag("AntA", false); flag("Invr", e.invert); unit("Opct", "#Prc", e.opacity * 100); unit("lagl", "#Ang", e.angle); unit("Dstn", "#Pxl", e.distance); unit("blur", "#Pxl", e.size);
-            add([&] { in.contour("MpgS"); });
+            add([&] { in.contour("MpgS", e.contour); });
             break;
         case Type::ColourOverlay: mode("Md", e.blend); unit("Opct", "#Prc", e.opacity * 100); colour("Clr", e.colour); break;
         case Type::GradientOverlay:

@@ -61,6 +61,7 @@ QD_API int qd_photo_do(qd_photo* doc, const char* command, const char* args_json
 QD_API const char* qd_photo_commands_json(void);
 QD_API const char* qd_photo_adjustments_json(void);
 QD_API const char* qd_photo_filters_json(void);  /* the filters of the command filter.run, their values and limits */
+QD_API const char* qd_photo_patterns_json(void); /* the patterns known: [{"id","name","width","height"}], the program's own first */
 QD_API const char* qd_photo_effects_json(void);  /* the layer effects there are, their values and limits */
 /* Sizes, layers (top first), what is selected, the history. */
 QD_API const char* qd_photo_json(qd_photo* doc);

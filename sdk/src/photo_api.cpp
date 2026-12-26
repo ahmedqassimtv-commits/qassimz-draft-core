@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "photo_api.hpp"
+#include "qd/photo/Pattern.h"
 #include "qd/photo/Commands.h"
 
 using namespace qd;
@@ -107,6 +108,17 @@ const char* qd_photo_commands_json(void) {
             a.push(std::move(j));
         }
         return keep(a.dump(0));
+    }, "[]");
+}
+const char* qd_photo_patterns_json(void) {
+    return guarded([] {
+        Json all = Json::array();
+        for (const PatternPtr& p : knownPatterns()) {
+            Json j = Json::object();
+            j["id"] = Json(p->id); j["name"] = Json(p->name); j["width"] = Json(p->width); j["height"] = Json(p->height);
+            all.push(std::move(j));
+        }
+        return keep(all.dump(0));
     }, "[]");
 }
 const char* qd_photo_effects_json(void) { return guarded([] { return keep(describeEffects().dump(0)); }, "[]"); }

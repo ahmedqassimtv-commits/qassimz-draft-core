@@ -58,7 +58,9 @@ Apart apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
     Apart r;
     size_t n = 0;
     for (size_t i = 0; i < a.size(); ++i) {
-        const int d = std::abs(a[i] - b[i]);
+        int d = std::abs(a[i] - b[i]);
+        // A colour is divided by its cover to be written, so where there is next to none it is a rounding, seen by nobody.
+        if (i % 4 != 3) d = (d * std::max(a[i | 3], b[i | 3]) + 127) / 255;
         r.most = std::max(r.most, d);
         n += d > 1;
     }

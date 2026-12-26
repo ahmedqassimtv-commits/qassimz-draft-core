@@ -91,8 +91,9 @@ $F/foto-bench 4000 3000 3 /tmp
 | المستند | مربعات 256×256 مشتركة، تراجع بيحتفظ باللي اتغير بس، أوامر بالاسم وقيم JSON (`Commands.h`)، 28 طريقة دمج |
 | الطبقات | بكسلات، مجموعات، ضبط، نص، أشكال، ماسك بكثافة، قص، Fill، محاذاة، ترتيب، دمج |
 | الأدوات | 24 أداة من 26: تحريك، تحديدات، لاسو، عصا، قص، قطّارة، فرشة بضغط القلم، ختم، ممحاة، تدرّج، دلو، Blur وSharpen وDodge وBurn وSponge، نص، أشكال، يد، تكبير |
-| الضبط | 13 نوع: Brightness وLevels وCurves وExposure وVibrance وHue وColor Balance وBlack & White وPhoto Filter وInvert وPosterize وThreshold وGradient Map |
-| Layer Style | 9 تأثيرات، بتتنقل في PSD |
+| الضبط | 16 نوع: Brightness وLevels وCurves وExposure وVibrance وHue بالستة ألوان وColor Balance بالضلال والنور وBlack & White وPhoto Filter وChannel Mixer وColor Lookup وSelective Color وInvert وPosterize وThreshold وGradient Map |
+| Layer Style | 10 تأثيرات وصفحة Blending Options (Blend If وKnockout والقنوات)، بتتنقل في PSD |
+| المقارنة بـ Photoshop | `tools/fotodraft/match.py` على ملفات PSD، و`make_reference.py` للفلاتر. الأرقام في [FOTODRAFT_PARITY.md](FOTODRAFT_PARITY.md) |
 | الملفات | `.ftd`، PSD وPSB، PNG وJPEG وWebP وTIFF |
 | الواجهة | لوحات بتتنقل وتتقفل، نافذة Layer Style، مشاهد تصوير، شاشة افتتاح |
 | الويب | نفس المحرك WebAssembly (`web/`)، ونتيجته بتتقارن بالكمبيوتر بايت ببايت |

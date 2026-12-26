@@ -527,7 +527,10 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                     m.enabled = (maskFlags & 2) == 0;
                 }
                 r.seek(maskEnd);
-                r.skip(r.u32()); // blending ranges
+                const uint32_t rangesLen = r.u32();
+                const size_t rangesEnd = r.endOf(rangesLen);
+                if (!gray) for (size_t k = 0; k < 4 && r.pos() + 8 <= rangesEnd; ++k) for (uint8_t& v : rec.layer.ranges[k]) v = r.u8();
+                r.seek(rangesEnd);
                 const uint8_t nameLen = r.u8();
                 rec.layer.name = r.str(nameLen);
                 r.skip((4 - ((nameLen + 1) % 4)) % 4);
@@ -554,6 +557,8 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                         }
                     } else if (key == "iOpa" && len >= 1) {
                         rec.layer.fill = r.u8() / 255.0f;
+                    } else if (key == "brst") {
+                        for (uint64_t n = std::min<uint64_t>(len / 4, 8); n; --n) if (const uint32_t c = r.u32(); c < 3) rec.layer.channels[c] = false;
                     } else if (key == "tsly" && len >= 1) {
                         rec.layer.shapes = r.u8() != 0;
                     } else if (key == "knko" && len >= 1) {
@@ -569,7 +574,7 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
                     } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx" || key == "CgEd" || key == "fxrp") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.blocks[key] = r.bytes(static_cast<size_t>(len));
-                    } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
+                    } else if (isAdjustment(key) && len <= (key == "clrL" ? 64 << 20 : 1 << 20) && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
                         rec.layer.adjustData = r.bytes(static_cast<size_t>(len));
                     }
@@ -955,7 +960,12 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
         } else {
             o.u32(0);
         }
-        o.u32(0);  // blending ranges
+        if (l.ranges == Layer{}.ranges) o.u32(0);  // blending ranges
+        else {
+            o.u32(40);
+            for (const auto& k : l.ranges) for (const uint8_t v : k) o.u8(v);
+            for (int k = 0; k < 2; ++k) o.u32(0x0000FFFF);  // the transparency's
+        }
         // Pascal name (legacy, ASCII only), padded to 4 bytes.
         std::string ascii;
         for (unsigned char ch : l.name) ascii += ch < 0x80 ? char(ch) : '_';
@@ -984,6 +994,10 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
             o.u8(uint8_t(std::lround(std::clamp(l.fill, 0.0f, 1.0f) * 255.0f)));
             o.u8(0); o.u16(0);
         }
+        if (const auto off = static_cast<uint32_t>(std::ranges::count(l.channels, false))) {
+            o.str("8BIM"); o.str("brst"); o.u32(off * 4);
+            for (uint32_t c = 0; c < 3; ++c) if (!l.channels[c]) o.u32(c);
+        }
         if (!l.shapes) { o.str("8BIM"); o.str("tsly"); o.u32(4); o.u32(0); }
         if (l.knockout != Layer::Knockout::None) { o.str("8BIM"); o.str("knko"); o.u32(4); o.u8(l.knockout == Layer::Knockout::Deep ? 2 : 1); o.u8(0); o.u16(0); }
         if (!l.clipsTogether) {
@@ -996,7 +1010,7 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
             o.u32(4);
             o.u32(l.locked ? 0x80000007u : 1u);
         }
-        for (const char* key : {"lfx2", "lmfx", "lfxs", "infx"}) {
+        for (const char* key : {"lfx2", "lmfx", "lfxs", "infx", "CgEd"}) {
             const auto it = l.blocks.find(key);
             if (it == l.blocks.end()) continue;
             o.str("8BIM"); o.str(key);

@@ -62,7 +62,7 @@ public:
             const auto clips = nodes.subspan(i + 1, end - i - 1);
             i = end;
             if (!base.visible) continue;
-            if (base.knockout != Node::Knockout::None || !base.shapes) { fits = false; return; }
+            if (base.knockout != Node::Knockout::None || !base.shapes || base.blending) { fits = false; return; }
             if (!base.clipsBlendTogether && !base.adjust && base.paints.empty() && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, d);
             else layer(base, clips, d);
         }
@@ -133,6 +133,7 @@ private:
     }
 
     void layer(const Node& n, std::span<const Node> clips, uint32_t d) {
+        if (n.blending) { fits = false; return; }
         if (n.adjust) return adjustBelow(n, clips, d);
         const bool anyClip = n.clipsBlendTogether && std::ranges::any_of(clips, &Node::visible);
         if (!n.paints.empty()) return withPaints(n, clips, d);
@@ -449,10 +450,10 @@ bool flattenOn(const std::vector<Node>& nodes, std::span<const Piece> pieces, in
 // ---------------------------------------------------------------- filters
 constexpr size_t kMost = size_t(120) << 20;  // in one buffer, which every driver allows
 
-// `area` blurred by running means of these radii, from `in` whose edge goes on. In bands, so that no buffer is too large.
-void means(gpu::Device& device, const Source& in, const Rect& area, std::span<const int> radii, bool box, std::span<uint8_t> out) {
-    int pad = 0;
-    for (const int r : radii) pad += r;
+// `area` blurred by a running mean taken so many times, from `in` whose edge goes on. In bands, so that no buffer is too large.
+void means(gpu::Device& device, const Source& in, const Rect& area, Mean mean, int times, std::span<uint8_t> out) {
+    const bool box = times == 1;
+    const int pad = times * (mean.r + 1);
     const int wide = area.w + 2 * pad, room = static_cast<int>(kMost / (static_cast<size_t>(wide) * 16)) - 2 * pad;
     if (room < 16) throw gpu::DeviceError("the blur is too wide for one buffer");
     for (int y0 = 0; y0 < area.h; y0 += room) {
@@ -469,8 +470,8 @@ void means(gpu::Device& device, const Source& in, const Rect& area, std::span<co
             }
         });
         gpu::TexturePtr a = device.createBytes(pixels * 16), b = device.createBytes(pixels * 16);
-        const auto pass = [&](int op, int radius, gpu::Texture& to, gpu::Texture& from) {
-            const struct { int32_t w, h, op, r, box; } push{wide, high, op, radius, box ? 1 : 0};
+        const auto pass = [&](int op, gpu::Texture& to, gpu::Texture& from) {
+            const struct { int32_t w, h, op, r, box; float edge; } push{wide, high, op, mean.r, box ? 1 : 0, mean.edge};
             gpu::Dispatch d;
             d.kernel = "photo_blur";
             d.textures = {&to, &from, first.get()};
@@ -479,14 +480,13 @@ void means(gpu::Device& device, const Source& in, const Rect& area, std::span<co
             d.groupsX = ((op == 2 ? wide : high) + 63) / 64;
             device.dispatch(d);
         };
-        pass(0, 0, *a, *first);
-        for (const int r : radii) {
-            if (r < 1) continue;
-            pass(1, r, *b, *a);
-            pass(2, r, *a, *b);
+        pass(0, *a, *first);
+        for (int i = 0; i < times; ++i) {
+            pass(1, *b, *a);
+            pass(2, *a, *b);
         }
         const gpu::TexturePtr done = device.createBytes(pixels * 4);
-        pass(3, 0, *done, *a);
+        pass(3, *done, *a);
         device.downloadBytes(*done, pixels * 4, [&](const uint8_t* p) {
             for (int y = 0; y < rows; ++y) std::memcpy(out.data() + static_cast<size_t>(y0 + y) * area.w * 4, p + (static_cast<size_t>(y + pad) * wide + pad) * 4, static_cast<size_t>(area.w) * 4);
         });
@@ -535,7 +535,7 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
         if (t == "gaussian" || t == "highPass") {
             const float radius = n("radius");
             if (radius * 3 > 2990) return false;
-            means(*device, in, r, meanRadii(radius), false, out);
+            means(*device, in, r, meanOf(radius), 3, out);
             if (t == "highPass")
                 for (int y = 0; y < r.h; ++y)
                     for (int x = 0; x < r.w; ++x) {
@@ -545,8 +545,7 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
                         o[3] = p[3];
                     }
         } else if (t == "box") {
-            const std::array radii{static_cast<int>(std::lround(n("radius")))};
-            means(*device, in, r, radii, true, out);
+            means(*device, in, r, {static_cast<int>(std::lround(n("radius"))), 0}, 1, out);
         } else if (t == "motion") {
             const float a = n("angle") * kPi / 180, far = n("distance");
             const int count = std::clamp(static_cast<int>(std::ceil(far)) + 1, 2, 401);
@@ -565,8 +564,7 @@ bool filterOn(const Filter& f, const Source& in, const Rect& r, std::span<uint8_
         } else if (t == "halftone") {
             const float cell = n("radius") * std::numbers::sqrt2_v<float>;
             std::vector<uint8_t> soft(out.size());
-            const std::array radii{std::max(1, static_cast<int>(cell / 2))};
-            means(*device, in, r, radii, true, soft);
+            means(*device, in, r, {std::max(1, static_cast<int>(cell / 2)), 0}, 1, soft);
             Gather g{};
             g.op = 3;
             g.p[0] = cell;

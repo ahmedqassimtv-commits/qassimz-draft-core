@@ -6,7 +6,7 @@ layout(local_size_x = 64) in;
 layout(std430, binding = 0) buffer B0 { uint o[]; };
 layout(std430, binding = 1) readonly buffer B1 { uint d[]; };
 layout(std430, binding = 2) readonly buffer B2 { uint first[]; };  // op 3: the picture as it was, whose colours stay where nothing covers
-layout(push_constant) uniform C { int w, h, op, r, box; } pc;
+layout(push_constant) uniform C { int w, h, op, r, box; float edge; } pc;
 vec4 load(int i) { return uintBitsToFloat(uvec4(d[i * 4], d[i * 4 + 1], d[i * 4 + 2], d[i * 4 + 3])); }
 void keep(int i, vec4 c) { uvec4 v = floatBitsToUint(c); o[i * 4] = v.x; o[i * 4 + 1] = v.y; o[i * 4 + 2] = v.z; o[i * 4 + 3] = v.w; }
 uvec4 bytes(uint p) { return uvec4(p & 255u, (p >> 8) & 255u, (p >> 16) & 255u, p >> 24); }
@@ -34,10 +34,11 @@ void main() {
         lost = (t - sum) - y;
         sum = t;
     }
-    float many = float(2 * pc.r + 1);
+    float many = float(2 * pc.r + 1) + 2.0 * pc.edge;
     for (int i = 0; i < n; ++i) {
-        keep(start + i * step, sum / many);
-        precise vec4 y = (load(start + min(i + pc.r + 1, n - 1) * step) - load(start + max(i - pc.r, 0) * step)) - lost, t = sum + y;
+        vec4 next = load(start + min(i + pc.r + 1, n - 1) * step);
+        keep(start + i * step, (sum + pc.edge * (load(start + max(i - pc.r - 1, 0) * step) + next)) / many);
+        precise vec4 y = (next - load(start + max(i - pc.r, 0) * step)) - lost, t = sum + y;
         lost = (t - sum) - y;
         sum = t;
     }

@@ -62,6 +62,17 @@ struct Paint {
     float cx = 0, cy = 0, ux = 0, uy = 0;  // where it begins (straight) or its middle; one step along it, as 0..1 a pixel
 };
 
+// Where a layer is seen by how light it is itself and what is under it, and which channels it changes. A range is four
+// levels: nothing up to the first, all from the second to the third, nothing past the fourth, and evenly between.
+struct Blending {
+    using Range = std::array<uint8_t, 4>;
+    std::array<Range, 4> self{{{0, 0, 255, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}, {0, 0, 255, 255}}};  // of its grey, red, green, blue
+    std::array<Range, 4> under = self;
+    std::array<bool, 3> channels{true, true, true};
+    bool plain() const { return *this == Blending{}; }
+    friend bool operator==(const Blending&, const Blending&) = default;
+};
+
 // A layer or, when `group` is set, a folder of them. Pixels are straight (not premultiplied) 8-bit RGBA, not owned.
 // With `adjust` set it has no pixels: it changes the colours of what is below it, inside its mask.
 struct Node {
@@ -76,6 +87,7 @@ struct Node {
     enum class Knockout : uint8_t { None, Shallow, Deep } knockout = Knockout::None;  // its shape shows what is under its group, or under everything
     bool shapes = true;      // its transparency is its shape; false: everywhere is, for its clipped layers and effects
     bool background = false; // the document's Background: what is under everything
+    const Blending* blending = nullptr;  // null: seen everywhere, in every channel; not owned
     float opacity = 1.0f;    // the whole layer
     float fill = 1.0f;       // its pixels only
     Blend blend = Blend::Normal;

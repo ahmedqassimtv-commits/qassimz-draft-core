@@ -36,7 +36,9 @@ inline void over(uint8_t* p, const float c[3], float a, bool lockAlpha) {
 // Three passes of a running mean are a Gaussian to the eye, and cost the same at any radius.
 // Every channel of a row, and every column beside another, runs its own sum; they run side by side, so that memory is
 // read in the order it lies in.
-void meanPass(std::vector<float>& v, int w, int h, int ch, int r, bool across) {
+void meanPass(std::vector<float>& v, int w, int h, int ch, Mean mean, bool across) {
+    const int r = mean.r;
+    const double edge = mean.edge, all = 1 / (2.0 * r + 1 + 2 * edge);
     const auto wide = static_cast<size_t>(w) * static_cast<size_t>(ch);
     constexpr size_t kBand = 64;  // columns (of one channel) at a time, down
     const size_t lines = across ? static_cast<size_t>(h) : (wide + kBand - 1) / kBand;
@@ -57,9 +59,9 @@ void meanPass(std::vector<float>& v, int w, int h, int ch, int r, bool across) {
             }
             for (int i = 0; i < n; ++i) {
                 float* o = p + static_cast<size_t>(i) * step;
-                const float *next = at(i + r + 1), *last = at(i - r);
+                const float *next = at(i + r + 1), *last = at(i - r), *before = at(i - r - 1);
                 for (size_t c = 0; c < many; ++c) {
-                    o[c] = static_cast<float>(sums[c] / (2 * r + 1));
+                    o[c] = static_cast<float>((sums[c] + edge * (static_cast<double>(before[c]) + next[c])) * all);
                     sums[c] += next[c] - last[c];
                 }
             }
@@ -67,10 +69,10 @@ void meanPass(std::vector<float>& v, int w, int h, int ch, int r, bool across) {
     });
 }
 void gaussian(std::vector<float>& v, int w, int h, int ch, float sigma) {
-    for (const int r : meanRadii(sigma)) {
-        if (r < 1) continue;
-        meanPass(v, w, h, ch, r, true);
-        meanPass(v, w, h, ch, r, false);
+    const Mean mean = meanOf(sigma);
+    for (int i = 0; i < 3 && (mean.r || mean.edge > 0); ++i) {
+        meanPass(v, w, h, ch, mean, true);
+        meanPass(v, w, h, ch, mean, false);
     }
 }
 
@@ -341,16 +343,13 @@ void blur(Raster& on, const Rect& area, float radius, const Limits& limits) {
     });
 }
 
-std::array<int, 3> meanRadii(float sigma) {
-    // Box sizes whose variances add up to sigma squared.
-    const float ideal = std::sqrt(12 * sigma * sigma / 3 + 1);
-    int lo = static_cast<int>(ideal);
-    if (lo % 2 == 0) --lo;
-    lo = std::max(1, lo);
-    const float m = (12 * sigma * sigma - static_cast<float>(3 * lo * lo + 12 * lo + 9)) / static_cast<float>(-4 * lo - 4);
-    std::array<int, 3> r{};
-    for (int i = 0; i < 3; ++i) r[static_cast<size_t>(i)] = ((static_cast<float>(i) < m ? lo : lo + 2) - 1) / 2;
-    return r;
+Mean meanOf(float sigma) {
+    // A third of the variance each: the widest whole mean below that, and as much of the next pixel as is missing.
+    const double each = static_cast<double>(sigma) * sigma / 3;
+    if (!(each > 0)) return {0, 0};
+    const int r = static_cast<int>(std::floor((std::sqrt(12 * each + 1) - 1) / 2));
+    const double n = 2.0 * r + 1, next = r + 1.0;
+    return {r, static_cast<float>(std::clamp(n * (r * next / 3 - each) / (2 * (each - next * next)), 0.0, 1.0))};
 }
 std::vector<uint8_t> blurred(std::span<const uint8_t> rgba, int w, int h, float radius) {
     std::vector<float> v(rgba.size());

@@ -16,24 +16,37 @@
 | الأدوات | 6 | 20 | 36 | 0 |
 | File | 5 | 10 | 9 | 1 |
 | Edit | 18 | 7 | 12 | 0 |
-| Image | 20 | 9 | 13 | 0 |
-| Layer | 41 | 13 | 14 | 0 |
+| Image | 23 | 9 | 10 | 0 |
+| Layer | 45 | 11 | 12 | 0 |
 | Type | 2 | 2 | 9 | 0 |
 | Select | 10 | 2 | 10 | 0 |
 | Filter | 8 | 9 | 19 | 1 |
 | View | 12 | 4 | 5 | 0 |
 | Plugins وWindow وHelp | 7 | 8 | 14 | 1 |
 | الجديد في الإصدار 28 | 2 | 2 | 11 | 1 |
-| من فهرس دروس Tooltorial | 4 | 4 | 37 | 0 |
+| من فهرس دروس Tooltorial | 5 | 3 | 37 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **135** | **94** | **195** | **6** |
+| **المجموع** | **143** | **91** | **190** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
 ## القياس على جهاز المالك
 
 لسه. `foto-bench.exe` محتاج يشتغل على الجهاز نفسه (i5-6500، RX 580)، والأرقام تتكتب هنا.
+
+## القياس قصاد Photoshop نفسه
+
+كل ملف PSD حفظه Photoshop جواه الصورة اللي هو رسمها. `tools/fotodraft/match.py` بيفتح الملف بمحركنا، يرسم نفس الطبقات، ويطرح الصورتين. الملفات من `tests/psd_files` في [psd-tools](https://github.com/psd-tools/psd-tools) (رخصة MIT)، ومش محفوظة في الريبو.
+
+| 520 مستند | مطابق (فرق 3 من 255 بالكتير) | مطابق في 99% من الصورة | مختلف |
+|---|---|---|---|
+| قبل | 314 | 26 | 180 |
+| بعد | 446 | 28 | 46 |
+
+اللي لسه مختلف: Brightness/Contrast الجديد (الفرق في المتوسط 4 وأقصاه 13)، Vibrance فوق ضبط تاني، شكل Bevel الناعم، Dissolve، تدرّج Noise، الضوضاء جوه التأثيرات، Stroke بتدرّج Shape Burst، نعومة ماسك طبقات اللون عند حافة الصورة، وArtboards.
+
+**الفلاتر:** الملفات دي مفيهاش فلاتر. `tools/fotodraft/make_reference.py` بيعمل سكريبت واحد يشتغل جوه Photoshop عند المالك، ويطلّع 196 نتيجة من فلاتره وضبطه على صورتين معروفين، و`foto-flat --reference` بيقارنها بفلاترنا. السكريبت لسه ما اتجربش في Photoshop.
 
 ## الأدوات
 
@@ -193,17 +206,17 @@
 | Curves | `Adjustments > Curves…`<br>`New Adjustment Layer > Curves` | جزئي | قطّارات، ورسم حر، وAuto | 6 |
 | Exposure | `Adjustments > Exposure…`<br>`New Adjustment Layer > Exposure` | شغال | - | - |
 | Vibrance | `Adjustments > Vibrance…`<br>`New Adjustment Layer > Vibrance` | شغال | - | - |
-| Hue/Saturation | `Adjustments > Hue/Saturation…`<br>`New Adjustment Layer > Hue/Saturation` | جزئي | كل لون لوحده | 6 |
-| Color Balance | `Adjustments > Color Balance…`<br>`New Adjustment Layer > Color Balance` | جزئي | Shadows وMidtones وHighlights | 6 |
-| Black & White | `Adjustments > Black & White…`<br>`New Adjustment Layer > Black & White` | جزئي | Tint وAuto | 6 |
+| Hue/Saturation | `Adjustments > Hue/Saturation…`<br>`New Adjustment Layer > Hue/Saturation` | جزئي | الستة ألوان شغالين. ناقص القطّارات والسحب على الصورة | 6 |
+| Color Balance | `Adjustments > Color Balance…`<br>`New Adjustment Layer > Color Balance` | شغال | - | - |
+| Black & White | `Adjustments > Black & White…`<br>`New Adjustment Layer > Black & White` | جزئي | Auto | 6 |
 | Photo Filter | `Adjustments > Photo Filter…`<br>`New Adjustment Layer > Photo Filter` | شغال | - | - |
 | Invert | `Adjustments > Invert`<br>`New Adjustment Layer > Invert` | شغال | - | - |
 | Posterize | `Adjustments > Posterize…`<br>`New Adjustment Layer > Posterize` | شغال | - | - |
 | Threshold | `Adjustments > Threshold…`<br>`New Adjustment Layer > Threshold` | شغال | - | - |
 | Gradient Map | `Adjustments > Gradient Map…`<br>`New Adjustment Layer > Gradient Map` | جزئي | محرر التدرّج | 6 |
-| Channel Mixer | `Adjustments > Channel Mixer…` | ناقص | - | 6 |
-| Color Lookup | `Adjustments > Color Lookup…` | ناقص | - | 6 |
-| Selective Color | `Adjustments > Selective Color…` | ناقص | - | 6 |
+| Channel Mixer | `Adjustments > Channel Mixer…`<br>`New Adjustment Layer > Channel Mixer` | شغال | - | - |
+| Color Lookup | `Adjustments > Color Lookup…`<br>`New Adjustment Layer > Color Lookup` | جزئي | ملفات ‎.cube، واللي جوه PSD أياً كان نوعه. ناقص فتح ‎.look و‎.3dl وجداول جاهزة | 6 |
+| Selective Color | `Adjustments > Selective Color…`<br>`New Adjustment Layer > Selective Color` | شغال | - | - |
 | Shadows/Highlights | `Adjustments > Shadows/Highlights…` | ناقص | - | 6 |
 | HDR Toning | `Adjustments > HDR Toning…` | ناقص | - | 6 |
 | Desaturate | `Adjustments > Desaturate` | شغال | - | - |
@@ -248,17 +261,17 @@
 | New > Artboard / Frame from Layers | `New > Artboard…`<br>`New > Frame from Layers…` | ناقص | - | 7 |
 | New > Group from Layers | `New > Group from Layers` | شغال | - | - |
 | Delete > Hidden Layers | `Delete > Hidden Layers` | شغال | - | - |
-| Layer Style > Drop Shadow | `Layer Style > Drop Shadow…` | جزئي | Contour وأكتر من نسخة | 7 |
-| Layer Style > Inner Shadow | `Layer Style > Inner Shadow…` | جزئي | Contour وأكتر من نسخة | 7 |
-| Layer Style > Outer Glow | `Layer Style > Outer Glow…` | جزئي | Contour | 7 |
-| Layer Style > Inner Glow | `Layer Style > Inner Glow…` | جزئي | Contour | 7 |
-| Layer Style > Bevel & Emboss | `Layer Style > Bevel & Emboss…` | جزئي | Contour وTexture | 7 |
-| Layer Style > Satin | `Layer Style > Satin…` | جزئي | Contour | 7 |
+| Layer Style > Drop Shadow | `Layer Style > Drop Shadow…` | جزئي | أكتر من نسخة | 7 |
+| Layer Style > Inner Shadow | `Layer Style > Inner Shadow…` | جزئي | أكتر من نسخة | 7 |
+| Layer Style > Outer Glow | `Layer Style > Outer Glow…` | شغال | - | - |
+| Layer Style > Inner Glow | `Layer Style > Inner Glow…` | شغال | - | - |
+| Layer Style > Bevel & Emboss | `Layer Style > Bevel & Emboss…` | جزئي | Contour وTexture وStroke Emboss | 7 |
+| Layer Style > Satin | `Layer Style > Satin…` | شغال | - | - |
 | Layer Style > Stroke | `Layer Style > Stroke…` | جزئي | Contour وملء بتدرّج وباترن وأكتر من نسخة | 7 |
 | Layer Style > Color Overlay | `Layer Style > Color Overlay…` | جزئي | أكتر من نسخة | 7 |
 | Layer Style > Gradient Overlay | `Layer Style > Gradient Overlay…` | جزئي | أكتر من نسخة | 7 |
-| Layer Style > Pattern Overlay | `Layer Style > Pattern Overlay…` | ناقص | - | 7 |
-| Blending Options, Blend If | `Layer Style > Blending Options…` | ناقص | - | 7 |
+| Layer Style > Pattern Overlay | `Layer Style > Pattern Overlay…` | جزئي | 8 باترن بتوعنا، واللي بييجي في PSD. ناقص تعريف باترن جديد | 7 |
+| Blending Options, Blend If | `Layer Style > Blending Options…` | شغال | - | - |
 | Layer Style > Copy Layer Style | `Layer Style > Copy Layer Style` | شغال | - | - |
 | Layer Style > Paste Layer Style | `Layer Style > Paste Layer Style` | شغال | - | - |
 | Layer Style > Clear Layer Style | `Layer Style > Clear Layer Style` | شغال | - | - |
@@ -529,7 +542,7 @@
 | Bitmap وHalftone وDuotone وIndexed (درس 135–137) | - | ناقص | - | 2 |
 | قنوات Spot (درس 140) | - | ناقص | - | 2 |
 | شكل حي: نقط ومقاطع في الحد ورؤوس أسهم (درس 143–145) | - | ناقص | - | 7 |
-| كثافة الماسك ونعومته من Properties (درس 156) | - | جزئي | الكثافة موجودة. النعومة تتراجع وقت المرحلة 4 | 4 |
+| كثافة الماسك ونعومته من Properties (درس 156) | - | شغال | - | - |
 | ماسك لكل عنصر في الصورة (درس 162) | - | ناقص | - | 10 |
 | ماسكات الإضاءة من القنوات (درس 164, 344) | - | ناقص | - | 4 |
 | Light وRelight وColor and Vibrance وClarity and Dehaze وGrain كطبقات ضبط (درس 188–190) | - | ناقص | - | 6 |

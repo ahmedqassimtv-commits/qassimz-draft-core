@@ -18,12 +18,14 @@
 #include <utility>
 #include <vector>
 
+#include "PsdOut.h"
 #include "qd/core/SafeFile.h"
 #include "qd/image/Image.h"
 #include "qd/interop/Psd.h"
 #include "qd/interop/PsdDescriptor.h"
 #include "qd/media/Media.h"
 #include "qd/photo/Commands.h"
+#include "qd/photo/CubeProfile.h"
 #include "qd/photo/EffectsPsd.h"
 #include "qd/photo/Pattern.h"
 #include "qd/project/Package.h"
@@ -238,12 +240,14 @@ bool adjustFromPsd(const std::string& key, const std::vector<uint8_t>& data, Adj
         const Json j = described(6);
         a.type = "lookup";
         if (!j.isObject()) return false;
-        if (j.at("LUT3DFileData").isString())
-            if (auto c = cubeFromText(j.at("LUT3DFileData").asString())) {
-                if (c->name.empty()) { const std::string n = j.at("Nm").asString(); c->name = n.substr(n.find_last_of("/\\") + 1); }
-                a.cube = std::make_shared<const Cube>(std::move(*c));
-            }
-        return a.cube || !j.contains("LUT3DFileData");  // one that nothing was chosen for does nothing
+        const std::string text = j.at("LUT3DFileData").asString(), link = j.at("profile").asString();
+        auto c = cubeFromText(text);
+        if (!c) c = cubeFromProfile({reinterpret_cast<const uint8_t*>(link.data()), link.size()});  // the same table, whatever the file was
+        if (c) {
+            if (c->name.empty()) { const std::string n = j.at("Nm").asString(); c->name = n.substr(n.find_last_of("/\\") + 1); }
+            a.cube = std::make_shared<const Cube>(std::move(*c));
+        }
+        return a.cube || (text.empty() && link.empty());  // one that nothing was chosen for does nothing
     }
     if (key == "nvrt") { a.type = "invert"; return true; }
     if (key == "post") { a.type = "posterize"; a.set("levels", r.u16()); return true; }
@@ -315,6 +319,14 @@ bool adjustFromPsd(const std::string& key, const std::vector<uint8_t>& data, Adj
     return false;
 }
 
+std::vector<uint8_t> newBrightness(const Adjustment& a) {
+    PsdOut o;
+    o.u32(16); o.open("null", 7);
+    o.whole("Vrsn", 1); o.whole("Brgh", static_cast<int>(std::lround(a.value("brightness")))); o.whole("Cntr", static_cast<int>(std::lround(a.value("contrast"))));
+    o.whole("means", 127); o.flag("Lab", false); o.flag("useLegacy", false); o.flag("Auto", false);
+    return std::move(o.b);
+}
+
 bool adjustToPsd(const Adjustment& a, std::string& key, std::vector<uint8_t>& data) {
     Writer w;
     const auto n = [&](std::string_view name) { return static_cast<int>(std::lround(a.value(name))); };
@@ -382,6 +394,61 @@ bool adjustToPsd(const Adjustment& a, std::string& key, std::vector<uint8_t>& da
         w.u16(1); w.u16(a.value("absolute") >= 0.5);
         for (int i = 0; i < 4; ++i) w.u16(0);
         for (const std::string k : kInkRanges) for (const char* ink : {"cyan", "magenta", "yellow", "black"}) w.u16(n(k + ink));
+    } else if (a.type == "brightness") {
+        key = "brit";  // says nothing, for programs that know no better; newBrightness says it
+        for (int i = 0; i < 4; ++i) w.u16(0);
+    } else if (a.type == "vibrance") {
+        key = "vibA";
+        PsdOut o;
+        o.u32(16); o.open("null", 2);
+        o.whole("vibrance", n("vibrance")); o.whole("Strt", n("saturation"));
+        w.b = std::move(o.b);
+    } else if (a.type == "bw") {
+        key = "blwh";
+        PsdOut o;
+        o.u32(16); o.open("null", 10);
+        for (const auto& [k, name] : std::initializer_list<std::pair<const char*, const char*>>{{"Rd", "reds"}, {"Yllw", "yellows"}, {"Grn", "greens"}, {"Cyn", "cyans"}, {"Bl", "blues"}, {"Mgnt", "magentas"}}) o.whole(k, n(name));
+        o.flag("useTint", a.value("tint") >= 0.5);
+        o.object("tintColor", "RGBC", 3); o.real("Rd", a.light[0]); o.real("Grn", a.light[1]); o.real("Bl", a.light[2]);
+        o.whole("bwPresetKind", 2); o.words("blackAndWhitePresetFileName", "");
+        w.b = std::move(o.b);
+    } else if (a.type == "filter") {
+        key = "phfl";
+        const auto line = [](double v) { v /= 255; return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        const double r = line(a.light[0]), g = line(a.light[1]), b = line(a.light[2]);
+        const auto f = [](double t) { return t > 216.0 / 24389 ? std::cbrt(t) : t * 841 / 108 + 4.0 / 29; };
+        const double x = f((0.4360 * r + 0.3851 * g + 0.1431 * b) / 0.9642), y = f(0.2225 * r + 0.7169 * g + 0.0606 * b), z = f((0.0139 * r + 0.0971 * g + 0.7141 * b) / 0.8249);
+        w.u16(2); w.u16(7);
+        for (const double v : {116 * y - 16, 500 * (x - y), 200 * (y - z)}) w.u16(static_cast<int>(std::lround(v * 100)));
+        w.u16(0); w.u16(0); w.u16(n("density")); w.u8(n("luminosity")); w.u8(0); w.u16(0);
+    } else if (a.type == "gradientMap") {
+        key = "grdm";
+        auto ramp = a.ramp;
+        if (ramp.size() < 2) ramp = {{0.0f, a.dark}, {1.0f, a.light}};
+        w.u16(1); w.u8(a.value("reverse") >= 0.5); w.u8(0);
+        w.u16(0); w.u16(7);
+        for (const char c : std::string_view("Custom\0", 7)) w.u16(c);
+        const auto place = [&](float t) { w.u16(0); w.u16(static_cast<int>(std::lround(t * 4096))); w.u16(0); w.u16(50); };
+        w.u16(static_cast<int>(ramp.size()));
+        for (const auto& [t, c] : ramp) { place(t); w.u16(0); for (const uint8_t v : c) w.u16(v * 257); w.u16(0); w.u16(0); }
+        w.u16(2);
+        for (const float t : {0.0f, 1.0f}) { place(t); w.u16(255); }
+        // No noise, but what it would have been: roughness, colour model, the least and the most.
+        w.u16(2); w.u16(4096); w.u16(32); w.u16(0); w.u16(0); w.u16(0); w.u16(0); w.u16(0); w.u16(0); w.u16(2048); w.u16(3);
+        for (int k = 0; k < 8; ++k) w.u16(k < 4 ? 0 : 32768);
+        w.u16(0);
+    } else if (a.type == "lookup") {
+        key = "clrL";
+        PsdOut o;
+        o.u16(1); o.u32(16); o.open("null", a.cube ? 9 : 0);
+        if (a.cube) {
+            const std::string name = (a.cube->name.empty() ? std::string("Color Lookup") : a.cube->name) + ".cube";
+            o.choice("lookupType", "colorLookupType", "3DLUT"); o.words("Nm", name); o.flag("Dthr", true);
+            o.data("profile", cubeToProfile(*a.cube));
+            o.choice("LUTFormat", "LUTFormatType", "LUTFormatCUBE"); o.choice("dataOrder", "colorLookupOrder", "rgbOrder"); o.choice("tableOrder", "colorLookupOrder", "bgrOrder");
+            o.data("LUT3DFileData", cubeToText(*a.cube)); o.words("LUT3DFileName", name);
+        }
+        w.b = std::move(o.b);
     } else return false;
     data = std::move(w.b);
     return true;
@@ -640,6 +707,10 @@ Result<Opened> openPsd(const std::string& path) {
         l.clipped = in.clipped;
         l.clipsTogether = in.clipsTogether;
         l.shapes = in.shapes;
+        Blending b;
+        for (size_t k = 0; k < 4; ++k) for (size_t i = 0; i < 4; ++i) { b.self[k][i] = in.ranges[k][i]; b.under[k][i] = in.ranges[k][4 + i]; }
+        b.channels = in.channels;
+        if (!b.plain()) l.blending = std::make_shared<const Blending>(b);
         l.background = in.background;
         l.knockout = in.knockout == psd::Layer::Knockout::Deep ? Node::Knockout::Deep : in.knockout == psd::Layer::Knockout::Shallow ? Node::Knockout::Shallow : Node::Knockout::None;
         l.opacity = in.opacity;
@@ -771,6 +842,7 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                 if (!adjustToPsd(l.adjust, p.adjustKey, p.adjustData)) {
                     addNote(notes, "\"" + l.name + "\" has no equal in .psd and was saved as an empty layer. Save as .ftd to keep it.");
                 }
+                if (l.adjust.type == "brightness" && l.adjust.value("legacy") < 0.5) p.blocks["CgEd"] = newBrightness(l.adjust);
             } else if (l.pixels) {
                 if (l.kind != Kind::Pixel) addNote(notes, "Text and shapes were saved as pixels. Save as .ftd to keep them editable.");
                 const Rect r = l.pixels->inked();
@@ -791,6 +863,10 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                 p.blocks["infx"] = {static_cast<uint8_t>(l.effects->asGroup), 0, 0, 0};
             }
             p.shapes = l.shapes;
+            if (l.blending) {
+                for (size_t k = 0; k < 4; ++k) for (size_t i = 0; i < 4; ++i) { p.ranges[k][i] = l.blending->self[k][i]; p.ranges[k][4 + i] = l.blending->under[k][i]; }
+                p.channels = l.blending->channels;
+            }
             p.knockout = l.knockout == Node::Knockout::Deep ? psd::Layer::Knockout::Deep : l.knockout == Node::Knockout::Shallow ? psd::Layer::Knockout::Shallow : psd::Layer::Knockout::None;
             std::optional<LayerMask> mask = l.mask;
             if (l.outline && l.outline->enabled) {  // the file gets the two as one, as they look

@@ -5,6 +5,7 @@
 // pixel layers with position, opacity, visibility, blend mode, Unicode (Arabic) names,
 // clipping, fill opacity, locks, pixel masks and groups, adjustment settings as the file keeps them,
 // plus the flattened composite.
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -50,6 +51,9 @@ struct Layer {
     enum class Knockout : uint8_t { None, Shallow, Deep } knockout = Knockout::None;
     bool shapes = true;      // its transparency shapes what is clipped to it and its effects ("tsly")
     bool background = false; // the document's Background
+    // "Blend If": of the grey and each channel, four levels of the layer's own and four of what is under it.
+    std::array<std::array<uint8_t, 8>, 4> ranges{{{0, 0, 255, 255, 0, 0, 255, 255}, {0, 0, 255, 255, 0, 0, 255, 255}, {0, 0, 255, 255, 0, 0, 255, 255}, {0, 0, 255, 255, 0, 0, 255, 255}}};
+    std::array<bool, 3> channels{true, true, true};  // the ones it changes
     // Blocks kept as the file holds them, for whoever understands them: "SoCo" (a solid colour), "GdFl" and
     // "PtFl" (a gradient, a pattern), "vmsk" / "vsms" (an
     // outline), "vstk" and "vscg" (a shape's stroke and its paint), "lfx2", "lmfx" and "lfxs" (layer effects: one of a

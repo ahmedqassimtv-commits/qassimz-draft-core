@@ -61,6 +61,7 @@ public:
     virtual void capture(bool on) = 0;
     virtual void setTitle(const std::string& title) = 0;
     virtual std::string openFile() = 0;                                                            // "" = cancelled
+    virtual std::string openTable() { return {}; }  // a .cube file
     virtual std::string saveFile(const std::string& name, const std::string& extension) = 0;       // extension: "ftd"
     virtual int ask(const std::string& text, const std::vector<std::string>& answers) = 0;         // the answer's index, -1 = closed
     virtual void setClipboard(const Pixels& p) = 0;
@@ -202,6 +203,7 @@ private:
         std::vector<std::array<float, 2>> points;
         bool fine = false;    // two places after the point
         std::string off = {};  // why it cannot be changed now
+        std::string part = {}; // shown only while the item "part" says this; "-" for the one that has no name
     };
     struct Form {
         std::string title, ok = "OK";
@@ -231,6 +233,8 @@ private:
         std::uint32_t id = 0;
         std::string chosen, before;  // the effect shown; the layer's effects when it opened
         qd::Json pending;            // per effect, what to change at the next tick
+        qd::Json was = qd::Json::object();  // the layer's own blending when it opened
+        int range = 0;               // Blend If: grey, red, green or blue
         float x = -1, y = -1;
         double born = 0;
     };
@@ -390,6 +394,7 @@ private:
     void drawTip();
     void drawAbout();
     void drawStyle();
+    void drawBlending(const Rect& r, const qd::Json& layer);
     void drawToast();
 
     // ---- motion (Motion.cpp)
@@ -579,6 +584,7 @@ private:
     Rect m_dropMark;
     int m_keepIn = 0;
     std::string m_layerKind = "all";  // which kinds the list shows
+    std::map<std::string, std::string> m_adjustPart;  // which range or channel of an adjustment the panel shows
     float m_layerScroll = 0, m_propScroll = 0, m_historyScroll = 0;
 
     std::string m_tool = "move";

@@ -37,17 +37,20 @@ struct Effect {
     float opacity = 1;
     Colour colour{0, 0, 0, 255};
     float angle = 120, distance = 0, size = 0, spread = 0;  // degrees to the light, pixels, pixels, 0..1
+    bool precise = false;     // glows: an even fall by the distance to the edge, not a soft one
+    std::vector<std::pair<float, float>> contour;  // shadows, glows, satin: 0..255 what a fall becomes; empty = itself
     float range = 0.5f;       // glows: which part of the fall is solid
     bool knocksOut = true;    // drop shadow: not seen through a layer whose fill is low
     bool fromCentre = false;  // inner glow
     bool invert = false;      // satin
     enum class Side : uint8_t { Outside, Inside, Center } side = Side::Outside;  // stroke
-    bool useGradient = false; // stroke: `gradient` instead of `colour`
+    bool useGradient = false; // stroke and glows: `gradient` instead of `colour`; a glow goes through it from the edge outwards
     GradientFill gradient;
     std::string pattern;      // pattern overlay, and a stroke that has one: its id (Pattern.h)
     float patternScale = 1, patternAngle = 0, patternX = 0, patternY = 0;  // its corner, in the layer's own pixels
     // Bevel: blend, opacity and colour are the lit side's.
     float altitude = 30, depth = 1, soften = 0;
+    enum class Bevel : uint8_t { Inner, Outer, Emboss, Pillow } bevel = Bevel::Inner;
     bool up = true, hard = false;
     Blend shadeBlend = Blend::Multiply;
     float shadeOpacity = 0.75f;

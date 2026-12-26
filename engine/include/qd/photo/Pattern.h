@@ -20,7 +20,7 @@ using PatternPtr = std::shared_ptr<const Pattern>;
 
 void keepPattern(PatternPtr pattern);             // from now on known by its id; the first one of an id stays
 PatternPtr patternOf(std::string_view id);        // null when nobody brought it
-std::vector<PatternPtr> knownPatterns();          // in the order they came
+std::vector<PatternPtr> knownPatterns();          // in the order they came, the program's own first
 
 // `area` covered with the pattern, whose corner is at (x, y), at `scale` and turned by `angle` degrees against the clock.
 // Made smaller, whole blocks of its pixels are averaged first, so that nothing flickers.

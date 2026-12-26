@@ -62,6 +62,37 @@ LayerId idOf(const Document& d, const Args& a) {
     return l ? l->id : 0;
 }
 
+// "blending": {"self": [[4 levels] of the grey, red, green and blue], "under": the same, "channels": [red, green, blue]}
+Json blendingJson(const Blending& b) {
+    Json j = Json::object();
+    const auto list = [](const std::array<Blending::Range, 4>& from) {
+        Json all = Json::array();
+        for (const auto& r : from) { Json one = Json::array(); for (const uint8_t v : r) one.push(Json(static_cast<int>(v))); all.push(std::move(one)); }
+        return all;
+    };
+    j["self"] = list(b.self);
+    j["under"] = list(b.under);
+    Json c = Json::array();
+    for (const bool on : b.channels) c.push(Json(on));
+    j["channels"] = std::move(c);
+    return j;
+}
+std::shared_ptr<const Blending> blendingFrom(const Json& j, Blending b) {
+    const auto list = [&](const char* key, std::array<Blending::Range, 4>& to) {
+        if (!j.at(key).isArray()) return;
+        for (size_t k = 0; k < 4 && k < j.at(key).asArray().size(); ++k) {
+            const Json& r = j.at(key).asArray()[k];
+            if (!r.isArray() || r.asArray().size() != 4) continue;
+            double last = 0;  // in order, whatever was sent
+            for (size_t i = 0; i < 4; ++i) { last = std::clamp(r.asArray()[i].asNumber(), last, 255.0); to[k][i] = static_cast<uint8_t>(last); }
+        }
+    };
+    list("self", b.self);
+    list("under", b.under);
+    if (j.at("channels").isArray()) for (size_t i = 0; i < 3 && i < j.at("channels").asArray().size(); ++i) b.channels[i] = j.at("channels").asArray()[i].asBool(true);
+    return b.plain() ? nullptr : std::make_shared<const Blending>(b);
+}
+
 Result<void> setLayer(Document& d, const Args& a) {
     // One value on every selected layer, unless a layer is named.
     std::vector<LayerId> ids = d.state().selected;
@@ -90,6 +121,7 @@ Result<void> setLayer(Document& d, const Args& a) {
             if (a.has("knockout")) l.knockout = a.text("knockout") == "deep" ? Node::Knockout::Deep : a.text("knockout") == "shallow" ? Node::Knockout::Shallow : Node::Knockout::None;
             if (a.has("clipsTogether")) l.clipsTogether = a.flag("clipsTogether");
             if (a.has("shapes")) l.shapes = a.flag("shapes");
+            if (a.has("blending") && a.j.at("blending").isObject()) l.blending = blendingFrom(a.j.at("blending"), l.blending ? *l.blending : Blending{});
             if (a.has("blend") && (mode != Blend::PassThrough || l.kind == Kind::Group)) l.blend = mode;
             if (l.mask) {
                 if (a.has("maskEnabled")) l.mask->enabled = a.flag("maskEnabled");
@@ -125,6 +157,20 @@ Adjustment adjustmentFrom(const Args& a, Adjustment out) {
     const auto three = [](Colour c) { return std::array<uint8_t, 3>{c[0], c[1], c[2]}; };
     if (a.has("dark")) out.dark = three(a.colour("dark"));
     if (a.has("light")) out.light = three(a.colour("light"));
+    if (!out.ramp.empty() && (a.has("dark") || a.has("light"))) { out.ramp.front().second = out.dark; out.ramp.back().second = out.light; }  // its ends are those two
+    if (a.has("ramp") && a.j.at("ramp").isArray()) {
+        out.ramp.clear();
+        for (const Json& s : a.j.at("ramp").asArray())
+            if (s.isArray() && s.asArray().size() == 2 && out.ramp.size() < 100) out.ramp.emplace_back(static_cast<float>(std::clamp(s.asArray()[0].asNumber(), 0.0, 1.0)), three(colourOf(s.asArray()[1], {0, 0, 0, 255})));
+        std::ranges::stable_sort(out.ramp, {}, [](const auto& s) { return s.first; });
+        if (out.ramp.size() < 2) out.ramp.clear();
+        else { out.dark = out.ramp.front().second; out.light = out.ramp.back().second; }
+    }
+    if (a.has("table"))
+        if (auto c = cubeFromText(a.text("table"))) {
+            if (c->name.empty()) c->name = a.text("tableName");
+            out.cube = std::make_shared<const Cube>(std::move(*c));
+        }
     return out;
 }
 
@@ -444,7 +490,7 @@ const std::vector<Command>& table() {
 std::string labelFor(const Command& c, const Args& a) {
     if (a.has("label") && !a.text("label").empty()) return a.text("label");
     if (c.info.name == "layer.set") {
-        constexpr std::pair<const char*, const char*> what[] = {{"opacity", "Opacity Change"}, {"fill", "Fill Opacity Change"}, {"blend", "Blending Change"}, {"visible", "Layer Visibility"}, {"name", "Name Change"}, {"clipped", "Clipping Mask"}, {"locked", "Lock Layer"}, {"lockAlpha", "Lock Transparency"}, {"maskEnabled", "Layer Mask Visibility"}, {"maskDensity", "Mask Density"}, {"maskFeather", "Mask Feather"}, {"knockout", "Blending Options"}, {"clipsTogether", "Blending Options"}, {"shapes", "Blending Options"}};
+        constexpr std::pair<const char*, const char*> what[] = {{"opacity", "Opacity Change"}, {"fill", "Fill Opacity Change"}, {"blend", "Blending Change"}, {"visible", "Layer Visibility"}, {"name", "Name Change"}, {"clipped", "Clipping Mask"}, {"locked", "Lock Layer"}, {"lockAlpha", "Lock Transparency"}, {"maskEnabled", "Layer Mask Visibility"}, {"maskDensity", "Mask Density"}, {"maskFeather", "Mask Feather"}, {"knockout", "Blending Options"}, {"clipsTogether", "Blending Options"}, {"shapes", "Blending Options"}, {"blending", "Blending Options"}};
         for (const auto& [key, label] : what)
             if (a.has(key)) return label;
     }
@@ -488,7 +534,7 @@ Result<void> run(Document& doc, std::string_view name, const Json& args) {
 namespace {
 Json boxJson(const Rect& r) { return Json(Json::Array{Json(r.x), Json(r.y), Json(r.w), Json(r.h)}); }
 
-Json adjustJson(const Adjustment& a) {
+Json adjustJson(const Adjustment& a, bool whole = true) {
     Json j = Json::object();
     j["type"] = Json(a.type);
     if (const AdjustType* t = adjustmentType(a.type)) {
@@ -506,6 +552,12 @@ Json adjustJson(const Adjustment& a) {
         if (t->extra != AdjustType::Extra::None && t->extra != AdjustType::Extra::Curve) {
             j["light"] = Json(hex({a.light[0], a.light[1], a.light[2], 255}));
             if (t->extra == AdjustType::Extra::TwoColours) j["dark"] = Json(hex({a.dark[0], a.dark[1], a.dark[2], 255}));
+            if (!a.ramp.empty()) {
+                Json ramp = Json::array();
+                for (const auto& [at, c] : a.ramp) ramp.push(Json(Json::Array{Json(at), Json(hex({c[0], c[1], c[2], 255}))}));
+                j["ramp"] = std::move(ramp);
+            }
+            if (a.cube) { j["tableName"] = Json(a.cube->name); if (whole) j["table"] = Json(cubeToText(*a.cube)); }
         }
     }
     return j;
@@ -544,10 +596,11 @@ Json settings(const Layer& l, bool whole) {
     j["clipped"] = Json(l.clipped); j["open"] = Json(l.open);
     if (!l.clipsTogether) j["clipsTogether"] = Json(false);
     if (!l.shapes) j["shapes"] = Json(false);
+    if (l.blending) j["blending"] = blendingJson(*l.blending);
     if (l.background) j["background"] = Json(true);
     if (l.knockout != Node::Knockout::None) j["knockout"] = Json(l.knockout == Node::Knockout::Deep ? "deep" : "shallow");
     j["opacity"] = Json(l.opacity); j["fill"] = Json(l.fill); j["blend"] = Json(std::string(blendPsdKey(l.blend)));
-    if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust);
+    if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust, whole);
     if (l.kind == Kind::Text) j["text"] = textJson(l.text);
     if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape, whole);
     if (l.effects) j["effects"] = effectsJson(*l.effects);
@@ -568,6 +621,7 @@ void readSettings(const Json& j, Layer& l) {
     l.clipped = a.flag("clipped"); l.open = a.flag("open", true);
     l.clipsTogether = a.flag("clipsTogether", true);
     l.shapes = a.flag("shapes", true);
+    if (a.has("blending") && a.j.at("blending").isObject()) l.blending = blendingFrom(a.j.at("blending"), {});
     l.background = a.flag("background");
     l.knockout = a.text("knockout") == "deep" ? Node::Knockout::Deep : a.text("knockout") == "shallow" ? Node::Knockout::Shallow : Node::Knockout::None;
     l.opacity = std::clamp(a.f("opacity", 1), 0.0f, 1.0f); l.fill = std::clamp(a.f("fill", 1), 0.0f, 1.0f);
@@ -677,6 +731,13 @@ Json describeAdjustments() {
         j["values"] = std::move(values);
         j["colours"] = Json(t.extra == AdjustType::Extra::TwoColours ? 2 : t.extra == AdjustType::Extra::OneColour ? 1 : 0);
         j["curve"] = Json(t.extra == AdjustType::Extra::Curve);
+        j["table"] = Json(t.extra == AdjustType::Extra::Table);
+        if (!t.parts.empty()) {  // what a value's channel can be, and what the ones without one are for
+            Json parts = Json::array();
+            if (!t.whole.empty()) parts.push(Json(Json::Array{Json(""), Json(std::string(t.whole))}));
+            for (const auto& [id, label] : t.parts) parts.push(Json(Json::Array{Json(std::string(id)), Json(std::string(label))}));
+            j["parts"] = std::move(parts);
+        }
         out.push(std::move(j));
     }
     return out;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <utility>
@@ -25,7 +26,28 @@ const Json* kind(const std::string& id) {
     return nullptr;
 }
 constexpr std::array<std::array<const char*, 2>, 5> kStyles{{{"linear", "Linear"}, {"radial", "Radial"}, {"angle", "Angle"}, {"reflected", "Reflected"}, {"diamond", "Diamond"}}};
+constexpr std::array<std::array<const char*, 2>, 4> kBevels{{{"inner", "Inner Bevel"}, {"outer", "Outer Bevel"}, {"emboss", "Emboss"}, {"pillow", "Pillow Emboss"}}};
+constexpr std::array<std::array<const char*, 2>, 4> kMethods{{{"classic", "Classic"}, {"perceptual", "Perceptual"}, {"linear", "Linear"}, {"smooth", "Smooth"}}};
+constexpr std::array<std::array<const char*, 2>, 3> kKnockouts{{{"none", "None"}, {"shallow", "Shallow"}, {"deep", "Deep"}}};
+struct Contour { const char* name; std::vector<std::array<int, 2>> points; };
+const std::vector<Contour>& contours() {
+    static const std::vector<Contour> all{{"Linear", {}}, {"Cone", {{0, 0}, {127, 255}, {128, 255}, {255, 0}}}, {"Cone, turned", {{0, 255}, {127, 0}, {128, 0}, {255, 255}}}, {"Gaussian", {{0, 0}, {64, 20}, {128, 128}, {192, 235}, {255, 255}}},
+        {"Half Round", {{0, 0}, {32, 124}, {96, 199}, {176, 242}, {255, 255}}}, {"Ring", {{0, 0}, {96, 32}, {160, 240}, {200, 240}, {255, 32}}}, {"Ring, double", {{0, 0}, {48, 220}, {96, 30}, {160, 220}, {208, 30}, {255, 0}}}, {"Steps", {{0, 0}, {60, 8}, {68, 120}, {180, 132}, {190, 248}, {255, 255}}}};
+    return all;
+}
 constexpr std::array<std::array<const char*, 2>, 3> kSides{{{"outside", "Outside"}, {"inside", "Inside"}, {"center", "Center"}}};
+}  // namespace
+
+namespace {
+Json plainBlending() {
+    Json j = Json::object(), ranges = Json::array(), on = Json::array();
+    for (int i = 0; i < 4; ++i) ranges.push(Json(Json::Array{Json(0), Json(0), Json(255), Json(255)}));
+    for (int i = 0; i < 3; ++i) on.push(Json(true));
+    j["self"] = ranges;
+    j["under"] = ranges;
+    j["channels"] = on;
+    return j;
+}
 }  // namespace
 
 const Json* Editor::layerById(std::uint32_t id) const {
@@ -70,7 +92,9 @@ void Editor::openStyle(std::string chosen) {
             if (chosen.empty() && e.at("on").asBool()) chosen = e.at("effect").asString();
     s.chosen = chosen.empty() ? "dropShadow" : chosen;
     m_style = std::move(s);
-    if (!chosen.empty() && !effectNow(chosen).at("on").asBool()) styleSet("on", Json(true));
+    if (!chosen.empty() && chosen != "blending" && !effectNow(chosen).at("on").asBool()) styleSet("on", Json(true));
+    if (a->contains("blending")) m_style->range = 0;
+    for (const char* k : {"opacity", "fill", "blend", "knockout", "clipsTogether", "shapes", "blending"}) m_style->was[k] = a->contains(k) ? a->at(k) : Json();
     redraw();
 }
 
@@ -101,10 +125,14 @@ void Editor::closeStyle(bool ok) {
     if (ok) sendStyle();
     const std::uint32_t id = m_style->id;
     const std::string before = m_style->before;
+    const Json was = m_style->was;
     const Json* l = layerById(id);
     const Json now = l && l->contains("effects") ? l->at("effects") : Json();
     m_style.reset();
     qd_photo_do(photo(), "history.revert", nullptr);
+    Json options = Json::object();
+    if (l) for (const char* k : {"opacity", "fill", "blend", "knockout", "clipsTogether", "shapes", "blending"}) if (const Json v = l->contains(k) ? l->at(k) : Json(); v.dump(0) != was.at(k).dump(0)) options[k] = v.isNull() ? k == std::string("knockout") ? Json("none") : k == std::string("blending") ? plainBlending() : Json(true) : v;
+    if (ok && options.size() > 0) { options["id"] = Json(static_cast<double>(id)); run("layer.set", options); if (now.isObject() && now.dump(0) != before) { Json j = now; j["id"] = Json(static_cast<double>(id)); run("effects.set", j); } refresh(); return; }
     if (ok && now.isObject() && now.dump(0) != before) {  // everything that was tried is one step
         Json j = now;
         j["id"] = Json(static_cast<double>(id));
@@ -116,7 +144,7 @@ void Editor::drawStyle() {
     if (!m_style) return;
     const float in = since(m_style->born, motion::openMs);
     hit({0, 0, m_w, m_h}, "style.behind").down = [](const Mouse&) {};
-    const float w = 640, h = 463, side = 196, pad = 20;
+    const float w = 640, side = 196, pad = 20, h = 463 + 68;
     if (m_style->x < 0) {  // in the corner where it covers least of the layer it changes; the dock may be covered
         float least = 1e9f;
         std::array<float, 4> box{};
@@ -146,6 +174,14 @@ void Editor::drawStyle() {
 
     // The effects: a row chooses, its box switches.
     float y = r.y + 51;
+    {
+        const bool on = m_style->chosen == "blending";
+        const Rect b{r.x + 10, y, side - 20, 32};
+        if (on) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft); else lit(b, kSmall.radius, "style.blending");
+        text("Blending Options", {b.x + 12, b.y, b.w - 16, b.h}, 12.5f, C::textStrong, on ? 600 : 400);
+        hit(b, "style.blending").down = [this](const Mouse&) { finishField(true); m_style->chosen = "blending"; };
+        y += 34;
+    }
     for (const Json& k : kinds().asArray()) {
         const std::string id = k.at("id").asString(), key = "style." + id;
         const bool on = effectNow(id).at("on").asBool(), chosen = m_style->chosen == id;
@@ -157,6 +193,13 @@ void Editor::drawStyle() {
         y += 34;
     }
 
+    if (m_style->chosen == "blending") {
+        if (layer) drawBlending({r.x + side + pad, r.y + 55, r.w - side - 2 * pad, r.h - 110}, *layer);
+        button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 38, 84, 28}, [this] { closeStyle(true); }, true);
+        button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 38, 84, 28}, [this] { closeStyle(false); });
+        m_painter.place(1, 0);
+        return;
+    }
     // The chosen one's values.
     const Json* k = kind(m_style->chosen);
     if (!k) { m_painter.place(1, 0); return; }
@@ -181,15 +224,53 @@ void Editor::drawStyle() {
             if (c.size() == 7 && c.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos) set(c);
         }, {}, true);
     };
-    const bool bevel = m_style->chosen == "bevel", gradient = m_style->chosen == "gradientOverlay" || (m_style->chosen == "stroke" && e.at("useGradient").asBool());
+    const bool bevel = m_style->chosen == "bevel", pattern = m_style->chosen == "patternOverlay", glow = m_style->chosen == "outerGlow" || m_style->chosen == "innerGlow",
+               gradient = m_style->chosen == "gradientOverlay" || ((m_style->chosen == "stroke" || glow) && e.at("useGradient").asBool());
     text(bevel ? "Highlight" : "Blend", {x, y, 62, 26}, 12, C::textMuted);
     blend("blend", {x + 64, y, half - 64, 26});
-    if (!gradient) colour(bevel ? "" : "Colour", e.at("colour").asString(), {x + half + 20, y, half, 26}, "style.c.colour", [this](const std::string& c) { styleSet("colour", Json(c)); });
+    if (!gradient && !pattern) colour(bevel ? "" : "Colour", e.at("colour").asString(), {x + half + 20, y, half, 26}, "style.c.colour", [this](const std::string& c) { styleSet("colour", Json(c)); });
     y += 36;
     if (bevel) {
         text("Shadow", {x, y, 62, 26}, 12, C::textMuted);
         blend("shadeBlend", {x + 64, y, half - 64, 26});
         colour("", e.at("shade").asString(), {x + half + 20, y, half, 26}, "style.c.shade", [this](const std::string& c) { styleSet("shade", Json(c)); });
+        y += 36;
+    }
+    const auto choice = [&](const char* label, const std::string& id, const std::string& shown, const Rect& b, std::vector<Row> rows, std::function<void(const Row&)> pick) {
+        text(label, {b.x, b.y, 62, 26}, 12, C::textMuted);
+        const Rect at{b.x + 64, b.y, b.w - 64, 26};
+        dropdown(id, shown, at, [this, at, rows, pick] { openMenu(rows, at.x, at.bottom() + 4, pick); });
+    };
+    const auto rowsOf = [](const auto& list, const std::string& now, std::string& shown) {
+        std::vector<Row> rows;
+        for (const auto& [v, name] : list) { Row q; q.label = name; q.ui = v; q.check = now == v ? "on" : ""; if (now == v) shown = name; rows.push_back(q); }
+        return rows;
+    };
+    if (bevel) {
+        std::string shown;
+        auto rows = rowsOf(kBevels, e.at("bevel").asString(), shown);
+        choice("Style", "style.v.bevel", shown, {x, y, half, 26}, std::move(rows), [this](const Row& q) { styleSet("bevel", Json(q.ui)); });
+        y += 36;
+    }
+    if (pattern) {
+        auto all = Json::parse(qd_photo_patterns_json());
+        std::vector<Row> rows;
+        std::string shown = "Choose a pattern";
+        if (all) for (const Json& p : (*all).asArray()) { Row q; q.label = p.at("name").asString(); q.ui = p.at("id").asString(); if (q.ui == e.at("pattern").asString()) { shown = q.label; q.check = "on"; } rows.push_back(q); }
+        choice("Pattern", "style.v.pattern", shown, {x, y, cw, 26}, std::move(rows), [this](const Row& q) { styleSet("pattern", Json(q.ui)); });
+        y += 36;
+    }
+    if (glow || m_style->chosen == "dropShadow" || m_style->chosen == "innerShadow" || m_style->chosen == "satin") {
+        std::string shown = e.contains("contour") ? "Custom" : "Linear";
+        std::vector<Row> rows;
+        for (const Contour& c : contours()) {
+            Json points = Json::array();
+            for (const auto& [px, py] : c.points) points.push(Json(Json::Array{Json(px), Json(py)}));
+            if (e.contains("contour") && points.dump(0) == e.at("contour").dump(0)) shown = c.name;
+            Row q; q.label = c.name; q.ui = points.dump(0); rows.push_back(q);
+        }
+        for (Row& q : rows) q.check = q.label == shown ? "on" : "";
+        choice("Contour", "style.v.contour", shown, {x, y, half, 26}, std::move(rows), [this](const Row& q) { if (auto j = Json::parse(q.ui)) styleSet("contour", std::move(*j)); });
         y += 36;
     }
     if (m_style->chosen == "stroke") {
@@ -262,8 +343,11 @@ void Editor::drawStyle() {
             for (const auto& [v, name] : kStyles) { Row q; q.label = name; q.ui = v; rows.push_back(q); }
             openMenu(rows, b.x, b.bottom() + 4, [put](const Row& q) { put("style", Json(q.ui)); });
         });
+        std::string how;
+        auto ways = rowsOf(kMethods, g.contains("method") ? g.at("method").asString() : "classic", how);
+        if (y + 34 + 40 < r.bottom() - 49) { choice("Method", "style.g.method", how, {x, y + 34, half, 26}, std::move(ways), [put](const Row& q) { put("method", Json(q.ui)); }); }
         checkbox("style.g.reverse", "Reverse", x + half + 20, y, 26, back, [put, back] { put("reverse", Json(!back)); });
-        y += 34;
+        y += 68;
     }
     if (std::exchange(column, 0)) y += 50;
     float sx = x;
@@ -281,6 +365,134 @@ void Editor::drawStyle() {
         for (const auto& [key, v] : start.asObject()) if (key != "effect" && key != "on") styleSet(key, v);
     });
     m_painter.place(1, 0);
+}
+
+// How the layer lies on what is under it: its mode and opacities, what shows through it, the channels it changes, and
+// how light it or what is under it has to be for it to be seen.
+void Editor::drawBlending(const Rect& r, const Json& layer) {
+    const float half = (r.w - 20) / 2;
+    float y = r.y;
+    const auto send = [this](const char* key, Json v) {
+        Json j = object({{"id", Json(static_cast<double>(m_style->id))}, {"live", Json(true)}});
+        j[key] = std::move(v);
+        if (!qd_photo_do(photo(), "layer.set", j.dump(0).c_str())) fails();
+        refresh();
+        redraw();
+    };
+    text("Blend", {r.x, y, 62, 26}, 12, C::textMuted);
+    const std::string mode = layer.at("blend").asString();
+    const Rect b{r.x + 64, y, half - 64, 26};
+    dropdown("blend.mode", blendName(mode), b, [this, b, mode, send, group = layer.at("kind").asString() == "group"] { openMenu(blendRows(mode, group), b.x, b.bottom() + 4, [send](const Row& q) { send("blend", Json(q.ui)); }); });
+    std::string shown = "None";
+    const std::string knock = layer.contains("knockout") ? layer.at("knockout").asString() : "none";
+    for (const auto& [v, name] : kKnockouts) if (knock == v) shown = name;
+    text("Knockout", {r.x + half + 20, y, 62, 26}, 12, C::textMuted);
+    const Rect kb{r.x + half + 84, y, half - 64, 26};
+    dropdown("blend.knockout", shown, kb, [this, kb, knock, send] {
+        std::vector<Row> rows;
+        for (const auto& [v, name] : kKnockouts) { Row q; q.label = name; q.ui = v; q.check = knock == v ? "on" : ""; rows.push_back(q); }
+        openMenu(rows, kb.x, kb.bottom() + 4, [send](const Row& q) { send("knockout", Json(q.ui)); });
+    });
+    y += 38;
+    float x = r.x;
+    for (const auto& [key, label] : {std::pair{"opacity", "Opacity"}, std::pair{"fill", "Fill Opacity"}}) {
+        const double now = layer.at(key).asNumber(1) * 100;
+        text(label, {x, y, half - 74, 22}, 12, C::textMuted);
+        const auto give = [send, key = std::string(key)](double v, bool) { send(key.c_str(), Json(std::round(v) / 100)); };
+        number(std::string("blend.") + key, "", {x + half - 70, y, 70, 22}, now, 0, 100, 1, "%", give);
+        slider(std::string("blend.s.") + key, {x - 6, y + 23, half + 12, 18}, now, 0, 100, give);
+        x += half + 20;
+    }
+    y += 52;
+    const Json now = layer.contains("blending") ? layer.at("blending") : plainBlending();
+    text("Channels", {r.x, y, 62, 26}, 12, C::textMuted);
+    x = r.x + 64;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const bool on = now.at("channels").asArray()[i].asBool(true);
+        checkbox("blend.channel." + std::to_string(i), std::array{"R", "G", "B"}[i], x, y, 26, on, [now, send, i, on] {
+            Json n = now;
+            Json::Array c = n.at("channels").asArray();
+            c[i] = Json(!on);
+            n["channels"] = Json(c);
+            send("blending", n);
+        });
+        x += 52;
+    }
+    y += 32;
+    const bool together = !layer.contains("clipsTogether") || layer.at("clipsTogether").asBool(true), shapes = !layer.contains("shapes") || layer.at("shapes").asBool(true), inner = layer.contains("effects") && layer.at("effects").contains("asGroup");
+    checkbox("blend.inner", "Blend Interior Effects as Group", r.x, y, 26, inner, [this, inner] {
+        const Json* l = layerById(m_style->id);
+        Json j = l && l->contains("effects") ? l->at("effects") : object({{"on", Json(true)}, {"list", Json::array()}});
+        j["asGroup"] = Json(!inner);
+        j["id"] = Json(static_cast<double>(m_style->id));
+        j["live"] = Json(true);
+        if (!qd_photo_do(photo(), "effects.set", j.dump(0).c_str())) fails();
+        refresh();
+    });
+    y += 28;
+    checkbox("blend.clips", "Blend Clipped Layers as Group", r.x, y, 26, together, [send, together] { send("clipsTogether", Json(!together)); });
+    y += 28;
+    checkbox("blend.shapes", "Transparency Shapes Layer", r.x, y, 26, shapes, [send, shapes] { send("shapes", Json(!shapes)); });
+    y += 38;
+    // Blend If: two ramps with a dark and a light end each; Alt parts an end in two, and it fades between them.
+    text("Blend If", {r.x, y, 62, 26}, 12, C::textMuted);
+    static constexpr std::array<const char*, 4> kOf{"Gray", "Red", "Green", "Blue"};
+    const auto of = static_cast<std::size_t>(std::clamp(m_style->range, 0, 3));
+    const Rect ob{r.x + 64, y, half - 64, 26};
+    dropdown("blend.if", kOf[of], ob, [this, ob, of] {
+        std::vector<Row> rows;
+        for (std::size_t i = 0; i < 4; ++i) { Row q; q.label = kOf[i]; q.ui = std::to_string(i); q.check = i == of ? "on" : ""; rows.push_back(q); }
+        openMenu(rows, ob.x, ob.bottom() + 4, [this](const Row& q) { m_style->range = std::atoi(q.ui.c_str()); });
+    });
+    y += 34;
+    for (const auto& [key, label] : {std::pair{"self", "This Layer"}, std::pair{"under", "Underlying Layer"}}) {
+        const Json::Array v = now.at(key).asArray()[of].asArray();
+        std::array<double, 4> at{};
+        for (std::size_t i = 0; i < 4; ++i) at[i] = v[i].asNumber();
+        const auto said = [&](std::size_t i) { return at[i] == at[i + 1] ? trimmed(at[i], 0) : trimmed(at[i], 0) + " / " + trimmed(at[i + 1], 0); };
+        text(label, {r.x, y, half, 18}, 12, C::textMuted);
+        text(said(0) + "   " + said(2), {r.x + half, y, half + 20, 18}, 12, C::text, 400, 2, true);
+        const Rect bar{r.x + 6, y + 20, r.w - 12, 12};
+        const std::uint32_t tone = of == 1 ? 0xFF0000 : of == 2 ? 0x00FF00 : of == 3 ? 0x0000FF : 0xFFFFFF;
+        {
+            const Painter::Plain plain(m_painter);
+            for (int i = 0; i < static_cast<int>(bar.w); ++i) {
+                const float k = static_cast<float>(i) / bar.w;
+                const auto part = [&](int shift) { return static_cast<std::uint32_t>(std::lround(static_cast<float>(tone >> shift & 255) * k)) << shift; };
+                m_c->fillRect({bar.x + static_cast<float>(i), bar.y, 1, bar.h}, rgb(part(16) | part(8) | part(0)));
+            }
+        }
+        m_c->strokeRect(bar, 1, ControlInk::border);
+        const auto xOf = [&](double n) { return bar.x + static_cast<float>(n / 255) * bar.w; };
+        for (std::size_t i = 0; i < 4; ++i) {
+            const float px = xOf(at[i]);
+            const bool left = i % 2 == 0, split = at[i - i % 2] != at[i - i % 2 + 1];
+            if (!split && !left) continue;
+            const float l = split && !left ? 0.0f : 6.0f, q = split && left ? 0.0f : 6.0f;  // half a mark each, once parted
+            m_c->fillPolygon({{px - l, bar.bottom() + 10}, {px, bar.bottom() + 1}, {px + q, bar.bottom() + 10}}, i < 2 ? C::text : C::textStrong);
+            Hit& h = hit({px - 7, bar.bottom() - 2, 14, 15}, std::string("blend.") + key + "." + std::to_string(i));
+            h.tip = "Alt+drag parts it, and the layer fades between the halves";
+            const auto drag = [this, now, send, key = std::string(key), of, i, bar](const Mouse& m) {
+                Json n = now;
+                Json::Array all = n.at(key).asArray(), four = all[of].asArray();
+                std::array<double, 4> k{};
+                for (std::size_t c = 0; c < 4; ++c) k[c] = four[c].asNumber();
+                const double to = std::clamp(std::round((m.x - bar.x) / bar.w * 255.0), 0.0, 255.0);
+                const std::size_t pair = i - i % 2;
+                if (k[pair] == k[pair + 1] && !(m.mods & ModAlt)) k[pair] = k[pair + 1] = to;
+                else if (k[pair] == k[pair + 1]) k[to < k[pair] ? pair : pair + 1] = to;
+                else k[i] = to;
+                if (pair == 0) { k[1] = std::min(k[1], k[2]); k[0] = std::min(k[0], k[1]); if (i == 1) k[1] = std::max(k[1], k[0]); }
+                else { k[2] = std::max(k[2], k[1]); k[3] = std::max(k[3], k[2]); }
+                for (std::size_t c = 0; c < 4; ++c) four[c] = Json(k[c]);
+                all[of] = Json(four);
+                n[key] = Json(all);
+                send("blending", n);
+            };
+            h.drag = drag;
+        }
+        y += 48;
+    }
 }
 
 }  // namespace foto

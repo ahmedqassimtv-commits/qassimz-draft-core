@@ -3,8 +3,11 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -42,7 +45,7 @@ std::string effectName(const std::string& id) {
         if (e.at("id").asString() == id) return e.at("label").asString();
     return id;
 }
-std::string iconOf(const std::string& type) { return type == "gradientMap" ? "gradient-map" : type == "filter" ? "photo-filter" : type; }
+std::string iconOf(const std::string& type) { return type == "mixer" ? "mixer" : type == "selective" ? "swatches" : type == "lookup" ? "obj-b" : type == "gradientMap" ? "gradient-map" : type == "filter" ? "photo-filter" : type; }
 }  // namespace
 
 std::string Editor::blendName(const std::string& key) {
@@ -285,11 +288,48 @@ void Editor::drawProperties(const Rect& r) {
             });
             y += side + 14;
         }
+        if (t->at("table").asBool()) {
+            const std::string name = a->at("adjust").contains("tableName") ? a->at("adjust").at("tableName").asString() : std::string();
+            text(name.empty() ? "No table yet: a .cube file says what each colour becomes." : name, {x, y, w, 22}, 12, name.empty() ? C::textFaint : C::text);
+            y += 28;
+            button("adj:table", "Load 3D LUT\u2026", {x, y, 124, 28}, [this, send] {
+                const std::string path = m_host.openTable();
+                if (path.empty()) return;
+                std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+                const std::string all((std::istreambuf_iterator<char>(in)), {});
+                send("table", Json(all), false);
+                if (const Json* l = activeLayer(); l && !l->at("adjust").contains("tableName")) say("That file is not a 3D table this program can read");
+            });
+            y += 38;
+        }
+        std::string part;
+        if (t->contains("parts")) {
+            const Json::Array& parts = t->at("parts").asArray();
+            part = m_adjustPart.contains(type) ? m_adjustPart[type] : parts.front().asArray()[0].asString();
+            // Mixed to grey there is one row, and it is the grey one.
+            if (type == "mixer") { const bool mono = a->at("adjust").at("mono").asNumber() >= 0.5; if (mono) part = "grey"; else if (part == "grey") part = "red"; }
+            std::string shown;
+            for (const Json& p : parts) if (p.asArray()[0].asString() == part) shown = p.asArray()[1].asString();
+            const Rect b{x, y, w, 28};
+            dropdown("adj:part", shown, b, [this, b, type, parts, part] {
+                std::vector<Row> rows;
+                for (const Json& p : parts) { Row q; q.label = p.asArray()[1].asString(); q.ui = p.asArray()[0].asString(); q.check = q.ui == part ? "on" : ""; rows.push_back(q); }
+                openMenu(rows, b.x, b.bottom() + 4, [this, type](const Row& q) { m_adjustPart[type] = q.ui; });
+            });
+            y += 36;
+        }
         for (const Json& v : t->at("values").asArray()) {
-            if (v.contains("channel")) continue;
+            if (t->contains("parts") && v.at("unit").asString() != "on" && (v.contains("channel") ? v.at("channel").asString() : std::string()) != part) continue;
             const std::string name = v.at("name").asString(), unit = v.at("unit").asString();
             const double now = a->at("adjust").at(name).asNumber(), lo = v.at("min").asNumber(), hi = v.at("max").asNumber();
-            if (unit == "on") { checkbox("adj:" + name, v.at("label").asString(), x, y, 22, now >= 0.5, [send, name, now] { send(name, Json(now >= 0.5 ? 0 : 1), false); }); y += 30; continue; }
+            if (unit == "on") {
+                checkbox("adj:" + name, v.at("label").asString(), x, y, 22, now >= 0.5, [this, send, name, now, id, plain = a->at("adjust").contains("saturation") && a->at("adjust").at("saturation").asNumber() == 0] {
+                    if (name == "colorize" && now < 0.5 && plain) run("adjust.set", object({{"id", Json(id)}, {"colorize", Json(1)}, {"saturation", Json(25)}}));  // a colour to see, as it is with others
+                    else send(name, Json(now >= 0.5 ? 0 : 1), false);
+                });
+                y += 30;
+                continue;
+            }
             const bool fine = hi - lo <= 45;
             text(v.at("label").asString(), {x, y, w - 74, 22}, 12, C::textMuted);
             number("adj:" + name, "", {x + w - 66, y, 66, 22}, now, lo, hi, fine ? 0.1 : 1, unit, [send, name](double k, bool live) { send(name, Json(k), live); }, fine ? 2 : 0);
@@ -386,6 +426,11 @@ void Editor::drawProperties(const Rect& r) {
         text("Density", {x, y, 70, 22}, 12, C::textMuted);
         number("mask.density", "", {x + w - 66, y, 66, 22}, d, 0, 100, 1, "%", [this](double v, bool live) { setLayer("maskDensity", Json(v / 100), live); });
         slider("mask.slider", {x - 6, y + 23, w + 12, 18}, d, 0, 100, [this](double v, bool live) { setLayer("maskDensity", Json(std::round(v) / 100), live); });
+        y += 48;
+        const double soft = a->at("mask").at("feather").asNumber();
+        text("Feather", {x, y, 70, 22}, 12, C::textMuted);
+        number("mask.feather", "", {x + w - 66, y, 66, 22}, soft, 0, 1000, 0.5, "px", [this](double v, bool live) { setLayer("maskFeather", Json(v), live); }, 1);
+        slider("mask.feather.s", {x - 6, y + 23, w + 12, 18}, std::min(soft, 250.0), 0, 250, [this](double v, bool live) { setLayer("maskFeather", Json(std::round(v * 2) / 2), live); });
         y += 48;
     }
     if (kind == "pixel") {

@@ -166,7 +166,8 @@ vec3 adjusted(uint way, uint t, vec3 c) {
         case 6u: return vec3(grey(c) >= F(t) ? 1.0 : 0.0);
         case 7u: {
             vec3 a = vec3(F(t + 8u), F(t + 9u), F(t + 10u)), b = vec3(F(t + 11u), F(t + 12u), F(t + 13u));
-            return a + (b - a) * grey(c);
+            float v = clamp(grey(c), 0.0, 1.0);
+            return a + (b - a) * (0.5 * v + 0.5 * v * v * (3.0 - 2.0 * v));
         }
         default: return c;
     }
@@ -207,8 +208,10 @@ void main() {
             case 12u: if (R[d].a > 0.0) R[d].rgb = over(m, vec4(R[d].rgb, 1), R[s].rgb, F(at + 4u) * shown).rgb; break;
             case 13u: {  // an effect: its colour or a gradient, as much as its cover says
                 float a = F(at + 4u);
-                if ((extra & 1u) != 0u) a *= greyOf(from) / 255.0;
-                if (a <= 0.0) break;
+                float cover = (extra & 1u) != 0u ? greyOf(from) / 255.0 : 1.0;
+                bool glows = (extra & 2u) != 0u && rule == 5u;
+                if (!glows) a *= cover;
+                if (a <= 0.0 || cover <= 0.0) break;
                 vec3 c = vec3(F(at + 5u), F(at + 6u), F(at + 7u));
                 if ((extra & 4u) != 0u) { vec4 q = pixelOf(P[at + 12u]); c = q.rgb; a *= q.a; }
                 if ((extra & 2u) != 0u) {
@@ -218,6 +221,7 @@ void main() {
                     else if (rule == 2u) { t = u == 0.0 && v == 0.0 ? 0.0 : atan(v, u) / 6.2831853; t = t < 0.0 ? 1.0 + t : t; }
                     else if (rule == 3u) t = abs(u);
                     else if (rule == 4u) t = max(abs(u), abs(v));
+                    else if (rule == 5u) t = 1.0 - cover;
                     else t = u;
                     uint g = P[at + 12u] + uint(clamp(t, 0.0, 1.0) * 1024.0 + 0.5) * 4u;
                     c = vec3(F(g), F(g + 1u), F(g + 2u));

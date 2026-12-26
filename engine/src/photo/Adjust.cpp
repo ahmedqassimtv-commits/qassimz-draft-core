@@ -79,6 +79,8 @@ void brighten(float& r, float& g, float& b, float to) {
     if (hi > 1) { const float k = (1 - y) / std::max(1e-6f, hi - y); r = y + (r - y) * k; g = y + (g - y) * k; b = y + (b - y) * k; }
     r = clamp01(r); g = clamp01(g); b = clamp01(b);
 }
+// Between two stops of a gradient: slower next to them, as Photoshop's are.
+inline float eased(float u) { return 0.5f * u + 0.5f * u * u * (3 - 2 * u); }
 constexpr std::array<const char*, 6> kHues{"reds", "yellows", "greens", "cyans", "blues", "magentas"};
 constexpr std::array<const char*, 9> kInks{"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"};
 
@@ -243,7 +245,7 @@ Adjuster::Adjuster(const Adjustment& a) {
                 const float at = static_cast<float>(turned ? 1024 - i : i) / 1024;
                 size_t k = 1;
                 while (k + 1 < a.ramp.size() && a.ramp[k].first < at) ++k;
-                const float t = clamp01((at - a.ramp[k - 1].first) / std::max(1e-5f, a.ramp[k].first - a.ramp[k - 1].first));
+                const float t = eased(clamp01((at - a.ramp[k - 1].first) / std::max(1e-5f, a.ramp[k].first - a.ramp[k - 1].first)));
                 const auto one = unit(a.ramp[k - 1].second), two = unit(a.ramp[k].second);
                 for (size_t c = 0; c < 3; ++c) m_more[i * 3 + c] = one[c] + (two[c] - one[c]) * t;
             }
@@ -313,7 +315,7 @@ void Adjuster::apply(float& r, float& g, float& b) const noexcept {
         }
         case Way::Threshold: r = g = b = grey(r, g, b) >= m_n[0] ? 1.0f : 0.0f; return;
         case Way::Map: {
-            const float v = grey(r, g, b);
+            const float v = eased(clamp01(grey(r, g, b)));
             r = m_a[0] + (m_b[0] - m_a[0]) * v;
             g = m_a[1] + (m_b[1] - m_a[1]) * v;
             b = m_a[2] + (m_b[2] - m_a[2]) * v;
