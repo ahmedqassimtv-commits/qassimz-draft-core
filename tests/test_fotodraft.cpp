@@ -255,6 +255,107 @@ struct Stage {
 };
 }  // namespace
 
+FTEST(fotodraft_the_transform_box_pulls_corners_and_warps) {
+    Stage s;
+    FCHECK(s.run(R"([["new",700,700,"#646464"],["do","layer.new"],["do","shape.new",{"shape":"rectangle","x":200,"y":200,"w":200,"h":100}],["do","layer.rasterize"],["press","tool:move"],["act","edit.transform",{"mode":"distort"}]])").empty());
+    s.frame();
+    const auto pull = [&](double x, double y, double tx, double ty, unsigned mods = 0) {
+        s.frame();
+        const auto a = s.e.onScreen(x, y), z = s.e.onScreen(tx, ty);
+        foto::Mouse from{a[0], a[1]}, to{z[0], z[1]};
+        from.mods = to.mods = mods;
+        s.e.mouseMove(from, false); s.e.mouseDown(from); s.e.mouseMove(to, true); s.e.mouseUp(to);
+    };
+    const auto is = [&](double x, double y, double w, double h) { const Json& b = s.e.info().at("bounds"); const auto& a = b.asArray(); const bool ok = std::fabs(a[0].asNumber() - x) <= 2 && std::fabs(a[1].asNumber() - y) <= 2 && std::fabs(a[2].asNumber() - w) <= 3 && std::fabs(a[3].asNumber() - h) <= 3; if (!ok) std::fprintf(stderr, "  %s\n", b.dump(0).c_str()); return ok; };
+    pull(200, 200, 150, 160);  // one corner
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && is(150, 160, 250, 140));
+    FCHECK(s.run(R"([["key","Ctrl+Z"],["act","edit.transform"]])").empty());
+    pull(200, 200, 230, 200, foto::ModCtrl | foto::ModAlt | foto::ModShift);  // in perspective: the other corner comes to meet it
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && is(200, 200, 200, 100));
+    FCHECK(s.run(R"([["key","Ctrl+Z"],["act","edit.transform"]])").empty());
+    pull(300, 200, 340, 180, foto::ModCtrl | foto::ModShift);  // slanted along the side alone
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && is(200, 200, 240, 100));
+    // It is done again to what is there then, and on a copy.
+    FCHECK(s.run(R"([["key","Ctrl+Z"],["act","edit.transform"]])").empty());
+    pull(300, 250, 300, 300);
+    const std::size_t layers = s.e.info().at("layers").size();
+    FCHECK(s.run(R"([["key","Enter"],["key","Ctrl+Shift+T"]])").empty() && is(200, 300, 200, 100));
+    FCHECK(s.run(R"([["key","Ctrl+Alt+Shift+T"]])").empty() && is(200, 350, 200, 100) && s.e.info().at("layers").size() == layers + 1);
+    // Warped by a style, by its number, and then by hand from where that left it.
+    FCHECK(s.run(R"([["act","edit.transform",{"mode":"warp"}],["press","opt:warp"],["press","menu:0:9"],["press","box:bend"],["type","80"],["key","Tab"],["key","Enter"]])").empty() && s.e.info().at("bounds").asArray()[3].asNumber() > 130);
+    FCHECK(s.run(R"([["key","Ctrl+Z"],["act","edit.transform",{"mode":"warp"}],["press","opt:grid"],["press","menu:0:1"]])").empty());
+    pull(200, 350, 160, 330);
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && s.e.info().at("bounds").asArray()[0].asNumber() < 170);
+    // Split where it is pressed; the line goes again with its point.
+    FCHECK(s.run(R"([["key","Ctrl+Z"],["act","edit.transform",{"mode":"warp"}],["press","opt:split.upright"]])").empty());
+    pull(300, 400, 300, 400);
+    s.frame();
+    FCHECK(s.e.offers("opt:split.both") && s.run(R"([["press","opt:warp.way"]])").size() > 0);  // no style, so no way for it to go
+    pull(300, 350, 300, 320);
+    FCHECK(s.e.key(46, 0) && s.e.key(13, 0));
+    s.frame();
+    FCHECK(!s.e.offers("opt:split.both"));
+    // Only what is selected, and then the selection alone.
+    FCHECK(s.run(R"([["do","select.rectangle",{"x":200,"y":300,"w":50,"h":200}],["act","edit.transform"]])").empty());
+    pull(225, 400, 125, 400);
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && std::fabs(s.e.info().at("selection").asArray()[0].asNumber() - 100) <= 2 && s.e.info().at("bounds").asArray()[0].asNumber() < 105);
+    const std::string before = s.e.info().at("bounds").dump(0);
+    FCHECK(s.run(R"([["act","select.transform"]])").empty());
+    pull(125, 400, 325, 400);
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && std::fabs(s.e.info().at("selection").asArray()[0].asNumber() - 300) <= 2 && s.e.info().at("bounds").dump(0) == before);
+}
+FTEST(fotodraft_pins_and_planes_on_the_picture) {
+    Stage s;
+    FCHECK(s.run(R"([["new",700,700,"#646464"],["do","layer.new"],["do","shape.new",{"shape":"rectangle","x":200,"y":300,"w":300,"h":60}],["act","edit.puppet"]])").empty());
+    FCHECK(!s.e.offers("opt:density"));  // a shape first becomes pixels, or a smart object
+    FCHECK(s.run(R"([["act","smart.ready"],["act","edit.puppet"]])").empty() && s.e.offers("opt:density"));
+    s.frame();
+    const auto pull = [&](double x, double y, double tx, double ty, unsigned mods = 0) {
+        s.frame();
+        const auto a = s.e.onScreen(x, y), z = s.e.onScreen(tx, ty);
+        foto::Mouse from{a[0], a[1]}, to{z[0], z[1]};
+        from.mods = to.mods = mods;
+        s.e.mouseMove(from, false); s.e.mouseDown(from); s.e.mouseMove(to, true); s.e.mouseUp(to);
+        s.quiet();
+    };
+    const auto args = [&]() -> const Json& { return s.e.info().at("layers").asArray()[0].at("smart").at("filters").asArray()[0].at("args"); };
+    pull(230, 330, 230, 330);
+    pull(350, 330, 350, 330);
+    pull(100, 100, 100, 100);  // beside the net: nothing
+    pull(470, 330, 470, 250);
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && args().at("pins").size() == 3 && std::fabs(args().at("pins").asArray()[2].at("toY").asNumber() - 250) < 2);
+    // Opened again where it was left: a pin more, one turned, one taken away.
+    const std::string row = "layer:" + std::to_string(static_cast<int>(s.e.info().at("layers").asArray()[0].at("id").asNumber())) + ".smart0";
+    const auto open = [&] {
+        s.frame();
+        auto r = s.e.where(row);
+        for (int i = 0; i < 12 && r.h < 18; ++i) { const auto l = s.e.where("layers.scroll"); s.e.wheel(l.x - 60, l.y + l.h / 2, -1, 0); s.rest(); r = s.e.where(row); }
+        foto::Mouse m{r.x + r.w / 2, r.y + r.h / 2};
+        s.e.mouseMove(m, false); s.e.mouseDown(m); s.e.mouseUp(m);
+        m.twice = true;
+        s.e.mouseDown(m); s.e.mouseUp(m);
+        s.frame();
+    };
+    open();
+    s.quiet();
+    FCHECK(s.e.offers("opt:density"));
+    pull(350, 330, 350, 330);
+    pull(350, 295, 385, 330, foto::ModAlt);
+    pull(230, 330, 230, 330, foto::ModAlt);
+    FCHECK(s.run(R"([["press","opt:pin.back"],["press","opt:mode"],["press","menu:0:0"],["key","Enter"]])").empty() && args().at("pins").size() == 2 && args().at("mode").asString() == "rigid");
+    FCHECK(std::fabs(args().at("pins").asArray()[0].at("turn").asNumber() - 90) < 25);
+    const auto steps_ = s.e.info().at("history").size();
+    open();
+    pull(470, 250, 470, 200);
+    FCHECK(s.e.key(27, 0) && s.e.info().at("history").size() == steps_ && args().at("pins").size() == 2);
+    // Two planes that take each other's side, then a corner that belongs to both.
+    FCHECK(s.run(R"([["do","history.go",{"index":0}],["do","edit.fill",{"colour":"#204060"}],["act","edit.planes"]])").empty() && s.e.offers("opt:layout"));
+    pull(100, 100, 300, 500);
+    pull(320, 102, 550, 498);
+    FCHECK(s.run(R"([["press","opt:warp"]])").empty());
+    pull(300, 100, 300, 180);
+    FCHECK(s.run(R"([["press","opt:straight.upright"],["key","Enter"]])").empty() && s.e.info().at("history").asArray().back().asString() == "Perspective Warp");
+}
 FTEST(fotodraft_the_arrangement_is_kept) {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "fotodraft-test" / "settings.json";
     std::filesystem::remove_all(file.parent_path());

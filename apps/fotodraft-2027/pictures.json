@@ -62,5 +62,11 @@
   "pinsTilt": [["open", "{photo}"], ["act", "dialog.filter", {"type": "tiltShift"}], ["wait", 300], ["pull", "pin:turn", 0, -40]],
   "pinsField": [["open", "{photo}"], ["act", "dialog.filter", {"type": "field"}], ["wait", 300], ["pull", "pin:second", -40, 80]],
   "pinsLight": [["open", "{photo}"], ["act", "dialog.filter", {"type": "lighting"}], ["wait", 300], ["pull", "pin:middle", -100, -40]],
+  "distort": [["open", "{photo}"], ["act", "edit.transform", {"mode": "distort"}], ["press", "opt:pivot"], ["wait", 100]],
+  "warp": [["open", "{photo}"], ["act", "edit.transform", {"mode": "warp"}], ["press", "opt:grid"], ["press", "menu:0:1"], ["wait", 100]],
+  "warpArc": [["open", "{photo}"], ["act", "edit.transform", {"mode": "warp"}], ["press", "opt:warp"], ["press", "menu:0:2"], ["wait", 100]],
+  "warpCylinder": [["open", "{photo}"], ["act", "edit.transform", {"mode": "warp"}], ["press", "opt:warp"], ["press", "menu:0:17"], ["wait", 100]],
+  "puppet": [["open", "{photo}"], ["do", "select.rectangle", {"x": 200, "y": 140, "w": 460, "h": 620}], ["do", "layer.via.copy"], ["act", "edit.puppet"], ["wait", 100], ["click", 330, 690], ["click", 540, 690], ["drag", 300, 270, 380, 250], ["wait", 200]],
+  "planes": [["open", "{photo}"], ["act", "edit.planes"], ["drag", 200, 200, 620, 760], ["drag", 632, 206, 1100, 756], ["press", "opt:warp"], ["wait", 100], ["drag", 620, 200, 640, 260], ["wait", 200]],
   "plugins": [["act", "app.preferences", {"page": "Plug-ins"}]]
 }

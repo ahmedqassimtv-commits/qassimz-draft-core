@@ -28,6 +28,7 @@ struct Pref {
 const std::vector<Pref>& prefs() {
     static const std::vector<Pref> all{
         {"General", "general.home", "Show the home screen when nothing is open", "1"},
+        {"General", "general.freeScale", "Use Legacy Free Transform", "0"},
         {"General", "general.skipTransform", "Place pictures without the transform box", "0"},
         {"General", "general.brushLayer", "Make a new layer when painting on one that is not pixels", "0"},
         {"Interface", "interface.theme", "Colour theme", "dark", 0, 0, "", {{"darkest", "Darkest"}, {"dark", "Dark"}, {"light", "Light"}}},

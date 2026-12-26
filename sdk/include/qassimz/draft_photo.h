@@ -147,7 +147,7 @@ QD_API int qd_photo_bend_at(const char* bend, int back, const double* from, int 
  * {"join": "upright" | "level", "which"}; {"parts": [across, down]}, a new one that keeps the look of the old. */
 QD_API const char* qd_photo_bend_mesh(const char* bend, const char* how);
 /* The net the last Puppet Warp or Perspective Warp of this document went through: {"cols", "rows", "to": [x, y ...],
- * "cells": [0 or 1 ...]}; "" when there was none. */
+ * "from": [x, y of its first corner as it was, how large a cell was each way], "cells": [0 or 1 ...]}; "" when there was none. */
 QD_API const char* qd_photo_net(const qd_photo* doc);
 
 /* The graphics card helps with drawing and with the filters that take long, wherever that pays and there is one: ask for

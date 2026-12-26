@@ -45,11 +45,12 @@ void Editor::openSmartFilter(int at) {
     if (command == "filter.gallery") openGallery();
     else if (command == "filter.raw") openRaw();
     else if (command == "filter.liquify") openLiquify();
+    else if (command == "filter.puppet" || command == "filter.planes") openWarping(command == "filter.planes");
     else if (command == "filter.sharpen") { m_smartArgs["amount"] = Json(m_smartArgs.at("amount").asNumber(1) * 100); sharpenForm(); }
     else if (command == "filter.blur") filterForm("gaussian");
     else if (command == "image.adjust") adjustForm(m_smartArgs.at("type").asString());
     else filterForm(m_smartArgs.at("type").asString());
-    if (!m_form && !m_gallery && !m_raw && !m_liquid) { leaveSmart(); say(f.at("label").asString() + " has nothing to set"); }
+    if (!m_form && !m_gallery && !m_raw && !m_liquid && !m_warping) { leaveSmart(); say(f.at("label").asString() + " has nothing to set"); }
 }
 // What a form begins with when it is of a filter that is there already.
 void Editor::takeSmart(Form& f) const {

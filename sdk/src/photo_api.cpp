@@ -375,7 +375,9 @@ const char* qd_photo_net(const qd_photo* doc) {
     if (!doc || !doc->doc.net()) return "";
     return guarded([&]() -> const char* {
         const Net& n = *doc->doc.net();
-        Json j = Json::object(), to = Json::array(), cells = Json::array();
+        Json j = Json::object(), to = Json::array(), cells = Json::array(), from = Json::array();
+        for (const double v : {n.x, n.y, n.across, n.down}) from.push(Json(v));
+        j["from"] = std::move(from);
         j["cols"] = Json(n.cols);
         j["rows"] = Json(n.rows);
         for (const Spot& p : n.to) { to.push(Json(p.x)); to.push(Json(p.y)); }
