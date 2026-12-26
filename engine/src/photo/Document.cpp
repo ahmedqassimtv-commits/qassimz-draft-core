@@ -1277,41 +1277,82 @@ Rect filterArea(const Raster& on, const Limits& l, bool mask, const Rect& page, 
 }
 } // namespace
 
-Result<void> Document::applyFilter(const Filter& f) {
-    const FilterType* type = filterType(f.type);
-    if (!type) return error("unknown filter \"" + f.type + "\"");
+Result<void> Document::applyFilter(const Filter& f) { return applyFilters({&f, 1}); }
+Result<void> Document::applyFilters(std::span<const Filter> all) {
     auto t = target();
     if (!t) return t.error();
-    const int dx = t->limits.dx, dy = t->limits.dy, reach = filterReach(f);
-    Rect ink = area();
-    if (!t->mask) {
-        ink = t->raster->inked();
-        if (!ink.empty()) { ink.x += dx; ink.y += dy; }
+    auto r = filterBox(*t, all);
+    if (!r) return r.error();
+    putFiltered(*t, r.value(), filtered(*t, all, r.value(), r.value()));
+    return {};
+}
+Result<Rect> Document::filterBox(const Target& t, std::span<const Filter> all) const {
+    if (all.empty()) return error("no filter was chosen");
+    int reach = 0;
+    bool page = false;
+    for (const Filter& f : all) {
+        const FilterType* type = filterType(f.type);
+        if (!type) return error("unknown filter \"" + f.type + "\"");
+        page = page || type->page;
+        reach += filterReach(f);
     }
-    if (ink.empty() && !type->page) return error("there is nothing on this layer yet");
+    const Rect ink = inkOf(t);
+    if (ink.empty() && !page) return error("there is nothing on this layer yet");
+    Rect r = page ? area() : intersect({ink.x - reach, ink.y - reach, ink.w + 2 * reach, ink.h + 2 * reach}, unite(area(), ink));
+    if (m_now.selection) r = page ? selectionBox() : intersect(r, selectionBox());
+    if (r.empty()) return error("the selection holds nothing of this layer");
+    return r;
+}
+Rect Document::inkOf(const Target& t) const {
+    if (t.mask) return area();
+    Rect ink = t.raster->inked();
+    if (!ink.empty()) { ink.x += t.limits.dx; ink.y += t.limits.dy; }
+    return ink;
+}
+// One after the other, the first on the layer as it is. Each reads as far round what is wanted as those after it look.
+std::vector<uint8_t> Document::filtered(const Target& t, std::span<const Filter> all, const Rect& whole, const Rect& part) const {
+    const int dx = t.limits.dx, dy = t.limits.dy;
     // The page and what the layer has beyond it: past that a filter meets the pixels at the edge again, so the side of a
     // photograph does not fade or darken.
-    const Rect whole = unite(area(), ink), box = m_now.selection ? selectionBox() : Rect{};
-    const auto grown = [&](const Rect& r) { return intersect({r.x - reach, r.y - reach, r.w + 2 * reach, r.h + 2 * reach}, whole); };
-    Rect r = type->page ? area() : grown(ink);
-    if (m_now.selection) r = type->page ? box : intersect(r, box);
-    if (r.empty()) return error("the selection holds nothing of this layer");
-    const Rect have = grown(r);
-    const auto read = [&](const Rect& at) {
-        std::vector<uint8_t> px = t->raster->read({at.x - dx, at.y - dy, at.w, at.h});
-        if (!t->mask) return px;
+    const Rect most = unite(area(), inkOf(t));
+    const auto grown = [&](size_t from) {
+        int reach = 0;
+        for (const Filter& f : all.subspan(from)) reach += filterReach(f);
+        return reach ? intersect({part.x - reach, part.y - reach, part.w + 2 * reach, part.h + 2 * reach}, most) : part;
+    };
+    Rect have = grown(0);
+    std::vector<uint8_t> px = t.raster->read({have.x - dx, have.y - dy, have.w, have.h});
+    if (t.mask) {
         std::vector<uint8_t> grey(px.size() * 4, 255);
         for (size_t i = 0; i < px.size(); ++i) grey[i * 4] = grey[i * 4 + 1] = grey[i * 4 + 2] = px[i];
-        return grey;
-    };
-    std::vector<uint8_t> out(static_cast<size_t>(r.w) * r.h * 4);
-    {
-        const std::vector<uint8_t> px = read(have);
-        const Helper* card = helper();
-        if (!card || !card->filter || !card->filter(f, {have, px}, r, out)) runFilter(f, {have, px}, r, out);
+        px = std::move(grey);
     }
-    putFiltered(*t, r, out);
-    return {};
+    for (size_t i = 0; i < all.size(); ++i) {
+        Filter f = all[i];
+        f.page = whole;
+        const Rect to = grown(i + 1);
+        std::vector<uint8_t> out(static_cast<size_t>(to.w) * to.h * 4);
+        const Helper* card = helper();
+        if (!card || !card->filter || !card->filter(f, {have, px}, to, out)) runFilter(f, {have, px}, to, out);
+        px = std::move(out);
+        have = to;
+    }
+    return px;
+}
+Result<Rect> Document::galleryArea() {
+    auto t = target();
+    if (!t) return t.error();
+    const Rect r = inkOf(*t);
+    if (r.empty()) return error("there is nothing on this layer yet");
+    return m_now.selection ? intersect(r, selectionBox()) : r;
+}
+Result<std::vector<uint8_t>> Document::galleryLook(std::span<const Filter> all, const Rect& part) {
+    auto t = target();
+    if (!t) return t.error();
+    if (all.empty()) return filtered(*t, all, part, part);
+    auto r = filterBox(*t, all);
+    if (!r) return r.error();
+    return filtered(*t, all, r.value(), part);
 }
 void Document::putFiltered(Target& t, const Rect& r, const std::vector<uint8_t>& out) {
     const int dx = t.limits.dx, dy = t.limits.dy;
@@ -1360,6 +1401,21 @@ Result<void> Document::applyRaw(const Raw& raw) {
     if (r.empty()) return error("the selection holds nothing of this layer");
     RawFixed fixed;
     putFiltered(*t, r, develop(raw, fixed.of(raw, *from), {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}));
+    return {};
+}
+Result<void> Document::applyLiquify(std::span<const LiquidStroke> strokes) {
+    auto from = rawSource();
+    if (!from) return from.error();
+    auto t = target();
+    if (!t) return t.error();
+    LiquidNet net(from->area());
+    bool pin = true;
+    for (const LiquidStroke& s : strokes) { net.play(s); if (!s.points.empty()) pin = s.pin; }
+    if (net.plain()) return error("nothing was changed");
+    Rect r = from->area();
+    if (m_now.selection) r = intersect(r, selectionBox());
+    if (r.empty()) return error("the selection holds nothing of this layer");
+    putFiltered(*t, r, liquified(net, *from, {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}, pin));
     return {};
 }
 Result<Document::Whole> Document::wholeLayer() {

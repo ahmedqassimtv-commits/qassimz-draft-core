@@ -563,6 +563,68 @@ private:
     void warpForm();
     bool typeAct(const std::string& ui, const qd::Json& args);
     bool typeChecked(const Row& k) const;
+    // ---- the Filter Gallery (Gallery.cpp)
+    struct GalleryWork {
+        std::array<int, 4> area{};
+        std::vector<qd::Json> types, effects;     // the filters there are; those that are on it, the first undermost
+        std::size_t chosen = 0;
+        std::string folder = "Artistic", key;
+        double seed = 1, zoom = 1, panX = 0, panY = 0, born = 0;  // zoom 0: all of it
+        std::array<double, 2> panFrom{};
+        float pressX = 0, pressY = 0, shelf = 0;  // how far the shelf is scrolled
+        bool shelved = false, slow = false;
+        std::map<std::string, Pixels> thumbs;
+        Rect view{}, at{};                        // at: the pixels of the page in `shot`
+        Pixels shot;
+    };
+    void openGallery();
+    void closeGallery(bool keep);
+    qd::Json galleryArgs() const;
+    const qd::Json* galleryType(const std::string& id) const;
+    void galleryPick(const std::string& id);
+    double galleryFit() const;
+    double galleryScale() const;
+    std::array<double, 2> galleryCorner() const;
+    void galleryZoom(double to, float x, float y);
+    bool galleryKey(int vk, unsigned mods);
+    void galleryView(const Rect& r);
+    void galleryShelf(const Rect& r);
+    void galleryValues(const Rect& r);
+    void drawGallery();
+    std::optional<GalleryWork> m_gallery;
+    qd::Json m_galleryLast;
+    // ---- the Liquify window (Liquify.cpp)
+    struct LiquidGone { void operator()(qd_photo_liquid* p) const; };
+    struct LiquidWork {
+        std::unique_ptr<qd_photo_liquid, LiquidGone> net;
+        std::array<int, 4> area{};
+        double born = 0, size = 0, density = 50, pressure = 100, rate = 80, zoom = 0, panX = 0, panY = 0;  // zoom 0: all of it
+        std::string tool = "warp", pull, key;    // what the pointer does now; what the picture was made for
+        std::array<double, 2> panFrom{};
+        float pressX = 0, pressY = 0, scroll = 0;
+        bool stays = false, pin = true, image = true, mesh = false, ice = true, whole = true, slow = false;
+        std::size_t meshSize = 1, iceColour = 0;
+        int stamp = 0, knew = -1;                // goes up with every change of the net; when `some` was asked
+        bool some = false;                       // there is something done to it
+        Rect view{};
+        Pixels shot;
+    };
+    void openLiquify();
+    void closeLiquify(bool keep);
+    double liquidScale() const;
+    std::array<double, 2> liquidCorner() const;
+    void liquidZoom(double to, float x, float y);
+    std::array<double, 2> liquidAt(float x, float y) const;
+    void liquidAll(const char* tool, double amount);
+    void liquidDown(const Mouse& m);
+    void liquidDrag(const Mouse& m);
+    void liquidBeat(double ms);
+    bool liquidKey(int vk, unsigned mods);
+    void liquidMesh(bool save);
+    void liquidView(const Rect& r);
+    void drawLiquify();
+    std::optional<LiquidWork> m_liquid, m_liquidLast;
+    qd::Json m_liquidMesh;
     // ---- the Raw window (Raw.cpp, RawMore.cpp)
     struct RawGone { void operator()(qd_photo_raw* p) const; };
     struct RawShot { std::string key, marked; Pixels px; std::vector<std::uint8_t> flags; int stamp = 0; };  // a picture that was made, and what for

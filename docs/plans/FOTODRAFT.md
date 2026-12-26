@@ -196,7 +196,8 @@ $F/foto-bench 4000 3000 3 /tmp
 - [ ] الضبط الناقص: Channel Mixer، Color Lookup (`.cube`)، Selective Color، Shadows/Highlights، HDR Toning، Match Color، Replace Color، Hue/Saturation لكل لون، Color Balance بمستوياته التلاتة.
 - [ ] الفلاتر المعطّلة كلها: Blur وBlur Gallery، Distort، Noise، Pixelate، Render، Sharpen، Stylize، Filter Gallery.
 - [x] Camera Raw كفلتر (طلب المالك 26 ديسمبر، له أولوية). الناقص جواه مكتوب في الجرد.
-- [ ] Liquify، Lens Correction، Perspective Warp، Puppet Warp.
+- [x] Liquify، من غير الوشوش.
+- [ ] Lens Correction، Perspective Warp، Puppet Warp.
 - [ ] نافذة فلتر بمعاينة قبل وبعد، وSmart Filters بعد المرحلة 7.
 - المحرك فيه مؤثرات صورة لـ FilmDraft بمسار معالج وكارت (`engine/src/effects/PictureEffects.cpp`). استخدم الحساب، بس FotoDraft بيدمج بلون المستند مش بالضوء الخطي: قارن قبل ما تعتمد.
 
@@ -287,3 +288,5 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | نافذة Raw بتاعتنا كاملة: RawDraft (طلب المالك) | `foto/develop` على `foto/plugins` | `RawMore.cpp` في المحرك وفي `ui/`: ترميم وعين حمرا، ماسك من كذا جزء، Profiles وLUTs، Snapshots، Guided. الاسم RawDraft (قرار المالك، 26 ديسمبر 2026). اللي بعده: فتح ملفات RAW نفسها |
 | 26 ديسمبر 2026 | فتح ملفات الكاميرات (RAW) | `foto/rawfiles` على `foto/develop` | القراية في `RawFile.cpp`، والألوان في `RawCamera.cpp`: كلها كودنا من غير أي مكتبة. 31 ملف من 31 كاميرا طلعت أرقامهم مطابقة لـ LibRaw رقم برقم. اللي بعده: CR3 وRAF، وشريط الصور والمزامنة، وبعدها الفلاتر الناقصة |
 | 26 ديسمبر 2026 | 15 فلتر من الناقصين | `foto/morefilters` على `foto/rawfiles` | `FiltersMore.cpp`: Lens Blur وSmart Sharpen وReduce Noise وOil Paint وLens Flare وLighting وExtrude وShear وDe-Interlace وNTSC والـ Blur Gallery الخمسة. الاختيارات والحدود متراجعة على مرجع `adobe-reference`. اللي بعده: Liquify وFilter Gallery والدبابيس على الصورة |
+| 26 ديسمبر 2026 | Liquify | `foto/liquify` على `foto/onto-main` | `Liquify.cpp` في المحرك وفي `ui/`: شبكة إزاحة بتتبني من ضربات الفرشة، والصورة بتتقري من الأصل مرة واحدة مهما اتعمل. اللي بعده: Filter Gallery |
+| 26 ديسمبر 2026 | Filter Gallery | `foto/gallery` على `foto/liquify` | الـ 47 فلتر في `FiltersGallery.cpp`، كل واحد بيشتغل على مربعات من الصفحة وجزء الصورة بيطلع زي ما هو في الصورة كلها بالظبط. النافذة في `ui/Gallery.cpp`، وصورها المصغرة من صورة المستخدم نفسها. اللي بعده: Smart Filters والدبابيس على الصورة |

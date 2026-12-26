@@ -19,6 +19,7 @@
 #include "qd/gpu/Gpu.h"
 #include "qd/photo/Brush.h"
 #include "qd/photo/Card.h"
+#include "qd/photo/Commands.h"
 #include "qd/photo/Files.h"
 #include "qd/photo/Plugins.h"
 #include "qd/photo/RawFile.h"
@@ -120,6 +121,102 @@ qd_photo_raw* qd_photo_raw_open(qd_photo* doc) {
         if (!from) { failed(from.error().message); return nullptr; }
         return new qd_photo_raw{std::move(*from), {}, "{}"};
     }, static_cast<qd_photo_raw*>(nullptr));
+}
+struct qd_photo_liquid {
+    RawSource from;
+    LiquidNet net;
+    std::vector<LiquidStroke> done, undone;
+    bool pin = true;
+    void again() { net = LiquidNet(from.area()); for (const LiquidStroke& s : done) net.play(s); }
+};
+qd_photo_liquid* qd_photo_liquid_open(qd_photo* doc) {
+    if (!doc) { failed("no document"); return nullptr; }
+    return guarded([&]() -> qd_photo_liquid* {
+        auto from = doc->doc.rawSource();
+        if (!from) { failed(from.error().message); return nullptr; }
+        auto out = std::make_unique<qd_photo_liquid>();
+        out->from = std::move(*from);
+        out->net = LiquidNet(out->from.area());
+        return out.release();
+    }, static_cast<qd_photo_liquid*>(nullptr));
+}
+void qd_photo_liquid_close(qd_photo_liquid* net) { delete net; }
+void qd_photo_liquid_area(const qd_photo_liquid* net, int at[4]) { if (net && at) { const Rect r = net->from.area(); at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h; } }
+int qd_photo_liquid_begin(qd_photo_liquid* net, const char* stroke) {
+    if (!net) return failed("nothing is open");
+    return guarded([&] {
+        Json one = Json::array();
+        one.push(parsed(stroke));
+        auto s = liquidFromJson(one);
+        if (s.empty()) return failed("there is no such tool");
+        net->pin = s.front().pin;
+        net->net.play(s.front());
+        net->done.push_back(std::move(s.front()));
+        net->undone.clear();
+        return 1;
+    }, 0);
+}
+int qd_photo_liquid_to(qd_photo_liquid* net, double x, double y, double seconds) {
+    if (!net || net->done.empty() || !std::isfinite(x + y + seconds)) return failed("no stroke was begun");
+    return guarded([&] {
+        LiquidStroke& s = net->done.back();
+        if (s.points.size() >= 20000) return failed("the stroke is too long");
+        s.points.push_back({static_cast<float>(std::clamp(x, -1e6, 1e6)), static_cast<float>(std::clamp(y, -1e6, 1e6)), static_cast<float>(std::clamp(seconds, 0.0, 10.0))});
+        net->net.to(s, s.points.size() - 1);
+        return 1;
+    }, 0);
+}
+int qd_photo_liquid_undo(qd_photo_liquid* net, int steps) {
+    if (!net) return 0;
+    return guarded([&] {
+        int n = 0;
+        for (; steps > 0 && !net->done.empty(); --steps, ++n) { net->undone.push_back(std::move(net->done.back())); net->done.pop_back(); }
+        for (; steps < 0 && !net->undone.empty(); ++steps, ++n) { net->done.push_back(std::move(net->undone.back())); net->undone.pop_back(); }
+        if (n) net->again();
+        return n ? 1 : 0;
+    }, 0);
+}
+const char* qd_photo_liquid_strokes(qd_photo_liquid* net) { return net ? guarded([&]() -> const char* { return keep(liquidToJson(net->done).dump(0)); }, "[]") : "[]"; }
+int qd_photo_liquid_load(qd_photo_liquid* net, const char* strokes) {
+    if (!net) return failed("nothing is open");
+    return guarded([&] {
+        auto j = Json::parse(strokes ? strokes : "");
+        if (!j || !j->isArray()) return failed("this is not a net that was kept");
+        net->done = liquidFromJson(*j);
+        net->undone.clear();
+        net->again();
+        return 1;
+    }, 0);
+}
+int qd_photo_liquid_draw(qd_photo_liquid* net, double x, double y, double scale, int w, int h, int show, int colour, uint8_t* rgba) {
+    if (!net || !rgba || w < 1 || h < 1 || w > 16384 || h > 16384 || !(scale > 0) || !std::isfinite(x + y + scale)) return failed("not a picture");
+    return guarded([&] {
+        const LiquidNet none(net->from.area());
+        const auto px = liquified(show & 2 ? none : net->net, net->from, {x, y, scale, w, h}, net->pin, show & 1, {static_cast<uint8_t>(colour >> 16), static_cast<uint8_t>(colour >> 8), static_cast<uint8_t>(colour)});
+        std::ranges::copy(px, rgba);
+        return 1;
+    }, 0);
+}
+int qd_photo_liquid_net(qd_photo_liquid* net, double x, double y, double by[3]) { if (!net || !by) return 0; const auto m = net->net.moved(x, y); by[0] = m[0]; by[1] = m[1]; by[2] = net->net.held(x, y); return 1; }
+int qd_photo_gallery_area(qd_photo* doc, int at[4]) {
+    if (!doc || !at) return failed("no document");
+    return guarded([&] {
+        auto r = doc->doc.galleryArea();
+        if (!r) return failed(r.error().message);
+        at[0] = r->x; at[1] = r->y; at[2] = r->w; at[3] = r->h;
+        return 1;
+    }, 0);
+}
+int qd_photo_gallery_draw(qd_photo* doc, const char* effects, int x, int y, int w, int h, uint8_t* rgba) {
+    if (!doc || !rgba || w < 1 || h < 1 || w > 16384 || h > 16384) return failed("not a picture");
+    return guarded([&] {
+        auto j = Json::parse(effects ? effects : "");
+        if (!j) return failed(j.error().message);
+        auto px = doc->doc.galleryLook(filtersFromJson(*j), {x, y, w, h});
+        if (!px) return failed(px.error().message);
+        std::ranges::copy(*px, rgba);
+        return 1;
+    }, 0);
 }
 int qd_photo_is_raw(const char* path) { return path && isCameraFile(path) ? 1 : 0; }
 qd_photo_raw* qd_photo_raw_open_file(const char* path) {

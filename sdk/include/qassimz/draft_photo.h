@@ -179,6 +179,23 @@ QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process to
 typedef struct qd_photo_raw qd_photo_raw;
 QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...], "looks": [{"group", "name"}]} */
 QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_last_error says why */
+/* The Filter Gallery: `effects` is what the command "filter.gallery" takes: {"effects": [{"type", its values, "on"}], "front",
+ * "back", "seed"}, the first of them on the layer and each on the one before. Draws a part of the layer as they leave it. */
+QD_API int qd_photo_gallery_area(qd_photo* doc, int at[4]);  /* 0: qd_photo_last_error says why */
+QD_API int qd_photo_gallery_draw(qd_photo* doc, const char* effects, int x, int y, int w, int h, uint8_t* rgba);
+/* The Liquify window: the picture of a layer read through a net that every stroke bends. `stroke` is one of what the command
+ * "filter.liquify" takes as "strokes": {"tool", "size", "density", "pressure", "rate", "pin", "points": [x, y, seconds, ...]}. */
+typedef struct qd_photo_liquid qd_photo_liquid;
+QD_API qd_photo_liquid* qd_photo_liquid_open(qd_photo* doc);  /* NULL: qd_photo_last_error says why */
+QD_API void qd_photo_liquid_close(qd_photo_liquid* net);
+QD_API void qd_photo_liquid_area(const qd_photo_liquid* net, int at[4]);
+QD_API int qd_photo_liquid_begin(qd_photo_liquid* net, const char* stroke);  /* without points; one that is of all of it is done at once */
+QD_API int qd_photo_liquid_to(qd_photo_liquid* net, double x, double y, double seconds);
+QD_API int qd_photo_liquid_undo(qd_photo_liquid* net, int steps);  /* back by so many strokes, or forth when it is below nought; 0: there are none */
+QD_API const char* qd_photo_liquid_strokes(qd_photo_liquid* net);  /* for the command */
+QD_API int qd_photo_liquid_load(qd_photo_liquid* net, const char* strokes);  /* in place of those there are */
+QD_API int qd_photo_liquid_draw(qd_photo_liquid* net, double x, double y, double scale, int w, int h, int show, int colour, uint8_t* rgba);  /* show: 1 with what is frozen, in 0xRRGGBB; 2 as it was before */
+QD_API int qd_photo_liquid_net(qd_photo_liquid* net, double x, double y, double by[3]);  /* how far away what is here comes from, and how frozen it is */
 /* The file of a camera: DNG, CR2, NEF, ARW, RW2, ORF, PEF. Its light is kept as the sensor saw it, so what was over white
  * and what was in the dark can be brought back; "white": {"kelvin", "tint"} among the settings is the light it was taken in. */
 QD_API int qd_photo_is_raw(const char* path);                     /* by its name */

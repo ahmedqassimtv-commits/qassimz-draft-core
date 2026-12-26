@@ -644,8 +644,8 @@ FTEST(fotodraft_every_filter_in_the_menu_opens_and_works) {
     auto spec = foto::Spec::load(kApp + "interface.json");
     auto all = Json::parse(qd_photo_filters_json());
     FCHECK(spec.ok() && all.ok());
-    std::map<std::string, bool> asks;  // by its name: whether it has something to ask
-    for (const Json& f : all->asArray()) asks[f.at("id").asString()] = f.at("values").size() > 0;
+    std::map<std::string, bool> asks;  // by its name: whether it has something to ask; those of the gallery have a window of their own
+    for (const Json& f : all->asArray()) if (!f.contains("group")) asks[f.at("id").asString()] = f.at("values").size() > 0;
     std::set<std::string> found;
     for (const foto::Menu& m : spec->menus)
         eachRow(m.items, [&](const foto::Row& r) {
@@ -758,6 +758,43 @@ FTEST(fotodraft_camera_raw_develops_and_makes_one_step) {
     }
     Stage again((folder / "settings.json").string());  // a preset of one's own is there the next time
     FCHECK(again.run(R"([["new",60,40,"#646464"],["act","filter.raw"],["press","raw:page:presets"],["press","raw:presets:User Presets"],["press","raw:own:0"],["press","raw:own:0.x"],["key","Escape"]])").empty());
+}
+FTEST(fotodraft_liquify_bends_undoes_and_makes_one_step) {
+    const Folder f("fotodraft-liquify");
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    const auto steps_ = [&] { return e.info().at("history").size(); };
+    FCHECK(s.run(R"([["new",400,300,"#646464"],["do","shape.new",{"shape":"rectangle","x":100,"y":80,"w":200,"h":140,"fillColour":"#E06400"}],["do","layer.stamp"]])").empty());
+    const std::size_t before = steps_();
+    // Escape leaves the picture, and OK with nothing done to it makes no step.
+    FCHECK(s.run(R"([["act","filter.liquify"],["drag",500,300,600,340]])").empty() && e.key(27, 0) && steps_() == before);
+    FCHECK(s.run(R"([["act","filter.liquify"],["press","liquid:ok"]])").empty() && steps_() == before);
+    // What was done and all taken back is nothing.
+    FCHECK(s.run(R"([["act","filter.liquify"],["drag",500,300,600,340],["key","Ctrl+Z"],["press","liquid:ok"]])").empty() && steps_() == before);
+    FCHECK(s.run(R"([["act","filter.liquify"],["press","liquid:all"],["press","liquid:invert"],["press","liquid:mesh"],["key","F"],["drag",500,300,600,340],["key","D"],["drag",500,300,540,320],["key","W"],["drag",420,300,520,340],["key","Ctrl+Z"],["key","Ctrl+Shift+Z"],["key","B"],["pull","liquid:view",3,0,"hold"],["wait",200],["key","O"],["pull","liquid:size.s",30,0],["pull","liquid:pressure.s",-40,0],["press","liquid:pin"]])").empty());
+    FCHECK(s.run(R"([["press","liquid:fade"]])").empty() && e.key(13, 0) && steps_() == before);
+    FCHECK(s.run(R"([["key","W"],["drag",420,300,520,340],["press","liquid:whole"],["press","liquid:whole"],["key","Ctrl+1"],["key","Ctrl+0"],["key","Ctrl+Z"],["press","liquid:whole"],["press","liquid:whole"],["key","Ctrl+Shift+Z"],["press","liquid:ok"]])").empty() && steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Liquify");
+    // The same again from the menu, and the mesh of the last time in the window.
+    FCHECK(s.run(R"([["act","filter.last"]])").empty() && steps_() == before + 2);
+    FCHECK(s.run(R"([["act","filter.liquify"],["press","liquid:last"],["press","liquid:restore"],["press","liquid:last"],["press","liquid:cancel"]])").empty() && steps_() == before + 2);
+}
+FTEST(fotodraft_filter_gallery_lays_one_on_the_other) {
+    const Folder f("fotodraft-gallery");
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    const auto steps_ = [&] { return e.info().at("history").size(); };
+    FCHECK(s.run(R"([["new",400,300,"#6496C8"],["do","edit.gradient",{"x0":0,"y0":0,"x1":400,"y1":300,"from":"#201040","to":"#F0D080"}]])").empty());
+    const std::size_t before = steps_();
+    FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:type:cutout"]])").empty() && e.key(27, 0) && steps_() == before);
+    // Two of them, the upper hidden and shown again, pulled under the other; then all of it is one step.
+    FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:type:cutout"],["pull","gallery:levels.s",30,0],["press","gallery:new"],["press","gallery:folder:Texture"],["press","gallery:type:grain"],["press","gallery:kind"],["press","menu:0:3"],["press","gallery:eye:1"],["press","gallery:eye:1"],["pull","gallery:layer:1",0,30],["pull","gallery:view",-40,-10],["key","Ctrl+0"],["key","Ctrl+1"],["press","gallery:shelve"],["press","gallery:shelve"]])").empty());
+    FCHECK(s.run(R"([["press","gallery:ok"]])").empty() && steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Filter Gallery");
+    FCHECK(s.run(R"([["act","filter.last"]])").empty() && steps_() == before + 2);
+    // It opens as it was left; when all that is on it is hidden there is nothing to do.
+    FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:layer:0"],["press","gallery:delete"],["press","gallery:eye:0"],["press","gallery:ok"]])").empty() && steps_() == before + 2);
+    FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:type:neonGlow"],["press","gallery:colour"],["press","gallery:folder:Artistic"],["press","gallery:folder:Sketch"],["press","gallery:type:halftonePattern"],["press","gallery:cancel"]])").empty() && steps_() == before + 2);
 }
 FTEST(fotodraft_raw_mends_masks_in_parts_and_has_profiles) {
     const Folder f("fotodraft-raw-more");
