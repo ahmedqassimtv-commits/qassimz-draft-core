@@ -339,7 +339,7 @@ WTEST(photo_raw_on_a_layer_and_through_the_library) {
         WCHECK(qd_photo_draw(d, &v, seen.data()));
         WCHECK(std::abs(seen[(20 * 64 + 20) * 4 + 1] - out[(20 * 64 + 20) * 4 + 1]) <= 1);
         auto now = Json::parse(qd_photo_json(d));
-        WCHECK(now.ok() && now->at("history").asArray().back().asString() == "Raw Develop");
+        WCHECK(now.ok() && now->at("history").asArray().back().asString() == "RawDraft");
         WCHECK(!qd_photo_do(d, "filter.raw", R"({"raw":{}})"));  // nothing asked for is no step
     }
     qd_photo_free(d);

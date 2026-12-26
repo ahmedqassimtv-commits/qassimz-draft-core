@@ -1170,7 +1170,7 @@ void Editor::drawRaw() {
     // The name, and what the picture is.
     const Rect top{2, 2, m_w - 4, kTop};
     m_c->fillRoundRect(top, S::panelRadius, C::bar);
-    text("Raw Develop", {top.x + 14, top.y, 110, top.h}, 13, C::textStrong, 600);
+    text("RawDraft", {top.x + 14, top.y, 110, top.h}, 13, C::textStrong, 600);
     text((!w.path.empty() ? fileOf(w.path) : doc() ? doc()->name : std::string()) + "  \u2022  " + std::to_string(w.area[2]) + " \u00D7 " + std::to_string(w.area[3]) + "  \u2022  sRGB, 8 bit" + shotOf(w.camera), {top.x + 124, top.y, side - 140, top.h}, 12, C::textFaint);
     const float body = kTop + 4, high = m_h - body - kFoot - 4;
     rawView({2, body, side, high});

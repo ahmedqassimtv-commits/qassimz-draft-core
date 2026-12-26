@@ -751,7 +751,7 @@ FTEST(fotodraft_camera_raw_develops_and_makes_one_step) {
         FCHECK(s.run(R"([["act","filter.raw"],["pull","raw:exposure.s",40,0],["pull","raw:contrast.s",30,0],["key","Ctrl+Z"],["key","Ctrl+Shift+Z"],["key","Ctrl+Z"],["press","raw:panel:light"],["press","raw:panel:color"],["press","raw:panel:grading"],["pull","raww:shadow",-20,8],["press","raw:grey"],["press","raw:page:crop"],["press","raw:up:auto"],["press","raw:page:masks"],["press","raw:mask.new"],["press","menu:0:5"],["drag",400,300,600,320],["pull","rawm:exposure.s",40,0]])").empty());
         FCHECK(s.run(R"([["press","raw:page:presets"],["press","raw:preset.new"]])").empty() && e.key(13, 0));
         FCHECK(s.run(R"([["press","raw:presets:Grain"],["key","Q"],["key","Q"],["key","Q"],["key","Q"],["key","P"],["key","P"],["press","raw:ok"]])").empty());
-        FCHECK(steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Raw Develop");
+        FCHECK(steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "RawDraft");
         FCHECK(s.run(R"([["act","filter.last"]])").empty() && steps_() == before + 2);
         // Nothing was changed: there is no step.
         FCHECK(s.run(R"([["act","filter.raw"],["press","raw:ok"]])").empty() && steps_() == before + 2);
@@ -781,7 +781,7 @@ FTEST(fotodraft_raw_mends_masks_in_parts_and_has_profiles) {
     s.frame();
     FCHECK(s.run(R"([["press","raw:page:presets"],["press","raw:presets:Color"],["press","raw:ready:5"],["pull","raw:presets.amount",-30,0],["press","raw:page:crop"],["press","raw:up:guided"]])").empty());
     FCHECK(drag(0.2, 0.2, 0.18, 0.8) && drag(0.8, 0.2, 0.83, 0.8) && s.run(R"([["press","raw:fit"],["press","raw:guides.none"],["press","raw:page:versions"],["press","raw:version:0"],["press","raw:ok"]])").empty());
-    FCHECK(e.info().at("history").asArray().back().asString() == "Raw Develop" && s.run(R"([["act","filter.raw"],["press","raw:page:versions"],["press","raw:version:0"],["key","Escape"]])").empty());
+    FCHECK(e.info().at("history").asArray().back().asString() == "RawDraft" && s.run(R"([["act","filter.raw"],["press","raw:page:versions"],["press","raw:version:0"],["key","Escape"]])").empty());
 }
 FTEST(fotodraft_a_cameras_file_opens_in_the_raw_window) {
     const Folder f("fotodraft-raw-file");
