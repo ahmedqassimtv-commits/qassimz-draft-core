@@ -207,6 +207,10 @@ public:
     Result<void> applyFilter(const Filter& f);
     // The layer developed: `made` is given its pixels, all of them, and writes those of an area inside them.
     Result<void> applyRaw(const Raw& raw);
+    // For a filter plug-in: this layer as large as the document, what is chosen of it (empty: all), where it may change.
+    struct Whole { int w = 0, h = 0; std::vector<uint8_t> rgba, selection; Rect may; };
+    Result<Whole> wholeLayer();
+    Result<void> applyWhole(const std::vector<uint8_t>& rgba, const Rect& may);
     Result<RawSource> rawSource();  // the pixels it would start from
     Result<void> applySharpen(float radius, float amount);
     // The selected pixels of the active layer, or of the picture as it looks: straight RGBA for `at`, for a clipboard.

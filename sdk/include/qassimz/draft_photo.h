@@ -161,6 +161,19 @@ QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 QD_API qd_photo* qd_photo_open(const char* path_utf8);
 QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
 QD_API const char* qd_photo_notes_json(qd_photo* doc);
+/* Filter plug-ins made for Photoshop (.8bf; Windows). `folders`: ["..."], beside the ones where their makers put them.
+ * Nothing of a file is run to list it. Each: {"path", "name", "category", "entry", "takes"}, and "why" when it cannot run. */
+QD_API const char* qd_photo_plugins_json(const char* folders);
+/* One of them at work on the active layer, in a process of its own (qd-8bf-host.exe, beside the program). `plugin`: one of
+ * the list; `options`: {"title", "fore": [r, g, b], "back", "window": [x, y, w, h] on the screen, "silent": without its
+ * window, as it was left the last time}. The document may not change until it is applied. */
+typedef struct qd_photo_plugin qd_photo_plugin;
+QD_API qd_photo_plugin* qd_photo_plugin_start(qd_photo* doc, const char* plugin, const char* options);
+QD_API int qd_photo_plugin_again(qd_photo_plugin* run, qd_photo* doc, const char* options);  /* after it ended, in the same process */
+QD_API int qd_photo_plugin_state(qd_photo_plugin* run, int* percent);  /* 0 working, 1 done, 2 cancelled, -1 failed: qd_photo_last_error */
+QD_API int qd_photo_plugin_apply(qd_photo_plugin* run, qd_photo* doc);  /* once, after 1: one step, by the plug-in's name */
+QD_API void qd_photo_plugin_cancel(qd_photo_plugin* run);
+QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process too */
 /* Camera Raw. A layer's pixels are held while its window is open; `settings` is what the command "filter.raw" takes as
  * "raw": {"values": {"exposure": 0.5, ...}, "curves", "masks", ...}. */
 typedef struct qd_photo_raw qd_photo_raw;

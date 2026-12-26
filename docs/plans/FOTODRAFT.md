@@ -214,7 +214,7 @@ $F/foto-bench 4000 3000 3 /tmp
 - [ ] كل قارئ ملفات جديد معاه هدف fuzz.
 
 ### المرحلة 9: الأتمتة والتكامل
-- [ ] بلاجنز Photoshop (طلب المالك 26 ديسمبر): تشغيل فلاتر `.8bf` في عملية منفصلة، زي ما `engine/src/plugins/Aex.cpp` بيشغّل `.aex`. البلاجن اللي يقع ما يوقّعش البرنامج. المرجع المكتوب: `AdobeDocs/photoshop-cpp-sdk-docs` (توثيق بس، Apache-2.0) و`sonictk.github.io/ps_cpp_recipes`. نكتب التعريفات بإيدنا من التوثيق، ولا سطر من الـ SDK نفسه.
+- [x] بلاجنز Photoshop (طلب المالك 26 ديسمبر؛ الحدود مكتوبة في `docs/FORMATS_AND_PLUGINS.md`): تشغيل فلاتر `.8bf` في عملية منفصلة، زي ما `engine/src/plugins/Aex.cpp` بيشغّل `.aex`. البلاجن اللي يقع ما يوقّعش البرنامج. المرجع المكتوب: `AdobeDocs/photoshop-cpp-sdk-docs` (توثيق بس، Apache-2.0) و`sonictk.github.io/ps_cpp_recipes`. نكتب التعريفات بإيدنا من التوثيق، ولا سطر من الـ SDK نفسه.
 - [ ] Actions تسجيل وتشغيل، وBatch، وImage Processor، وPhotomerge، وHDR Merge. الأوامر بالاسم موجودة، فالتسجيل قايمة منها.
 - [ ] الطباعة، الحافظة بالطبقات، والسحب من البرامج التانية وليها.
 - [ ] Draft Link: فتح طبقة من FilmDraft في FotoDraft ورجوعها. الاتفاق على الواجهة مع وكيل FilmDraft قبل الكود.
@@ -283,3 +283,4 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | الفرش (طلب المالك) | `foto/brushes` على `foto/exact` | محرك الفرشة الكامل، ولوحتي Brushes وBrush Settings، وقراية `.abr` وكتابته |
 | 26 ديسمبر 2026 | النص (طلب المالك) | `foto/type` على `foto/brushes` | الكتابة على الصورة، وCharacter وParagraph وGlyphs، والكشيدة وOpenType، وWarp، ونص PSD رايح جاي |
 | 26 ديسمبر 2026 | فلتر Camera Raw (طلب المالك) | `foto/raw` على `foto/type` | `Raw.cpp` في المحرك ونافذته في `ui/Raw.cpp`. اللي بعده: بلاجنز `.8bf` |
+| 26 ديسمبر 2026 | بلاجنز `.8bf` (طلب المالك) | `foto/plugins` على `foto/raw` | `qd-8bf-host.exe` والمحرك والقايمة وPreferences. اللي بعده: الفلاتر الناقصة (Lens Blur وSmart Sharpen وReduce Noise وOil Paint وLighting) |

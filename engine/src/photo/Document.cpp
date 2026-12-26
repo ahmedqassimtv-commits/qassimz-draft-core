@@ -1361,6 +1361,30 @@ Result<void> Document::applyRaw(const Raw& raw) {
     putFiltered(*t, r, develop(raw, *from, {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}));
     return {};
 }
+Result<Document::Whole> Document::wholeLayer() {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask) return error("choose the picture of the layer, not its mask");
+    if (t->raster->inked().empty()) return error("there is nothing on this layer yet");
+    const Rect a = area();
+    Whole w{a.w, a.h, t->raster->read({a.x - t->limits.dx, a.y - t->limits.dy, a.w, a.h}), {}, a};
+    if (m_now.selection) {
+        w.selection = m_now.selection->read(a);
+        w.may = intersect(a, selectionBox());
+        if (w.may.empty()) return error("the selection holds nothing of this layer");
+    }
+    return w;
+}
+Result<void> Document::applyWhole(const std::vector<uint8_t>& rgba, const Rect& may) {
+    auto t = target();
+    if (!t) return t.error();
+    const Rect a = area(), r = intersect(a, may);
+    if (t->mask || r.empty() || rgba.size() != static_cast<size_t>(a.w) * a.h * 4) return error("the picture is not the one the plug-in was given");
+    std::vector<uint8_t> part(static_cast<size_t>(r.w) * r.h * 4);
+    for (int y = 0; y < r.h; ++y) std::copy_n(rgba.data() + (static_cast<size_t>(r.y - a.y + y) * a.w + (r.x - a.x)) * 4, static_cast<size_t>(r.w) * 4, part.data() + static_cast<size_t>(y) * r.w * 4);
+    putFiltered(*t, r, part);
+    return {};
+}
 Result<void> Document::applySharpen(float radius, float amount) {
     auto t = target();
     if (!t) return t.error();

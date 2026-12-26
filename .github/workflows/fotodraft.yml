@@ -119,7 +119,7 @@ jobs:
         run: |
           $b = 'build\windows-release'
           New-Item -ItemType Directory -Force FotoDraft2027 | Out-Null
-          Copy-Item "$b\FotoDraft2027.exe", "$b\EffectDraftCore.dll" FotoDraft2027
+          Copy-Item "$b\FotoDraft2027.exe", "$b\EffectDraftCore.dll", "$b\qd-8bf-host.exe" FotoDraft2027
           Copy-Item "$b\fotodraft-sealed\fotodraft.edpak" FotoDraft2027
           New-Item -ItemType Directory -Force FotoDraft2027\licenses\fonts | Out-Null
           Copy-Item "$b\fonts\*.txt" FotoDraft2027\licenses\fonts

@@ -20,6 +20,7 @@
 #include "qd/photo/Brush.h"
 #include "qd/photo/Card.h"
 #include "qd/photo/Files.h"
+#include "qd/photo/Plugins.h"
 #include "qd/photo/Type.h"
 #include "qd/text/Text.h"
 
@@ -122,6 +123,93 @@ void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]) {
 namespace {
 Json parsed(const char* text) { auto j = Json::parse(text && *text ? text : "{}"); return j ? std::move(*j) : Json::object(); }
 }  // namespace
+struct qd_photo_plugin {
+    std::unique_ptr<PluginRun> run;
+    Rect may;
+};
+namespace {
+Result<PluginAsk> pluginAsk(qd_photo* doc, const char* options, Rect& may) {
+    auto w = doc->doc.wholeLayer();
+    if (!w) return w.error();
+    const Json o = parsed(options);
+    PluginAsk a;
+    a.w = w->w; a.h = w->h; a.rgba = std::move(w->rgba); a.selection = std::move(w->selection); a.filter = may = w->may;
+    a.ppi = doc->doc.state().ppi;
+    a.title = o.at("title").asString();
+    a.silent = o.at("silent").asBool();
+    const auto list = [&](const char* k, auto& to) { const auto& l = o.at(k).asArray(); using T = std::decay_t<decltype(to[0])>; for (size_t i = 0; i < to.size() && i < l.size(); ++i) to[i] = static_cast<T>(std::clamp(l[i].asNumber(), sizeof(T) == 1 ? 0.0 : -1e6, sizeof(T) == 1 ? 255.0 : 1e6)); };
+    list("fore", a.fore);
+    list("back", a.back);
+    list("window", a.window);
+    return a;
+}
+}  // namespace
+const char* qd_photo_plugins_json(const char* folders) {
+    return guarded([&]() -> const char* {
+        std::vector<std::string> all = pluginFolders();
+        for (const Json& f : parsed(folders).asArray()) all.push_back(f.asString());
+        Json out = Json::array();
+        for (const FilterPlugin& p : findFilterPlugins(all)) {
+            Json j = Json::object();
+            j["path"] = Json(p.path); j["name"] = Json(p.name); j["category"] = Json(p.category); j["entry"] = Json(p.entry);
+            if (!p.why.empty()) j["why"] = Json(p.why);
+            if (p.told) { Json t = Json::array(); for (const std::uint8_t v : p.takes) t.push(Json(static_cast<int>(v))); j["takes"] = std::move(t); }
+            out.push(std::move(j));
+        }
+        return keep(out.dump(0));
+    }, "[]");
+}
+qd_photo_plugin* qd_photo_plugin_start(qd_photo* doc, const char* plugin, const char* options) {
+    if (!doc) { failed("no document"); return nullptr; }
+    return guarded([&]() -> qd_photo_plugin* {
+        const Json j = parsed(plugin);
+        FilterPlugin p{j.at("path").asString(), j.at("name").asString(), j.at("category").asString(), j.at("entry").asString(), j.at("why").asString(), j.contains("takes"), {}};
+        const auto& takes = j.at("takes").asArray();
+        for (size_t i = 0; i < p.takes.size() && i < takes.size(); ++i) p.takes[i] = static_cast<std::uint8_t>(std::clamp(takes[i].asNumber(), 0.0, 255.0));
+        auto out = std::make_unique<qd_photo_plugin>();
+        auto ask = pluginAsk(doc, options, out->may);
+        if (!ask) { failed(ask.error().message); return nullptr; }
+        auto run = PluginRun::start(p, std::move(*ask));
+        if (!run) { failed(run.error().message); return nullptr; }
+        out->run = std::move(*run);
+        return out.release();
+    }, static_cast<qd_photo_plugin*>(nullptr));
+}
+int qd_photo_plugin_again(qd_photo_plugin* run, qd_photo* doc, const char* options) {
+    if (!run || !doc) return failed("no document");
+    return guarded([&] {
+        if (!run->run->alive()) return failed("the plug-in's process has ended");
+        auto ask = pluginAsk(doc, options, run->may);
+        if (!ask) return failed(ask.error().message);
+        const auto r = run->run->again(std::move(*ask));
+        return r ? 1 : failed(r.error().message);
+    }, 0);
+}
+int qd_photo_plugin_state(qd_photo_plugin* run, int* percent) {
+    if (!run) { failed("no plug-in"); return -1; }
+    if (percent) *percent = run->run->progress();
+    switch (run->run->state()) {
+        case PluginRun::State::Running: return 0;
+        case PluginRun::State::Done: return 1;
+        case PluginRun::State::Cancelled: return 2;
+        case PluginRun::State::Failed: break;
+    }
+    failed(run->run->why());
+    return -1;
+}
+int qd_photo_plugin_apply(qd_photo_plugin* run, qd_photo* doc) {
+    if (!run || !doc) return failed("no document");
+    return guarded([&] {
+        const std::vector<uint8_t> px = run->run->take();
+        const auto r = doc->doc.applyWhole(px, run->may);
+        if (!r) return failed(r.error().message);
+        doc->doc.commit(run->run->plugin().name);
+        return 1;
+    }, 0);
+}
+void qd_photo_plugin_cancel(qd_photo_plugin* run) { if (run) run->run->cancel(); }
+void qd_photo_plugin_close(qd_photo_plugin* run) { delete run; }
+
 int qd_photo_raw_draw(qd_photo_raw* raw, const char* settings, double x, double y, double scale, int w, int h, int show, uint8_t* rgba, uint32_t* counts) {
     if (!raw || !rgba || w < 1 || h < 1 || w > 16384 || h > 16384 || !(scale > 0) || !std::isfinite(x + y + scale)) return failed("not a picture");
     return guarded([&] {

@@ -103,6 +103,7 @@ bool Editor::load(std::string& error) {
     qd_photo_use_card(turnedOn("performance.card"));
     lookForRecent();
     lookForLost();
+    lookForPlugins();
     m_keepIn = 0;
     return true;
 }
@@ -558,10 +559,11 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("dialog.filter")) filterForm(arg("type"));
     else if (is("dialog.sharpen")) sharpenForm();
     else if (is("filter.raw")) openRaw();
+    else if (is("plugin.run")) runPlugin(args.at("plugin"), false);
     else if (is("dialog.imageSize")) imageForm();
     else if (is("dialog.canvasSize")) canvasForm();
     else if (is("dialog.selection")) selectionForm(arg("how"));
-    else if (is("filter.last")) run(m_lastFilter, m_lastFilterArgs);
+    else if (is("filter.last")) { if (m_lastFilter == "plugin") runPlugin(Json(m_lastFilterArgs), true); else run(m_lastFilter, m_lastFilterArgs); }
     else if (is("mask.toggle")) { if (const Json* a = activeLayer(); a && a->contains("mask")) setLayer("maskEnabled", Json(!a->at("mask").at("enabled").asBool())); }
     else if (is("layer.lock")) { if (const Json* a = activeLayer()) setLayer("locked", Json(!a->at("locked").asBool())); }
     else if (is("view.in")) { if (doc()) zoomTo(goal().zoom * 1.5, m_view.w / 2, m_view.h / 2); }
@@ -864,6 +866,7 @@ bool Editor::key(int vk, unsigned mods) {
         else if (vk == kEnter) closeForm(true);
         return true;
     }
+    if (m_plugin.busy) { if (vk == 27) stopPlugin(); return true; }
     if (m_raw) { if (vk == kSpace) { m_space = true; redraw(); } return rawKey(vk, mods); }
     if (m_typing) {
         if (typeKey(vk, mods)) return true;
@@ -998,6 +1001,8 @@ void Editor::tick(double ms) {
     if (!m_toastLeaving.empty() && m_clock - m_toastGone > motion::closeMs) { m_toastLeaving.clear(); redraw(); }
     if (m_sheetLeaving && m_clock - m_sheetLeft > motion::closeMs) { m_sheetLeaving.reset(); redraw(); }
     if (!m_jobs.empty()) { finishJobs(false); redraw(); }
+    if (m_pluginSearch.valid()) { placePlugins(); redraw(); }
+    watchPlugin();
     if (m_about && m_motion) redraw();
     if (std::exchange(m_again, false)) redraw();
     for (m_beat += ms; m_beat >= 15; m_beat = std::max(0.0, m_beat - 16)) beat();  // the clock that calls when nothing moves is not exact

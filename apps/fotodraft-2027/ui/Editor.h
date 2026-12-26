@@ -65,6 +65,9 @@ public:
     virtual std::string openFile() = 0;                                                            // "" = cancelled
     virtual std::string openTable() { return {}; }  // a .cube file
     virtual std::string openBrushes() { return {}; }  // an .abr file
+    virtual std::string openFolder() { return {}; }
+    virtual std::array<int, 4> place() { return {}; }  // the window on the screen: x, y, w, h
+    virtual void front() {}                            // the window before the others, and the keys go to it
     virtual std::string saveFile(const std::string& name, const std::string& extension) = 0;       // extension: "ftd"
     virtual int ask(const std::string& text, const std::vector<std::string>& answers) = 0;         // the answer's index, -1 = closed
     virtual void setClipboard(const Pixels& p) = 0;
@@ -149,6 +152,7 @@ public:
     double zoom() const { return m_docs.empty() ? 0 : m_docs[m_at].zoom; }
     std::array<double, 2> corner() const { return m_docs.empty() ? std::array<double, 2>{} : std::array<double, 2>{m_docs[m_at].x, m_docs[m_at].y}; }
     std::string arrangement() const;  // "color,swatches|properties*..." for tests: tabs, * the front one, () a closed group
+    bool working() const { return m_plugin.busy; }  // a plug-in is, and everything else waits for it
     bool moving() const { return m_glide.has_value() || !m_drift.empty() || !m_leaving.empty() || m_formLeaving.has_value() || (m_about && m_motion) || m_again; }  // another picture is wanted at the next refresh of the screen
 
 private:
@@ -621,6 +625,24 @@ private:
     float rawMasks(float x, float y, float w);
     float rawPresets(float x, float y, float w);
     void drawRaw();
+    // ---- plug-ins made for Photoshop (Plugins.cpp)
+    struct PluginGone { void operator()(qd_photo_plugin* p) const; };
+    struct PluginWork {
+        std::unique_ptr<qd_photo_plugin, PluginGone> run;  // stays after it is done: the same filter can be done again
+        std::string which;
+        qd::Json what;
+        std::uint64_t doc = 0;
+        double born = 0;
+        int percent = 0;
+        bool busy = false, stopping = false;
+    };
+    void lookForPlugins(bool wait = false);
+    void placePlugins(bool wait = false);
+    void runPlugin(const qd::Json& plugin, bool silent);
+    void watchPlugin();
+    void stopPlugin();
+    void drawPlugin();
+    float drawPluginPage(float x, float y, float w);
     // ---- brushes (Brushes.cpp)
     static bool brushes(std::string_view tool);     // the tools that paint with the chosen brush
     qd::Json brushNow(std::string_view tool) const;  // the brush as it paints now, for the engine
@@ -830,6 +852,9 @@ private:
     float m_glyphSize = 44, m_glyphScroll = 0, m_characterScroll = 0, m_paragraphScroll = 0, m_charStyleScroll = 0, m_paraStyleScroll = 0;
 
     std::optional<RawWork> m_raw;
+    PluginWork m_plugin;
+    qd::Json m_plugins = qd::Json::array();
+    std::future<std::string> m_pluginSearch;
     qd::Json m_rawTable, m_rawKept, m_rawLast, m_rawCopied;
     std::map<int, Pixels> m_rawWheels;
     std::optional<Field> m_field;

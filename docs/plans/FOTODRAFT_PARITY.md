@@ -22,12 +22,12 @@
 | Select | 10 | 2 | 10 | 0 |
 | Filter | 14 | 8 | 18 | 1 |
 | View | 12 | 4 | 5 | 0 |
-| Plugins وWindow وHelp | 9 | 8 | 12 | 1 |
+| Plugins وWindow وHelp | 9 | 9 | 12 | 1 |
 | الجديد في الإصدار 28 | 2 | 3 | 10 | 1 |
 | من فهرس دروس Tooltorial | 5 | 6 | 34 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **161** | **104** | **164** | **6** |
+| **المجموع** | **161** | **105** | **164** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -201,7 +201,7 @@
 | Keyboard Shortcuts… | `Keyboard Shortcuts…` | شغال | - | - |
 | Menus: إخفاء الأوامر وتلوينها | `Menus…` | شغال | - | - |
 | Toolbar… | `Toolbar…` | شغال | - | - |
-| Preferences | `Preferences…` | جزئي | تسع صفحات بكل اللي عندنا ليه إعداد. اللي جاي مع مراحله: Color، وTransparency، وPlugins، وScratch، وType | 10 |
+| Preferences | `Preferences…` | جزئي | عشر صفحات بكل اللي عندنا ليه إعداد. اللي جاي مع مراحله: Color، وTransparency، وScratch، وType | 10 |
 
 ## Image
 
@@ -459,6 +459,7 @@
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
 | Browse Plugins | `Browse Plugins…` | ناقص | - | 9 |
+| Manage Plugins، وفلاتر `.8bf` في آخر قايمة Filter | `Manage Plugins…` | جزئي | فلاتر 8-بت 64-bit على Windows في عملية لوحدها. الناقص: 16 و32-بت، وChannel Ports، وAction Descriptors، وبلاجنز UXP | 9 |
 | Adjustments | `Adjustments` | جزئي | قوالب جاهزة | 6 |
 | Color | `Color` | جزئي | سلايدرات RGB وHSL وCMYK، وآخر الألوان | 3 |
 | History | `History` | جزئي | Non-Linear History | 5 |

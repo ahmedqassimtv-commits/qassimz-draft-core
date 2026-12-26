@@ -963,7 +963,8 @@
    "en": "Plugins",
    "ar": "إضافات",
    "items": [
-    {"en": "Browse Plugins…", "ar": "تصفح الإضافات…", "later": "Not yet", "laterAr": "لسه"}
+    {"en": "Browse Plugins…", "ar": "تصفح الإضافات…", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Manage Plugins…", "ar": "إدارة الإضافات…", "ui": "app.preferences", "args": {"page": "Plug-ins"}}
    ]
   },
   {

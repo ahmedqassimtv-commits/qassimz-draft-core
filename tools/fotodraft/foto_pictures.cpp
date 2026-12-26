@@ -19,6 +19,7 @@
 
 namespace {
 struct Host final : foto::Host {
+    std::string openFolder() override { const char* f = std::getenv("QD_PLUGIN_FOLDER"); return f ? f : ""; }
     std::optional<foto::Pixels> clip;
     void invalidate() override {}
     void setCursor(foto::Cursor) override {}

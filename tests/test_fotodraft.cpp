@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -11,14 +12,17 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <iterator>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "../apps/fotodraft-2027/ui/Editor.h"
 #include "draftui/Assets.h"
 #include "draftui/Motion.h"
+#include "plugin_file.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -55,7 +59,8 @@ struct TestHost final : foto::Host {
     void setWords(const std::string& s) override { written = s; }
     std::string words() override { return written; }
     void quit() override {}
-    std::string written;
+    std::string openFolder() override { return folder; }
+    std::string written, folder;
 };
 // COM for as long as the test runs, as in the program. A Canvas that starts COM itself also ends it before it lets go
 // of the pictures it decoded (Canvas_win.cpp, ~Impl), which the interface's logo turns into a crash.
@@ -752,6 +757,37 @@ FTEST(fotodraft_camera_raw_develops_and_makes_one_step) {
     }
     Stage again((folder / "settings.json").string());  // a preset of one's own is there the next time
     FCHECK(again.run(R"([["new",60,40,"#646464"],["act","filter.raw"],["press","raw:page:presets"],["press","raw:presets:User Presets"],["press","raw:own:0"],["press","raw:own:0.x"],["key","Escape"]])").empty());
+}
+FTEST(fotodraft_plugins_stand_in_the_filter_menu) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "fotodraft-plugin-test";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder / "Maker" / "~off");
+    const auto put = [&](const std::filesystem::path& at, const plugin_file::Bytes& b) { std::ofstream out(folder / at, std::ios::binary); out.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size())); };
+    put("Maker/Sharp.8BF", plugin_file::program({{plugin_file::key("8BFM"), "Sharper", "Maker"}, {plugin_file::key("8BFM"), "Broken", "Maker", ""}}));
+    put("Maker/~off/Left.8bf", plugin_file::program({{plugin_file::key("8BFM"), "Left Out", "Maker"}}));
+    put("Glow.8bf", plugin_file::program({{plugin_file::key("8BFM"), "Glow", "Another"}}));
+    put("Not.8bf", {1, 2, 3});
+    Stage s((folder / "settings.json").string());
+    if (!s.ok) return;
+    s.host.folder = folder.string();
+    FCHECK(s.run(R"([["new",60,40,"#646464"],["act","app.preferences",{"page":"Plug-ins"}],["press","plugins.choose"],["press","sheet.ok"],["press","bar:6"]])").empty());
+    std::ifstream in(kApp + "interface.json", std::ios::binary);
+    auto spec = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+    FCHECK(spec.ok());
+    std::size_t rows = 0;
+    for (const Json& m : spec->at("menus").asArray()) if (m.at("en").asString() == "Filter") rows = m.at("items").size();
+    // After a line, a row for each maker, by name; one that says no place to start in is there and off.
+    const auto row = [](int level, std::size_t n) { return "menu:" + std::to_string(level) + ":" + std::to_string(n); };
+    const std::size_t before = s.e.info().at("history").size();
+    FCHECK(s.e.where(row(0, rows + 2)).w > 0 && s.e.where(row(0, rows + 3)).w <= 0);
+    const draftui::Rect maker = s.e.where(row(0, rows + 2));
+    s.e.mouseMove({maker.x + 20, maker.y + 8}, false);
+    (void)s.rest();
+    FCHECK(s.e.where(row(1, 1)).w > 0 && s.e.where(row(1, 2)).w <= 0);
+    // One that cannot be run says so and leaves the picture as it was.
+    FCHECK(s.run(("[[\"press\",\"" + row(1, 1) + "\"]]").c_str()).empty());
+    for (int i = 0; i < 800 && s.e.working(); ++i) { s.e.tick(16); s.frame(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+    FCHECK(!s.e.working() && s.e.info().at("history").size() == before);
 }
 FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
     const Folder f("fotodraft-home");

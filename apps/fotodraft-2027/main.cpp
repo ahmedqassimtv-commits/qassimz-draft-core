@@ -15,6 +15,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -155,6 +156,14 @@ public:
         d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);
         return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
     }
+    std::string openFolder() override {
+        Com<IFileOpenDialog> d;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
+        d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
+    }
+    std::array<int, 4> place() override { RECT r{}; GetWindowRect(m_window, &r); return {static_cast<int>(r.left), static_cast<int>(r.top), static_cast<int>(r.right - r.left), static_cast<int>(r.bottom - r.top)}; }
+    void front() override { if (m_window) SetForegroundWindow(m_window); }
     std::string saveFile(const std::string& name, const std::string& ext) override {
         struct Kind { const char* ext; const wchar_t *name, *pattern; };
         constexpr Kind all[] = {{"ftd", L"FotoDraft (.ftd)", L"*.ftd"}, {"psd", L"Photoshop (.psd)", L"*.psd"}, {"png", L"PNG", L"*.png"}, {"jpg", L"JPEG", L"*.jpg"}, {"webp", L"WebP", L"*.webp"}, {"tif", L"TIFF", L"*.tif"}, {"abr", L"Brushes (.abr)", L"*.abr"}};

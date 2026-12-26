@@ -45,5 +45,6 @@
   "raw": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:auto"], ["press", "raw:panel:effects"]],
   "rawGrading": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:grading"], ["pull", "raww:shadow", -40, 6], ["pull", "raww:high", 30, -20], ["key", "Q"]],
   "rawMask": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:page:masks"], ["press", "raw:mask.new"], ["press", "menu:0:6"], ["drag", 620, 320, 800, 430], ["pull", "rawm:exposure.s", 50, 0]],
-  "rawCurve": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:curve"], ["press", "raw:curve:all"], ["press", "raw:curveShape"], ["press", "menu:0:2"], ["press", "raw:grey"], ["press", "raw:panel:mixer"]]
+  "rawCurve": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:curve"], ["press", "raw:curve:all"], ["press", "raw:curveShape"], ["press", "menu:0:2"], ["press", "raw:grey"], ["press", "raw:panel:mixer"]],
+  "plugins": [["act", "app.preferences", {"page": "Plug-ins"}]]
 }

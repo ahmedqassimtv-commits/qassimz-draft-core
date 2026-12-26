@@ -306,6 +306,7 @@ void Editor::paint(Canvas& c, float w, float h) {
     drawRaw();
     drawForm();
     drawSheet();
+    drawPlugin();
     drawToast();
     drawPopups();
     drawTip();

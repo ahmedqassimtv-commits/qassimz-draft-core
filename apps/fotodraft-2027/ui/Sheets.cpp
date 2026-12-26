@@ -50,6 +50,7 @@ const std::vector<Pref>& prefs() {
         {"File Handling", "file.background", "Save in the background", "1"},
         {"File Handling", "file.recovery", "Keep recovery copies every", "10", 0, 0, "", {{"0", "Never"}, {"5", "5 minutes"}, {"10", "10 minutes"}, {"15", "15 minutes"}, {"30", "30 minutes"}, {"60", "1 hour"}}},
         {"File Handling", "file.recent", "Recent files to show", "20", 0, 100},
+        {"Plug-ins", "plugins.extra", "Look in a folder of my own too", "0"},
         {"Performance", "performance.card", "Use the graphics card", "1"},
         {"Performance", "performance.history", "History states", "50", 1, 1000},
         {"Cursors", "cursors.brush", "Painting cursor", "tip", 0, 0, "", {{"tip", "Brush tip"}, {"precise", "Precise"}, {"standard", "Standard"}}},
@@ -122,6 +123,7 @@ void Editor::set(const std::string& key, const std::string& value) {
     else m_settings[key] = value == "1" ? "1" : "0";
     if (m_settings[key] == p->start) m_settings.erase(key);
     if (key == "interface.theme" || key == "interface.accent") setTheme(setting("interface.theme"), setting("interface.accent"));
+    if (key == "plugins.extra") lookForPlugins();
     if (key == "performance.card") { const bool on = turnedOn(key); qd_photo_use_card(on); if (on) qd_gpu_prepare(); }
     if (key == "performance.history") for (Doc& d : m_docs) qd_photo_history_limit(d.photo.get(), static_cast<int>(settingNumber(key)));
     remind();
@@ -526,6 +528,7 @@ void Editor::drawPreferences(const Rect& r) {
         button("pref.spaces", "Restore the workspaces that come with it", {x, y + 6, 270, 28}, [this] { workspace("Essentials"); m_sheet->message = "Every panel is back in its place"; });
         y += 44;
     }
+    if (s.page == "Plug-ins") y = drawPluginPage(x, y, w);
     if (s.page == "Performance") {
         // What the card is and whether it helps, in words: whoever wonders why a picture is slow looks here first.
         auto j = Json::parse(qd_photo_card_json());
