@@ -160,7 +160,7 @@ void Editor::endStep() {
 void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
     m_drag = Drag{std::move(move), std::move(up), cursor};
     m_drag->mirrored = m_handlesMirrored;
-    static constexpr std::string_view kValues[] = {"prop:", "lum:", "ec:", "es:", "cp:", "cm:", "sw:", "acm:", "mix:", "trk:", "tr:", "eg:", "exp:", "scope", "colour:", "pref:"};
+    static constexpr std::string_view kValues[] = {"prop:", "lum:", "ec:", "es:", "cp:", "cm:", "sw:", "acm:", "mix:", "trk:", "tr:", "eg:", "exp:", "scope", "colour:", "pref:", "pgm:hand", "pgm:side", "pgm:turn", "pgm:anchor", "gl:"};
     // (A knob of the Color page reads its way in the first moves of the hand, so it is told of each.)
     m_drag->paced = !m_pressed.starts_with("cm:knob:") && std::ranges::any_of(kValues, [this](std::string_view of) { return m_pressed.starts_with(of); });
     beginStep();

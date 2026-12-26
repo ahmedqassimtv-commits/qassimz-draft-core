@@ -1816,6 +1816,24 @@ FTEST(filmdraft2027_paste_attributes_carries_the_copied_clip_attributes) {
     FCHECK(std::fabs(afterTo.at("start").asNumber() - 4.0) < 1e-6);
     FCHECK(std::fabs(afterTo.at("duration").asNumber() - 4.0) < 1e-6);
     FCHECK(afterTo.at("name").asString() == "Target");
+    // One effect without the other: told apart by its own box, pasted alone, and taken off alone.
+    FCHECK(qd_effect_add(p, seq, from, "filter.vignette") != 0);
+    ed.refreshForTests();
+    ed.selectForTests({from});
+    ed.command("Copy");
+    ed.selectForTests({to});
+    ed.command("Paste Attributes…");
+    const qd::Json two = clipGet(from).at("effects");
+    auto* flags = ed.dialogFlagsForTests();
+    for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) (*flags)[k] = false;
+    (*flags)["fx:" + two.asArray()[1].at("id").asString()] = true;
+    FCHECK(ed.acceptClipDialogForTests());
+    FCHECK(clipGet(to).at("effects").asArray().size() == 2 && clipGet(to).at("effects").asArray()[1].at("type").asString() == "filter.vignette");
+    ed.selectForTests({to});
+    ed.command("Remove Attributes…");
+    (*ed.dialogFlagsForTests())["rx:" + afterTo.at("effects").asArray()[0].at("type").asString()] = true;
+    FCHECK(ed.acceptClipDialogForTests());
+    FCHECK(clipGet(to).at("effects").asArray().size() == 1 && clipGet(to).at("effects").asArray()[0].at("type").asString() == "filter.vignette");
 }
 
 // First run (board FirstRun): its drawn Workspace step is shown once per computer, and Continue records the choice.

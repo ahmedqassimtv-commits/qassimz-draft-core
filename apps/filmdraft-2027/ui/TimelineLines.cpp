@@ -36,7 +36,7 @@ double Editor::lineValue(bool opacity, float y, const Rect& area) const {
 bool Editor::hasLine(const ClipView& c) const {
     if (c.track >= m_tracks.size() || m_tracks[c.track].h < S::trackHeight) return false;
     if (!m_tracks[c.track].video) return shows("Show Volume Line");
-    if (hasSpeedLine(c)) return false;  // that one is shown instead
+    if (hasSpeedLine(c) || m_keyLines.count(c.id)) return false;  // that one is shown instead
     return shows("Show Opacity Line", false) || m_tool == "pen" || !c.opacityCurve.empty();  // where it is wanted, it is there
 }
 

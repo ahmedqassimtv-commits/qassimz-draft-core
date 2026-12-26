@@ -69,7 +69,7 @@ using draftui::kSmall;
 // way, and every resolution the engine can render is named rather than rounded to one of three (Panels.cpp).
 const char* qualityLabel(float quality);
 
-enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No, Cross, Number };  // Number: it is pulled to the sides
+enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No, Cross, Number, Rotate };  // Number: it is pulled to the sides
 
 constexpr int kMenuToTheLeft = -2;
 
@@ -1275,6 +1275,58 @@ private:
     void finishPath();
     std::vector<std::array<double, 6>> m_drawPath;  // what the pen has drawn: point, handle in, handle out, in the frame's pixels
     std::optional<std::pair<Mouse, Mouse>> m_drawBox;
+    // PictureHands.cpp: a clip or a layer taken on the program's picture, and words written there
+    struct PictureHold {
+        qd_id clip = 0;
+        qd::Json info, node;                              // node: the layer of a graphic; null: the clip itself
+        std::array<double, 6> way{};                      // from the clip's picture to the window
+        std::array<std::array<double, 2>, 4> corner{};    // on the window, from the top left one round
+        std::array<double, 2> pivot{};                    // what it turns and grows about
+    };
+    struct Words {
+        qd_id clip = 0, layer = 0;
+        qd_project* project = nullptr;
+        std::string text, sent;
+        std::size_t caret = 0, anchor = 0;  // what is chosen runs from one to the other
+        std::vector<std::pair<std::string, std::size_t>> steps;  // for Undo while writing
+        bool made = false;   // the layer came with it: nothing written, nothing left
+        bool alone = false;  // and the clip with the layer
+        bool aside = false;  // the keyboard is in a panel or a dialog for a moment
+    };
+    std::optional<Words> m_writing;
+    bool m_layerInHand = false;  // the chosen layer, not the clip as a whole
+    std::array<std::optional<float>, 2> m_heldLines;  // the lines of the frame what is held lies on
+    std::array<double, 6> placeOnPicture(const qd::Json& info) const;
+    qd::Json clipJson(qd_id clip) const;
+    std::optional<std::array<std::array<double, 2>, 5>> layerCorners(qd_id clip, const qd::Json& node) const;
+    qd_id clipInHand() const;
+    std::pair<qd_id, qd_id> seenAt(float x, float y) const;
+    std::optional<PictureHold> pictureHold() const;
+    void putHeld(const PictureHold& h, const char* key, double x, double y);
+    void heldChanged();
+    std::array<double, 2> snapHeld(const std::array<std::array<double, 2>, 4>& corner, std::array<double, 2> by, unsigned mods);
+    void pressPicture(const Mouse& m);
+    void pullPictureSide(int which, const Mouse& m);
+    void turnPicture(const Mouse& m);
+    std::vector<std::array<double, 6>> knotsOf(const PictureHold& h) const;
+    void putKnots(const PictureHold& h, const std::vector<std::array<double, 6>>& knots);
+    void paintKnots(const PictureHold& h);
+    std::size_t m_knot = 0;  // the point whose curve is shown
+    void paintPictureHands();
+    void beginWords(qd_id clip, qd_id layer, bool made = false);
+    void endWords();
+    void wordsChanged();
+    void sendWords();
+    std::vector<std::array<double, 8>> wordPlaces() const;
+    std::optional<std::size_t> letterNear(float x, float y) const;
+    void placeInWords(const Mouse& m);
+    void paintWords();
+    bool wordsKey(int vk, unsigned mods);
+    std::optional<std::pair<std::size_t, std::size_t>> chosenLetters(qd_id layer) const;
+    std::optional<std::size_t> kernPlace() const;
+    double kernNow() const;
+    void setKern(double to);
+    void kernBy(double step);
     int layerAt(const std::vector<qd::Json>& layers) const;  // where the chosen one is among them, or -1
     void selectGraphic(const std::string& which);
     qd::Json textStyles() const;
@@ -1318,21 +1370,25 @@ private:
     void signOut();
     void paintSignIn(float w, float h);
     // Effect Controls keyframes (board Keyframes)
-    struct KeyframeCopy {
-        bool valid = false;
-        qd_id effect = 0;
-        std::string prop;
-        int kind = 0;
-        std::vector<double> values;
-    };
-    KeyframeCopy m_kfCopy;
-    std::string m_kfSelected;
-    struct KeyAt { qd_id clip = 0, effect = 0; std::string prop; double time = 0; };
-    KeyAt m_kfAt;  // the same keyframe, as the engine is asked for it
+    struct KeyAt { qd_id clip = 0, effect = 0; std::string prop; double time = 0; };  // as the engine is asked for it
+    struct KeySpot { KeyAt at; float x, y; };
+    struct KeyCopy { KeyAt from; std::string type; double after = 0; int kind = 0; std::vector<double> values; std::array<double, 4> ease; };
+    std::vector<KeyAt> m_chosenKeys;          // the ones that are chosen
+    std::vector<KeySpot> m_keySpots;    // where the last paint drew them all
+    std::vector<KeyCopy> m_keyCopies;
+    std::optional<draftui::Rect> m_keyFrame;  // the frame being pulled around some
+    bool keyChosen(const KeyAt& at) const;
+    std::vector<double> keyTimes(const KeyAt& of) const;
+    std::string effectTypeOf(qd_id effect) const;
+    void pressKey(const KeyAt& at, const Mouse& m, double cStart, double cDur, double perPixel);
+    void markKeys(const Mouse& m);
+    void chooseAllKeys();
+    void copyKeys();
+    void pasteKeys(qd_id clip, double at);
     bool deleteKeyframe();
     // KeyGraph.cpp: the value of an animated setting over the clip, how fast it changes, and the handles of its curve
     void paintKeyGraph(const Rect& r, qd_id clip, qd_id fx, const std::string& prop, const std::function<float(double)>& xOf);
-    void keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y);
+    void keyframeMenu(const KeyAt& at, double clipStart, int kind, float x, float y);
     // proxies being played (board ClipTypes' PROXY badge): refreshed with the timeline
     bool m_proxiesOn = false;
     bool proxyFor(const std::string& media) const {
@@ -1765,6 +1821,15 @@ private:
         qd::Json attrs;
     };
     AttrClipboard m_attrClip;
+    static constexpr float kAttrRow = 26;
+    struct AttrRow {
+        std::string key, label, of;  // no key: a heading; of: the row of all the effects it is one of
+        bool here = true;
+    };
+    std::vector<AttrRow> attrRows(bool pastes) const;
+    bool attrOn(const AttrRow& r) const;
+    void setAttr(const AttrRow& r, bool now);
+    float m_attrScroll = 0;
     void copyAttributes();    // Edit > Copy: the selected clip's attributes into the clipboard
     int m_cameraNames = 0;  // how its cameras are named: counted, by clip, by track
     void createMulticam(const std::string& name);  // Sequence > Create Multi-Camera: one video track per selected clip
@@ -1989,6 +2054,26 @@ private:
     void paintLine(const ClipView& c, const Rect& area);
     void lineMenu(const LineHit& hit, float x, float y);
     bool deletePoints();
+    // One setting as a line on the clip (KeyLines.cpp).
+    struct KeyLine {
+        qd_id effect = 0;  // 0: of the clip's motion
+        std::string prop, label;
+        double still = 0, lo = 0, hi = 1;
+        std::vector<curve::Point> points;
+        unsigned stamp = 0;
+        bool known = false;
+    };
+    struct KeyLineHit { qd_id clip = 0; double start = 0; Rect area; int point = -1; bool onLine = false; };
+    std::map<qd_id, KeyLine> m_keyLines;
+    std::string m_keyLineNow;  // what is said beside the hand
+    qd::Json clipSays(qd_id clip) const;
+    KeyLine* keyLineOf(const ClipView& c);
+    std::optional<KeyLineHit> keyLineAt(const Mouse& m);
+    bool setKeyLine(qd_id clip, const KeyLine& l, double value, double time);
+    void pressKeyLine(const Mouse& m, const KeyLineHit& hit);
+    std::string keyLineFigure(const KeyLine& l, double v) const;
+    void paintKeyLine(const ClipView& c, const Rect& area);
+    void keyLineMenu(qd_id clip, float x, float y);
     // The speed line (SpeedLines.cpp).
     struct SpeedHit { const ClipView* clip = nullptr; Rect area; int joint = -1, half = 0, part = 0; };
     struct SpeedNow { double speed = 1, time = -1; };

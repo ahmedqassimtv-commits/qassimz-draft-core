@@ -396,6 +396,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };
     if (overPicture) {
+        if (!pb || !qd_playback_is_playing(pb) || option("Direct Manipulation During Playback")) paintPictureHands();
         m_c->pushClip(inner);
         paintMasksOnPicture();
         if (!pb || !qd_playback_is_playing(pb) || option("Direct Manipulation During Playback")) paintEffectPoints();
@@ -2003,6 +2004,7 @@ void Editor::paintTimeline(const Rect& b) {
         if (badge) {
             // Always there: faint while the clip is as it came, as clear as its name once something was put on it or changed.
             const Color ink = dim(nameColor);
+            if (!shadow && r.right() - 18 > m_tlArea.x) soundBadges.push_back({"tl:fx:" + std::to_string(c.id), c.id, {r.right() - 19, r.y, 16, 15}});
             icon("fx-clip", {r.right() - 18, r.y + 1, 13, 13}, c.fx || c.changed ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
         }
         if (badge && !t.video && expanded && r.w > 56 && shows("Show Audio Type Badges")) {  // what kind of sound it is; a press opens the panel that says it
@@ -2034,6 +2036,7 @@ void Editor::paintTimeline(const Rect& b) {
         if (!shadow && expanded) paintFades(c, lineArea(c));
         if (!shadow && hasSpeedLine(c)) paintSpeed(c, lineArea(c));
         if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
+        if (!shadow && !m_keyLines.empty() && m_keyLines.count(c.id)) paintKeyLine(c, lineArea(c));
         if (!shadow && r.w > 12) {  // a white quarter in the corner: the file has nothing before its first frame, or after its last
             const double length = file.length;
             const double end = c.sourceIn + c.duration * std::fabs(c.speed), close = 0.5 / std::max(1.0, m_fps);
@@ -2096,6 +2099,15 @@ void Editor::paintTimeline(const Rect& b) {
             transitionMenu(*mix, m.x, m.y);
             return;
         }
+        if (const auto key = keyLineAt(m); key && key->point >= 0) {
+            const auto c = std::ranges::find(m_clips, key->clip, &ClipView::id);
+            const KeyLine* l = keyLineOf(*c);
+            const auto& p = l->points[std::size_t(key->point)];
+            const KeyAt own{key->clip, l->effect, l->prop, p.time};
+            if (!keyChosen(own)) m_chosenKeys = {own};
+            m_effectClip = key->clip;
+            return keyframeMenu(own, key->start, p.kind, m.x, m.y);
+        }
         if (const auto fast = speedAt(m)) return speedMenu(*fast, m.x, m.y);
         if (const auto line = lineAt(m); line && (line->point >= 0 || line->onLine)) {
             lineMenu(*line, m.x, m.y);
@@ -2108,8 +2120,13 @@ void Editor::paintTimeline(const Rect& b) {
     const auto over = ch.wheel;
     for (const SoundBadge& s : soundBadges) {
         auto& h = hit(s.r, s.id, Cursor::Hand);
-        h.tip = shownText("Essential Sound");
         h.wheel = over;
+        if (s.id.starts_with("tl:fx:")) {  // what the line on the clip is of
+            h.down = [this, clip = s.clip, at = s.r](const Mouse&) { keyLineMenu(clip, at.x, at.bottom() + 2); };
+            h.right = h.down;
+            continue;
+        }
+        h.tip = shownText("Essential Sound");
         h.down = [this, clip = s.clip](const Mouse&) {
             m_selected = {clip};
             refresh();

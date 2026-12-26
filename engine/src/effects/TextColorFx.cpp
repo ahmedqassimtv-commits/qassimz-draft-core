@@ -12,6 +12,7 @@
 #include "qd/gpu/Gpu.h"
 #include "qd/graph/Node.h"
 #include "qd/image/ImageOps.h"
+#include "qd/text/Spans.h"
 #include "qd/text/Text.h"
 
 namespace qd {
@@ -25,6 +26,8 @@ public:
     TextNode() : Node("fx.generate.text", 1) {
         addString("text", "Text", "FilmDraft Pro 2027");
         addString("font", "Font", "Noto Sans Arabic");
+        addString("looks", "Words", "");  // words that look different from the rest (qd/text/Spans.h)
+        addString("kerning", "Kerning", "");  // "3:-40;7:25": after the fourth letter 40 thousandths of the size less, and so on
         addChoice("weight", "Weight", {"Light", "Regular", "Medium", "SemiBold", "Bold", "Black"}, 1);
         addFloat("size", "Font Size", 96, 4, 600);
         addColor("fill", "Fill", {1, 1, 1, 1});
@@ -104,6 +107,26 @@ public:
         return box;
     }
 
+    std::vector<std::array<float, 8>> letterSpots(const RenderContext& ctx) override {
+        text::TextStyle st = style(ctx);
+        const bool empty = st.text.empty();
+        if (empty) st.text = " ";  // the caret of a text with nothing in it stands where its first letter will
+        const auto block = measured(keyOf(st), st);
+        const auto laid = text::layout(st);
+        if (!block || !laid) return {};
+        const float s = getFloat("scale", ctx.time);
+        const Vec2 half(float(block->width - 2 * block->pad) * 0.5f, float(block->height - 2 * block->pad) * 0.5f);
+        const Mat3 place = Mat3::translate(standing(ctx, float(block->height - 2 * block->pad))) * Mat3::rotate(degToRad(getFloat("rotation", ctx.time))) * Mat3::scale({s, s});
+        std::vector<std::array<float, 8>> out;
+        out.reserve(laid.value().spots.size());
+        for (const text::Spot& o : laid.value().spots) {
+            const Vec2 a = place.apply(o.first[0] - half), b = place.apply(o.first[1] - half), c = place.apply(o.second[0] - half), d = place.apply(o.second[1] - half);
+            out.push_back({a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y});
+            if (empty) break;
+        }
+        return out;
+    }
+
     bool supportsGpu() const override { return true; }
 
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
@@ -177,6 +200,7 @@ private:
                 const float k = float(std::sqrt(most / area));
                 enlarge = 1.0f / k;
                 for (float* v : {&st.size, &st.strokeWidth, &st.shadowOffset.x, &st.shadowOffset.y, &st.shadowBlur, &st.maxWidth, &st.tracking, &st.tab, &st.baseline, &st.stroke2Width, &st.behindRoom, &st.behindRadius}) *v *= k;
+                for (text::Span& o : st.spans) o.raise *= k;
                 look = keyOf(st);
                 block = measured(look, st);
                 if (!block) return std::nullopt;
@@ -246,6 +270,23 @@ private:
         st.maxWidth = px("max_width", ctx);
         st.lineSpacing = getFloat("line_spacing", t);
         st.tracking = px("tracking", ctx);
+        st.kern = text::kernFrom(getString("kerning"));
+        if (const std::string& looks = getString("looks"); !looks.empty()) {
+            const float whole = std::max(0.01f, getFloat("size", t));
+            for (const text::Look& l : text::looksFrom(looks)) {
+                text::Span o{l.from, l.to, {}, 0, -1, 1, 0, std::nullopt};
+                if (l.is.contains("font")) o.family = l.is.at("font").asString();
+                if (l.is.contains("weight")) o.weight = kWeights[std::clamp(int(std::lround(l.is.at("weight").asNumber())), 0, 5)];
+                if (l.is.contains("italic")) o.italic = l.is.at("italic").asNumber() > 0.5 ? 1 : 0;
+                if (l.is.contains("size")) o.times = std::clamp(float(l.is.at("size").asNumber()) / whole, 0.01f, 100.0f);
+                if (l.is.contains("baseline")) o.raise = float(l.is.at("baseline").asNumber()) * ctx.quality;
+                if (l.is.contains("fill") && l.is.at("fill").isArray() && l.is.at("fill").size() > 3) {
+                    const auto& c = l.is.at("fill").asArray();
+                    o.fill = Color(float(c[0].asNumber()), float(c[1].asNumber()), float(c[2].asNumber()), float(c[3].asNumber()));
+                }
+                st.spans.push_back(std::move(o));
+            }
+        }
         st.tab = px("tab", ctx);
         st.tsume = getFloat("tsume", t) / 100;
         st.reveal = getFloat("reveal", t);
@@ -275,13 +316,15 @@ private:
 
     static std::string keyOf(const text::TextStyle& st) {
         const auto colour = [](const Color& c) { return std::format("{},{},{},{}", c.r, c.g, c.b, c.a); };
-        return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{},{}|{}|{}{}|{}|{}|{}|{}", st.text, st.family, st.weight, st.size, colour(st.fill),
+        std::string words;
+        for (const text::Span& o : st.spans) words += std::format("|{}-{}:{},{},{},{},{},{}", o.from, o.to, o.family, o.weight, o.italic, o.times, o.raise, o.fill ? colour(*o.fill) : "");
+        return words + std::format("{}|{}|{}|{}|{}|{}|{}|{}|{},{}|{}|{}{}|{}|{}|{}|{}", st.text, st.family, st.weight, st.size, colour(st.fill),
                            st.strokeWidth, colour(st.stroke), colour(st.shadow), st.shadowOffset.x, st.shadowOffset.y, st.shadowBlur,
                            int(st.align), int(st.direction), st.maxWidth, st.lineSpacing, st.tracking, st.reveal) +
                std::format("|{}{}{}{}{}{}{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", int(st.italic), int(st.bolder), int(st.caps), int(st.script), int(st.underline), int(st.strike), int(st.vertical),
                            st.baseline, int(st.paint), st.paint == text::TextStyle::Paint::Solid ? "" : colour(st.fill2), st.paintAngle, int(st.strokeAt), st.stroke2Width, st.stroke2Width > 0 ? colour(st.stroke2) : "",
                            st.behind.a > 0 ? colour(st.behind) : "", st.behindRoom, st.behindRadius) +
-               std::format("|{}|{}", st.tab, st.tsume);
+               std::format("|{}|{}|{}", st.tab, st.tsume, text::kernText(st.kern));
     }
 
     Remembered<text::Block> m_block;

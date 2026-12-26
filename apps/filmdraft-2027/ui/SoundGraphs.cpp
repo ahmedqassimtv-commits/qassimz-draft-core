@@ -138,7 +138,7 @@ void Editor::bandColumn(const SoundView& v, const Rect& r, const std::string& na
             const bool whole = l.unit == "Hz", steps = l.hi - l.lo == 3;
             const double shown = whole ? std::round(p.value) : steps ? std::round(p.value) * 12 : std::round(p.value * 100) / 100;
             char s[24];
-            std::snprintf(s, sizeof s, "%g", shown);
+            std::snprintf(s, sizeof s, whole || steps ? "%.0f" : "%.2f", std::fabs(shown));
             m_fineValue = !whole && !steps;
             valueCell(sid + key + ":v", r.x + (r.w - measure(s, 12, 400, true)) / 2, y, shown, "", steps ? 12 : l.lo, steps ? 48 : l.hi, whole ? std::max(1.0, p.value / 120) : steps ? 0.4 : (l.hi - l.lo) / 400, live,
                       [this, v, key, steps](double x) { sendSound(v, key, steps ? std::round(x / 12) : x); });

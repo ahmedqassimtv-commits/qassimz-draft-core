@@ -3848,7 +3848,9 @@ FTEST(filmdraft_what_is_moved_goes_with_the_hand) {
     }
     std::printf("  scrolled %.0f in %d paints, %.1f ms each\n", last - from, paints, painting / std::max(1, paints));
     FCHECK(!back && paints > 3 && near(last - from, 360));
-    std::filesystem::remove_all(dir);
+    // What still reads one of them on Windows keeps it: the folder is the test's own and is made again next time.
+    std::error_code left;
+    std::filesystem::remove_all(dir, left);
 }
 
 // The same day: the line under a tab ran to its place, back and there again, and a tab that was moved showed a label with
@@ -3893,3 +3895,285 @@ FTEST(filmdraft_a_tab_is_played_with) {
     d.paint();
     FCHECK(joined(d.tabsOf("project")) == joined(before));
 }
+
+// Several keyframes at once in Effect Controls: a frame around them, Shift for one more, pulled together, copied to where
+// the playhead is, and deleted.
+FTEST(filmdraft_keyframes_are_taken_several_at_a_time) {
+    Desk d("fd_hand_keys");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto [cx, cy] = d.ed.clipPointForTests(d.a);
+    d.ed.mouseDown(cx, cy, 0, false, 0);
+    d.ed.mouseUp(cx, cy, 0);
+    for (const double t : {0.2, 0.6, 1.0}) {
+        FCHECK(qd_clip_set_motion(p, d.seq, d.a, "position", t * 100, 0, t, 0) == 1);
+        FCHECK(qd_clip_set_motion(p, d.seq, d.a, "rotation", t * 10, 0, t, 0) == 1);
+    }
+    d.ed.command("Effect Controls");
+    d.ed.refreshForTests();
+    d.paint();
+    d.paint();
+    const auto spots = [&] {
+        std::vector<draftui::Rect> out;
+        for (const auto& [name, r] : d.ed.hitPlacesForTests())
+            if (name.starts_with("ec:key:")) out.push_back(r);
+        std::ranges::sort(out, [](const auto& a, const auto& b) { return a.y != b.y ? a.y < b.y : a.x < b.x; });
+        return out;
+    };
+    const auto times = [&](const char* prop) {
+        std::vector<double> out;
+        const auto r = qd::Json::parse(qd_clip_curve_json(p, d.seq, d.a, 0, prop));
+        for (const auto& k : r.value().asArray()) out.push_back(k.at("time").asNumber());
+        return out;
+    };
+    auto at = spots();
+    FCHECK(at.size() == 6);
+    if (at.size() != 6) return;
+    const float per = (at[2].x - at[0].x) / 0.8f;  // of a second
+    // around the last two of both rows, then pulled by the last of the first row
+    const auto mid = [](const draftui::Rect& r) { return std::pair{r.x + r.w / 2, r.y + r.h / 2}; };
+    d.drag(mid(at[1]).first - 9, at[0].y - 1, mid(at[2]).first + 9, at[5].bottom() - 2);
+    d.drag(mid(at[2]).first, mid(at[2]).second, mid(at[2]).first + per * 0.2f, mid(at[2]).second);
+    const auto pos = times("position"), rot = times("rotation");
+    FCHECK(pos.size() == 3 && std::fabs(pos[0] - 0.2) < 1e-3 && std::fabs(pos[1] - 0.8) < 0.05 && std::fabs(pos[2] - 1.2) < 0.05);
+    FCHECK(rot == pos);
+    // copied, they land at the playhead with the same time between them
+    d.ed.command("Copy");
+    d.ed.seekForTests(1.5);
+    d.ed.command("Paste");
+    d.paint();
+    FCHECK(times("position").size() == 5 && std::fabs(times("position")[4] - times("position")[3] - (pos[2] - pos[1])) < 1e-3);
+    // what was pasted is chosen: Delete takes it away again
+    d.ed.command("Clear");
+    d.paint();
+    FCHECK(times("position") == pos && times("rotation") == rot);
+}
+
+// The fx badge of a clip says what the line on it is of: Scale goes on it, is pulled, gets two keyframes and loses one.
+FTEST(filmdraft_any_setting_is_a_line_on_the_clip) {
+    Desk d("fd_hand_keyline");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto press = [&](const std::string& id, const std::string& answer, int button = 0) {
+        const auto [x, y] = d.spot(id.c_str());
+        d.host.answers = {answer};
+        d.ed.mouseDown(x, y, button, false, 0);
+        d.ed.mouseUp(x, y, button);
+        d.paint();
+    };
+    press("trk:target:V1", "height:Large", 1);
+    press("tl:fx:" + std::to_string(d.a), "way:0");
+    const auto area = d.ed.clipLineAreaForTests(d.a);
+    const auto scale = [&] { return qd::Json::parse(qd_clip_curve_json(p, d.seq, d.a, 0, "scale")).value(); };
+    const auto still = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("motion").at("scale").asArray()[0].asNumber();
+    };
+    FCHECK(near(still(), 1));
+    const float mid = area.y + area.h / 2, x = area.x + area.w / 2;  // 100 % of 200
+    d.drag(x, mid, x, mid + area.h * 0.2f);
+    FCHECK(still() < 0.75 && still() > 0.4);
+    const double low = still();
+    const float at = area.y + 4 + float(1 - low / 2) * (area.h - 8);
+    d.drag(area.x + area.w * 0.3f, at, area.x + area.w * 0.3f, at, fd::ModCtrl);
+    d.drag(area.x + area.w * 0.7f, at, area.x + area.w * 0.7f, at, fd::ModCtrl);
+    FCHECK(scale().size() == 2);
+    if (scale().size() != 2) return;
+    d.drag(area.x + area.w * 0.7f, at, area.x + area.w * 0.8f, at - area.h * 0.3f);
+    FCHECK(near(scale().asArray()[0].at("values").asArray()[0].asNumber(), low));
+    FCHECK(scale().asArray()[1].at("values").asArray()[0].asNumber() > low + 0.4);
+    const auto clips = d.ed.clipCountForTests();
+    d.ed.command("Clear");  // the point that was held, not the clip
+    d.paint();
+    FCHECK(scale().size() == 1 && d.ed.clipCountForTests() == clips);
+}
+
+// Words are written on the picture where the Type tool was pressed, go to it with every letter, and are one step to undo.
+FTEST(filmdraft_words_are_written_on_the_picture) {
+    Desk d("fd_hand_words");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto titles = [&] {
+        std::vector<std::pair<qd_id, qd::Json>> out;
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\"}}";
+        const auto line = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value();
+        for (const auto& t : line.at("result").at("videoTracks").asArray())
+            for (const auto& c : t.at("clips").asArray()) {
+                const qd_id id = c.at("id").isString() ? std::stoull(c.at("id").asString()) : c.at("id").asU64(0);
+                const auto g = qd::Json::parse(qd_clip_generator_json(p, d.seq, id));
+                if (g && g.value().at("nodes").isArray())
+                    for (const auto& n : g.value().at("nodes").asArray())
+                        if (n.at("type").asString() == "fx.generate.text") out.emplace_back(id, n);
+            }
+        return out;
+    };
+    const auto say = [&](const char* s) { for (; *s; ++s) d.ed.character(static_cast<unsigned char>(*s)); };
+    const auto press = [&](float x, float y, bool twice = false) {
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        if (twice) d.ed.mouseDown(x, y, 0, true, 0), d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    d.ed.key('T', 0);
+    d.paint();
+    auto [mx, my] = d.spot("pgm:draw");
+    press(mx, my);
+    FCHECK(titles().size() == 1);
+    if (titles().empty()) {
+        for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+        std::printf("  chosen %zu, dialog '%s', error %s\n", d.ed.selectionForTests().size(), d.ed.dialogOpen().c_str(), qd_last_error());
+        for (const qd_id id : d.ed.selectionForTests()) std::printf("  %s\n", qd_clip_generator_json(p, d.seq, id));
+        return;
+    }
+    say("Hallo");
+    FCHECK(titles().size() == 1 && titles()[0].second.at("params").at("text").asString() == "Hallo");
+    d.ed.key(fd::KeyEnter, 0);
+    say("AV");
+    d.paint();
+    FCHECK(titles()[0].second.at("params").at("text").asString() == "Hallo\nAV");
+    // between A and V: nearer
+    d.ed.key(fd::KeyLeft, 0);
+    d.ed.key(fd::KeyLeft, fd::ModAlt);
+    d.ed.key(fd::KeyLeft, fd::ModAlt);
+    FCHECK(titles()[0].second.at("params").at("kerning").asString() == "6:-40");
+    // a letter written before them takes the kerning along
+    d.ed.key(fd::KeyUp, 0);
+    d.ed.key(fd::KeyHome, 0);
+    say("O");
+    FCHECK(titles()[0].second.at("params").at("text").asString() == "OHallo\nAV" && titles()[0].second.at("params").at("kerning").asString() == "7:-40");
+    d.ed.key('Z', fd::ModCtrl);
+    FCHECK(titles()[0].second.at("params").at("text").asString() == "Hallo\nAV");
+    d.ed.key(fd::KeyEscape, 0);
+    d.paint();
+    // the whole of it, the clip too, is one step
+    d.ed.command("Undo");
+    FCHECK(titles().empty());
+    d.ed.command("Redo");
+    FCHECK(titles().size() == 1 && titles()[0].second.at("params").at("text").asString() == "Hallo\nAV");
+    d.paint();
+    // pressed twice it is written in again, there
+    std::tie(mx, my) = d.spot("pgm:hand");
+    press(mx, my, true);
+    d.ed.key('A', fd::ModCtrl);
+    say("Neu");
+    press(mx - 150, my - 90);  // beside the words: done
+    FCHECK(titles()[0].second.at("params").at("text").asString() == "Neu");
+    // nothing written, nothing left
+    d.ed.key('T', 0);
+    d.paint();
+    d.ed.command("Undo");
+    d.ed.command("Undo");
+    d.paint();
+    const std::size_t had = titles().size();
+    d.ed.key('T', 0);
+    d.paint();
+    std::tie(mx, my) = d.spot("pgm:draw");
+    press(mx - 60, my - 60);
+    FCHECK(titles().size() == had + 1);
+    d.ed.key(fd::KeyEscape, 0);
+    d.paint();
+    FCHECK(titles().size() == had);
+}
+
+// A clip is taken on the picture: moved, sized by a corner, turned beside it, and one lying over another is chosen there.
+
+FTEST(filmdraft_a_clip_is_taken_on_the_picture) {
+    Desk d("fd_hand_picture");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id over = qd_track_add(p, d.seq, 0);
+    const char* g = R"({"nodes":[{"type":"source.solid","id":"9"}],"connections":[],"output":"9"})";
+    const qd_id small = qd_clip_add_generator(p, d.seq, over, g, 0.0, 2.0, "Small");
+    FCHECK(small && qd_clip_set_motion(p, d.seq, small, "scale", 0.25, 0.25, -1, 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.seekForTests(0.5);
+    d.paint();
+    const auto motion = [&](qd_id clip, const char* what, std::size_t i) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":0.5}}";
+        const auto v = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("motion").at(what);
+        return v.isArray() ? v.asArray()[i].asNumber() : v.asNumber();
+    };
+    draftui::Rect pic{};
+    for (const auto& [name, r] : d.ed.hitPlacesForTests())
+        if (name == "pgm:hand") pic = r;
+    FCHECK(pic.w > 100);
+    const float mx = pic.x + pic.w / 2, my = pic.y + pic.h / 2, k = 1920 / pic.w;
+    d.drag(mx + 5, my + 5, mx + 5 + 60, my + 5 + 40, fd::ModCtrl);  // Ctrl: past the lines of the frame
+    FCHECK(std::fabs(motion(small, "position", 0) - 60 * k) < 1.5 * k && std::fabs(motion(small, "position", 1) - 40 * k) < 1.5 * k);
+    FCHECK(near(motion(d.a, "position", 0), 0));
+    d.paint();
+    const auto [cx, cy] = d.spot("pgm:side2");
+    const float ax = mx + 60, ay = my + 40;
+    d.drag(cx, cy, ax + (cx - ax) * 2, ay + (cy - ay) * 2);
+    FCHECK(std::fabs(motion(small, "scale", 0) - 0.5) < 0.03 && near(motion(small, "scale", 0), motion(small, "scale", 1)));
+    d.paint();
+    // round its corner, a quarter of a turn; Shift keeps it on whole eighths
+    const auto [tx, ty] = d.spot("pgm:side1");
+    const float rx = tx + 13, ry = ty - 13, ox = rx - ax, oy = ry - ay;
+    d.ed.mouseMove(rx, ry, 0, false);
+    d.ed.mouseDown(rx, ry, 0, false, 0);
+    for (int i = 1; i <= 8; ++i) {
+        const float t = float(i) / 8 * 1.5f;
+        d.ed.mouseMove(ax + ox * std::cos(t) - oy * std::sin(t), ay + ox * std::sin(t) + oy * std::cos(t), fd::ModShift, true);
+    }
+    d.ed.mouseUp(ax - oy, ay + ox, 0);
+    d.paint();
+    FCHECK(near(motion(small, "rotation", 0), 90));
+    // beside it lies the other one
+    d.ed.mouseDown(pic.x + 12, pic.y + 12, 0, false, 0);
+    d.ed.mouseUp(pic.x + 12, pic.y + 12, 0);
+    d.paint();
+    FCHECK(d.ed.selectionForTests().count(d.a) == 1 && d.ed.selectionForTests().count(small) == 0);
+}
+
+// Some of the words are chosen on the picture and get a size of their own in the panel; writing goes on after it, and what is
+// written before them moves it along.
+FTEST(filmdraft_one_word_looks_different) {
+    Desk d("fd_hand_looks");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    d.ed.seekForTests(8);
+    d.ed.command("Essential Graphics");
+    d.ed.key('T', 0);
+    d.paint();
+    const auto [mx, my] = d.spot("pgm:draw");
+    d.ed.mouseMove(mx, my, 0, false);
+    d.ed.mouseDown(mx, my, 0, false, 0);
+    d.ed.mouseUp(mx, my, 0);
+    const auto say = [&](const char* s) { for (; *s; ++s) d.ed.character(static_cast<unsigned char>(*s)); };
+    say("One two");
+    FCHECK(d.ed.selectionForTests().size() == 1);
+    if (d.ed.selectionForTests().size() != 1) return;
+    const qd_id clip = *d.ed.selectionForTests().begin();
+    const auto of = [&](const char* key) { return qd::Json::parse(qd_clip_generator_json(p, d.seq, clip)).value().at("nodes").asArray()[0].at("params").at(key); };
+    for (int i = 0; i < 3; ++i) d.ed.key(fd::KeyLeft, fd::ModShift);
+    d.paint();
+    const double before = of("size").at("value").asNumber();
+    const auto shown = [&] {  // the panel is rolled until the row is in it
+        const auto panel = d.group("essential_graphics");
+        for (int i = 0; i < 30; ++i) {
+            const auto [sx, sy] = d.spot("gl:size");
+            if (sy < panel.bottom() - 20) break;
+            d.ed.wheel(panel.x + panel.w / 2, panel.y + panel.h / 2, -1, 0);
+            d.paint();
+        }
+        return d.spot("gl:size");
+    };
+    const auto [x, y] = shown();
+    d.drag(x, y, x + 60, y);
+    d.paint();
+    FCHECK(near(of("size").at("value").asNumber(), before));
+    const std::string looks = of("looks").asString();
+    FCHECK(looks.find("\"from\":4") != std::string::npos && looks.find("\"to\":7") != std::string::npos && looks.find("\"size\"") != std::string::npos);
+    d.ed.key(fd::KeyHome, 0);
+    say("A ");
+    FCHECK(of("text").asString() == "A One two" && of("looks").asString().find("\"from\":6") != std::string::npos);
+    d.ed.key(fd::KeyEscape, 0);
+    d.paint();
+    // set for the whole text it is the same everywhere again
+    const auto [x2, y2] = shown();
+    d.drag(x2, y2, x2 + 30, y2);
+    FCHECK(of("looks").asString().empty() && of("size").at("value").asNumber() > before);
+}
+

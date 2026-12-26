@@ -349,13 +349,15 @@ void Editor::openClipDialog(const std::string& kind) {
     } else if (kind == "paste-attrs") {
         if (sel.empty() || !m_attrClip.filled) return;
         d.w = 380;
-        d.h = 330;
+        d.h = std::min(m_h - 60, 46 + 8 + float(attrRows(true).size()) * kAttrRow + 82);
+        m_attrScroll = 0;
         // Everything the clipboard carries is pasted unless it is unticked: that is what Paste Attributes is for.
         for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects", "times"}) d.flag[k] = true;
     } else if (kind == "remove-attrs") {
         if (sel.empty()) return;
         d.w = 380;
-        d.h = 330;
+        d.h = std::min(m_h - 60, 46 + 8 + float(attrRows(false).size()) * kAttrRow + 46);
+        m_attrScroll = 0;
         for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) d.flag[k] = false;
     } else if (kind == "proxies") {
         std::vector<std::string> paths;
@@ -410,6 +412,68 @@ void Editor::openClipDialog(const std::string& kind) {
     }
     m_dialog = d;
     m_host.invalidate();
+}
+
+// What Paste Attributes and Remove Attributes list: what every clip has, and each effect by its name - of the clip that was
+// copied, or of all that are chosen.
+std::vector<Editor::AttrRow> Editor::attrRows(bool pastes) const {
+    std::vector<Json> from;
+    if (pastes) from.push_back(m_attrClip.attrs);
+    else
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) from.push_back(clipState(c.id));
+    bool picture = false, sound = false;
+    std::vector<AttrRow> seen, heard;
+    for (const Json& one : from)
+        for (const bool ofSound : {false, true}) {
+            const Json& list = one.at(ofSound ? "audioEffects" : "effects");
+            if (list.isArray())
+                for (const Json& e : list.asArray()) {
+                    const std::string type = e.at("type").asString();
+                    const std::string key = pastes ? "fx:" + e.at("id").asString() : "rx:" + type;
+                    auto& rows = ofSound ? heard : seen;
+                    if (std::ranges::none_of(rows, [&](const AttrRow& r) { return r.key == key; }))
+                        rows.push_back({key, e.at("name").asString().empty() ? type : e.at("name").asString(), ofSound ? "audioeffects" : "effects", true});
+                }
+        }
+    const auto isPicture = [this](qd_id id) {
+        const auto c = std::ranges::find(m_clips, id, &ClipView::id);
+        return c != m_clips.end() && c->track < m_tracks.size() && m_tracks[c->track].video;
+    };
+    for (const qd_id id : pastes ? std::set<qd_id>{m_attrClip.clip} : m_selected) (isPicture(id) ? picture : sound) = true;
+    if (!picture && !sound) picture = sound = true;
+    std::vector<AttrRow> rows{{"", "Video Attributes", "", true}, {"motion", "Motion", "", picture}, {"opacity", "Opacity", "", picture}, {"timeremap", "Time Remapping", "", true}, {"effects", "Video Effects", "", !seen.empty()}};
+    rows.insert(rows.end(), seen.begin(), seen.end());
+    rows.push_back({"", "Audio Attributes", "", true});
+    rows.push_back({"volume", "Volume", "", true});
+    rows.push_back({"audioeffects", "Audio Effects", "", !heard.empty()});
+    rows.insert(rows.end(), heard.begin(), heard.end());
+    return rows;
+}
+
+// An effect goes with the row of all of them until it is told apart.
+bool Editor::attrOn(const AttrRow& r) const {
+    const auto on = [&](const std::string& key) { const auto f = m_dialog->flag.find(key); return f != m_dialog->flag.end() && f->second; };
+    return r.of.empty() ? on(r.key) : on(r.of) || on(r.key);
+}
+
+void Editor::setAttr(const AttrRow& r, bool now) {
+    auto& flag = m_dialog->flag;
+    std::vector<AttrRow> kin;
+    for (const AttrRow& o : attrRows(m_dialog->kind == "paste-attrs"))
+        if (!o.of.empty() && o.of == (r.of.empty() ? r.key : r.of)) kin.push_back(o);
+    if (r.of.empty()) {
+        flag[r.key] = now;
+        for (const AttrRow& o : kin) flag[o.key] = false;
+        return;
+    }
+    if (std::exchange(flag[r.of], false))
+        for (const AttrRow& o : kin) flag[o.key] = true;
+    flag[r.key] = now;
+    if (std::ranges::all_of(kin, [&](const AttrRow& o) { return flag[o.key]; })) {
+        flag[r.of] = true;
+        for (const AttrRow& o : kin) flag[o.key] = false;
+    }
 }
 
 void Editor::paintClipDialog(const Rect& card) {
@@ -520,25 +584,37 @@ void Editor::paintClipDialog(const Rect& card) {
              {card.x + 16, card.y + 184, card.w - 32, 14}, 11.5f, C::textFaint);
         text("keyframes where they are talking and its own level where they are not.", {card.x + 16, card.y + 200, card.w - 32, 14},
              11.5f, C::textFaint);
-    } else if (d.kind == "paste-attrs") {
-        dialogFrame(card, "Paste Attributes");
-        text("From " + (m_attrClip.name.empty() ? std::string("the copied clip") : m_attrClip.name),
-             {card.x + 16, card.y + 52, card.w - 32, 14}, 11.5f, C::textMuted);
-        static const std::pair<const char*, const char*> kPRows[] = {{"motion", "Motion"}, {"opacity", "Opacity"},
-            {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
-        for (int i = 0; i < 6; ++i)
-            checkBox(std::string("pa:") + kPRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kPRows[i].first], kPRows[i].second);
-        m_c->fillRect({card.x + 16, card.y + 248, card.w - 32, 1}, T(C::barBorder));
-        checkBox("pa:times", card.x + 16, card.y + 262, d.flag["times"], "Scale Attribute Times");
-    } else if (d.kind == "remove-attrs") {
-        dialogFrame(card, "Remove Attributes");
-        text("Attributes", {card.x + 16, card.y + 56, 200, 13}, 11, C::textFaint, 600);
-        static const std::pair<const char*, const char*> kRows[] = {{"motion", "Motion"}, {"opacity", "Opacity"},
-            {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
-        for (int i = 0; i < 6; ++i)
-            checkBox(std::string("ra:") + kRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kRows[i].first], kRows[i].second);
-        text("Each one goes back to its default on every selected clip.", {card.x + 16, card.y + 250, card.w - 32, 14}, 11.5f,
-             C::textFaint);
+    } else if (d.kind == "paste-attrs" || d.kind == "remove-attrs") {
+        const bool pastes = d.kind == "paste-attrs";
+        const std::string way = pastes ? "pa:" : "ra:";
+        dialogFrame(card, pastes ? "Paste Attributes" : "Remove Attributes");
+        const float foot = pastes ? card.bottom() - 82 : card.bottom() - 46;
+        const Rect list{card.x, card.y + 46, card.w, foot - card.y - 46};
+        const std::vector<AttrRow> rows = attrRows(pastes);
+        m_attrScroll = std::clamp(m_attrScroll, 0.f, std::max(0.f, float(rows.size()) * kAttrRow + 8 - list.h));
+        m_c->pushClip(list);
+        float y = list.y + 8 - m_attrScroll;
+        for (const AttrRow& r : rows) {
+            if (y > list.y - kAttrRow && y < list.bottom()) {
+                if (r.key.empty()) text(r.label, {card.x + 16, y + 2, 240, 14}, 11.5f, C::textMuted, 600);
+                else {
+                    bool on = attrOn(r);
+                    checkBox(way + r.key, card.x + (r.of.empty() ? 16.f : 40.f), y, on, r.label, r.here, [this, r](bool now) { setAttr(r, now); });
+                }
+            }
+            y += kAttrRow;
+        }
+        m_c->popClip();
+        if (float(rows.size()) * kAttrRow + 8 > list.h) {
+            const float whole = float(rows.size()) * kAttrRow + 8, tall = std::max(24.f, list.h * list.h / whole);
+            m_c->fillRoundRect({card.right() - 8, list.y + (list.h - tall) * m_attrScroll / std::max(1.f, whole - list.h), 4, tall}, 2, T(C::controlRaised));
+            hit(list, "dlg:attrs").wheel = [this](float notches, unsigned) { m_attrScroll -= notches * 40; };
+            std::rotate(m_nextHits.begin(), m_nextHits.end() - 1, m_nextHits.end());  // under its boxes
+        }
+        if (pastes) {
+            m_c->fillRect({card.x + 16, foot, card.w - 32, 1}, T(C::barBorder));
+            checkBox("pa:times", card.x + 16, foot + 12, d.flag["times"], "Scale Attribute Times");
+        }
     } else if (d.kind == "proxies") {
         dialogFrame(card, "Create Proxies");
         // the engine's proxy presets, grouped by codec (FORMAT) - qd_proxy_presets_json
@@ -672,15 +748,24 @@ bool Editor::acceptClipDialog() {
         for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
                                 {"timeremap", 8}, {"volume", 16}, {"audioeffects", 32}})
             if (d.flag.count(key) && d.flag.at(key)) what |= bit;
-        if (what == 0) {
+        std::vector<qd_id> single;  // effects taken without the others
+        for (const AttrRow& r : attrRows(true))
+            if (!r.of.empty() && !(d.flag.count(r.of) && d.flag.at(r.of)) && d.flag.count(r.key) && d.flag.at(r.key)) single.push_back(std::strtoull(r.key.c_str() + 3, nullptr, 10));
+        if (what == 0 && single.empty()) {
             ok = false;
             why = "Choose at least one attribute to paste.";
         } else if (!m_attrClip.filled || m_attrClip.sequence != m_seq) {
             ok = false;
             why = "Copy a clip in this sequence first.";
         } else {
-            if (d.flag.at("times")) what |= 64;
-            ok = qd_clips_paste_attributes(m_project, m_seq, m_attrClip.clip, sel.data(), int(sel.size()), what) == 1;
+            const unsigned times = d.flag.at("times") ? 64 : 0;
+            const Step step(*this);
+            if (what) ok = qd_clips_paste_attributes(m_project, m_seq, m_attrClip.clip, sel.data(), int(sel.size()), what | times) == 1;
+            for (const qd_id fx : single) {
+                if (!ok) break;
+                const std::string look = qd_clip_look_json(m_project, m_seq, m_attrClip.clip, fx, 4 | 32);
+                ok = !look.empty() && qd_clips_apply_look(m_project, m_seq, look.c_str(), sel.data(), int(sel.size()), 4 | 32 | times) == 1;
+            }
             if (!ok) why = lastError();
         }
     } else if (d.kind == "remove-attrs") {
@@ -688,11 +773,22 @@ bool Editor::acceptClipDialog() {
         for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
                                 {"timeremap", 8}, {"volume", 16}, {"audioeffects", 32}})
             if (d.flag.count(key) && d.flag.at(key)) what |= bit;
-        if (what == 0) {
+        std::set<std::string> kinds;  // effects taken off without the others
+        for (const AttrRow& r : attrRows(false))
+            if (!r.of.empty() && !(d.flag.count(r.of) && d.flag.at(r.of)) && d.flag.count(r.key) && d.flag.at(r.key)) kinds.insert(r.key.substr(3));
+        if (what == 0 && kinds.empty()) {
             ok = false;
             why = "Choose at least one attribute to remove.";
         } else {
-            ok = qd_clips_remove_attributes(m_project, m_seq, sel.data(), int(sel.size()), what) == 1;
+            const Step step(*this);
+            if (what) ok = qd_clips_remove_attributes(m_project, m_seq, sel.data(), int(sel.size()), what) == 1;
+            for (const qd_id clip : sel) {
+                const Json now = clipState(clip);
+                for (const char* list : {"effects", "audioEffects"})
+                    if (ok && !kinds.empty() && now.at(list).isArray())
+                        for (const Json& e : now.at(list).asArray())
+                            if (kinds.count(e.at("type").asString())) ok = ok && qd_clip_effect_edit(m_project, m_seq, clip, std::strtoull(e.at("id").asString().c_str(), nullptr, 10), "remove", 0) == 1;
+            }
             if (!ok) why = lastError();
         }
     } else if (d.kind == "sync") {

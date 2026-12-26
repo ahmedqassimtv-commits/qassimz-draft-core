@@ -248,6 +248,11 @@ void Editor::pickedForMask(const std::string& what, float x, float y) {
     maskColour(what, r, g, b);
 }
 
+std::array<double, 6> Editor::placeOnPicture(const Json& info) const {
+    const Place p = placeOf(info, m_picture, m_seqW, m_seqH);
+    return {p.a, p.b, p.c, p.d, p.e, p.f};
+}
+
 bool Editor::clipPoint(float x, float y, double& px, double& py) const {
     if (!m_clipInfo.isObject() || m_picture.w < 1) return false;
     const V at = placeOf(m_clipInfo, m_picture, m_seqW, m_seqH).from({x, y});

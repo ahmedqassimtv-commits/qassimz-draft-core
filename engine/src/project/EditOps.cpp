@@ -1275,7 +1275,10 @@ Result<void> Editor::applyLook(Sequence& seq, const Json& src, const std::vector
                 to.pan = from.pan;
             }
             if (what & AttrAudioEffects)
-                for (auto& fx : from.audioEffects) to.audioEffects.push_back(fx);
+                for (auto& fx : from.audioEffects) {
+                    fx->setId(generateId());
+                    to.audioEffects.push_back(fx);
+                }
         }
         return checkTimeline(seq, m_project->media);
     });

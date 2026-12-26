@@ -1099,12 +1099,14 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
 
 void AppShell::setCursor(fd::Cursor c) {
     if (c == fd::Cursor::Number && setEditPointer(pointer::Edit::Number)) return;
+    if (c == fd::Cursor::Rotate && setEditPointer(pointer::Edit::Rotate)) return;
     const wchar_t* id = IDC_ARROW;
     switch (c) {
     case fd::Cursor::Hand: id = IDC_HAND; break;
     case fd::Cursor::Number:
     case fd::Cursor::SizeWE: id = IDC_SIZEWE; break;
     case fd::Cursor::SizeNS: id = IDC_SIZENS; break;
+    case fd::Cursor::Rotate:
     case fd::Cursor::Move: id = IDC_SIZEALL; break;
     case fd::Cursor::IBeam: id = IDC_IBEAM; break;
     case fd::Cursor::Cross:

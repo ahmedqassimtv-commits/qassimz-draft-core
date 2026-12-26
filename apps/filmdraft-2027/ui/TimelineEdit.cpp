@@ -201,6 +201,11 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         }
         return;
     }
+    if (const auto key = (m.mods & ModAlt) ? std::nullopt : keyLineAt(m)) {
+        if (!dbl) pressKeyLine(m, *key);
+        return;
+    }
+    m_chosenKeys.clear();
     if (const auto fast = speedAt(m); fast && (fast->joint >= 0 || !(m.mods & ModAlt))) {
         if (!dbl) pressSpeed(m, *fast);
         return;
@@ -730,6 +735,12 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         tip.x = std::min(tip.x, m_tlArea.right() - tip.w - 4);
         m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
         text(s, tip, 11, rgb(0xF2F2F2), 600, 1, true);
+    }
+    if (!m_keyLineNow.empty()) {
+        Rect tip{m_mouse.x + 14, m_mouse.y - 28, measure(m_keyLineNow, 11, 600, true) + 16, 20};
+        tip.x = std::min(tip.x, m_tlArea.right() - tip.w - 4);
+        m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
+        ownText(m_keyLineNow, tip, 11, rgb(0xF2F2F2), 600, 1, true);
     }
     if (m_speedNow) {
         const std::string s = speedSaid();

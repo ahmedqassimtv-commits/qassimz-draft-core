@@ -441,6 +441,11 @@ QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect
 /* Where the letters of a text lie in the frame at `time` (the sequence's), as {left, top, right, bottom} in the sequence's
  * pixels: what aligning a title needs. 1, or 0 when the effect draws no such thing or has nothing written in it. */
 QD_API int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double box[4]);
+/* Where the letters of a text stand in the frame at `time`: how many places there are - one for each code point ('\n' counted,
+ * '\r' not) and one for its end -, the first `room` of them written to `out`, eight numbers each: the side of the letter reading
+ * comes to first (x and y of its top, then of its bottom) and the other side the same. 0: nothing is written there. */
+QD_API int qd_effect_letters(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double* out, int room);
+/* "text" changed: the kerning between the letters that stay, and the look of single words, go along with them. */
 QD_API int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value);
 
 /* ---- real-time playback (program monitor). Video renders ahead on its own thread; audio is mixed

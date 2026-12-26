@@ -2006,6 +2006,26 @@ int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double tim
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_effect_letters(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double* out, int room) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || (!out && room > 0)) return 0;
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    Node* fx = clipNode(*c, effect);
+    if (!fx) return fail("effect not found");
+    RenderContext ctx;
+    ctx.time = secs(time) - c->start;
+    ctx.rate = s->frameRate;
+    ctx.width = s->width;
+    ctx.height = s->height;
+    const auto spots = fx->letterSpots(c->generator && c->generator->find(effect) ? c->generator->contextOf(effect, ctx) : ctx);
+    if (spots.empty()) return fail("nothing is written in it");
+    for (std::size_t i = 0; i < spots.size() && int(i) < room; ++i) std::copy(spots[i].begin(), spots[i].end(), out + i * 8);
+    return int(spots.size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value) {
     try {
     auto s = seqOf(p, seq);
@@ -2018,7 +2038,13 @@ int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, con
     const Param* prm = fx->findParam(key);
     if (!prm || prm->type != Param::Type::String) return fail("effect has no text parameter '" + key + "'");
     auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
-        if (Node* e = clipNode(cl, effect)) e->setString(key, val);
+        Node* e = clipNode(cl, effect);
+        if (!e) return;
+        if (key == "text" && e->findParam("kerning")) {
+            if (const std::string was = e->getString("kerning"); !was.empty()) e->setString("kerning", text::kernMoved(was, e->getString("text"), val));
+            if (const std::string was = e->getString("looks"); !was.empty()) e->setString("looks", text::looksMoved(was, e->getString("text"), val));
+        }
+        e->setString(key, val);
     });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }

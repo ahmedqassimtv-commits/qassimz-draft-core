@@ -14,6 +14,7 @@
 #include "qd/project/Project.h"
 #include "qd/project/Search.h"
 #include "qd/render/Renderer.h"
+#include "qd/text/Spans.h"
 #include "qd/text/Text.h"
 #include "test_must.h"
 #include "../apps/filmdraft-2027/ui/SpeedRamp.h"
@@ -338,4 +339,78 @@ CGTEST(the_transform_effect_smears_a_move_and_mirrors_its_edges) {
     t->setFloat("shutter", 180);  // half a frame: ten pixels round the middle
     const Color edge = at(32), off = at(20);
     CGCHECK(edge.r > 0.3f && edge.g > 0.3f && edge.a > 0.99f && off.r > 0.99f);
+}
+
+// Kerning belongs to a pair of letters: it moves what follows, the caret's places tell where every letter stands, in either
+// direction of reading, and it stays with its letters when the text changes.
+CGTEST(text_kerning_is_between_two_letters) {
+    text::TextStyle st;
+    st.text = "AVA\nBo ";
+    st.family = "Noto Sans";
+    st.size = 100;
+    st.align = text::Align::Left;
+    const auto plain = text::layout(st);
+    CGCHECK(plain.ok());
+    if (!plain) return;
+    CGCHECK(plain.value().spots.size() == 8);  // seven letters, the line break among them, and the end
+    st.kern = {{0, -200.0f}};
+    const auto tight = text::layout(st);
+    CGCHECK(tight.ok() && std::fabs(plain.value().spots[1].first[0].x - tight.value().spots[1].first[0].x - 20) < 0.01f);
+    CGCHECK(tight.ok() && std::fabs(plain.value().spots[2].first[0].x - tight.value().spots[2].first[0].x - 20) < 0.01f);
+    CGCHECK(tight.ok() && std::fabs(plain.value().spots[4].first[0].x - tight.value().spots[4].first[0].x) < 0.01f);  // the other line
+    const auto& s = plain.value().spots;
+    CGCHECK(s[4].first[0].y > s[0].first[0].y && s[4].first[0].x < 1 && s[7].first[0].x > s[6].first[0].x);  // the space at the end has its room
+    CGCHECK(s[3].first[0].x >= s[2].second[0].x - 0.01f);  // the break stands where its line ends
+    text::TextStyle ar;
+    ar.text = "دار";
+    ar.size = 100;
+    ar.kern = {{0, 300.0f}};
+    const auto right = text::layout(ar);
+    ar.kern.clear();
+    const auto rest = text::layout(ar);
+    CGCHECK(right.ok() && rest.ok() && right.value().spots.size() == 4);
+    if (right && rest) {
+        const auto &a = right.value().spots, &b = rest.value().spots;
+        CGCHECK(a[0].first[0].x > a[1].first[0].x && a[2].first[0].x > a[3].first[0].x);
+        CGCHECK(std::fabs((a[0].first[0].x - a[1].first[0].x) - (b[0].first[0].x - b[1].first[0].x) - 30) < 0.01f);
+    }
+    CGCHECK(text::kernMoved("0:-40;3:25", "AVon", "AVXon") == "0:-40;4:25");
+    CGCHECK(text::kernMoved("0:-40;2:25", "AVon", "on") == "0:25");
+    CGCHECK(text::kernText(text::kernFrom("2:-12.5;7:30")) == "2:-12.5;7:30");
+}
+
+// Words inside a text that look different: larger ones make room above their line, another colour stays with its letters, and
+// the setting is kept, told apart and taken back.
+CGTEST(text_has_words_of_another_look) {
+    text::TextStyle st;
+    st.text = "one two";
+    st.family = "Noto Sans";
+    st.size = 60;
+    const auto plain = text::layout(st);
+    st.spans = {{4, 7, {}, 0, -1, 2.0f, 0, Color(1, 0, 0, 1)}};
+    const auto mixed = text::layout(st);
+    CGCHECK(plain.ok() && mixed.ok());
+    if (!plain || !mixed) return;
+    const auto wide = [](const text::Layout& l, size_t i) { return l.spots[i].second[0].x - l.spots[i].first[0].x; };
+    CGCHECK(std::fabs(wide(mixed.value(), 4) - 2 * wide(plain.value(), 4)) < 0.1f && std::fabs(wide(mixed.value(), 0) - wide(plain.value(), 0)) < 0.1f);
+    CGCHECK(mixed.value().height > plain.value().height * 1.8f);
+    const auto drawn = text::render(st);
+    CGCHECK(drawn.ok());
+    if (drawn) {
+        size_t red = 0, white = 0;
+        const Image& im = drawn.value();
+        for (size_t i = 0; i < size_t(im.width()) * size_t(im.height()); ++i) {
+            const float* px = im.data() + i * 4;
+            if (px[3] < 0.99f) continue;
+            red += px[0] > 0.99f && px[1] < 0.01f, white += px[1] > 0.99f;
+        }
+        CGCHECK(red > white && white > 100);
+    }
+    const std::string one = text::lookSet("", 2, 6, "size", Json(80.0));
+    const std::string two = text::lookSet(one, 4, 9, "weight", Json(4.0));
+    CGCHECK(text::looksFrom(two).size() == 3 && text::lookAt(two, 5, "size").asNumber() == 80 && text::lookAt(two, 5, "weight").asNumber() == 4 && text::lookAt(two, 7, "size").isNull());
+    CGCHECK(text::lookSet(text::lookSet(two, 0, 99, "size", Json()), 0, 99, "weight", Json()).empty());
+    CGCHECK(text::looksFrom(text::looksMoved(one, "ab1234cd", "Xab1234cd"))[0].from == 3);
+    CGCHECK(text::looksFrom(text::looksMoved(one, "ab1234cd", "ab12345cd"))[0].to == 7);  // written at its end: like it
+    CGCHECK(text::looksMoved(one, "ab1234cd", "abcd").empty());
 }

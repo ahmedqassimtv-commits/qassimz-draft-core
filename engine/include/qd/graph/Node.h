@@ -94,6 +94,10 @@ public:
     // when it fills the frame or does not know. It lets a title be aligned by its letters.
     virtual std::optional<std::array<float, 4>> drawnBox(const RenderContext& /*ctx*/) { return std::nullopt; }
 
+    // Where the letters it writes stand in the frame: for each code point ('\n' counted, '\r' not) and for the end of the text,
+    // {the side reading comes to first: x, y of its top and of its bottom; the other side: the same}. Empty: it writes none.
+    virtual std::vector<std::array<float, 8>> letterSpots(const RenderContext& /*ctx*/) { return {}; }
+
     // Optional GPU implementation. Nodes without one run on the CPU and the renderer
     // moves the image between GPU and CPU automatically (results are identical).
     virtual bool supportsGpu() const { return false; }

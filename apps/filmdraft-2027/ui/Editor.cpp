@@ -1679,6 +1679,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
     if (cmd == "Copy") return idle && (!m_selected.empty() || pickedTransition());
+    if (cmd == "Paste" && m_focus == "effect_controls" && !m_keyCopies.empty()) return idle && m_effectClip != 0;
     if (cmd == "Paste" && !m_mixKept.type.empty() && m_clipboard.empty()) return idle && m_seq != 0;
     if (cmd == "Paste" || cmd == "Paste Insert") return idle && m_seq != 0 && !m_clipboard.empty();
     if (cmd == "Group") return idle && m_selected.size() >= 2;
@@ -1786,6 +1787,7 @@ bool Editor::openPanelById(const std::string& id) {
 
 void Editor::command(const std::string& cmd) {
     if (cmd.empty()) return;
+    endWords();
     const Step oneStep(*this);
     if (viewCommand(cmd)) return;
     if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }
@@ -1936,8 +1938,19 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
     if (cmd == "Clear" && removeTransition()) return;
+    if (cmd == "Clear" && (m_focus == "timeline" || m_focus == "effect_controls") && !m_chosenKeys.empty() && deleteKeyframe()) return;
     if (cmd == "Clear") { if (!deleteSpeedKey() && !deletePoints()) removeSelected(false); return; }
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
+    if (m_focus == "effect_controls" && m_effectClip) {  // the keyframes that are chosen there
+        if (cmd == "Select All" && !m_keySpots.empty()) return chooseAllKeys();
+        if ((cmd == "Copy" || cmd == "Cut") && !m_chosenKeys.empty()) {
+            copyKeys();
+            if (cmd == "Cut") (void)deleteKeyframe();
+            return;
+        }
+        if (cmd == "Paste" && !m_keyCopies.empty())
+            if (const auto c = std::ranges::find(m_clips, m_effectClip, &ClipView::id); c != m_clips.end()) return pasteKeys(c->id, std::clamp(m_position - c->start, 0.0, c->duration));
+    }
     if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
     if (cmd == "Deselect All") { m_selected.clear(); refresh(); return; }
     if (cmd == "Unlink") {  // one command both ways: what is linked comes apart, what is not is joined
@@ -1948,7 +1961,7 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Copy" && m_selected.empty() && copyTransition()) return;
-    if (cmd == "Copy") { m_mixKept = {}; copyAttributes(); copyClips(); return; }
+    if (cmd == "Copy") { m_mixKept = {}; m_keyCopies.clear(); copyAttributes(); copyClips(); return; }
     if (cmd == "Cut") { copyAttributes(); cutClips(); return; }
     if (cmd == "Paste") { if (!pasteTransition()) pasteClips(false); return; }
     if (cmd == "Paste Insert") { pasteClips(true); return; }
@@ -2182,6 +2195,7 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
         }
         if (dbl && it->dbl) fn = it->dbl;
         else if (it->down) fn = it->down;
+        if (fn && m_writing && it->id != "pgm:words" && !it->id.starts_with("gl:") && !m_dialog) endWords();
         // Only what answers is pressed, and only when it is a control: a container is a place to work in.
         if (fn) m_pressed = it->container ? std::string() : it->id;
     }
@@ -2195,7 +2209,7 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
         m_handlesMirrored = was;
     }
     // A click anywhere but the field being typed in ends the typing.
-    if (!editing.empty() && m_editId == editing && m_pressed != editing) {
+    if (!editing.empty() && m_editId == editing && m_pressed != editing && !(m_writing && editing == "pgm:words")) {
         if (m_typing && m_typing->id == editing) commitTyping();
         m_editId.clear();
         m_editText = nullptr;
@@ -2225,6 +2239,8 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
         m_host.setCursor(mix->part ? Cursor::SizeWE : Cursor::Arrow);
     } else if (over == "tl:clips" && fadeAt(m_mouse)) {
         m_host.setCursor(Cursor::SizeWE);
+    } else if (const auto key = over == "tl:clips" ? keyLineAt(m_mouse) : std::nullopt; key && (key->point >= 0 || (key->onLine && m_tool != "pen"))) {
+        m_host.setCursor(key->point >= 0 ? Cursor::Move : Cursor::SizeNS);
     } else if (const auto fast = over == "tl:clips" ? speedAt(m_mouse) : std::nullopt; fast && (fast->joint >= 0 || m_tool != "pen")) {
         m_host.setCursor(fast->joint >= 0 ? Cursor::SizeWE : Cursor::SizeNS);
     } else if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
@@ -2382,11 +2398,12 @@ bool Editor::key(int vk, unsigned mods) {
         return true;
     }
     if (!m_pick.empty() && vk == KeyEscape) { m_pick.clear(); m_host.invalidate(); return true; }
+    if (wordsKey(vk, mods)) return true;
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
     if (m_fullScreen && vk == KeyEscape) { command("Toggle Full Screen"); return true; }
     if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
     if (!m_drawPath.empty() && (vk == KeyEscape || vk == KeyEnter)) {
-        vk == KeyEnter ? finishPath() : m_drawPath.clear();
+        finishPath();
         m_host.invalidate();
         return true;
     }
@@ -2405,6 +2422,7 @@ void Editor::animatingFor(float ms) {
 }
 
 void Editor::tick() {
+    if (!m_drawPath.empty() && !m_drag && !drawsOnPicture()) finishPath();  // another tool was taken: what the pen drew is done
     colourTick();
     {
         std::lock_guard lk(m_devices->m);

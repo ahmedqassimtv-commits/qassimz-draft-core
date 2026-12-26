@@ -37,6 +37,7 @@ bool Editor::canRamp(const ClipView& c) const {
 
 bool Editor::hasSpeedLine(const ClipView& c) const {
     if (!canRamp(c) || m_tracks[c.track].h < S::trackHeight) return false;
+    if (m_keyLines.count(c.id)) return false;
     const auto said = m_speedShown.find(c.id);
     return said == m_speedShown.end() ? c.remapped : said->second;
 }

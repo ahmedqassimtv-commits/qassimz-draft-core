@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "Editor.h"
 #include "Style.h"
 #include "qassimz/draft.h"
+#include "qd/text/Spans.h"
 
 namespace fd {
 using namespace draftui;
@@ -150,10 +152,8 @@ void Editor::addLayer(const std::string& kind) {
 bool Editor::drawsOnPicture() const { return m_tool == "type" || m_tool == "type-vertical" || m_tool == "pen" || m_tool.starts_with("shape-"); }
 
 void Editor::paintDrawTools(const Rect& seen) {
-    if (!drawsOnPicture() || !m_seq || m_picture.w < 40 || m_exporting) {
-        m_drawPath.clear();
-        return;
-    }
+    if (!m_seq) m_drawPath.clear();
+    if (!drawsOnPicture() || !m_seq || m_picture.w < 40 || m_exporting) return;
     const float k = m_picture.w / float(std::max(1, m_seqW));
     const auto toFrame = [this, k](float x, float y) { return std::array<double, 2>{(x - m_picture.x) / k, (y - m_picture.y) / k}; };
     const auto toScreen = [this, k](double x, double y) { return Canvas::Point{m_picture.x + float(x) * k, m_picture.y + float(y) * k}; };
@@ -210,6 +210,7 @@ void Editor::paintDrawTools(const Rect& seen) {
             const bool words = m_tool.starts_with("type");
             const std::string kind = m_tool == "type" ? "Text" : m_tool == "type-vertical" ? "Vertical Text" : m_tool == "shape-ellipse" ? "Ellipse" : m_tool == "shape-polygon" ? "Polygon" : "Rectangle";
             Json made = newLayer(kind);
+            if (words) made["params"]["text"] = "";  // it is written there, from its first letter
             if (pressed) made["params"]["position"] = resting(pairOf(p[0], p[1]));
             else {
                 made["params"]["position"] = resting(pairOf((p[0] + q[0]) / 2, (p[1] + q[1]) / 2));
@@ -218,7 +219,11 @@ void Editor::paintDrawTools(const Rect& seen) {
             }
             const qd_id clip = putLayer(made, kind);
             m_tool = "select";
-            if (words && clip && layersOf(clip).size() == 1) openTitleTool(clip);
+            if (!words || !clip) return;
+            m_layerInHand = true;
+            const bool alone = layersOf(clip).size() == 1;
+            beginWords(clip, m_layer, true);
+            if (m_writing) m_writing->alone = alone;
         }, Cursor::Cross);
     };
     if (!m_drawBox) return;
@@ -234,7 +239,7 @@ void Editor::paintDrawTools(const Rect& seen) {
 
 // What the pen drew becomes a shape, its outline kept from its middle.
 void Editor::finishPath() {
-    if (m_drawPath.size() < 3) return;
+    if (m_drawPath.size() < 3) return m_drawPath.clear();
     double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
     for (const auto& p : m_drawPath) x0 = std::min(x0, p[0]), y0 = std::min(y0, p[1]), x1 = std::max(x1, p[0]), y1 = std::max(y1, p[1]);
     const double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -261,17 +266,17 @@ qd_id Editor::putLayer(const Json& made, const std::string& kind) {
             if (auto layers = layersOf(c->id); !layers.empty()) {
                 layers.push_back(made);
                 m_layer = std::strtoull(made.at("id").asString().c_str(), nullptr, 10);
+    m_layerInHand = true;
                 setLayers(c->id, layers);
                 return c->id;
             }
     qd_id track = 0;
     const double length = std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
-    for (std::size_t i = m_tracks.size(); i-- > 0;) {
-        if (!m_tracks[i].video || m_tracks[i].locked) continue;
-        if (std::ranges::none_of(m_clips, [&](const ClipView& c) { return c.track == i && c.start < m_position + length && c.start + c.duration > m_position; })) {
-            track = m_tracks[i].id;
-            break;
-        }
+    for (std::size_t i = 0; i < m_tracks.size(); ++i) {  // the first free one over all that is seen there
+        if (!m_tracks[i].video) continue;
+        const bool taken = std::ranges::any_of(m_clips, [&](const ClipView& c) { return c.track == i && c.start < m_position + length && c.start + c.duration > m_position; });
+        if (taken) track = 0;
+        else if (!track && !m_tracks[i].locked) track = m_tracks[i].id;
     }
     const Step step(*this);
     if (!track) track = addTrack(m_seq, true);
@@ -283,6 +288,7 @@ qd_id Editor::putLayer(const Json& made, const std::string& kind) {
     const qd_id clip = track ? qd_clip_add_generator(m_project, m_seq, track, g.dump(0).c_str(), m_position, length, kind.c_str()) : 0;
     if (!clip) return m_host.ask("Graphics", std::string("The layer was not added:\n") + qd_last_error(), 1), qd_id(0);
     m_layer = std::strtoull(made.at("id").asString().c_str(), nullptr, 10);
+    m_layerInHand = true;
     m_selected = {clip};
     edited();
     return clip;
@@ -300,7 +306,7 @@ void Editor::selectGraphic(const std::string& which) {
         if (layers.empty()) return;
         const int n = int(layers.size()), at = std::max(0, layerAt(layers));
         const Json& id = layers[std::size_t((at + (which == "up" ? 1 : n - 1)) % n)].at("id");
-        m_layer = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : id.asU64(0);
+        m_layer = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : id.asU64(0), m_layerInHand = true;
         return;
     }
     std::vector<const ClipView*> all;
@@ -527,7 +533,7 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
         ownText(name, {line.x + 56, line.y + 6, line.w - 66, 14}, 12, on ? C::textStrong : C::textOff);
         auto& h = hit(line, id, Cursor::Hand);
         h.down = [this, lid, i, clip, layers, listTop, count = layers.size()](const Mouse& m) {
-            m_layer = lid;
+            m_layer = lid, m_layerInHand = true;
             const float y0 = m.y;
             startDrag([](const Mouse&) {}, [this, clip, layers, listTop, i, count, y0](const Mouse& mm) {
                 if (std::fabs(mm.y - y0) < 10) return;
@@ -542,7 +548,7 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
             }, Cursor::Hand);
         };
         h.right = [this, clip, layers, i, lid](const Mouse& m) {
-            m_layer = lid;
+            m_layer = lid, m_layerInHand = true;
             std::vector<MenuItem> items{rowNamed("Duplicate", "copy"), rowNamed("Delete", "gone"), rowNamed("Bring Forward", "up"), rowNamed("Send Backward", "down"), rowNamed("Rename…", "name")};
             items[1].enabled = layers.size() > 1;
             items[2].enabled = i + 1 < layers.size();
@@ -581,11 +587,29 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
     if (!node) return y;
     const Json& nd = *node;
     const qd_id nid = m_layer;
+    // While words are written on the picture and some of them are chosen, what can be theirs alone is shown and set for them.
+    const auto part = chosenLetters(nid);
+    const std::string looks = paramOf(nd, "looks") ? paramOf(nd, "looks")->at("value").asString() : "";
+    const auto own = [](std::string_view key) { return key == "size" || key == "weight" || key == "italic" || key == "baseline" || key == "fill" || key == "font"; };
+    const auto theirs = [&](const char* key) { return part && own(key) ? qd::text::lookAt(looks, part->first, key) : Json(); };
+    // True when that was all: the chosen words have it now. Else the whole text gets it, and no word keeps another.
+    const auto toWords = [this, clip, nid, part, looks, own](const char* key, const Json& value) {
+        if (!own(key) || (!part && looks.empty())) return false;
+        const std::string now = part ? qd::text::lookSet(looks, part->first, part->second, key, value) : qd::text::lookSet(looks, 0, std::numeric_limits<std::size_t>::max() / 2, key, Json());
+        if (now != looks) qd_effect_set_string(m_project, m_seq, clip, nid, "looks", now.c_str());
+        if (part) heldChanged();
+        return part.has_value();
+    };
     const auto num = [&](const char* key, double rest = 0) {
+        if (const Json t = theirs(key); t.isNumber()) return t.asNumber();
         const Json* p = paramOf(nd, key);
         return p && p->at("value").isNumber() ? p->at("value").asNumber() : rest;
     };
-    const auto put = [this, clip, nid](const char* key, std::vector<double> v) {
+    const auto put = [this, clip, nid, toWords](const char* key, std::vector<double> v) {
+        Json value = Json::array();
+        for (const double x : v) value.push(x);
+        const Step one(*this);
+        if (toWords(key, v.size() == 1 ? Json(v[0]) : value)) return;
         qd_effect_set(m_project, m_seq, clip, nid, key, v.data(), int(v.size()), -1);
         m_dirty = true;
         reloadClip();
@@ -613,7 +637,7 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
         std::vector<std::string> options;
         for (const Json& c : p->at("choices").asArray()) options.push_back(c.asString());
         name(what);
-        int now = int(p->at("value").asNumber());
+        int now = int(num(key));
         choiceField(std::string("gl:") + key, {vx, y - 12, right - vx, 24}, options, now, [this, put, key](int i) {
             put(key, {double(i)});
             edited();
@@ -623,7 +647,8 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
     const auto swatch = [&](const char* key, float x) {
         const Json* p = paramOf(nd, key);
         if (!p || !p->at("value").isArray() || p->at("value").size() < 4) return;
-        const auto& v = p->at("value").asArray();
+        const Json other = theirs(key);
+        const auto& v = (other.isArray() && other.size() > 3 ? other : p->at("value")).asArray();
         const std::array<double, 3> seen{codeOf(v[0].asNumber()), codeOf(v[1].asNumber()), codeOf(v[2].asNumber())};
         const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(seen[i], 0.0, 1.0) * 255)); };
         const std::string id = std::string("gl:colour:") + key;
@@ -720,8 +745,11 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
             });
         });
         name("Font");
-        field("gl:font", font, [this, clip, nid, font](const Rect&) {
-            openFontList(font, [this, clip, nid](const std::string& f) {
+        const std::string face = theirs("font").isString() ? theirs("font").asString() : font;
+        field("gl:font", face, [this, clip, nid, face, toWords](const Rect&) {
+            openFontList(face, [this, clip, nid, toWords](const std::string& f) {
+                const Step one(*this);
+                if (toWords("font", Json(f))) return;
                 qd_effect_set_string(m_project, m_seq, clip, nid, "font", f.c_str());
                 edited();
             });
@@ -758,6 +786,15 @@ float Editor::paintLayers(const Rect& b, float top, qd_id clip) {
         choose("Alignment", "align");
         choose("Vertical Alignment", "valign");
         choose("Direction", "direction");
+        if (kernPlace() && m_writing->layer == nid) {  // between the two letters the caret stands between
+            name("Kerning");
+            numberCell("gl:kerning", vx, y, kernNow(), "", -1000, 10000, 2, [this](double v) { setKern(v); });
+            y += 28;
+        } else {
+            text("Kerning", {left, y - 7, vx - left - 8, 14}, 12, C::textOff);
+            text("0", {vx, y - 7, 40, 14}, 12, C::textOff);
+            y += 28;
+        }
         number("Tracking", "tracking", "", -20, 200, 0.2);
         number("Tab Width", "tab", "", 0, 2000, 1);
         number("Tsume", "tsume", " %", 0, 100, 0.5);

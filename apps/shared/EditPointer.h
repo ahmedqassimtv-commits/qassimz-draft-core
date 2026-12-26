@@ -31,6 +31,7 @@ enum class Edit {
     Pan, Zoom, ZoomOut, Text, Pen,
     Hold, HoldNo,  // something is in the hand: it can be let go here, or it cannot
     Number,        // a number that is pulled to the sides
+    Rotate,        // round the corner of a picture
 };
 
 enum Mods : unsigned { Shift = 1, Ctrl = 2, Alt = 4 };
@@ -150,6 +151,24 @@ inline Shape disc(float x, float y, float radius, std::uint32_t c) {
     for (int i = 0; i < 20; ++i) s.points.push_back({x + radius * std::cos(float(i) * 0.31415927f), y + radius * std::sin(float(i) * 0.31415927f)});
     return s;
 }
+// Three quarters of a ring with an arrow at each end.
+inline std::vector<Shape> ring(std::uint32_t c) {
+    constexpr float x = 16, y = 16, out = 8.6f, in = 6.4f, from = 0.35f, to = 4.36f;
+    Shape s{{}, c};
+    for (int i = 0; i <= 16; ++i) {
+        const float a = from + (to - from) * float(i) / 16;
+        s.points.push_back({x + out * std::cos(a), y + out * std::sin(a)});
+    }
+    for (int i = 16; i >= 0; --i) {
+        const float a = from + (to - from) * float(i) / 16;
+        s.points.push_back({x + in * std::cos(a), y + in * std::sin(a)});
+    }
+    const auto tip = [&](float a, float way) {
+        const float m = (out + in) / 2, px = x + m * std::cos(a), py = y + m * std::sin(a), tx = -std::sin(a) * way, ty = std::cos(a) * way, nx = std::cos(a), ny = std::sin(a);
+        return Shape{{{px + nx * 4, py + ny * 4}, {px + tx * 5, py + ty * 5}, {px - nx * 4, py - ny * 4}}, c};
+    };
+    return {tip(from, -1), tip(to, 1), s};
+}
 inline std::vector<Shape> shapes(Edit e) {
     switch (e) {
     case Edit::TrimIn: return {bracket(16, 1, kCoral), arrow(23, 30, 16, kCoral)};
@@ -197,6 +216,7 @@ inline std::vector<Shape> shapes(Edit e) {
         return {{{{14, 6.4f}, {14.6f, 5.2f}, {15.8f, 4.7f}, {17, 5.2f}, {17.6f, 6.4f}, {17.6f, 13}, {19.2f, 12.6f}, {20.5f, 13.4f}, {21.8f, 13.4f}, {22.8f, 14.8f}, {22.8f, 19.4f}, {21.4f, 23},
                   {21.4f, 25.6f}, {13.8f, 25.6f}, {13.4f, 23.4f}, {10.8f, 19.8f}, {9.6f, 17.2f}, {10.5f, 16}, {12, 16.4f}, {14, 18.4f}}, kWhite},
                 arrow(9.5f, 3, 9, kWhite), arrow(22, 28.5f, 9, kWhite)};
+    case Edit::Rotate: return ring(kWhite);
     case Edit::Insert: return {hand(8, 5, kWhite), box(19, 18, 1.5f, 9, kAmber), arrow(22, 30, 22.5f, kAmber)};
     default: return {};  // the system's own pointer says it
     }
@@ -206,7 +226,7 @@ inline std::vector<Shape> shapes(Edit e) {
 // The pointers of a cutting room are larger than the arrow: the side of the cut they are on is read at a glance.
 inline constexpr float kSize = 1.4f;
 // A hand is not: it lies over what it holds, and a number is small.
-inline float sizeOf(Edit e) { return e == Edit::Number ? 0.8f : e == Edit::Hold || e == Edit::HoldNo ? 1.f : kSize; }
+inline float sizeOf(Edit e) { return e == Edit::Number ? 0.8f : e == Edit::Hold || e == Edit::HoldNo || e == Edit::Rotate ? 1.f : kSize; }
 
 // The picture for an edit at `scale` (1 = 100 %, 45 px). Empty when the system's own pointer already says it.
 inline Picture draw(Edit e, float scale) {

@@ -17,6 +17,7 @@
 #include <hb-ot.h>
 
 #include "qd/core/Log.h"
+#include "qd/text/Spans.h"
 #include "FontLocator.h"
 
 namespace qd::text {
@@ -107,6 +108,12 @@ std::vector<hb_feature_t> featuresFor(const std::vector<Feature>& all, size_t ba
 
 bool isSpace(char32_t c) { return c == U' ' || c == U'\t' || c == 0x3000 || c == 0x00A0; }
 bool joinsArabic(char32_t c) { return (c >= 0x0600 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F) || (c >= 0xFB50 && c <= 0xFEFF); }
+
+// A letter that is written apart from the one after it even inside a word: alef, dal, reh, waw and theirs, and the hamza.
+bool standsApart(char32_t c) {
+    return c == 0x0621 || (c >= 0x0622 && c <= 0x0625) || c == 0x0627 || c == 0x0629 || (c >= 0x062F && c <= 0x0632) || c == 0x0648 || c == 0x0649 || (c >= 0x0671 && c <= 0x0677) ||
+           (c >= 0x0688 && c <= 0x0699) || c == 0x06C0 || (c >= 0x06C3 && c <= 0x06CB) || c == 0x06CD || c == 0x06CF || c == 0x06D2 || c == 0x06D3 || c == 0x06D5;
+}
 
 struct Run { size_t a, b; int level; int font = 0; };
 
@@ -200,6 +207,12 @@ char32_t capital(char32_t c) {
 }
 constexpr float kSmallCapital = 0.76f, kThicker = 0.035f;
 
+// The font of words that look different, where it may be another one than the text's. The lock is held.
+std::string spanPath(const TextStyle& st, const Span& span) {
+    if (span.family.empty() && !span.weight && span.italic < 0) return {};
+    return fonts_os::match(span.family.empty() ? st.family : span.family, std::clamp(span.weight ? span.weight : st.weight, 100, 900), span.italic < 0 ? st.italic : span.italic != 0);
+}
+
 // Letters under one another: each in the middle of its column, the columns from the right to the left.
 Result<Layout> stackedLocked(const TextStyle& st, const std::string& fontPath) {
     auto fr = lib().font(fontPath);
@@ -216,6 +229,10 @@ Result<Layout> stackedLocked(const TextStyle& st, const std::string& fontPath) {
     for (char32_t c : utf8To32(st.text)) {
         if (c == U'\r') continue;
         ++order;
+        {
+            const float x = -float(column) * across, y = float(row) * step, below = c == U'\n' ? y : y + step;
+            L.spots.push_back({{{x - st.size / 2, y}, {x + st.size / 2, y}}, {{x - st.size / 2, below}, {x + st.size / 2, below}}});
+        }
         if (c == U'\n') {
             ++column, row = 0;
             continue;
@@ -239,15 +256,23 @@ Result<Layout> stackedLocked(const TextStyle& st, const std::string& fontPath) {
         g.x = -float(column) * across - hb_font_get_glyph_h_advance(hb, glyph) / 128.0f;
         g.y = ascender + float(row) * step;
         g.order = order - 1;
+        for (size_t k = 0; k < st.spans.size(); ++k)
+            if (size_t(order - 1) >= st.spans[k].from && size_t(order - 1) < st.spans[k].to) g.span = int(k);
         g.font = font;
         L.glyphs.push_back(g);
         most = std::max(most, ++row);
+    }
+    {
+        const float x = -float(column) * across, y = float(row) * step;
+        L.spots.push_back({{{x - st.size / 2, y}, {x + st.size / 2, y}}, {{x - st.size / 2, y}, {x + st.size / 2, y}}});
     }
     L.lines = column + 1;
     L.clusters = order;
     L.width = float(column + 1) * across;
     L.height = float(most) * step;
     for (auto& g : L.glyphs) g.x += L.width - across / 2;
+    for (Spot& at : L.spots)
+        for (Vec2* v : {at.first, at.second}) v[0].x += L.width - across / 2, v[1].x += L.width - across / 2;
     return L;
 }
 
@@ -268,8 +293,32 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
     Layout L;
     L.fontPath = fontPath;
     L.fonts.push_back(fontPath);
+    // The fonts of the words that look different.
+    std::vector<int> spanFont(st.spans.size(), 0);
+    for (size_t i = 0; i < st.spans.size(); ++i) {
+        const std::string own = spanPath(st, st.spans[i]);
+        if (own.empty()) continue;
+        const auto at = std::find(L.fonts.begin(), L.fonts.end(), own);
+        spanFont[i] = int(at - L.fonts.begin());
+        if (at != L.fonts.end()) continue;
+        auto f = lib().font(own);
+        if (!f) {
+            spanFont[i] = 0;
+            continue;
+        }
+        hb_font_set_scale(f.value()->hb, scale, scale);
+        L.fonts.push_back(own);
+        hbFonts.push_back(f.value()->hb);
+    }
+    const auto spanOf = [&](size_t i) {
+        for (size_t k = 0; k < st.spans.size(); ++k)
+            if (i >= st.spans[k].from && i < st.spans[k].to) return int(k);
+        return -1;
+    };
     // Per-character font: the chosen font, or a fallback for characters it doesn't have.
-    auto fontIndexFor = [&](char32_t c) -> int {
+    auto fontIndexFor = [&](char32_t c, int span) -> int {
+        const int own = span < 0 ? 0 : spanFont[size_t(span)];
+        if (own && FT_Get_Char_Index(lib().font(L.fonts[size_t(own)]).value()->ft, FT_ULong(c)) != 0) return own;
         if (FT_Get_Char_Index(primaryFt, FT_ULong(c)) != 0) return 0;
         const std::string fb = fallbackFor(c, st.weight, st.italic);
         if (fb.empty() || fb == fontPath) return 0;
@@ -282,7 +331,8 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         hbFonts.push_back(f.value()->hb);
         return int(L.fonts.size() - 1);
     };
-    struct Line { std::vector<PlacedGlyph> g; float width; bool rtl; };
+    struct Stand { size_t index; float first, second, tall = 1; };  // a code point on its line, along it
+    struct Line { std::vector<PlacedGlyph> g; float width; bool rtl; std::vector<Stand> stands; float tall = 1; };  // tall: its largest letters over the text's size
     std::vector<Line> lines;
 
     // Split into paragraphs.
@@ -297,6 +347,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
     for (size_t pi = 0; pi < paras.size(); ++pi) {
         std::u32string& p = paras[pi];
         const size_t n = p.size();
+        const size_t paraBase = textBase;
         std::vector<float> small(n, 1.0f);
         if (st.caps != TextStyle::Caps::AsTyped)
             for (size_t k = 0; k < n; ++k)
@@ -304,6 +355,11 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
                     p[k] = big;
                     if (st.caps == TextStyle::Caps::Small) small[k] = kSmallCapital;
                 }
+        std::vector<int> looks(n, -1);
+        if (!st.spans.empty())
+            for (size_t k = 0; k < n; ++k)
+                if ((looks[k] = spanOf(paraBase + k)) >= 0) small[k] *= std::max(0.01f, st.spans[size_t(looks[k])].times);
+        const auto tallAt = [&](size_t k) { return looks[k] < 0 ? 1.0f : std::max(0.01f, st.spans[size_t(looks[k])].times); };
         const float thicker = st.bolder ? st.size * kThicker : 0;
         const std::vector<hb_feature_t> features = featuresFor(st.features, textBase, n);
         textBase += n + 1;
@@ -326,8 +382,9 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         std::vector<int> fontOf(n, 0);
         for (size_t k = 0; k < n; ++k) {
             const char32_t c = p[k];
+            const bool sameLook = k == 0 || looks[k] == looks[k - 1];
             const bool neutral = isSpace(c) || (c >= 0x064B && c <= 0x065F) || c == 0x0670 || c == 0x200C || c == 0x200D;
-            fontOf[k] = (neutral && k > 0) ? fontOf[k - 1] : neutral ? -1 : fontIndexFor(c);
+            fontOf[k] = (neutral && k > 0 && sameLook) ? fontOf[k - 1] : neutral && looks[k] < 0 ? -1 : fontIndexFor(c, looks[k]);
         }
         for (size_t k = n; k-- > 0;)
             if (fontOf[k] < 0) fontOf[k] = (k + 1 < n) ? fontOf[k + 1] : 0;
@@ -348,8 +405,13 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         for (const Run& r : levelRuns(lv, fontOf, 0, n))
             for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) cw[g.cluster] += (g.advance - squeezed(r.font, g).second) * small[g.cluster] + thicker;
         auto trackAfter = [&](size_t i) {
-            if (st.tracking == 0 || i + 1 >= n) return 0.0f;
-            return (joinsArabic(p[i]) && joinsArabic(p[i + 1])) ? 0.0f : st.tracking;  // don't break Arabic joins
+            if ((st.tracking == 0 && st.kern.empty()) || i + 1 >= n) return 0.0f;
+            const bool word = joinsArabic(p[i]) && joinsArabic(p[i + 1]);  // Arabic joins are not broken
+            if (word && !standsApart(p[i])) return 0.0f;
+            float by = word ? 0.0f : st.tracking;
+            for (const auto& [after, em] : st.kern)
+                if (after == paraBase + i) by += em * st.size / 1000;
+            return by;
         };
 
         // How far a tab goes from `at` on its line, to the next stop.
@@ -381,8 +443,13 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         ranges.push_back({lineStart, n});
 
         for (auto [a, b] : ranges) {
+            const size_t whole = b;
             while (b > a && isSpace(p[b - 1])) --b;  // trailing spaces don't count
-            Line line{{}, 0, rtlPara};
+            Line line{{}, 0, rtlPara, {}, 1};
+            if (!st.spans.empty() && b > a) {
+                line.tall = 0;
+                for (size_t k = a; k < b; ++k) line.tall = std::max(line.tall, tallAt(k));
+            }
             std::vector<float> tabs(stops ? b - a : 0);  // counted from where the line begins, whichever side that is
             if (stops) {
                 float at = 0;
@@ -391,28 +458,72 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
             auto runs = levelRuns(lv, fontOf, a, b);
             visualOrder(runs);
             float x = 0;
+            std::vector<std::pair<float, float>> sides(b - a, {0.0f, 0.0f});  // the left and the right side of what each code point became
+            std::vector<char> led(b - a, 0);                                    // it is the first of them
+            const auto stood = [&](size_t k, float left, float right) {
+                auto& side = sides[k - a];
+                side = led[k - a] ? std::pair{std::min(side.first, left), std::max(side.second, right)} : std::pair{left, right};
+                led[k - a] = 1;
+            };
             for (const Run& r : runs) {
-                for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) {
+                const std::vector<Shaped> signs = shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features);
+                const bool back = r.level & 1;
+                for (size_t gi = 0; gi < signs.size(); ++gi) {
+                    const Shaped& g = signs[gi];
                     if (stops && p[g.cluster] == U'\t') {
+                        stood(g.cluster, x, x + tabs[g.cluster - a]);
                         x += tabs[g.cluster - a];
                         continue;
                     }
                     const auto [left, less] = squeezed(r.font, g);
+                    // The room after a letter lies on the side its next one is on, once for all the signs it became.
+                    const bool edge = back ? gi == 0 || signs[gi - 1].cluster != g.cluster : gi + 1 == signs.size() || signs[gi + 1].cluster != g.cluster;
+                    const size_t next = back ? (gi ? signs[gi - 1].cluster : r.b) : (gi + 1 < signs.size() ? signs[gi + 1].cluster : r.b);
+                    const float room = edge && next > g.cluster ? trackAfter(next - 1) : 0.0f, from = x;
+                    if (back) x += room;
                     PlacedGlyph pg;
                     pg.glyph = g.glyph;
                     pg.scale = small[g.cluster];
+                    pg.span = looks[g.cluster];
                     pg.x = x + (g.dx - left) * pg.scale;
-                    pg.y = -g.dy * pg.scale;
+                    pg.y = -g.dy * pg.scale - (pg.span < 0 ? 0.0f : st.spans[size_t(pg.span)].raise);
                     pg.cluster = g.cluster;
                     pg.paragraph = int(pi);
                     pg.order = orderBase + int(g.cluster);
                     pg.rtl = r.level & 1;
                     pg.font = r.font;
                     line.g.push_back(pg);
-                    x += (g.advance - less) * pg.scale + thicker + trackAfter(g.cluster);
+                    x += (g.advance - less) * pg.scale + thicker + (back ? 0.0f : room);
+                    stood(g.cluster, from, x);
                 }
             }
             line.width = x;
+            for (const Run& r : runs)
+                for (size_t k = r.a; k < r.b;) {  // letters that became one sign share its width
+                    size_t end = k + 1;
+                    while (end < r.b && !led[end - a]) ++end;
+                    const auto [left, right] = sides[k - a];
+                    const float each = (right - left) / float(end - k);
+                    for (size_t j = 0; j < end - k; ++j) {
+                        const float from = (r.level & 1) ? right - each * float(j) : left + each * float(j);
+                        line.stands.push_back({paraBase + k + j, from, (r.level & 1) ? from - each : from + each, tallAt(k + j)});
+                    }
+                    k = end;
+                }
+            {
+                const float way = rtlPara ? -1.0f : 1.0f;
+                float at = rtlPara ? 0.0f : x;
+                for (size_t k = b; k < whole; ++k) {  // the spaces at the end of the line, past it
+                    line.stands.push_back({paraBase + k, at, at + way * cw[k], tallAt(k)});
+                    at += way * cw[k];
+                }
+                if (whole == n) {  // the end of the paragraph
+                    if (b == whole && b > a)
+                        for (const Stand& o : line.stands)
+                            if (o.index == paraBase + b - 1) at = o.second;
+                    line.stands.push_back({paraBase + n, at, at, n ? tallAt(n - 1) : 1.0f});
+                }
+            }
             lines.push_back(std::move(line));
         }
         orderBase += int(n);
@@ -423,15 +534,21 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
     float blockW = st.maxWidth > 0 ? st.maxWidth : 0;
     for (auto& l : lines) blockW = std::max(blockW, l.width);
     L.width = blockW;
-    L.height = lines.empty() ? 0 : ascender + descender + lineH * float(lines.size() - 1);
+    std::vector<float> runs(lines.size());  // where each line runs: the room above it is that of its largest letters
+    for (size_t li = 0; li < lines.size(); ++li) runs[li] = li ? runs[li - 1] + lineH * lines[li].tall : ascender * lines[li].tall;
+    L.height = lines.empty() ? 0 : runs.back() + descender * lines.back().tall;
     for (size_t li = 0; li < lines.size(); ++li) {
         Line& l = lines[li];
         Align a = st.align;
         if (a == Align::Start) a = l.rtl ? Align::Right : Align::Left;
         if (a == Align::End) a = l.rtl ? Align::Left : Align::Right;
         const float off = a == Align::Left ? 0 : a == Align::Right ? blockW - l.width : (blockW - l.width) * 0.5f;
-        const float baseline = ascender + lineH * float(li);
+        const float baseline = runs[li];
         L.rules.push_back({off, baseline, l.width});
+        for (const Stand& o : l.stands) {
+            if (L.spots.size() <= o.index) L.spots.resize(o.index + 1);
+            L.spots[o.index] = {{{off + o.first, baseline - ascender * o.tall}, {off + o.first, baseline + descender * o.tall}}, {{off + o.second, baseline - ascender * o.tall}, {off + o.second, baseline + descender * o.tall}}};
+        }
         for (auto& g : l.g) {
             g.x += off;
             g.y += baseline;
@@ -500,6 +617,40 @@ TextStyle settled(TextStyle st) {
     return st;
 }
 
+std::string kernMoved(const std::string& kern, const std::string& before, const std::string& after) {
+    if (kern.empty()) return kern;
+    std::u32string a = utf8To32(before), b = utf8To32(after);
+    std::erase(a, U'\r'), std::erase(b, U'\r');
+    const size_t least = std::min(a.size(), b.size());
+    size_t head = 0, tail = 0;
+    while (head < least && a[head] == b[head]) ++head;
+    while (tail < least - head && a[a.size() - 1 - tail] == b[b.size() - 1 - tail]) ++tail;
+    std::vector<std::pair<size_t, float>> out;
+    for (auto [i, v] : kernFrom(kern)) {
+        if (i < head) out.emplace_back(i, v);
+        else if (i >= a.size() - tail) out.emplace_back(i + b.size() - a.size(), v);
+    }
+    return kernText(out);
+}
+
+std::string looksMoved(const std::string& looks, const std::string& before, const std::string& after) {
+    if (looks.empty()) return looks;
+    std::u32string a = utf8To32(before), b = utf8To32(after);
+    std::erase(a, U'\r'), std::erase(b, U'\r');
+    const size_t least = std::min(a.size(), b.size());
+    size_t head = 0, tail = 0;
+    while (head < least && a[head] == b[head]) ++head;
+    while (tail < least - head && a[a.size() - 1 - tail] == b[b.size() - 1 - tail]) ++tail;
+    const size_t end = a.size() - tail;  // [head, end) went, and as much as [head, b.size() - tail) came
+    const auto along = [&](size_t i) { return i + b.size() - a.size(); };
+    auto all = looksFrom(looks);
+    for (Look& l : all) {
+        l.from = l.from < head ? l.from : l.from >= end && (l.from > 0 || end > 0) ? along(l.from) : l.from <= head ? l.from : along(end);
+        l.to = l.to >= end ? along(l.to) : l.to <= head ? l.to : head;
+    }
+    return lookText(std::move(all));
+}
+
 Result<Layout> layout(const TextStyle& asked) {
     const TextStyle st = settled(asked);
     const std::string path = resolveFont(st.family, st.weight, st.italic);
@@ -519,8 +670,14 @@ float shadowReach(const TextStyle& st) {
     return shadowed(st) ? st.shadowBlur * 1.5f + std::max(std::abs(st.shadowOffset.x), std::abs(st.shadowOffset.y)) : 0.0f;
 }
 
+float largest(const TextStyle& st) {
+    float most = 1;
+    for (const Span& o : st.spans) most = std::max(most, o.times + std::abs(o.raise) / std::max(1.0f, st.size) * 2);
+    return most;
+}
+
 Block blockOf(const TextStyle& st, const Layout& L) {
-    const int pad = int(std::ceil(std::max(std::max(0.0f, st.strokeWidth) + std::max(0.0f, st.stroke2Width) + st.size * 0.5f + shadowReach(st) + std::abs(st.baseline), st.behind.a > 0 ? st.behindRoom + 2 : 0.0f)));
+    const int pad = int(std::ceil(std::max(std::max(0.0f, st.strokeWidth) + std::max(0.0f, st.stroke2Width) + st.size * 0.5f * largest(st) + shadowReach(st) + std::abs(st.baseline), st.behind.a > 0 ? st.behindRoom + 2 : 0.0f)));
     return {std::max(1, int(std::ceil(L.width)) + 2 * pad), std::max(1, int(std::ceil(L.height)) + 2 * pad), pad};
 }
 
@@ -564,6 +721,17 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
     const float left = float(block.pad - p.x0), top = float(block.pad - p.y0);
     if (origin) *origin = Vec2(left, top);
     Mask fill(size_t(W) * H, 0.0f), stroke;
+    // Words of another colour are kept apart, each colour by itself; `plain` is what is left for the text's own.
+    std::vector<Mask> tints(st.spans.size());
+    Mask plain;
+    if (std::any_of(st.spans.begin(), st.spans.end(), [](const Span& o) { return o.fill.has_value(); })) plain.assign(size_t(W) * H, 0.0f);
+    std::vector<char> leans(st.spans.size(), 0);
+    for (size_t i = 0; i < st.spans.size(); ++i) {
+        const Span& o = st.spans[i];
+        if (!(o.italic < 0 ? st.italic : o.italic != 0)) continue;
+        const std::string own = spanPath(st, o);
+        leans[i] = fonts_os::match(o.family.empty() ? st.family : o.family, std::clamp(o.weight ? o.weight : st.weight, 100, 900), false) == (own.empty() ? path : own);
+    }
     if (sw > 0) stroke.assign(size_t(W) * H, 0.0f);
     const float sw2 = std::max(0.0f, st.stroke2Width);
     Mask around;
@@ -579,12 +747,13 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
         FT_Stroker_New(lib().ft, &wide);
         FT_Stroker_Set(wide, FT_Fixed(std::lround(((st.strokeAt == At::Outer ? sw : st.strokeAt == At::Center ? sw / 2 : 0) + sw2) * 64)), FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
     }
+    const float most = largest(st);
     const float limit = std::clamp(st.reveal, 0.0f, 1.0f) * float(L.clusters);
     for (const PlacedGlyph& g : L.glyphs) {
         if (float(g.order) >= limit - 1e-4f) continue;
         const float px = left + g.x, py = top + g.y - st.baseline;
         // A line far above or below the part asked for: no need to draw its letters to find that out.
-        if (part && (py < -4.0f * st.size - sw || py > float(H) + 4.0f * st.size + sw)) continue;
+        if (part && (py < -4.0f * st.size * most - sw || py > float(H) + 4.0f * st.size * most + sw)) continue;
         FT_Face face = faces[size_t(g.font)];
         if (FT_Load_Glyph(face, g.glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0) continue;
         FT_Glyph glyph = nullptr;
@@ -592,7 +761,7 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
         const float fx = std::floor(px), fy = std::floor(py);
         FT_Vector delta{FT_Pos(std::lround((px - fx) * 64)), FT_Pos(-std::lround((py - fy) * 64))};
         if (glyph->format == FT_GLYPH_FORMAT_OUTLINE && st.bolder) (void)FT_Outline_Embolden(&reinterpret_cast<FT_OutlineGlyph>(glyph)->outline, FT_Pos(std::lround(st.size * kThicker * 64)));
-        const bool lean = st.italic && upright;
+        const bool lean = g.span < 0 ? st.italic && upright : leans[size_t(g.span)] != 0;
         FT_Matrix shape{FT_Fixed(std::lround(g.scale * 65536)), FT_Fixed(lean ? std::lround(g.scale * 0.21f * 65536) : 0), 0, FT_Fixed(std::lround(g.scale * 65536))};
         FT_Glyph_Transform(glyph, g.scale != 1 || lean ? &shape : nullptr, &delta);
         if (wide) {
@@ -618,6 +787,12 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
         if (FT_Glyph_To_Bitmap(&glyph, FT_RENDER_MODE_NORMAL, nullptr, 1) == 0) {
             auto* bg = reinterpret_cast<FT_BitmapGlyph>(glyph);
             blitBitmap(fill, W, H, bg->bitmap, int(fx) + bg->left, int(fy) - bg->top);
+            if (!plain.empty()) {
+                const bool own = g.span >= 0 && st.spans[size_t(g.span)].fill.has_value();
+                Mask& to = own ? tints[size_t(g.span)] : plain;
+                if (to.empty()) to.assign(size_t(W) * H, 0.0f);
+                blitBitmap(to, W, H, bg->bitmap, int(fx) + bg->left, int(fy) - bg->top);
+            }
         }
         FT_Done_Glyph(glyph);
     }
@@ -629,7 +804,10 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
             const float a = left + x0, b = left + x1, t = top + y - st.baseline - thick / 2, u = t + thick;
             for (int yy = std::max(0, int(std::floor(t))); yy < std::min(H, int(std::ceil(u))); ++yy) {
                 const float cover = std::min(u, float(yy + 1)) - std::max(t, float(yy));
-                for (int xx = std::max(0, int(std::floor(a))); xx < std::min(W, int(std::ceil(b))); ++xx) fill[size_t(yy) * W + xx] = std::max(fill[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
+                for (int xx = std::max(0, int(std::floor(a))); xx < std::min(W, int(std::ceil(b))); ++xx) {
+                    fill[size_t(yy) * W + xx] = std::max(fill[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
+                    if (!plain.empty()) plain[size_t(yy) * W + xx] = std::max(plain[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
+                }
             }
         };
         for (const Layout::Rule& l : L.rules) {
@@ -683,7 +861,13 @@ Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
     for (size_t i = 0; i < fill.size(); ++i, d += 4) {
         if (sw2 > 0) over(d, st.stroke2, around[i]);
         if (sw > 0 && st.strokeAt == At::Outer) over(d, st.stroke, stroke[i]);
-        if (fill[i] > 0) over(d, colourAt(i), fill[i]);
+        if (plain.empty()) {
+            if (fill[i] > 0) over(d, colourAt(i), fill[i]);
+        } else {
+            if (plain[i] > 0) over(d, colourAt(i), plain[i]);
+            for (size_t k = 0; k < tints.size(); ++k)
+                if (!tints[k].empty() && tints[k][i] > 0) over(d, *st.spans[k].fill, tints[k][i]);
+        }
         if (sw > 0 && st.strokeAt != At::Outer) over(d, st.stroke, stroke[i]);
     }
     return img;
