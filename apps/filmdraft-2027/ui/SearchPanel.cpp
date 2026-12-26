@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Editor.h"
@@ -63,6 +64,7 @@ void Editor::paintSearch(const Rect& b) {
     m_c->fillRect({b.x, top - 1, b.w, 1}, T(C::barBorder));
     if (m_findStale || m_findDone != m_findWords) {
         m_findStale = false;
+        if (m_findDone != m_findWords) m_findScroll = 0;  // other words: from the top
         m_findDone = m_findWords;
         auto j = Json::parse(qd_project_search_json(m_project, m_findWords.c_str()));
         m_foundAll = j && j.value().isArray() ? j.value() : Json::array();
@@ -74,6 +76,7 @@ void Editor::paintSearch(const Rect& b) {
     const float room = b.bottom() - top;
     m_c->pushClip({b.x, top, b.w, room});
     hit({b.x, top, b.w, room}, "find:list").wheel = [this](float notches, unsigned) { m_findScroll -= notches * 48; };
+    m_findScroll = std::clamp(m_findScroll, 0.f, std::max(0.f, m_findLength - room));  // before it is drawn, or it is seen past its end
     float y = top + 6 - m_findScroll;
     int shown = 0;
     for (std::size_t g = 0; g < kGroups.size(); ++g) {
@@ -121,7 +124,7 @@ void Editor::paintSearch(const Rect& b) {
         y += 6;
     }
     m_c->popClip();
-    m_findScroll = std::clamp(m_findScroll, 0.f, std::max(0.f, y + m_findScroll - top - room));
+    if (const float was = std::exchange(m_findLength, y + m_findScroll - top); was != m_findLength) m_host.invalidate();  // it got shorter or longer: drawn again within it
     if (!shown) text("Nothing has these words", {x, top + 22, w, 16}, 12, C::textMuted, 400, 1);
 }
 

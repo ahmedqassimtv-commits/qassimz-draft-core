@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <utility>
 
 #include "Editor.h"
 #include "Style.h"
@@ -824,6 +825,7 @@ void Editor::paintExportPage(const Rect& a) {
     m_c->fillRect({sx, listTop, sw, 1}, T(C::barBorder));
     m_c->pushClip(list);
     const std::size_t firstHit = m_nextHits.size();
+    m_exportScroll = std::clamp(m_exportScroll, 0.f, std::max(0.f, m_exportLength - list.h));  // before it is drawn, or it is seen past its end
     ry = listTop + 6 - m_exportScroll;
     const float startY = ry;
     // A section is one line: its name, and at the end a switch where the file can go without what is in it. Closed until
@@ -1149,7 +1151,7 @@ void Editor::paintExportPage(const Rect& a) {
     divider();
     m_c->popClip();
     const float content = ry - startY + 12;
-    m_exportScroll = std::clamp(m_exportScroll, 0.f, std::max(0.f, content - list.h));
+    if (std::exchange(m_exportLength, content) != content) m_host.invalidate();  // a section was opened or closed: drawn again within it
     // What has scrolled under the fixed part cannot be pressed there, and the wheel works over all of it.
     m_nextHits.erase(std::remove_if(m_nextHits.begin() + std::ptrdiff_t(firstHit), m_nextHits.end(),
                                     [&](const Hit& h) { return h.r.y + h.r.h / 2 < list.y || h.r.y > list.bottom(); }), m_nextHits.end());
@@ -1158,7 +1160,7 @@ void Editor::paintExportPage(const Rect& a) {
         if (!m_nextHits[i].wheel) m_nextHits[i].wheel = roll;
     if (content > list.h) {
         const float th = std::max(28.f, list.h * list.h / content);
-        m_c->fillRoundRect({sx + sw - 8, list.y + (list.h - th) * (m_exportScroll / (content - list.h)), 4, th}, 2, T(C::controlRaised));
+        m_c->fillRoundRect({sx + sw - 8, list.y + (list.h - th) * std::min(1.f, m_exportScroll / (content - list.h)), 4, th}, 2, T(C::controlRaised));
     }
     Hit under;
     under.r = list;
