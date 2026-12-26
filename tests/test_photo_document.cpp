@@ -1002,7 +1002,7 @@ PTEST(photo_every_filter_keeps_its_promises) {
         PCHECK(did(d, "filter.run", filterArgs(t).c_str()));
         const auto after = d.flat(d.area());
         PCHECK(d.historyLabels().back() == t.label);
-        PCHECK((after != before) == (t.id != "offset"));  // which starts at no distance
+        PCHECK((after != before) == (t.id != "offset" && t.id != "lensCorrection"));  // which start at nought
         bool solid = true;
         for (size_t i = 3; i < after.size(); i += 4) solid = solid && after[i] == 255;
         PCHECK(solid);

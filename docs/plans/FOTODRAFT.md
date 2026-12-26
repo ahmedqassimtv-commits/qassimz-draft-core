@@ -197,7 +197,8 @@ $F/foto-bench 4000 3000 3 /tmp
 - [ ] الفلاتر المعطّلة كلها: Blur وBlur Gallery، Distort، Noise، Pixelate، Render، Sharpen، Stylize، Filter Gallery.
 - [x] Camera Raw كفلتر (طلب المالك 26 ديسمبر، له أولوية). الناقص جواه مكتوب في الجرد.
 - [x] Liquify، من غير الوشوش.
-- [ ] Lens Correction، Perspective Warp، Puppet Warp.
+- [x] Lens Correction، من غير ملفات العدسات.
+- [ ] Perspective Warp، Puppet Warp.
 - [ ] نافذة فلتر بمعاينة قبل وبعد، وSmart Filters بعد المرحلة 7.
 - المحرك فيه مؤثرات صورة لـ FilmDraft بمسار معالج وكارت (`engine/src/effects/PictureEffects.cpp`). استخدم الحساب، بس FotoDraft بيدمج بلون المستند مش بالضوء الخطي: قارن قبل ما تعتمد.
 
@@ -290,3 +291,4 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | 15 فلتر من الناقصين | `foto/morefilters` على `foto/rawfiles` | `FiltersMore.cpp`: Lens Blur وSmart Sharpen وReduce Noise وOil Paint وLens Flare وLighting وExtrude وShear وDe-Interlace وNTSC والـ Blur Gallery الخمسة. الاختيارات والحدود متراجعة على مرجع `adobe-reference`. اللي بعده: Liquify وFilter Gallery والدبابيس على الصورة |
 | 26 ديسمبر 2026 | Liquify | `foto/liquify` على `foto/onto-main` | `Liquify.cpp` في المحرك وفي `ui/`: شبكة إزاحة بتتبني من ضربات الفرشة، والصورة بتتقري من الأصل مرة واحدة مهما اتعمل. اللي بعده: Filter Gallery |
 | 26 ديسمبر 2026 | Filter Gallery | `foto/gallery` على `foto/liquify` | الـ 47 فلتر في `FiltersGallery.cpp`، كل واحد بيشتغل على مربعات من الصفحة وجزء الصورة بيطلع زي ما هو في الصورة كلها بالظبط. النافذة في `ui/Gallery.cpp`، وصورها المصغرة من صورة المستخدم نفسها. اللي بعده: Smart Filters والدبابيس على الصورة |
+| 26 ديسمبر 2026 | Lens Correction وShape Blur وCustom | `foto/lens` على `foto/gallery` | في `FiltersMore.cpp`. اللي بعده: Smart Filters والدبابيس على الصورة، وDisplace |

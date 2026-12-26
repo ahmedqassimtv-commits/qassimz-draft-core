@@ -33,7 +33,7 @@ Bytes run(const Filter& f, const Bytes& from, const Rect& r = {0, 0, W, H}) { By
 int at(const Bytes& p, int x, int y, int c = 1) { return p[(static_cast<size_t>(y) * W + x) * 4 + static_cast<size_t>(c)]; }
 int apart(const Bytes& a, const Bytes& b) { int m = 0; for (size_t i = 0; i < a.size(); ++i) m = std::max(m, std::abs(a[i] - b[i])); return m; }
 double off(const Bytes& a, const Bytes& b) { double s = 0; for (int y = 12; y < H - 12; ++y) for (int x = 12; x < W - 12; ++x) s += std::abs(at(a, x, y) - at(b, x, y)); return s; }
-constexpr std::array<const char*, 15> kAll{"lensBlur", "tiltShift", "iris", "field", "path", "spin", "shear", "reduceNoise", "smartSharpen", "oilPaint", "extrude", "lensFlare", "lighting", "deinterlace", "ntsc"};
+constexpr std::array<const char*, 17> kAll{"shapeBlur", "custom", "lensBlur", "tiltShift", "iris", "field", "path", "spin", "shear", "reduceNoise", "smartSharpen", "oilPaint", "extrude", "lensFlare", "lighting", "deinterlace", "ntsc"};
 }  // namespace
 
 MTEST(photo_filters_more_are_known_and_come_out_the_same) {
@@ -107,4 +107,45 @@ MTEST(photo_filters_light_fields_and_colours) {
     MCHECK(run(filter("shear", {{"middle", 0}}), q) == q);
     const Bytes pushed = run(filter("shear", {{"top", 64}, {"upper", 64}, {"middle", 64}, {"lower", 64}, {"bottom", 64}}, {{"outside", "wrap"}}), q);
     MCHECK(at(pushed, 70, 30) == at(q, 10, 30) && at(pushed, 10, 30) == at(q, 70, 30));
+}
+MTEST(photo_filters_a_shape_blurs_a_dot_into_itself) {
+    // One point goes everywhere the shape is, and the shape stands as it is drawn: the point of the drop is above.
+    Bytes one = painted([](int, int) { return std::array{0, 0, 0}; });
+    for (int y = 38; y < 43; ++y) for (int x = 58; x < 63; ++x) for (int c = 0; c < 3; ++c) one[(static_cast<size_t>(y) * W + x) * 4 + static_cast<size_t>(c)] = 255;
+    for (const char* s : {"circle", "square", "triangle", "diamond", "star", "heart", "ring", "cross", "drop"}) {
+        const Bytes b = run(filter("shapeBlur", {{"radius", 20}}, {{"shape", s}}), one);
+        int up = 0, down = 0, left = 0, right = 0;
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const int v = at(b, x, y); (y < 40 ? up : y > 40 ? down : up) += y == 40 ? 0 : v; (x < 60 ? left : x > 60 ? right : left) += x == 60 ? 0 : v; }
+        MCHECK(up > 0 && down > 0 && std::abs(left - right) <= (left + right) / 12);
+        if (std::string(s) == "drop") MCHECK(down > up);
+        if (std::string(s) == "ring") MCHECK(at(b, 60, 40) == 0 && at(b, 60, 23) > 0);
+        if (std::string(s) == "cross") MCHECK(at(b, 60, 24) > 0 && at(b, 46, 26) == 0);
+    }
+}
+MTEST(photo_filters_custom_counts_its_neighbours) {
+    const Bytes p = scene();
+    std::map<std::string, double, std::less<>> only{{"b3", 0}, {"c2", 0}, {"c4", 0}, {"d3", 0}, {"c3", 1}};
+    MCHECK(run(filter("custom", only), p) == p);
+    only["c3"] = 0; only["a5"] = 3; only["scale"] = 3;
+    const Bytes moved = run(filter("custom", only), p);
+    MCHECK(at(moved, 50, 40) == at(p, 52, 38) && at(moved, 0, 0) == at(p, 2, 0));
+    only["offset"] = 20;
+    MCHECK(at(run(filter("custom", only), p), 50, 40) == std::min(255, at(p, 52, 38) + 20));
+}
+MTEST(photo_filters_lens_correction_straightens) {
+    const Bytes p = scene();
+    MCHECK(apart(run(filter("lensCorrection"), p), p) == 0);
+    // A line that bulges as a wide lens makes it comes out straighter; the middle stays where it is.
+    const auto line = [](float bend) { return painted([bend](int x, int y) { const float u = (static_cast<float>(x) - 59.5f) / 72, v = (static_cast<float>(y) - 39.5f) / 72; const float at = -0.42f + bend * v * v; const int k = std::fabs(u - at) < 0.03f ? 255 : 0; return std::array{k, k, k}; }); };
+    const auto where = [](const Bytes& b, int y) { double s = 0, n = 0; for (int x = 0; x < W / 2; ++x) { s += x * at(b, x, y); n += at(b, x, y); } return n > 0 ? s / n : -99.0; };
+    const auto lean = [&](const Bytes& b) { return where(b, 8) - where(b, 40); };
+    const Bytes round_ = line(0.25f);
+    MCHECK(lean(round_) > 2 && std::fabs(lean(run(filter("lensCorrection", {{"distortion", 60}}), round_))) < lean(round_));
+    const Bytes white = painted([](int, int) { return std::array{200, 200, 200}; });
+    const Bytes dark = run(filter("lensCorrection", {{"vignette", -80}}), white), clear = run(filter("lensCorrection", {{"scale", 50}}, {{"edge", "clear"}}), white);
+    MCHECK(at(dark, 60, 40) >= 198 && at(dark, 1, 1) < 150 && at(clear, 2, 2, 3) == 0 && at(clear, 60, 40, 3) == 255);
+    MCHECK(at(run(filter("lensCorrection", {{"scale", 50}}, {{"edge", "white"}}), white), 2, 2) == 255 && at(run(filter("lensCorrection", {{"scale", 50}}), white), 2, 2) == 200);
+    // The fringe: only the colour that was asked for moves.
+    const Bytes f = run(filter("lensCorrection", {{"red", 100}}), p);
+    MCHECK(std::equal(f.begin(), f.end(), p.begin(), [i = 0](uint8_t a, uint8_t b) mutable { return i++ % 4 == 0 || a == b; }) && f != p);
 }

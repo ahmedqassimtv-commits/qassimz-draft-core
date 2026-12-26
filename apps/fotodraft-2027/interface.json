@@ -746,7 +746,7 @@
     {"en": "Filter Gallery…", "ar": "معرض الفلاتر…", "ui": "filter.gallery", "needs": "pixels"},
     {"en": "Adaptive Wide Angle…", "ar": "زاوية واسعة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+A"},
     {"en": "RawDraft…", "ar": "RawDraft…", "ui": "filter.raw", "needs": "pixels", "key": "Ctrl+Shift+A"},
-    {"en": "Lens Correction…", "ar": "تصحيح العدسة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+R"},
+    {"en": "Lens Correction…", "ar": "تصحيح العدسة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "lensCorrection"}, "key": "Ctrl+Shift+R"},
     {"en": "Liquify…", "ar": "تسييل…", "ui": "filter.liquify", "needs": "pixels", "key": "Ctrl+Shift+X"},
     {"en": "Vanishing Point…", "ar": "نقطة التلاشي…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+V"},
     "-",
@@ -762,7 +762,7 @@
       {"en": "Lens Blur…", "ar": "تمويه العدسة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "lensBlur"}},
       {"en": "Motion Blur…", "ar": "تمويه الحركة…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "motion"}},
       {"en": "Radial Blur…", "ar": "تمويه دائري…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "radial"}},
-      {"en": "Shape Blur…", "ar": "تمويه بشكل…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Shape Blur…", "ar": "تمويه بشكل…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "shapeBlur"}},
       {"en": "Smart Blur…", "ar": "تمويه ذكي…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "smart"}},
       {"en": "Surface Blur…", "ar": "تمويه السطح…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "surface"}}
      ]
@@ -870,7 +870,7 @@
      "en": "Other",
      "ar": "أخرى",
      "items": [
-      {"en": "Custom…", "ar": "مخصص…", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Custom…", "ar": "مخصص…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "custom"}},
       {"en": "High Pass…", "ar": "تمرير عالي…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "highPass"}},
       {"en": "Maximum…", "ar": "أقصى…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "maximum"}},
       {"en": "Minimum…", "ar": "أدنى…", "ui": "dialog.filter", "needs": "pixels", "args": {"type": "minimum"}},

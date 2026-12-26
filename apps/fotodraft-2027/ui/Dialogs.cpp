@@ -59,10 +59,10 @@ void Editor::drawForm() {
     if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000099));  // a preview keeps the picture as it is
     const float w = 360, pad = 20;
     const FormItem* const part = m_form->find("part");
-    const auto heightOf = [part](const FormItem& i) { return !i.part.empty() && part && i.part != part->text ? 0.0f : i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Anchor ? 88.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
+    const auto heightOf = [part](const FormItem& i) { return !i.part.empty() && part && i.part != part->text ? 0.0f : i.unit == "cell" ? (i.key.back() == '5' ? 32.0f : 0.0f) : i.kind == Item::Curve ? 216.0f : i.kind == Item::Check ? 32.0f : i.kind == Item::Anchor ? 88.0f : i.kind == Item::Text ? 26.0f : i.kind == Item::Number && i.max > i.min && i.max - i.min < 5000 ? 52.0f : 40.0f; };
     float h = 52 + 58;
     for (const FormItem& i : m_form->items) h += heightOf(i);
-    const bool list = m_form->items.size() > 12 && !part;  // the shortcuts: two columns of text
+    const bool list = m_form->items.size() > 12 && !part && std::ranges::none_of(m_form->items, [](const FormItem& i) { return i.unit == "cell"; });  // the shortcuts: two columns of text
     if (list) h = std::min(m_h - 60, 620.0f);
     const float wide = list ? std::min(m_w - 60, 760.0f) : w;
     if (m_form->x < 0) { m_form->x = preview && m_view.w > 0 ? std::max(12.0f, m_view.right() - wide - 24) : std::round((m_w - wide) / 2); m_form->y = preview && m_view.w > 0 ? m_view.y + 24 : std::round((m_h - h) / 2); }
@@ -99,7 +99,7 @@ void Editor::drawForm() {
     }
     for (std::size_t n = 0; n < m_form->items.size(); ++n) {
         const FormItem& i = m_form->items[n];
-        if (heightOf(i) <= 0) continue;
+        if (heightOf(i) <= 0 && i.unit != "cell") continue;
         const Rect q{r.x + pad, y, r.w - 2 * pad, 28};
         const std::string id = "form:" + i.key;
         switch (i.kind) {
@@ -127,6 +127,11 @@ void Editor::drawForm() {
             break;
         }
         case Item::Number: {
+            if (i.unit == "cell") {  // five in a row: the last letter of its name says which
+                const float each = (q.w - 4 * 6) / 5;
+                number(id, "", {q.x + static_cast<float>(i.key.back() - '1') * (each + 6), q.y, each, 26}, i.value, i.min, i.max, 1, "", [this, n, touched](double v, bool) { m_form->items[n].value = std::round(v); touched(m_form->items[n].key); });
+                break;
+            }
             if (!i.off.empty()) {
                 text(i.label, {q.x, q.y, q.w - 108, 28}, 12.5f, C::textOff);
                 text(trimmed(i.value, i.fine ? 2 : 0) + " " + i.unit, {q.right() - 100, q.y, 92, 28}, 12.5f, C::textOff, 400, 2, true);
