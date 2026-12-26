@@ -68,7 +68,7 @@ struct PluginRun::Process {
         return true;
     }
     bool alive() const { return process.h && WaitForSingleObject(process.h, 0) == WAIT_TIMEOUT; }
-    void kill() { if (process.h) TerminateProcess(process.h, 1); }
+    void kill() { if (process.h) { TerminateProcess(process.h, 1); WaitForSingleObject(process.h, 2000); } }  // it only asks: whoever is told that it ended finds it so
     // Only its two pipes go into the process; it lives in a job, so nothing of it is left when this program ends, and what
     // it may take of the memory has a limit. It still runs as the person who started this program does: a plug-in's own
     // window, its files and its licence need that. See docs/FORMATS_AND_PLUGINS.md.
