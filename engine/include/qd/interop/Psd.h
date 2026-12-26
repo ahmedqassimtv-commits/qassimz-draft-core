@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -83,6 +84,10 @@ struct Document {
 };
 
 Result<Document> load(const std::string& path);
+
+// Patterns as the end of a .psd, and a .abr, hold them, one after another; and written the same way.
+std::vector<Document::Pattern> readPatterns(std::span<const uint8_t> bytes);
+std::vector<uint8_t> writePatterns(std::span<const Document::Pattern> patterns);
 
 // The same reader with the pictures handed over instead of kept: each is called once with what the document says so
 // far, and reads the rows from the first on, in order. False from it, or from `rows`, ends the load with an error; one

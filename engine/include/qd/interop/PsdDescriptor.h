@@ -12,6 +12,7 @@
 namespace qd::psd {
 
 // `bytes` starts at the descriptor itself, after the version its block opens with.
-Result<Json> readDescriptor(std::span<const uint8_t> bytes);
+// `classes`: every object also says what it is, as "_class".
+Result<Json> readDescriptor(std::span<const uint8_t> bytes, bool classes = false);
 
 } // namespace qd::psd

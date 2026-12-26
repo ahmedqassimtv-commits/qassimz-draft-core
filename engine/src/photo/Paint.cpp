@@ -17,6 +17,11 @@ namespace {
 
 inline uint8_t to8(float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 255.0f) + 0.5f); }
 inline float grey(const uint8_t* p) { return 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]; }
+inline float scattered(int x, int y) {  // chance that belongs to a pixel, 0..1
+    uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return static_cast<float>((h ^ (h >> 16)) & 0xffffu) / 65536;
+}
 inline Rect moved(const Rect& r, int dx, int dy) { return {r.x + dx, r.y + dy, r.w, r.h}; }
 
 // Straight colour `c` at coverage `a` (0..1) over the pixel p.
@@ -171,64 +176,51 @@ void filter(Raster& on, const Rect& area, float radius, const Limits& limits, Ma
 
 // ---------------------------------------------------------------- strokes
 
-Stroke::Stroke(std::shared_ptr<Raster> on, Ink ink, const Brush& brush, Colour colour, Limits limits, Point cloneFrom)
-    : m_on(std::move(on)), m_base(*m_on), m_ink(ink), m_brush(brush), m_colour(colour), m_limits(std::move(limits)), m_from(cloneFrom) {
-    m_brush.size = std::clamp(m_brush.size, 1.0f, 5000.0f);
-    m_brush.hardness = std::clamp(m_brush.hardness, 0.0f, 1.0f);
-    m_brush.opacity = std::clamp(m_brush.opacity, 0.0f, 1.0f);
-    m_brush.flow = std::clamp(m_brush.flow, 0.01f, 1.0f);
-}
-
-void Stroke::dab(Point at, float pressure) {
-    const float r = std::max(0.5f, m_brush.size / 2 * (m_brush.pressureSize ? std::max(0.05f, pressure) : 1.0f));
-    const float flow = m_brush.flow * (m_brush.pressureFlow ? pressure : 1.0f), solid = r * m_brush.hardness;
-    const int l = static_cast<int>(std::floor(at.x - r - 1)), t = static_cast<int>(std::floor(at.y - r - 1));
-    const Rect box{l, t, static_cast<int>(std::ceil(at.x + r + 1)) - l, static_cast<int>(std::ceil(at.y + r + 1)) - t};
-    m_cover.edit(box, [&](const Rect& part, uint8_t* p, int stride) {
-        for (int y = 0; y < part.h; ++y) {
-            const float dy = static_cast<float>(part.y + y) + 0.5f - at.y;
-            uint8_t* row = p + static_cast<size_t>(y) * stride;
-            for (int x = 0; x < part.w; ++x) {
-                const float dx = static_cast<float>(part.x + x) + 0.5f - at.x, d = std::sqrt(dx * dx + dy * dy);
-                if (d >= r + 0.5f) continue;
-                float c = std::min(1.0f, r + 0.5f - d);  // the edge pixel is partly covered
-                if (d > solid && r - solid > 1) {
-                    const float k = std::min(1.0f, (d - solid) / (r - solid));
-                    c *= 1 - k * k * (3 - 2 * k);
-                }
-                row[x] = to8(row[x] + (255.0f - row[x]) * c * flow);
-            }
-        }
-    });
-    m_dirty = unite(m_dirty, box);
-}
-
-Rect Stroke::to(Point p, float pressure) {
-    m_dirty = {};
-    if (!m_started) {
-        m_started = true;
-        dab(p, pressure);
-    } else {
-        const float dx = p.x - m_last.x, dy = p.y - m_last.y, len = std::hypot(dx, dy);
-        const float step = std::max(1.0f, m_brush.size * (m_brush.spacing > 0 ? m_brush.spacing : m_brush.hardness > 0.9f ? 0.12f : 0.08f));
-        float at = step - m_left;
-        for (; at <= len; at += step) {
-            const float k = at / len;
-            dab({m_last.x + dx * k, m_last.y + dy * k}, m_lastPressure + (pressure - m_lastPressure) * k);
-        }
-        m_left = len - (at - step);
+std::vector<float> Stroke::textureOver(const Rect& r) const {
+    const std::vector<uint8_t> px = tiled(*m_texture, r, 0, 0, m_brush.textureScale, 0).read(r);
+    std::vector<float> out(static_cast<size_t>(r.w) * r.h);
+    const float slope = m_brush.textureContrast >= 0 ? 1 + 3 * m_brush.textureContrast : 1 + m_brush.textureContrast;
+    for (size_t i = 0; i < out.size(); ++i) {
+        const float g = grey(px.data() + i * 4) / 255 * (px[i * 4 + 3] / 255.0f), v = std::clamp((g - 0.5f) * slope + 0.5f + m_brush.textureBright * 0.5f, 0.0f, 1.0f);
+        out[i] = m_brush.textureInvert ? 1 - v : v;
     }
-    m_last = p;
-    m_lastPressure = pressure;
-    if (!m_dirty.empty()) lay(m_dirty);
-    m_touched = unite(m_touched, m_dirty);
-    return m_dirty;
+    return out;
+}
+
+void Stroke::painted(uint8_t* o, const float ink[3], float a, int x, int y) const {
+    const bool lock = m_limits.lockAlpha;
+    if (m_brush.under == Brush::Under::Clear) { if (!lock) o[3] = to8(o[3] * (1 - a)); return; }
+    if (m_brush.under == Brush::Under::Behind) {  // only what is not filled yet
+        if (lock) return;
+        const float above = o[3] / 255.0f, all = above + a * (1 - above);
+        if (all <= 0) return;
+        for (int c = 0; c < 3; ++c) o[c] = to8((o[c] * above + ink[c] * a * (1 - above)) / all);
+        o[3] = to8(all * 255);
+        return;
+    }
+    if (m_brush.mode == Blend::Dissolve) { if (scattered(x, y) < a) over(o, ink, 1, lock); return; }
+    if (m_brush.mode == Blend::Normal || !o[3]) { over(o, ink, a, lock); return; }
+    const std::array<float, 3> hit = blended(m_brush.mode, {o[0] / 255.0f, o[1] / 255.0f, o[2] / 255.0f}, {ink[0] / 255, ink[1] / 255, ink[2] / 255});
+    const float below = o[3] / 255.0f;  // over what is half clear the mode counts by half
+    const float c[3] = {ink[0] + (hit[0] * 255 - ink[0]) * below, ink[1] + (hit[1] * 255 - ink[1]) * below, ink[2] + (hit[2] * 255 - ink[2]) * below};
+    over(o, c, a, lock);
 }
 
 void Stroke::lay(const Rect& r) {
     const int ch = m_on->channels(), dx = m_limits.dx, dy = m_limits.dy;
     const Rect mine = moved(r, -dx, -dy);
     std::vector<uint8_t> out = m_base.read(mine), cover = m_cover.read(r);
+    // What else shapes the whole stroke rather than one mark of it.
+    if (m_brush.dual) {
+        const std::vector<uint8_t> second = m_second.read(r);
+        for (size_t i = 0; i < cover.size(); ++i) if (cover[i]) cover[i] = to8(bitten(m_brush.second.grain, cover[i] / 255.0f, second[i] / 255.0f, 1) * 255);
+    }
+    if (m_texture && !m_brush.textureEach) {
+        const std::vector<float> grey = textureOver(r);
+        for (size_t i = 0; i < cover.size(); ++i) if (cover[i]) cover[i] = to8(bitten(m_brush.grain, cover[i] / 255.0f, grey[i], m_brush.depth) * 255);
+    }
+    if (m_brush.wetEdges)  // paint gathers where the stroke thins out
+        for (uint8_t& c : cover) { const float k = c / 255.0f; c = to8(k * (2.6f - 2.05f * k) * 255); }
     if (m_limits.selection) {
         const std::vector<uint8_t> sel = m_limits.selection->read(r);
         for (size_t i = 0; i < cover.size(); ++i) cover[i] = static_cast<uint8_t>((cover[i] * sel[i] + 127) / 255);
@@ -241,7 +233,8 @@ void Stroke::lay(const Rect& r) {
     constexpr int kPad = 7;
     const Rect wide{mine.x - kPad, mine.y - kPad, mine.w + 2 * kPad, mine.h + 2 * kPad};
     if (m_ink == Ink::Blur || m_ink == Ink::Sharpen) near = soft(m_base, wide, kNear);
-    const float ink[3] = {float(m_colour[0]), float(m_colour[1]), float(m_colour[2])}, value = ch == 1 ? grey(m_colour.data()) : 0;
+    std::vector<uint8_t> inks;  // each mark's own colour, where they have one
+    if (m_brush.colours && m_ink == Ink::Paint) inks = m_inks.read(r);
 
     for (int y = 0; y < r.h; ++y)
         for (int x = 0; x < r.w; ++x) {
@@ -249,13 +242,15 @@ void Stroke::lay(const Rect& r) {
             const float a = cover[i] / 255.0f * m_brush.opacity;
             if (a <= 0) continue;
             uint8_t* o = out.data() + i * ch;
+            const uint8_t* own = inks.empty() || !inks[i * 4 + 3] ? m_colour.data() : inks.data() + i * 4;
+            const float ink[3] = {float(own[0]), float(own[1]), float(own[2])};
             if (ch == 1) {
-                const float want = m_ink == Ink::Erase ? 0 : m_ink == Ink::Paint ? value : near.empty() ? o[0] : near[(static_cast<size_t>(y + kPad) * wide.w + x + kPad)];
+                const float value = grey(own), want = m_ink == Ink::Erase ? 0 : m_ink == Ink::Paint ? value : near.empty() ? o[0] : near[(static_cast<size_t>(y + kPad) * wide.w + x + kPad)];
                 o[0] = to8(o[0] + (want - o[0]) * a);
                 continue;
             }
             switch (m_ink) {
-                case Ink::Paint: over(o, ink, a, m_limits.lockAlpha); break;
+                case Ink::Paint: painted(o, ink, a, r.x + x, r.y + y); break;
                 case Ink::Erase:
                     if (m_limits.lockAlpha) over(o, ink, a, true);
                     else o[3] = to8(o[3] * (1 - a));

@@ -1,13 +1,19 @@
 // EffectDraft Suite - C API of photo documents: files (desktop only).
+#include <cstdint>
 #include <exception>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "photo_api.hpp"
 #include "qd/core/Json.h"
+#include "qd/core/SafeFile.h"
 #include "qd/gpu/Gpu.h"
+#include "qd/photo/Brush.h"
 #include "qd/photo/Card.h"
 #include "qd/photo/Files.h"
 
@@ -46,6 +52,35 @@ int qd_photo_save(qd_photo* doc, const char* path, int quality) {
         if (!r) return failed(r.error().message);
         doc->notes = listOf(*r);
         return 1;
+    }, 0);
+}
+const char* qd_photo_brushes_read(const char* path) {
+    return guarded([&]() -> const char* {
+        std::ifstream f(pathFromUtf8(path ? path : ""), std::ios::binary);
+        if (!f) { failed("the file cannot be opened"); return ""; }
+        const std::vector<char> bytes{std::istreambuf_iterator<char>(f), {}};
+        std::vector<std::string> notes;
+        auto brushes = readAbr(std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()), &notes);
+        if (!brushes) { failed(brushes.error().message); return ""; }
+        Json out = Json::object(), list = Json::array(), said = Json::array();
+        for (const BrushPreset& p : *brushes) { Json j = Json::object(); j["name"] = Json(p.name); j["group"] = Json(p.group); j["brush"] = brushToJson(p.brush); list.push(std::move(j)); }
+        for (const std::string& n : notes) said.push(Json(n));
+        out["brushes"] = std::move(list);
+        out["notes"] = std::move(said);
+        return keep(out.dump(0));
+    }, "");
+}
+int qd_photo_brushes_write(const char* path, const char* json) {
+    return guarded([&] {
+        auto list = Json::parse(json ? json : "");
+        if (!list || !list->isArray()) return failed("not a list of brushes");
+        std::vector<BrushPreset> brushes;
+        for (const Json& j : list->asArray()) brushes.push_back({j.at("name").asString(), j.at("group").asString(), brushFromJson(j.at("brush"))});
+        const std::vector<uint8_t> bytes = writeAbr(brushes);
+        std::ofstream f(pathFromUtf8(path ? path : ""), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        f.close();
+        return f ? 1 : failed("the file could not be written");
     }, 0);
 }
 const char* qd_photo_notes_json(qd_photo* doc) { return doc ? doc->notes.c_str() : "[]"; }

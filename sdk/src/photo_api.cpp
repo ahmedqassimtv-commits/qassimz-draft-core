@@ -205,6 +205,85 @@ int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b, const
         return answer(doc->doc.strokeBegin(static_cast<Ink>(ink), brush, c, {x, y}, std::clamp(pressure, 0.0f, 1.0f), {dx, dy}));
     }, 0);
 }
+namespace {
+bool penOf(const qd_photo_pen* p, Pen& out) {
+    if (!p) return true;
+    if (!finite({p->pressure, p->tilt, p->leaning, p->turn, p->wheel})) return false;
+    out.pressure = std::clamp(p->pressure, 0.0f, 1.0f);
+    out.tilt = std::clamp(p->tilt, 0.0f, 1.0f);
+    out.leaning = std::remainder(p->leaning, 360.0f);
+    out.turn = std::remainder(p->turn, 360.0f);
+    out.wheel = std::clamp(p->wheel, 0.0f, 1.0f);
+    return true;
+}
+Brush brushOf(const char* json) {
+    if (!json || !*json) return {};
+    auto j = Json::parse(json);
+    return j ? brushFromJson(*j) : Brush{};
+}
+}  // namespace
+int qd_photo_stroke_start(qd_photo* doc, int ink, const char* brush, const char* colour, float x, float y, const qd_photo_pen* pen, float dx, float dy) {
+    if (!doc) return failed(kNoDocument);
+    Pen held;
+    if (ink < 0 || ink >= static_cast<int>(Ink::Count) || !finite({x, y, dx, dy}) || !penOf(pen, held)) return failed("not a brush");
+    return guarded([&] {
+        Colour c{0, 0, 0, 255};
+        (void)parseColour(colour, c);
+        return answer(doc->doc.strokeBegin(static_cast<Ink>(ink), brushOf(brush), c, {x, y}, held, {dx, dy}));
+    }, 0);
+}
+int qd_photo_stroke_pen(qd_photo* doc, float x, float y, const qd_photo_pen* pen) {
+    if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
+    Pen held;
+    if (!finite({x, y}) || !penOf(pen, held)) return failed("not a point");
+    return guarded([&] { doc->doc.strokeTo({x, y}, held); return 1; }, 0);
+}
+int qd_photo_stroke_hold(qd_photo* doc) {
+    if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
+    return guarded([&] { doc->doc.strokeHold(); return 1; }, 0);
+}
+const char* qd_photo_brushes_json(void) {
+    return guarded([] {
+        Json list = Json::array();
+        for (const BrushPreset& p : ownBrushes()) { Json j = Json::object(); j["name"] = Json(p.name); j["group"] = Json(p.group); j["brush"] = brushToJson(p.brush); list.push(std::move(j)); }
+        return keep(list.dump(0));
+    }, "[]");
+}
+const char* qd_photo_tips_json(void) {
+    return guarded([] {
+        Json list = Json::array();
+        for (const BrushTipPtr& t : knownTips()) { Json j = Json::object(); j["id"] = Json(t->id); j["name"] = Json(t->name); j["width"] = Json(t->width); j["height"] = Json(t->height); list.push(std::move(j)); }
+        return keep(list.dump(0));
+    }, "[]");
+}
+int qd_photo_brush_preview(const char* brush, int w, int h, uint8_t* cover) {
+    if (!cover || w < 1 || h < 1 || w > 4096 || h > 4096) return failed("not a size");
+    return guarded([&] { std::ranges::copy(strokePreview(brushOf(brush), w, h), cover); return 1; }, 0);
+}
+int qd_photo_brush_mark(const char* brush, int w, int h, uint8_t* cover) {
+    if (!cover || w < 1 || h < 1 || w > 4096 || h > 4096) return failed("not a size");
+    return guarded([&] {
+        const Brush b = brushOf(brush);
+        const BrushTipPtr tip = b.tip.empty() ? nullptr : tipOf(b.tip);
+        const Mark m{static_cast<float>(w) / 2, static_cast<float>(h) / 2, std::min(b.size, static_cast<float>(std::min(w, h) - 2)), b.angle, b.roundness, b.flipX, b.flipY};
+        std::vector<float> out(static_cast<size_t>(w) * h);
+        coverOf(m, tip.get(), b.hardness, b.pencil, {0, 0, w, h}, out);
+        std::ranges::transform(out, cover, [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); });
+        return 1;
+    }, 0);
+}
+const char* qd_photo_brush_define(qd_photo* doc, const char* name) {
+    if (!doc) { failed(kNoDocument); return ""; }
+    return guarded([&]() -> const char* {
+        auto tip = tipFrom(doc->doc, name ? name : "");
+        if (!tip) { failed(tip.error().message); return ""; }
+        Json j = Json::object();
+        j["id"] = Json((*tip)->id);
+        j["width"] = Json((*tip)->width);
+        j["height"] = Json((*tip)->height);
+        return keep(j.dump(0));
+    }, "");
+}
 int qd_photo_stroke_to(qd_photo* doc, float x, float y, float pressure) {
     if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
     if (!finite({x, y, pressure})) return failed("not a point");

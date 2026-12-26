@@ -211,8 +211,9 @@ public:
     Result<std::vector<uint8_t>> copyPixels(bool merged, Rect& at) const;
     Result<void> liftSelection(bool cut);  // the selected pixels as a layer of their own
     // A stroke from down to up. Clone copies from `cloneFrom` further away (an offset).
-    Result<void> strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, float pressure = 1, Point cloneFrom = {});
-    void strokeTo(Point at, float pressure = 1);
+    Result<void> strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, const Pen& pen = {}, Point cloneFrom = {});
+    void strokeTo(Point at, const Pen& pen = {});
+    void strokeHold();  // the pen stands still; paint may go on coming
     bool strokeEnd();  // false when nothing was painted
     bool stroking() const noexcept { return m_stroke != nullptr; }
 
@@ -312,6 +313,7 @@ private:
     TextPainter m_text;
 
     std::unique_ptr<Stroke> m_stroke;
+    void strokeGrew(const Rect& r);
     Rect m_strokeBox;
     std::optional<State> m_before;  // while transforming
 

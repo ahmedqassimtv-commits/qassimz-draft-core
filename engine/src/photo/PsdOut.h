@@ -6,7 +6,13 @@
 #include <string_view>
 #include <vector>
 
+#include "qd/photo/Compositor.h"
+
 namespace qd::photo {
+
+// Blend modes as those values name them ("Mltp", and in newer files "multiply"); EffectsPsd.cpp has the table.
+Blend blendFromPsdWord(const std::string& word);
+std::string blendPsdWord(Blend mode);
 
 class PsdOut {
 public:
@@ -20,10 +26,19 @@ public:
         if (k.size() <= 4) { k.resize(4, ' '); u32(0); } else u32(static_cast<uint32_t>(k.size()));
         raw(k);
     }
-    void text(std::string_view ascii) {  // other letters are left as question marks: only our own names are written here
-        u32(static_cast<uint32_t>(ascii.size()) + 1);
-        for (const char c : ascii) { u8(0); u8(static_cast<unsigned char>(c) < 0x80 ? static_cast<uint8_t>(c) : uint8_t{'?'}); }
-        u8(0); u8(0);
+    void text(std::string_view utf8) {
+        std::vector<uint16_t> w;
+        for (size_t i = 0; i < utf8.size();) {
+            const auto c = static_cast<unsigned char>(utf8[i++]);
+            const int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+            uint32_t v = more == 3 ? c & 7u : more == 2 ? c & 15u : more == 1 ? c & 31u : c;
+            for (int k = 0; k < more && i < utf8.size(); ++k) v = v << 6 | (static_cast<unsigned char>(utf8[i++]) & 63u);
+            if (v >= 0x10000) { v -= 0x10000; w.push_back(static_cast<uint16_t>(0xD800 | (v >> 10 & 0x3FF))); w.push_back(static_cast<uint16_t>(0xDC00 | (v & 0x3FF))); }
+            else w.push_back(static_cast<uint16_t>(v));
+        }
+        u32(static_cast<uint32_t>(w.size()) + 1);
+        for (const uint16_t c : w) u16(c);
+        u16(0);
     }
     void open(const std::string& cls, uint32_t items) { text(""); key(cls); u32(items); }
     void object(const char* k, const std::string& cls, uint32_t items) { key(k); raw("Objc"); open(cls, items); }

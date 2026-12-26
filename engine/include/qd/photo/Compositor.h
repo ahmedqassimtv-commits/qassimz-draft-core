@@ -34,6 +34,8 @@ enum class Blend : uint8_t {
 // The four-character key a .psd stores for the mode ("norm", "mul ", "lddg"...). Unknown keys give Normal.
 Blend blendFromPsdKey(std::string_view key) noexcept;
 std::string_view blendPsdKey(Blend mode) noexcept;
+// What a mode makes of one opaque colour over another, 0..1.
+std::array<float, 3> blended(Blend mode, const std::array<float, 3>& below, const std::array<float, 3>& above) noexcept;
 
 // One grey plane over part of the document. Outside its rectangle the value is `outside`.
 struct Mask {

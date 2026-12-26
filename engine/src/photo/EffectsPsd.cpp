@@ -266,6 +266,9 @@ void effectOut(Out& o, const Effect& e, const std::string& cls, const char* key)
 
 } // namespace
 
+Blend blendFromPsdWord(const std::string& word) { return modeOf(word); }
+std::string blendPsdWord(Blend mode) { return modeName(mode); }
+
 GradientFill gradientFromPsd(const Json& fill) { std::vector<std::string> notes; return gradientOf(fill, notes, true); }
 
 Effects effectsFromPsd(std::span<const uint8_t> block, float lightAngle, float lightAltitude, std::vector<std::string>& notes, Point corner, Point page) {

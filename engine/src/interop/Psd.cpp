@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,10 +39,12 @@ public:
         const auto n = m_f.tellg();
         m_size = n > 0 ? static_cast<size_t>(n) : 0;
     }
-    bool ok() const { return m_f.is_open(); }
+    explicit File(std::span<const uint8_t> held) : m_held(held.data()), m_size(held.size()) {}  // or bytes somebody holds
+    bool ok() const { return m_held || m_f.is_open(); }
     size_t size() const { return m_size; }
     bool read(size_t at, uint8_t* to, size_t n) {
         if (n > m_size || at > m_size - n) return false;
+        if (m_held) { std::copy_n(m_held + at, n, to); return true; }
         const std::lock_guard lock(m_lock);
         m_f.clear();
         m_f.seekg(static_cast<std::streamoff>(at));
@@ -50,6 +53,7 @@ public:
     }
 
 private:
+    const uint8_t* m_held = nullptr;
     std::ifstream m_f;
     std::mutex m_lock;
     size_t m_size = 0;
@@ -139,7 +143,7 @@ std::string utf16beToUtf8(const uint8_t* p, size_t chars) {
 }
 
 // The patterns of a document: each a few planes of its own, raw or in runs, 8 or 16 bits deep.
-void readPatterns(Reader& r, size_t end, std::vector<Document::Pattern>& out) {
+void patternsIn(Reader& r, size_t end, std::vector<Document::Pattern>& out) {
     while (r.pos() + 20 <= end && out.size() < 2000) {
         const uint32_t length = r.u32();
         const size_t next = std::min(end, r.endOf(length) + (4 - length % 4) % 4);
@@ -454,7 +458,7 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                 const bool longLen = psb && (key == "LMsk" || key == "Lr16" || key == "Lr32" || key == "Layr" || key == "Mt16" || key == "Mt32" || key == "Mtrn" || key == "Alph" || key == "FMsk" || key == "lnk2" || key == "lnkE" || key == "FEid" || key == "FXid" || key == "PxSD");
                 const uint64_t len = longLen ? r.u64() : r.u32();
                 const size_t end = r.endOf(len);
-                if (key == "Patt" || key == "Pat2" || key == "Pat3") readPatterns(r, end, doc.patterns);
+                if (key == "Patt" || key == "Pat2" || key == "Pat3") patternsIn(r, end, doc.patterns);
                 r.seek(end + (4 - len % 4) % 4);
             }
         }
@@ -859,6 +863,38 @@ std::u16string utf8ToUtf16(const std::string& s) {
     return out;
 }
 
+void patternsOut(Out& o, std::span<const Document::Pattern> patterns) {
+    for (const Document::Pattern& p : patterns) {
+        const size_t n = static_cast<size_t>(p.width) * p.height;
+        if (p.width < 1 || p.height < 1 || p.rgba.size() != n * 4 || p.id.size() > 255) continue;
+        const size_t from = o.mark();
+        o.u32(1); o.u32(3);
+        o.i16(static_cast<int16_t>(p.height)); o.i16(static_cast<int16_t>(p.width));
+        const std::u16string name = utf8ToUtf16(p.name);
+        o.u32(uint32_t(name.size() + 1));
+        for (const char16_t c : name) o.u16(uint16_t(c));
+        o.u16(0);
+        o.u8(uint8_t(p.id.size())); o.str(p.id.c_str());
+        o.u32(3);
+        const size_t list = o.mark();
+        o.i32(0); o.i32(0); o.i32(p.height); o.i32(p.width);
+        o.u32(24);
+        for (int k = 0; k < 26; ++k) {
+            const int plane = k < 3 ? k : k == 25 ? 3 : -1;
+            o.u32(plane >= 0 ? 1 : 0);
+            if (plane < 0) continue;
+            o.u32(uint32_t(23 + n));
+            o.u32(8);
+            o.i32(0); o.i32(0); o.i32(p.height); o.i32(p.width);
+            o.u16(8); o.u8(0);
+            for (size_t i = 0; i < n; ++i) o.b.push_back(p.rgba[i * 4 + static_cast<size_t>(plane)]);
+        }
+        o.patch(list);
+        o.patch(from);
+        o.padTo(from, 4);
+    }
+}
+
 } // namespace
 
 Result<void> save(const std::string& path, const Document& doc, size_t packedInMemory) {
@@ -1042,35 +1078,7 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
     if (!doc.patterns.empty()) {
         besides.str("8BIM"); besides.str("Patt");
         const size_t block = besides.mark();
-        for (const Document::Pattern& p : doc.patterns) {
-            const size_t n = static_cast<size_t>(p.width) * p.height;
-            if (p.width < 1 || p.height < 1 || p.rgba.size() != n * 4 || p.id.size() > 255) continue;
-            const size_t from = besides.mark();
-            besides.u32(1); besides.u32(3);
-            besides.i16(static_cast<int16_t>(p.height)); besides.i16(static_cast<int16_t>(p.width));
-            const std::u16string name = utf8ToUtf16(p.name);
-            besides.u32(uint32_t(name.size() + 1));
-            for (const char16_t c : name) besides.u16(uint16_t(c));
-            besides.u16(0);
-            besides.u8(uint8_t(p.id.size())); besides.str(p.id.c_str());
-            besides.u32(3);
-            const size_t list = besides.mark();
-            besides.i32(0); besides.i32(0); besides.i32(p.height); besides.i32(p.width);
-            besides.u32(24);
-            for (int k = 0; k < 26; ++k) {
-                const int plane = k < 3 ? k : k == 25 ? 3 : -1;
-                besides.u32(plane >= 0 ? 1 : 0);
-                if (plane < 0) continue;
-                besides.u32(uint32_t(23 + n));
-                besides.u32(8);
-                besides.i32(0); besides.i32(0); besides.i32(p.height); besides.i32(p.width);
-                besides.u16(8); besides.u8(0);
-                for (size_t i = 0; i < n; ++i) besides.b.push_back(p.rgba[i * 4 + static_cast<size_t>(plane)]);
-            }
-            besides.patch(list);
-            besides.patch(from);
-            besides.padTo(from, 4);
-        }
+        patternsOut(besides, doc.patterns);
         besides.patch(block);
     }
     uint64_t total = o.b.size() + besides.b.size() + channelData + pad + 6 + 4 * uint64_t{2} * static_cast<uint64_t>(doc.height);
@@ -1106,6 +1114,20 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
             if (auto r = composite.write(c, sink); !r) return r;
         return {};
     });
+}
+
+std::vector<Document::Pattern> readPatterns(std::span<const uint8_t> bytes) {
+    std::vector<Document::Pattern> out;
+    if (bytes.empty()) return out;
+    File f(bytes);
+    Reader r(f);
+    patternsIn(r, bytes.size(), out);
+    return out;
+}
+std::vector<uint8_t> writePatterns(std::span<const Document::Pattern> patterns) {
+    Out o;
+    patternsOut(o, patterns);
+    return std::move(o.b);
 }
 
 } // namespace qd::psd

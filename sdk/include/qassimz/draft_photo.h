@@ -94,6 +94,33 @@ QD_API int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b
 QD_API int qd_photo_stroke_to(qd_photo* doc, float x, float y, float pressure);
 QD_API int qd_photo_stroke_end(qd_photo* doc, const char* label);
 
+/* The same with a whole brush: brush_json holds what the Brush Settings panel can say (qd_photo_brushes_json lists the
+ * program's own as examples; what is left out is as it is for a plain round brush), and the pen says how it is held.
+ * NULL for the pen: a mouse. */
+typedef struct qd_photo_pen {
+    float pressure;   /* 0..1 */
+    float tilt;       /* 0 upright .. 1 lying down */
+    float leaning;    /* which way it leans, degrees against the clock */
+    float turn;       /* round its own axis, degrees */
+    float wheel;      /* 0..1 */
+} qd_photo_pen;
+QD_API int qd_photo_stroke_start(qd_photo* doc, int ink, const char* brush_json, const char* colour, float x, float y, const qd_photo_pen* pen, float clone_dx, float clone_dy);
+QD_API int qd_photo_stroke_pen(qd_photo* doc, float x, float y, const qd_photo_pen* pen);
+/* The pointer stands still. A brush that builds up (an airbrush) goes on painting there; call it some 30 times a second. */
+QD_API int qd_photo_stroke_hold(qd_photo* doc);
+
+/* The brushes the program comes with: [{"name", "group", "brush": {...}}]. */
+QD_API const char* qd_photo_brushes_json(void);
+/* The pictures brushes are tipped with that are known now: [{"id", "name", "width", "height"}]. */
+QD_API const char* qd_photo_tips_json(void);
+/* A stroke of a brush as the panels show it: width * height bytes, how much of each pixel it covers. */
+QD_API int qd_photo_brush_preview(const char* brush_json, int width, int height, uint8_t* cover);
+/* One mark of its tip, as large as fits. */
+QD_API int qd_photo_brush_mark(const char* brush_json, int width, int height, uint8_t* cover);
+/* What is selected, or the whole picture, becomes a tip: dark paints, white does not. Returns its id and size as JSON,
+ * {"id", "width", "height"}, or "" when there is nothing to take. */
+QD_API const char* qd_photo_brush_define(qd_photo* doc, const char* name);
+
 /* Moves the selected layers through a matrix (x' = a*x + c*y + e, y' = b*x + d*y + f), always from where they were
  * at begin. end with keep = 0 puts them back. */
 QD_API int qd_photo_transform_begin(qd_photo* doc);
@@ -127,6 +154,10 @@ QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 QD_API qd_photo* qd_photo_open(const char* path_utf8);
 QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
 QD_API const char* qd_photo_notes_json(qd_photo* doc);
+/* Photoshop's brush files (.abr). Reading gives {"brushes": [{"name", "group", "brush"}], "notes": ["..."]}, or "" when it
+ * is none; the tips and patterns it holds are known from then on. Writing takes such a list. */
+QD_API const char* qd_photo_brushes_read(const char* path_utf8);
+QD_API int qd_photo_brushes_write(const char* path_utf8, const char* brushes_json);
 #endif
 
 #ifdef __cplusplus

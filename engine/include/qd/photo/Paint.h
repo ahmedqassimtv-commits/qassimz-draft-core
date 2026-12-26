@@ -7,19 +7,13 @@
 #include <span>
 #include <vector>
 
+#include "qd/photo/Brush.h"
 #include "qd/photo/Geometry.h"
+#include "qd/photo/Pattern.h"
 #include "qd/photo/Raster.h"
 
 namespace qd::photo {
 
-struct Brush {
-    float size = 60;       // pixels across
-    float hardness = 0.8f; // how much of the radius is solid
-    float opacity = 1;     // the most a whole stroke can cover
-    float flow = 1;        // what each dab adds
-    float spacing = 0;     // of the size; 0 picks one that leaves no steps
-    bool pressureSize = false, pressureFlow = false;
-};
 enum class Ink : uint8_t { Paint, Erase, Clone, Dodge, Burn, Saturate, Desaturate, Blur, Sharpen, Count };
 
 // What limits any change to pixels.
@@ -36,22 +30,41 @@ public:
     // `on` is a layer (4 channels) or a mask (1 channel, painted with the grey of `colour`).
     Stroke(std::shared_ptr<Raster> on, Ink ink, const Brush& brush, Colour colour, Limits limits, Point cloneFrom = {});
     // Continues to `to` (document coordinates); returns what changed, in document coordinates.
-    Rect to(Point to, float pressure = 1);
+    Rect to(Point to, const Pen& pen = {});
+    Rect hold();    // the pen stands still and paint goes on coming: another mark where it is, with Build-up on
+    Rect finish();  // what smoothing still holds back
     const Rect& touched() const noexcept { return m_touched; }
 
 private:
-    void dab(Point at, float pressure);
+    // Where a line of marks has got to: the brush has one, and the second tip of a dual brush another.
+    struct Walk { float left = 0; int marks = 0; float step = 1; };
+    void line(Point to, const Pen& pen);     // straight on from where the last one ended
+    void curve(Point by, Point to, const Pen& pen);
+    void walk(Walk& w, bool second, Point from, Point to, const Pen& a, const Pen& b);
+    void marks(Walk& w, bool second, Point at, const Pen& pen);
+    void mark(const Mark& m, bool second, float flow, float most, float depth, const Colour& colour);
     void lay(const Rect& r);
+    void painted(uint8_t* o, const float ink[3], float a, int x, int y) const;
+    std::vector<float> textureOver(const Rect& r) const;  // 0..1, one a pixel
+    Rect laid();     // paints what the marks since the last time touched
+    float next();    // chance, 0..1: the same stroke makes the same marks
+    Colour inkFor(const Pen& pen, int n);
 
     std::shared_ptr<Raster> m_on;
-    Raster m_base, m_cover{1};
+    Raster m_base, m_cover{1}, m_second{1}, m_inks{4};
     Ink m_ink;
     Brush m_brush;
-    Colour m_colour;
+    BrushTipPtr m_tip, m_tip2;
+    PatternPtr m_texture;
+    Colour m_colour, m_strokeColour;
     Limits m_limits;
-    Point m_from, m_last;
-    float m_lastPressure = 1, m_left = 0;
-    bool m_started = false;
+    Point m_from, m_last, m_hand, m_corner;  // where marks have got to, the hand, and the last corner the hand made
+    Pen m_lastPen;
+    Walk m_first, m_other;
+    float m_way = 0, m_firstWay = 0, m_firstTurn = 0;  // degrees against the clock
+    bool m_started = false, m_going = false;           // going: it has a direction
+    uint32_t m_rolls = 0;
+    std::vector<float> m_stamp;
     Rect m_dirty, m_touched;
 };
 

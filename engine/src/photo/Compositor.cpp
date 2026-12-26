@@ -512,6 +512,11 @@ std::atomic<const Helper*> g_helper{nullptr};
 void setHelper(const Helper* helper) noexcept { g_helper.store(helper, std::memory_order_release); }
 const Helper* helper() noexcept { return g_helper.load(std::memory_order_acquire); }
 
+std::array<float, 3> blended(Blend mode, const std::array<float, 3>& below, const std::array<float, 3>& above) noexcept {
+    const Rgb c = mix(mode, {below[0], below[1], below[2]}, {above[0], above[1], above[2]});
+    return {c.r, c.g, c.b};
+}
+
 Blend blendFromPsdKey(std::string_view key) noexcept {
     const auto it = std::ranges::find(kKeys, key);
     return it == kKeys.end() ? Blend::Normal : static_cast<Blend>(it - kKeys.begin());

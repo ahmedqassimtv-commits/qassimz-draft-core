@@ -1268,19 +1268,19 @@ Result<void> Document::liftSelection(bool cut) {
     return {};
 }
 
-Result<void> Document::strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, float pressure, Point cloneFrom) {
+Result<void> Document::strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, const Pen& pen, Point cloneFrom) {
     if (m_stroke) return error("a stroke is already being made");
     auto t = target();
     if (!t) return t.error();
     if (t->mask && ink != Ink::Paint && ink != Ink::Erase && ink != Ink::Blur) return error("choose the layer itself, not its mask");
     m_stroke = std::make_unique<Stroke>(t->raster, ink, brush, colour, t->limits, cloneFrom);
     m_strokeBox = {};
-    strokeTo(at, pressure);
+    strokeTo(at, pen);
     return {};
 }
-void Document::strokeTo(Point at, float pressure) {
-    if (!m_stroke) return;
-    const Rect r = m_stroke->to(at, pressure);
+void Document::strokeTo(Point at, const Pen& pen) { if (m_stroke) strokeGrew(m_stroke->to(at, pen)); }
+void Document::strokeHold() { if (m_stroke) strokeGrew(m_stroke->hold()); }
+void Document::strokeGrew(const Rect& r) {
     m_strokeBox = unite(m_strokeBox, r);
     // The layer's pixels changed in place: its effects follow where they did, and then those of the groups it is in.
     if (!r.empty() && !m_now.selected.empty()) {
@@ -1304,6 +1304,7 @@ void Document::strokeTo(Point at, float pressure) {
 }
 bool Document::strokeEnd() {
     if (!m_stroke) return false;
+    strokeGrew(m_stroke->finish());
     m_stroke.reset();
     return !m_strokeBox.empty();
 }
