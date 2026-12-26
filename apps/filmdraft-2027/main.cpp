@@ -1375,10 +1375,32 @@ struct AskDialog {
     std::function<Color(Color)> colors;  // the theme's; empty: the board's own
     float w = 400, h = 172;
     Rect button(int i) const {  // i: 0 Yes, 1 No, 2 Cancel
-        const auto wide = [&](int k) { return std::max(53.f, float(labels[std::size_t(k)].size()) * 7.2f + 26); };
         float right = w - 16;  // in the order they are read, the last of them at the end of the foot
-        for (int k = buttons - 1; k > i; --k) right -= wide(k) + 8;
-        return {right - wide(i), h - 37, wide(i), 24};
+        for (int k = buttons - 1; k > i; --k) right -= wide[std::size_t(k)] + 8;
+        return {right - wide[std::size_t(i)], h - 37, wide[std::size_t(i)], 24};
+    }
+    std::array<float, 3> wide{53, 53, 53};
+    static TextStyle labelStyle() {
+        TextStyle b;
+        b.size = 12;
+        b.align = Align::Center;
+        b.weight = Weight::Bold;
+        return b;
+    }
+    // As wide as the words on the buttons are when they are drawn, in any language, and the window as wide as they need.
+    void fit(Canvas& c) {
+        float all = 32;
+        for (int k = 0; k < buttons; ++k) wide[std::size_t(k)] = std::max(53.f, std::ceil(c.measureText(labels[std::size_t(k)], labelStyle())) + 30), all += wide[std::size_t(k)] + (k ? 8 : 0);
+        w = std::max(400.f, all);
+        TextStyle m;
+        m.size = 12.5f;
+        float lines = 0;
+        for (std::size_t from = 0; from <= text.size();) {
+            const std::size_t to = std::min(text.find('\n', from), text.size());
+            lines += std::max(1.f, std::ceil(c.measureText(std::string_view(text).substr(from, to - from), m) * 1.06f / (w - 66)));
+            from = to + 1;
+        }
+        h = std::max(172.f, 41 + 15 + lines * 18 + 30 + 49);
     }
 };
 
@@ -1408,10 +1430,7 @@ void paintAsk(AskDialog& d) {
         const bool primary = i == 0, hot = d.hover == i;
         if (primary) c.fillRoundRect(r, r.h / 2, T(hot ? rgb(0xF5B366) : rgb(0xF0A34A)));  // as in the program's dialogs (Editor::dialogButton)
         else c.strokeRoundRect(r, r.h / 2, 2, T(hot ? rgb(0x8A8A8A) : rgb(0x444444)));
-        TextStyle b;
-        b.size = 12;
-        b.align = Align::Center;
-        b.weight = Weight::Bold;
+        TextStyle b = AskDialog::labelStyle();
         b.color = T(primary ? rgb(0x1C1206) : hot ? rgb(0xF2F2F2) : rgb(0xDBDBDB));
         (void)c.text(d.labels[std::size_t(i)], r, b);
     }
@@ -1432,9 +1451,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     const std::vector<std::string> def = d.buttons == 1 ? std::vector<std::string>{"OK", "", ""} : std::vector<std::string>{"Yes", "No", "Cancel"};
     for (std::size_t i = d.labels.size(); i < 3; ++i) d.labels.push_back(def[i]);
     d.result = d.buttons == 1 ? 0 : d.buttons == 2 ? 1 : 2;  // closing it = OK / No / Cancel
-    // Taller for longer messages (about 50 characters a line).
-    const int lines = 1 + int(std::count(text.begin(), text.end(), '\n')) + int(text.size() / 50);
-    d.h = std::max(172.f, 41 + 15 + lines * 18.f + 30 + 49);
+    if (m_canvas) d.fit(*m_canvas);
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DROPSHADOW;
     wc.lpfnWndProc = &askProc;
@@ -1445,7 +1462,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     const int pw = int(std::lround(d.w * f())), ph = int(std::lround(d.h * f()));
     RECT owner{};
     GetWindowRect(m_hwnd, &owner);
-    d.hwnd = CreateWindowExW(0, wc.lpszClassName, wide(title).c_str(), WS_POPUP, (owner.left + owner.right - pw) / 2,
+    d.hwnd = CreateWindowExW(WS_EX_LAYERED, wc.lpszClassName, wide(title).c_str(), WS_POPUP, (owner.left + owner.right - pw) / 2,
                              (owner.top + owner.bottom - ph) / 2, pw, ph, m_hwnd, nullptr, m_inst, nullptr);
     SetWindowLongPtrW(d.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&d));
     const DWORD corner = 2;
@@ -1461,9 +1478,25 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     const PanelsWait wait(*this);
     const bool wasEnabled = IsWindowEnabled(m_hwnd) != FALSE;
     EnableWindow(m_hwnd, FALSE);
+    // It comes up into its place and goes the same way, as the program's own dialogs do.
+    const auto fade = [&](bool in) {
+        const float ms = fd::reducedMotion() ? 0.f : in ? fd::motion::openMs : fd::motion::closeMs;
+        RECT at{};
+        GetWindowRect(d.hwnd, &at);
+        const auto began = fd::Flow::Clock::now();
+        for (float t = ms > 0 ? 0.f : 1.f;; t = fd::progress(began, ms)) {
+            const float shown = in ? fd::easeOut(t) : 1 - fd::easeOut(t);
+            SetLayeredWindowAttributes(d.hwnd, 0, BYTE(std::lround(255 * shown)), LWA_ALPHA);
+            if (in) SetWindowPos(d.hwnd, nullptr, at.left, at.top + int(std::lround((1 - shown) * 8 * f())), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (t >= 1) break;
+            DwmFlush();
+        }
+    };
+    SetLayeredWindowAttributes(d.hwnd, 0, 0, LWA_ALPHA);
     ShowWindow(d.hwnd, SW_SHOW);
     SetForegroundWindow(d.hwnd);
     paintAsk(d);
+    fade(true);
     MSG msg;
     while (!d.done && nextMessage(msg)) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { d.done = true; continue; }
@@ -1471,6 +1504,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    fade(false);
     if (wasEnabled) EnableWindow(m_hwnd, TRUE);
     DestroyWindow(d.hwnd);
     SetForegroundWindow(m_hwnd);
@@ -1503,6 +1537,11 @@ LRESULT CALLBACK askProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_ERASEBKGND: return 1;
+    case WM_NCHITTEST: {  // it is moved by its title
+        POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(h, &at);
+        return float(at.y) / f < 40 ? HTCAPTION : HTCLIENT;
+    }
     case WM_MOUSEMOVE: {
         const int o = which(l);
         if (o != d->hover) { d->hover = o; paintAsk(*d); }

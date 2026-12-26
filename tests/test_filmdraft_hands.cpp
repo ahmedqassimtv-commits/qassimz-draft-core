@@ -233,7 +233,7 @@ FTEST(filmdraft_tabs_are_put_in_any_order_and_into_any_group) {
     // the first tab to after the second
     auto [px, py] = d.spot("tab:project");
     auto [mx, my] = d.spot("tab:media_browser");
-    d.drag(px, py, mx + 45, my);
+    d.drag(px, py, mx, my);
     auto now = d.tabsOf("project");
     FCHECK(now.size() == before.size() && now[0] == "media_browser" && now[1] == "project");
     // onto another group's tab row: a tab there, first in it
@@ -3691,6 +3691,12 @@ FTEST(filmdraft_masks_and_shapes_are_made_by_hand) {
     d.ed.command("Effect Controls");
     d.paint();
     d.paint();
+    const auto ec = d.group("effect_controls");
+    for (int i = 0; i < 12 && !d.ed.controlPoint("ec:mask:0:ellipse", nullptr, nullptr); ++i) {
+        d.ed.wheel(ec.x + 40, ec.y + ec.h / 2, -1, 0);
+        d.ed.settleForTests();
+        d.paint();
+    }
     FCHECK(d.ed.pressControl("ec:mask:0:ellipse"));
     d.paint();
     const auto pic = d.spot("cm:draw");
@@ -3752,4 +3758,136 @@ FTEST(filmdraft_the_speed_of_a_clip_is_pulled_on_it) {
     d.ed.command("Undo");
     d.ed.command("Undo");
     FCHECK(keys().size() == 0 && near(clipOf("videoTracks").at("duration").asNumber(), 2));
+}
+
+// 26 December, four things that did not feel alive: the list of files stopped while it was scrolled, a window could not be
+// moved, a number pushed the one beside it, and a file jumped to the pointer's side instead of staying where it was held.
+FTEST(filmdraft_what_is_moved_goes_with_the_hand) {
+    Desk d("fd_hand_alive");
+    if (!d.ready) return;
+    const auto at = [&](const std::string& id) {
+        for (const auto& [name, r] : d.ed.hitPlacesForTests())
+            if (name.starts_with(id)) return r;
+        return draftui::Rect{};
+    };
+    // A window goes where its title is pulled to, and stays in reach.
+    d.ed.newProjectForTests();
+    d.ed.settleForTests();
+    d.paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    d.paint();
+    const auto before = at("dlg:move");
+    FCHECK(before.w > 100);
+    d.drag(before.x + 40, before.y + 15, before.x + 160, before.y + 75);
+    d.paint();
+    const auto after = at("dlg:move");
+    FCHECK(near(after.x - before.x, 120) && near(after.y - before.y, 60));
+    d.drag(after.x + 40, after.y + 15, after.x - 5000, after.y - 5000);
+    d.paint();
+    FCHECK(at("dlg:move").y >= 0 && at("dlg:move").right() > 60);
+    d.ed.key(fd::KeyEscape, 0);
+    d.paint();
+
+    // Position: X grows by three figures and Y stays in its place.
+    const auto [cx, cy] = d.ed.clipPointForTests(d.a);
+    d.ed.mouseDown(cx, cy, 0, false, 0);
+    d.ed.mouseUp(cx, cy, 0);
+    d.ed.command("Effect Controls");
+    d.paint();
+    d.ed.settleForTests();
+    d.paint();
+    std::string first;
+    for (const auto& [name, r] : d.ed.hitPlacesForTests())
+        if (first.empty() && name.starts_with("ec:val:") && at(name + ":1").w > 0) first = name;
+    FCHECK(!first.empty());
+    if (first.empty()) return;
+    const auto x = at(first), y = at(first + ":1");
+    d.drag(x.x + 10, x.y + 10, x.x + 700, x.y + 10);
+    d.paint();
+    FCHECK(at(first).w > x.w - 0.5f && near(at(first + ":1").x, y.x));
+
+    // The file is held by the spot it was taken by.
+    const std::string file = twoShots();
+    if (file.empty()) return;
+    const std::filesystem::path dir = std::filesystem::path(file).parent_path() / "qd-hands-many";
+    std::filesystem::create_directories(dir);
+    std::vector<std::string> many;
+    for (int i = 0; i < 40; ++i) {
+        many.push_back((dir / ("shot " + std::to_string(i) + ".mp4")).string());
+        std::error_code ec;
+        std::filesystem::create_hard_link(file, many.back(), ec);
+    }
+    d.ed.importFilesForTests(many);
+    d.ed.refreshForTests();
+    d.ed.settleForTests();
+    d.paint();
+    const auto area = at("prj:area");
+    FCHECK(area.w > 50);
+
+    // Half a turn of the wheel's worth of rows goes out of sight on the way: it still goes all the way.
+    const float from = d.ed.projectScrollForTests();
+    const auto began = std::chrono::steady_clock::now();
+    int paints = 0;
+    double painting = 0;
+    for (int i = 0; i < 6; ++i) d.ed.wheel(area.x + 30, area.y + area.h / 2, -1, 0);
+    float last = from;
+    bool back = false;
+    while (d.ed.inMotion() && std::chrono::steady_clock::now() - began < std::chrono::seconds(4)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        d.ed.tick();
+        const auto one = std::chrono::steady_clock::now();
+        d.canvas->begin();
+        d.ed.paint(*d.canvas, 1440, 900, true);
+        (void)d.canvas->end();
+        painting += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - one).count();
+        ++paints;
+        back |= d.ed.projectScrollForTests() < last;
+        last = d.ed.projectScrollForTests();
+    }
+    std::printf("  scrolled %.0f in %d paints, %.1f ms each\n", last - from, paints, painting / std::max(1, paints));
+    FCHECK(!back && paints > 3 && near(last - from, 360));
+    std::filesystem::remove_all(dir);
+}
+
+// The same day: the line under a tab ran to its place, back and there again, and a tab that was moved showed a label with
+// its name. The line goes one way; the tab itself goes with the hand and the others make room.
+FTEST(filmdraft_a_tab_is_played_with) {
+    Desk d("fd_hand_tabplay");
+    if (!d.ready) return;
+    const auto [px, py] = d.spot("tab:project");
+    const auto [mx, my] = d.spot("tab:media_browser");
+    d.ed.settleForTests();
+    d.paint();
+    // the line, in the pictures of the way from one tab to the next: never back
+    d.ed.mouseDown(mx, my, 0, false, 0);
+    d.ed.mouseUp(mx, my, 0);
+    float last = -1;
+    int back = 0;
+    for (int i = 0; i < 12; ++i) {
+        d.ed.tick();
+        d.canvas->begin();
+        d.ed.paint(*d.canvas, 1440, 900, true);
+        (void)d.canvas->end();
+        const float x = d.ed.tabLineForTests("media_browser");
+        back += x < last - 0.01f;
+        last = x;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    FCHECK(back == 0 && last > 10);
+    // held and pulled to the right, a little off its row: it changes places on the way, before it is let go
+    const auto before = d.tabsOf("project");
+    const auto [qx, qy] = d.spot("tab:project");
+    const auto [nx, ny] = d.spot("tab:media_browser");
+    d.ed.mouseDown(qx, qy, 0, false, 0);
+    d.ed.mouseMove(qx + 8, qy, 0, true);
+    d.paint();
+    d.ed.mouseMove(nx, qy + 30, 0, true);
+    d.paint();
+    FCHECK(d.tabsOf("project")[0] == "media_browser" && d.tabsOf("project")[1] == "project");
+    d.ed.mouseMove(qx, qy, 0, true);
+    d.paint();
+    FCHECK(joined(d.tabsOf("project")) == joined(before));
+    d.ed.mouseUp(qx, qy, 0);
+    d.paint();
+    FCHECK(joined(d.tabsOf("project")) == joined(before));
 }

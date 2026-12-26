@@ -325,8 +325,8 @@ void Editor::paintCarriedMedia(float w, float h, bool lands) {
     if (m_carried == Carried::Sequence)
         for (const auto& s : m_sequences)
             if (s.id == m_pickedSequence) name = s.name;
-    constexpr float kWide = 128, kHigh = 72;
-    const Rect at{std::min(m_mouse.x + 12, w - kWide - 6), std::min(m_mouse.y + 12, h - kHigh - 26), kWide, kHigh};
+    constexpr float kWide = float(kCarriedWide), kHigh = 72;
+    const Rect at{std::clamp(m_mouse.x - m_heldX * kWide, 6.f, std::max(6.f, w - kWide - 6)), std::clamp(m_mouse.y - m_heldY * kHigh, 6.f, std::max(6.f, h - kHigh - 26)), kWide, kHigh};
     m_c->fillRoundRect({at.x - 2, at.y, at.w + 4, at.h + 24}, 5, rgba(0x00000055));
     m_c->fillRoundRect({at.x - 2, at.y - 2, at.w + 4, at.h + 24}, 5, T(C::controlRaised));
     m_c->fillRect(at, C::black);
@@ -355,7 +355,7 @@ bool Editor::holdPointer() {
 
 // An item in the hand (effect, media, sequence, or Source monitor range) is seen beside the pointer, highlighting when over a valid drop target.
 void Editor::paintCarriedEffect(float w, float h) {
-    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return;
+    if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return m_flow.forget("carried:in");
     bool lands = false;
     const bool inTlDrop = here("timeline") && m_mouse.x >= m_tlArea.x && m_mouse.x < m_tlArea.right() &&
                           m_mouse.y >= m_tlArea.y - 18.f && m_mouse.y < m_tlArea.bottom();
@@ -401,7 +401,7 @@ void Editor::paintCarriedEffect(float w, float h) {
     // thing under the pointer only hide the place.
     const float seen = m_flow.to("carried", lands && here("timeline") ? 0.f : 0.92f, 120);
     if (seen <= 0.01f) return;
-    m_c->pushMoved({.about = {m_mouse.x, m_mouse.y, 1, 1}, .opacity = seen});
+    m_c->pushMoved({.about = {m_mouse.x, m_mouse.y, 1, 1}, .scale = m_flow.in("carried:in", 0.8f, 1, 160), .opacity = seen});
     struct Held {
         Canvas* c;
         ~Held() { c->popMoved(); }

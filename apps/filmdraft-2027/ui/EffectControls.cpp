@@ -255,11 +255,12 @@ void Editor::paintEffectControls(const Rect& b) {
         iconButton("ec:watch:" + id, "stopwatch", {b.x + 19, y + 3, 18, 18}, 12, animated ? C::accent : r.toggle ? C::textMuted : C::textOff, r.toggle);
         text(r.label, {b.x + 40, y + 5, labelW, 14}, 12, C::textMuted);
         if (r.draw) r.draw({valueX, y, split - 72 - valueX, 24});
-        float at = valueX;
+        // Each number has a place of its own: one that grows longer does not push the next.
+        const float place = std::min(72.f, (split - 72 - valueX) / float(std::max<std::size_t>(1, r.numbers.size())));
         for (std::size_t i = 0; i < r.numbers.size(); ++i) {
             const Number& n = r.numbers[i];
             m_fineValue = n.hi - n.lo <= 20;
-            at = valueCell("ec:val:" + id + (i ? ":" + std::to_string(i) : ""), at, y + 12, n.value, i + 1 == r.numbers.size() ? r.unit : "", n.lo, n.hi, n.perPx, true, n.set) + 14;
+            valueCell("ec:val:" + id + (i ? ":" + std::to_string(i) : ""), valueX + place * float(i), y + 12, n.value, i + 1 == r.numbers.size() ? r.unit : "", n.lo, n.hi, n.perPx, true, n.set);
         }
         m_fineValue = false;
         if (r.reset) {

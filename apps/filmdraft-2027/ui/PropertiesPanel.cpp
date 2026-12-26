@@ -124,7 +124,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
         number = one;
     }
     const bool typing = m_typing && m_typing->id == id && m_editId == id;
-    const float w = measure(number, 12, 400) + 1;
+    const float w = measure(number, 12, 400, true) + 1;  // figures of one width: the number does not tremble as it changes
     if (typing) {
         const Rect f{x - 6, cy - 11, std::max(56.f, measure(m_typing->text, 12) + 18), 22};
         m_c->fillRoundRect(f, 3, T(C::field));
@@ -136,7 +136,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
     // A number and its unit are read from the left in every language: in a mirrored panel the unit takes the first place.
     const float unitW = unit && *unit ? std::ceil(measure(unit, 12)) : 0;
     const float numberX = m_mirrored && unitW > 0 ? x + unitW + 3 : x, unitX = m_mirrored ? x : x + w + 3;
-    text(number, {numberX, cy - 7, w + 4, 14}, 12, on ? C::accent : C::textOff);
+    text(number, {numberX, cy - 7, w + 4, 14}, 12, on ? C::accent : C::textOff, 400, 0, true);
     if (over) m_c->fillRect({numberX, cy + 7, w - 1, 1}, T(C::accent));
     if (unitW > 0) text(unit, {unitX, cy - 7, unitW + 4, 14}, 12, on ? C::textMuted : C::textOff);
     const float end = x + w + (unitW > 0 ? 3 + unitW : 0);

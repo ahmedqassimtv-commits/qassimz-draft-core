@@ -385,7 +385,18 @@ void Editor::paintDialog(float w, float h) {
         m_dialog->w = std::min(1520.f, w - 40);
         m_dialog->h = std::round(m_dialog->w * 860 / 1520);
     }
-    const Rect card{std::round((w - m_dialog->w) / 2), std::round((h - m_dialog->h) / 2), m_dialog->w, m_dialog->h};
+    // In the middle, or where it was pulled to by its title; a hand's breadth of the title always stays in the window.
+    const float midX = (w - m_dialog->w) / 2, midY = (h - m_dialog->h) / 2;
+    m_dialog->dx = std::clamp(m_dialog->dx, 90 - m_dialog->w - midX, w - 90 - midX);
+    m_dialog->dy = std::clamp(m_dialog->dy, -midY, std::max(-midY, h - 41 - midY));
+    const Rect card{std::round(midX + m_dialog->dx), std::round(midY + m_dialog->dy), m_dialog->w, m_dialog->h};
+    hit({card.x, card.y, card.w, 40}, "dlg:move").down = [this, way = m_mirrored ? -1.f : 1.f](const Mouse& m) {
+        startDrag([this, way, x = m.x, y = m.y, dx = m_dialog->dx, dy = m_dialog->dy](const Mouse& mm) {
+            if (!m_dialog) return;
+            m_dialog->dx = dx + (mm.x - x) * way, m_dialog->dy = dy + mm.y - y;
+            m_host.invalidate();
+        }, [](const Mouse&) {}, Cursor::Move);
+    };
     // It comes up into its place while what is behind it darkens.
     struct Coming {
         Canvas* c;

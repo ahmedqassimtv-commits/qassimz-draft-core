@@ -101,6 +101,11 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
         if (c.keep(m_dialogAt)) m_dialogGoes = Flow::Clock::now();  // what the last paint shows of it
         else m_dialogAt = {};
     }
+    if (m_dragging && m_carried == Carried::Panel && m_carriedFrom.w <= 0)
+        if (const Group* g = groupOf(m_dragPanel)) {  // the panel as it looks now goes with the hand
+            c.setMirror(m_rtl);
+            m_carriedFrom = c.keep(g->r) ? g->r : Rect{0, 0, 0, 0};
+        }
     m_paintedWhole = !(movingOnly && m_wholePaints >= 3 && paintMoving(width, height));
     if (!m_paintedWhole) {
         m_c = nullptr;
@@ -898,16 +903,19 @@ void Editor::paintGroup(const Group& g) {
         const bool carried = m_dragging && m_carried == Carried::Panel && m_dragGroup.size() == 1 && m_dragPanel == p && m_dropZone == "tabs" && m_dropStack == g.stack;
         const float hand = std::clamp(mouseIn(m_mirrored).x - m_dragGrab, r.x + S::tabX - 4, std::max(r.x + S::tabX, r.right() - need - 8));
         const std::string place = "tabat:" + g.stack + ":" + p;
-        const float shown = m_flow.to(place, (carried ? hand : x) - r.x, carried ? 0.f : docking::kSlideMs) + r.x;
-        const bool moves = std::fabs(shown - x) > 0.25f;
-        const auto paintTab = [this, &g, &r, &seqTab, p, title, id, tw, lead, need, active, isTimeline, moves](float x) {
+        const float shown = m_flow.to(place, (carried ? hand : x) - r.x, carried ? 0.f : motion::slideMs, design::easeOut) + r.x;
+        // The line goes to the place the tab is on its way to, over the same time: aimed at the tab itself, which moves, it
+        // set out again with every frame and jumped back at the end.
+        const Rect rests{(carried ? hand : x) - r.x, S::tabUnderlineY, need, 1};
+        const Rect flows = active ? m_flow.to("tabline:" + g.stack, rests, carried ? 0.f : motion::slideMs, design::easeOut) : Rect{};
+        if (active) m_tabLine[g.stack] = flows.x;
+        const auto paintTab = [this, &g, &r, &seqTab, p, title, id, tw, lead, active, isTimeline, flows](float x) {
             const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
             const Ink ink = active ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted);
             if (lead > 0) seqTab(m_seq, x, title, ink);
             else text(title, tabLabel, 12, ink);
             if (active) {
-                const Rect line{x, r.y + S::tabUnderlineY, need, 1}, flows = chosenPlace("tabline:" + g.stack, r, line);
-                if (!isTimeline) m_c->fillRect(moves ? line : flows, T(C::accent));
+                if (!isTimeline) m_c->fillRect({r.x + flows.x, r.y + flows.y, flows.w, flows.h}, T(C::accent));
                 const Rect mr{x + lead + tw + 6, r.y + S::tabTextY, S::tabMenuIcon, S::tabMenuIcon};
                 iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, lit("tabmenu:" + p, C::textStrong, C::textMuted));
                 auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);

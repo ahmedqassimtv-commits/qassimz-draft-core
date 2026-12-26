@@ -427,8 +427,13 @@ bool Canvas::keep(const Rect& r) {
 void Canvas::drawKept(const Rect& r) {
     if (!m->piece) return;
     const PixelRect p = m->box(r);
-    cairo_set_source_surface(m->cr, m->piece, p.x, p.y);
+    const int w = cairo_image_surface_get_width(m->piece), h = cairo_image_surface_get_height(m->piece);
+    cairo_save(m->cr);
+    cairo_translate(m->cr, p.x, p.y);
+    cairo_scale(m->cr, double(p.w) / w, double(p.h) / h);
+    cairo_set_source_surface(m->cr, m->piece, 0, 0);
     cairo_paint(m->cr);
+    cairo_restore(m->cr);
 }
 
 void Canvas::pushClip(const Rect& r) {

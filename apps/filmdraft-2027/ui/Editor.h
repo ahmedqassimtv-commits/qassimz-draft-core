@@ -640,6 +640,10 @@ public:
     void settleForTests() { rollOn(1e9); m_flow.finish(); sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     float movedForTests(const std::string& key, float target) { return m_flow.to(key, target); }
+    float tabLineForTests(const std::string& panel) {  // where the line under its group's tabs is now
+        const Group* g = groupOf(panel);
+        return g ? m_tabLine[g->stack] : -1;
+    }
     bool travellingForTests() const { return m_view.on(); }
     std::string saidForTests() const { return m_said; }
     std::string hintForTests() const { return hintText(); }
@@ -1715,6 +1719,7 @@ private:
     struct Dialog {
         std::string kind;  // "new-project", "new-sequence", "preferences"
         float w = 560, h = 550;
+        float dx = 0, dy = 0;                     // how far it was pulled from the middle by its title
         std::map<std::string, std::string> text;  // text fields by id
         std::map<std::string, bool> flag;         // checkboxes by id
         std::map<std::string, int> choice;        // dropdowns / lists by id
@@ -1770,7 +1775,7 @@ private:
     void acceptNewProject();
     void acceptNewSequence();
     bool dialogKey(int vk, unsigned mods);
-    struct Roll { std::string id, surface; float left = 0; unsigned mods = 0; } m_roll;  // what the wheel still has to give
+    struct Roll { std::string id, surface; float left = 0; unsigned mods = 0; float x = 0, y = 0; } m_roll;  // what the wheel still has to give
     void rollOn(double seconds);
     draftui::Rect m_dialogAt{};               // where the last paint drew a dialog, for it to go from
     Flow::Clock::time_point m_dialogGoes{};   // since when
@@ -2128,7 +2133,7 @@ private:
     Covered coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const;
     void paintCovered(const Covered& c, const Rect& tracks);
     std::string coveredText(const Covered& c) const;
-    std::optional<Drop> timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& m);
+    std::optional<Drop> timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& m, double before = 0);
     std::optional<Drop> mediaDrop(int item, const Mouse& m);
     std::optional<Drop> sourceDrop(int mode /* 0 both, 1 video, 2 audio */, const Mouse& m);
     void carrySource(int mode /* 0 both, 1 video, 2 audio */, const Mouse& m0);
@@ -2444,12 +2449,17 @@ private:
     // recorded here so the ghost can only ever be a panel.
     enum class Carried { None, Panel, Media, Effect, Sequence, SourceBoth, SourceVideo, SourceAudio };
     Carried m_carried = Carried::None;
+    float m_heldX = 0.5f, m_heldY = 0.5f;  // where on its picture the carried thing was taken hold of
+    void takeHold(const std::string& id, const Mouse& at);
+    static constexpr double kCarriedWide = 128;
+    double heldBefore(double length) const;  // how much of what lies on the timeline is before the pointer, in seconds
     bool m_carriedLands = false;  // it can be let go where the pointer is
     bool holdPointer();
     void paintThemeCard(const Rect& r, const std::string& theme);
     std::string m_dragPanel;
     bool m_dragging = false;
     float m_dragX0 = 0, m_dragY0 = 0;
+    draftui::Rect m_carriedFrom{};  // where the panel in the hand was taken from: Canvas::keep has its picture
     float m_dragGrab = 14;  // how far into its tab a carried panel is held
     Rect m_dropPreview;
     std::string m_dropStack, m_dropZone;
@@ -2469,6 +2479,7 @@ private:
     const Canvas* m_paintedOn = nullptr;
     float m_paintedScale = 0;
     bool paintMoving(float width, float height);
+    std::map<std::string, float> m_tabLine;  // and the line under the tab in front, by its group
     std::vector<TabPlace> m_tabs;  // where the last paint put each tab
     docking::Light m_light;
     docking::Glide m_glide;

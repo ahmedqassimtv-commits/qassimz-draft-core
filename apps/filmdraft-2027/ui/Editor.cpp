@@ -2314,8 +2314,11 @@ void Editor::wheel(float x, float y, float notches, unsigned mods) {
         m_host.invalidate();
         return;
     }
-    if (m_roll.id != id || m_roll.mods != mods || m_roll.surface != m_surface || m_roll.left * notches < 0) m_roll = {id, m_surface, 0, mods};
-    m_roll.left += notches;
+    // What is under the pointer changes while the list goes by; it is the same list as long as the pointer stands still.
+    const bool same = m_roll.id == id || std::hypot(m_roll.x - x, m_roll.y - y) < 12;
+    if (!same || m_roll.mods != mods || m_roll.surface != m_surface || m_roll.left * notches < 0) m_roll.left = 0;
+    if (m_roll.left == 0) m_lastTick = std::chrono::steady_clock::now();  // it sets out now, not when the program last looked at the clock
+    m_roll = {id, m_surface, m_roll.left + notches, mods, x, y};
     rollOn(1.0 / 120);
 }
 
@@ -2327,8 +2330,8 @@ void Editor::rollOn(double seconds) {
     m_roll.left -= now;
     const OnSurface on(*this, m_roll.surface);
     std::function<void(float, unsigned)> fn;
-    for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
-        if (it->id == m_roll.id && it->wheel) fn = it->wheel;
+    for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)  // the row it began on may have gone out of the list by now
+        if (under(*it, m_roll.x, m_roll.y) && it->wheel) fn = it->wheel, m_roll.id = it->id;
     if (!fn) {
         m_roll.left = 0;  // the list went away
         return;

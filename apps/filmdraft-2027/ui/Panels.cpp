@@ -1332,6 +1332,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
     m_pickedSequence = 0;
     if (m_selectedMedia < 0) return;
     m_focus = "project";
+    takeHold("media:" + std::to_string(i), m0);
     // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
     startDrag(
         [this, i, m0](const Mouse& mm) {
@@ -1418,7 +1419,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
         Cursor::Arrow);
 }
 
-std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& mm) {
+std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& mm, double before) {
     m_snapLine.reset();
     if (!m_seq || !here("timeline") || mm.x < m_tlArea.x || mm.x >= m_tlArea.right() ||
         mm.y < m_tlArea.y - 18.f || mm.y >= m_tlArea.bottom())
@@ -1447,18 +1448,37 @@ std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio
     }
     if (!hasVideo) d.video = 0;
     if (!hasAudio) d.audio = 0;
-    d.at = xToTime(mm.x);
+    d.at = std::max(0.0, xToTime(mm.x) - before);
     d.length = length;
     double s = 0;
     if (m_snap && qd_snap(m_project, m_seq, d.at, 8 / m_pxPerSec, m_position, 0, &s) == 1) m_snapLine = d.at = s;
     return d;
 }
 
+// A thing is carried by the spot it was taken by: a third of the way along its picture stays a third of the way along it.
+void Editor::takeHold(const std::string& id, const Mouse& at) {
+    m_heldX = m_heldY = 0.5f;  // a row of the list has no picture to speak of: by the middle
+    if (m_listView && !m_freeView) return;
+    const auto h = std::ranges::find(m_hits, id, &Hit::id);
+    if (h == m_hits.end() || h->r.w <= 0) return;
+    m_heldX = std::clamp((at.x - h->r.x) / h->r.w, 0.f, 1.f);
+    if (m_rtl) m_heldX = 1 - m_heldX;
+    m_heldY = std::clamp((at.y - h->r.y) / std::max(1.f, S::tileH * m_tileZoom), 0.f, 1.f);
+}
+
+// Never more than the picture in the hand was wide, so that the start of a long clip stays in sight.
+double Editor::heldBefore(double length) const {
+    return std::min(length, kCarriedWide / std::max(1e-6, m_pxPerSec)) * m_heldX;
+}
+
 std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
     if (item < 0 || item >= int(m_media.size())) return std::nullopt;
     const MediaView& md = m_media[std::size_t(item)];
     const double len = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
-    return timelineDropFor(md.hasVideo, md.hasAudio, len, mm);
+    double first = len;  // of several the first is the one in the hand
+    if (const auto all = pickedMedia(); !all.empty())
+        if (const double d = m_media[std::size_t(all.front())].duration; d > 0) first = d;
+    return timelineDropFor(md.hasVideo, md.hasAudio, len, mm, heldBefore(first));
 }
 
 std::optional<Editor::Drop> Editor::sourceDrop(int mode, const Mouse& mm) {
@@ -1468,12 +1488,13 @@ std::optional<Editor::Drop> Editor::sourceDrop(int mode, const Mouse& mm) {
     if (!wantV && !wantA) return std::nullopt;
     const double in = m_src.in >= 0 ? m_src.in : 0;
     const double out = m_src.out > in ? m_src.out : m_src.duration;
-    return timelineDropFor(wantV, wantA, std::max(0.04, out - in), mm);
+    return timelineDropFor(wantV, wantA, std::max(0.04, out - in), mm, heldBefore(std::max(0.04, out - in)));
 }
 
 void Editor::carrySource(int mode, const Mouse& m0) {
     if (m_src.path.empty() || m_src.offline || m_opening) return;
     const Carried kind = mode == 1 ? Carried::SourceVideo : mode == 2 ? Carried::SourceAudio : Carried::SourceBoth;
+    m_heldX = m_heldY = 0.5f;
     startDrag(
         [this, mode, kind, m0](const Mouse& mm) {
             if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4 && m_carried != kind) {

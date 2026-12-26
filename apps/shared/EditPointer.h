@@ -205,13 +205,15 @@ inline std::vector<Shape> shapes(Edit e) {
 
 // The pointers of a cutting room are larger than the arrow: the side of the cut they are on is read at a glance.
 inline constexpr float kSize = 1.4f;
+// A hand is not: it lies over what it holds, and a number is small.
+inline float sizeOf(Edit e) { return e == Edit::Number ? 0.8f : e == Edit::Hold || e == Edit::HoldNo ? 1.f : kSize; }
 
 // The picture for an edit at `scale` (1 = 100 %, 45 px). Empty when the system's own pointer already says it.
 inline Picture draw(Edit e, float scale) {
     const auto shapes = detail::shapes(e);
     Picture out;
     if (shapes.empty()) return out;
-    scale = std::clamp(scale, 1.f, 8.f) * kSize;
+    scale = std::clamp(scale, 1.f, 8.f) * sizeOf(e);
     const int n = int(std::lround(32 * scale));
     out.width = out.height = n;
     const bool tip = e == Edit::Copy || e == Edit::Insert, blade = e == Edit::Cut || e == Edit::CutAll || e == Edit::NoCut;
