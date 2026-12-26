@@ -3416,3 +3416,54 @@ FTEST(filmdraft_a_split_edit_leads_with_the_sound) {
         d.ed.command("Undo");
     }
 }
+
+// The monitors' "+": the card stays in sight while the picture under it goes on being painted. It was painted over by the
+// next step of the playhead, and what was left was a program that did not answer.
+FTEST(filmdraft_the_button_editor_stays_in_sight) {
+    Desk d("fd_hand_plus");
+    if (!d.ready) return;
+    for (int i = 0; i < 4; ++i) d.paint();
+    FCHECK(d.ed.pressControl("pgm:buttons"));
+    d.paint();
+    d.ed.settleForTests();
+    d.canvas->begin();
+    d.ed.paint(*d.canvas, 1440, 900, true);  // only what moves
+    FCHECK(d.canvas->end().ok());
+    FCHECK(d.ed.controlPoint("be:ok", nullptr, nullptr));
+    FCHECK(d.ed.pressControl("be:cancel"));
+}
+
+// A notch of the wheel is a way, not a leap: the list is on its way after it, and ends where the notch sends it.
+FTEST(filmdraft_lists_glide_under_the_wheel) {
+    std::vector<std::string> files;
+    for (int i = 0; i < 14; ++i) files.push_back(twoShots(("qd-glide-" + std::to_string(i) + ".mp4").c_str(), 64, 36));
+    Desk d("fd_hand_glide");
+    if (!d.ready || files.front().empty()) return;
+    d.ed.importFilesForTests(files);
+    d.paint();
+    const auto at = d.group("project");
+    d.ed.wheel(at.x + at.w / 2, at.y + at.h / 2, -1, 0);
+    const float first = d.ed.projectScrollForTests();
+    FCHECK(d.ed.inMotion());
+    FCHECK(first > 0 && first < 30);
+    d.paint();
+    FCHECK(std::fabs(d.ed.projectScrollForTests() - 60) < 0.01f);
+}
+
+// A render does not hold the program up: its card stands beside the work, goes down to the line at the bottom and comes back.
+FTEST(filmdraft_one_works_on_beside_a_render) {
+    Desk d("fd_hand_beside");
+    if (!d.ready) return;
+    d.host.queued = true;
+    d.ed.renderForTests(0, 6);
+    d.paint();
+    d.paint();
+    FCHECK(d.ed.controlPoint("work:cancel", nullptr, nullptr));
+    FCHECK(!d.ed.controlPoint("dlg:modal", nullptr, nullptr));
+    FCHECK(d.ed.pressControl("work:below"));
+    d.paint();
+    FCHECK(!d.ed.controlPoint("work:cancel", nullptr, nullptr));
+    FCHECK(d.ed.pressControl("work:back"));
+    d.paint();
+    FCHECK(d.ed.pressControl("work:cancel"));
+}

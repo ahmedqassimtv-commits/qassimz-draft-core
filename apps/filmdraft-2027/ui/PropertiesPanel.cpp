@@ -91,7 +91,6 @@ float Editor::timeCell(const std::string& id, float x, float cy, float size, con
     text(shown, {x, cy - size / 2 - 1.5f, w + 5, size + 3}, size, C::accent, 400, 0, true);
     auto& h = hit({x - 3, cy - high / 2 - 1, w + 6, high + 2}, id, Cursor::Number);
     h.tip = shownText("Drag to move, click to type a time");
-    h.tipBody = shownText("1000 is ten seconds, +100 is one second on. Ctrl+click changes how it is written");
     const auto type = [this, id, shown, seconds, most, rate, set] {
         m_typing = Typing{id, shown, 0, most, set, rate, seconds};
         typeInto(id, m_typing->text);
@@ -145,7 +144,6 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
     if (!on) return end;
     h.number = true;
     h.tip = shownText("Drag to change, click to type");
-    h.tipBody = shownText("Shift is faster, Ctrl is finer");
     const auto type = [this, id, number, lo, hi, set] {
         m_typing = Typing{id, number, lo, hi, set};
         typeInto(id, m_typing->text);

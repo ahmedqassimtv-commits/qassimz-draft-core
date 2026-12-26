@@ -28,6 +28,8 @@ inline float pressedScale(float width, float height) {
 // Windows' "show animations" setting. DRAFTUI_REDUCED_MOTION (or FilmDraft's older FILMDRAFT_REDUCED_MOTION) set to 1
 // turns motion off for one run, and set to 0 turns it on whatever Windows says.
 bool reducedMotion();
+// The program's own choice, over Windows' setting and under the variable.
+void reduceMotion(bool less);
 
 // How far along a curve is when `t` of its time has gone: the curve starts at (0,0), ends at (1,1) and bends towards its
 // two handles. x only grows with s, so halving the stretch it can lie in finds it.

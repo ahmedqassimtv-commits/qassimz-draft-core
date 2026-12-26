@@ -311,6 +311,15 @@ void Editor::paintHints(const Rect& r) {
         const float w = std::min(measure(work, 11) + 2, r.w / 2);
         text(work, {bar.x - 10 - w, r.y, w, r.h}, 11, C::textMuted);
         right = bar.x - 20 - w;
+        if (m_work.beside && prefBool("Timeline", kWorkBelow, false)) {
+            auto& back = hit({right, r.y, r.right() - right, r.h}, "work:back", Cursor::Hand);
+            back.tip = shownText("Show the progress window");
+            back.down = [this](const Mouse&) {
+                m_prefs[prefKey("Timeline", kWorkBelow)] = false;
+                savePrefs();
+                m_host.invalidate();
+            };
+        }
         lookAgain();
     }
     const std::string s = m_said.empty() ? shownText(hintText()) : m_said;

@@ -129,7 +129,6 @@ void Editor::paintComparison(const Rect& pic, const Rect& row) {
         m_host.invalidate();
     }, c.effects, C::controlRaised);
     m_nextHits.back().tip = shownText(c.effects ? "Frame Comparison" : "Shot Comparison");
-    m_nextHits.back().tipBody = shownText(c.effects ? "The frame at the playhead, without its effects and with them." : "Two moments of the sequence.");
     const std::pair<const char*, const char*> kinds[] = {{"compare-side", "Side by Side"}, {"compare-upright", "Vertical Split"}, {"compare-across", "Horizontal Split"}};
     const float step = S::control + S::controlGap;
     float x = std::max(row.x + step + 4, std::round(pic.x + pic.w / 2 - step * 1.5f));

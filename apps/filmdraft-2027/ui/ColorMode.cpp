@@ -225,7 +225,6 @@ void Editor::paintColorControls(const Rect& b) {
         m_c->fillPolygon({{r.right() - 1, r.bottom() - 5}, {r.right() - 1, r.bottom() - 1}, {r.right() - 5, r.bottom() - 1}}, T(C::textMuted));
         auto& h = hit(r, "cm:mask", Cursor::Hand);
         h.tip = shownText(std::get<1>(*chosen));
-        h.tipBody = shownText("Press again, or right-click, for the other masks");
         const auto open = [this, r](const Mouse&) {
             std::vector<MenuItem> items;
             for (const auto& [id, label, glyph] : tools) {
@@ -306,7 +305,6 @@ void Editor::paintColorControls(const Rect& b) {
             if (c.masked) icon("mask", {r.right() - 20, r.y + 4, 14, 14}, ink);
             auto& h = hit(r, id, Cursor::Hand);
             h.tip = c.name;
-            h.tipBody = shownText("Double-click to rename; right-click for more");
             const auto choose = [this, sequence, e = c.id] {
                 if (m_cm.sequence != sequence) m_cm.sequence = sequence, readColour();
                 if (e) m_cm.effect = e;
@@ -457,7 +455,6 @@ void Editor::paintColorControls(const Rect& b) {
             auto& h = hit({cx - r - 2, cy - r - 2, disc + 4, disc + 4}, id, Cursor::Hand);
             h.round = r + 2;
             h.tip = shownText(k.label);
-            h.tipBody = shownText(k.plane ? "Press, then move towards a colour; press again to keep it" : side.empty() ? "Press, then move up or down; press again to keep it" : "Press, then move: up and down for it, sideways for its second value");
             h.dbl = nullptr;
             h.down = [this, k = &k, key, side, v, s](const Mouse& m) { holdKnob(k->id, key, side, v, s, m); };
             if (std::string_view(k.id) == "temperature") {
@@ -512,7 +509,6 @@ void Editor::paintColorControls(const Rect& b) {
             if (here) m_c->fillRect({hx + one / 2 - 5, y + 22, 10, 2}, T(C::text));
             auto& h = hit({hx, y, one, 24}, id, Cursor::Hand);
             h.tip = shownText("A colour of the picture");
-            h.tipBody = shownText("Right-click takes it out");
             h.down = [this, i](const Mouse&) { m_cm.hue = int(i); };
             h.right = [this, i, hues](const Mouse&) { removeHue(i, hues); };
         }

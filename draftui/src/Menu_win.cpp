@@ -31,8 +31,8 @@ struct Level {
     // A menu comes in as every overlay does; one that opened from another menu stays in its place meanwhile.
     std::chrono::steady_clock::time_point opened{};
     float rise = 0;
+    bool moving = false;
 };
-constexpr UINT_PTR kComing = 1;
 
 // Shows the level as far as it has come; false once it is all there.
 bool come(const Level& lv) {
@@ -87,13 +87,6 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         EndPaint(h, &ps);
         return 0;
     }
-    if (m == WM_TIMER && w == kComing) {
-        auto* run = reinterpret_cast<Run*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-        if (run)
-            for (auto& lv : run->levels)
-                if (lv->hwnd == h && !come(*lv)) KillTimer(h, kComing);
-        return 0;
-    }
     if (m == WM_ERASEBKGND) return 1;
     return DefWindowProcW(h, m, w, l);
     } catch (const std::exception& e) {
@@ -109,7 +102,7 @@ void registerClass() {
     static bool done = false;
     if (done) return;
     WNDCLASSEXW wc{sizeof wc};
-    wc.style = CS_DROPSHADOW;
+    // No shadow of Windows' own: it stands there whole while the menu is still coming in, and that is a flash.
     wc.lpfnWndProc = &proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -156,10 +149,10 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     lv->screen = {x, y, x + w, y + h};
     lv->opened = std::chrono::steady_clock::now();
     lv->rise = run.levels.empty() ? motion::overlayRise : 0.0f;
-    const bool moving = come(*lv);
+    lv->moving = come(*lv);
     ShowWindow(lv->hwnd, SW_SHOWNOACTIVATE);
     paint(*lv, *run.opt);
-    if (moving) SetTimer(lv->hwnd, kComing, USER_TIMER_MINIMUM, nullptr);
+    lv->opened = std::chrono::steady_clock::now();  // it comes in from when it has something to show
     run.levels.push_back(std::move(lv));
     return true;
 }
@@ -223,6 +216,15 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
     while (!done) {
         // The end of the program comes out of GetMessage as a 0, and only once: taken here and not handed on, the
         // program's own loop waits for it for ever (the window closed while its menu was open).
+        // While a menu is coming in it takes a step with every picture the screen shows, and what is asked meanwhile is
+        // answered in between.
+        const bool moving = std::ranges::any_of(run.levels, [](const auto& lv) { return lv->moving; });
+        if (moving && !PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE)) {
+            for (auto& lv : run.levels)
+                if (lv->moving) lv->moving = come(*lv);
+            if (FAILED(DwmFlush())) Sleep(8);
+            continue;
+        }
         if (const BOOL got = GetMessageW(&msg, nullptr, 0, 0); got <= 0) {
             if (got == 0) PostQuitMessage(int(msg.wParam));
             break;

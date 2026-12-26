@@ -184,13 +184,35 @@ std::vector<PrefWidget> parsePage(const Board& b) {
 }
 }  // namespace
 
+namespace {
+struct Family {
+    const char *mark, *app;
+    bool open;
+};
+// The ones that hold pictures and sound in memory, in the order an editor knows from there.
+constexpr Family kFamily[] = {{"app-motiondraft", "MotionDraft Pro", false}, {"app-filmdraft", "FilmDraft Pro", true}, {"app-draftencoder", "DraftEncoder", false},
+                              {"app-fotodraft", "FotoDraft", false}, {"app-audiodraft", "AudioDraft", false}};
+}  // namespace
+
 // A board's sample figure as it is on this computer (installed RAM, the media cache's size).
 double Editor::reservedRam() const {
     const double total = installedRamGB(), most = std::max(1.0, std::floor(total * 0.8)), own = std::atof(prefString("Memory", "RAM reserved for other apps", "").c_str());
     return std::clamp(own > 0 ? own : std::round(total * 5 / 16), std::min(1.0, most), most);  // nobody said: five of sixteen
 }
 
-void Editor::applyMemory() { qd_memory_share_set(prefString("Memory", "RAM reserved for other apps", "").empty() ? 0 : installedRamGB() - reservedRam()); }
+// The programs that are chosen share what is left of the memory in equal parts; this one is always among them. Optimised
+// for memory, it keeps half of its part for pictures and leaves the rest free while it renders.
+double Editor::ownRam() const {
+    int share = 1;
+    for (const Family& f : kFamily) share += !f.open && prefBool("Memory", std::string("With ") + f.app, false);
+    return std::max(0.5, installedRamGB() - reservedRam()) / share;
+}
+
+void Editor::applyMemory() {
+    const bool asked = !prefString("Memory", "RAM reserved for other apps", "").empty(), sparing = prefString("Memory", "Optimise rendering for", "Performance") == "Memory";
+    const bool alone = ownRam() >= installedRamGB() - reservedRam() - 1e-6;
+    qd_memory_share_set(!asked && !sparing && alone ? 0 : ownRam() * (sparing ? 0.5 : 1.0));
+}
 
 std::string Editor::liveText(const std::string& page, const std::string& s) {
     if (page == "Memory") {
@@ -349,7 +371,9 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Appearance/Interface language",
     "Appearance/Interface scale",
     "Appearance/Right-to-left panel layout",
-    "Appearance/Use Vazirmatn for Arabic text"};
+    "Appearance/Use Vazirmatn for Arabic text",
+    "General/Render audio when rendering video",
+    "Memory/Optimise rendering for"};
 
 // Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
 const std::map<std::string, const char*, std::less<>> kWhyNot{
@@ -359,7 +383,6 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
     {"General/Double-click", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
     {"General/+ Ctrl", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
     {"General/+ Alt", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
-    {"General/Render audio when rendering video", "Rendering makes the picture's previews. The sound is always mixed as it plays, so it has nothing to render."},
     {"General/Display colour management settings", "The colour settings of a sequence are always shown in Sequence Settings."},
     {"Audio/5.1 mixdown type", "The engine mixes in stereo, so there is no 5.1 sound to fold down."},
     {"Audio/Mute input during timeline recording", "The microphone is never played back while it records, so there is nothing to mute."},
@@ -375,7 +398,6 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
     {"Media/Allow duration to change on refresh", "A file that got shorter or longer is read again as it is now."},
     {"Media/Enable accelerated Intel H.264 decoding", "The program takes the fastest decoder the computer has by itself, whoever made it."},
     {"Media Cache/Database", "What is in the cache is read from the cache folder itself; there is no second file."},
-    {"Memory/Optimise rendering for", "The engine measures the free memory and decides by itself how much to keep."},
     {"Playback/Pause media encoder queue during playback", "An export runs on its own and gives way to playback by itself."},
     {"Playback/Use frame-accurate scrubbing", "Scrubbing always shows the frame under the playhead."},
     {"Trim/Audio large trim offset", "Trims go by whole frames of the sequence, sound included."},
@@ -455,6 +477,7 @@ void Editor::applyRenderBackend() {
 // write them: Interface language picks the Arabic strings, Right-to-left panel layout mirrors the screens, and Use
 // Vazirmatn for Arabic text picks the Arabic font over the interface font.
 void Editor::applyLanguage() {
+    draftui::reduceMotion(prefBool("Appearance", "Reduce motion", false));
     m_arabic = prefString("Appearance", "Interface language", "English") == "العربية";
     m_rtl = prefBool("Appearance", "Right-to-left panel layout", false);
     // The house font writes Arabic itself: a second family for it would set the letters and the figures apart again.
@@ -763,10 +786,11 @@ void Editor::paintLabelsPage(const Rect& card) {
             set.asArray()[i]["name"] = name;
             setLabels(set);
         }
-        const Rect box{x + 132, y, 54, 24};
+        const Rect box{m_c->onPixel(x + 132), m_c->onPixel(y + 1), 54, 22};
         const std::string id = "pref:" + key + ":colour";
-        m_c->fillRoundRect(box, kSmall.radius, kLabels[i].clip);
-        m_c->strokeRoundRect(box, kSmall.radius, hot(id) ? 2.f : 1.f, T(hot(id) ? ControlInk::inkOver : ControlInk::borderOver));
+        // The colour alone, to its very edge: a light line drawn over the rim mixes with it and looks out of focus.
+        m_c->fillRoundRect(box, 3, kLabels[i].clip);
+        if (hot(id)) m_c->strokeRoundRect({box.x - 3, box.y - 3, box.w + 6, box.h + 6}, 5, 1, T(ControlInk::inkOver));
         auto& press = hit(box, id, Cursor::Hand);
         press.tip = "Change the colour";
         press.down = [this, i](const Mouse&) {
@@ -887,13 +911,6 @@ struct PrefRow {
     const char* more = "";  // Pick: the field that stands in the same line. Line: the button after it. Press: its name
 };
 using R = PrefRow;
-struct Family {
-    const char *mark, *app;
-    bool open;
-};
-// The ones that hold pictures and sound in memory, in the order an editor knows from there.
-constexpr Family kFamily[] = {{"app-motiondraft", "MotionDraft Pro", false}, {"app-filmdraft", "FilmDraft Pro", true}, {"app-draftencoder", "DraftEncoder", false},
-                              {"app-fotodraft", "FotoDraft", false}, {"app-audiodraft", "AudioDraft", false}};
 const std::map<std::string, std::vector<PrefRow>, std::less<>>& prefPages() {
     static const std::map<std::string, std::vector<PrefRow>, std::less<>> pages{
         {"General",
@@ -903,7 +920,7 @@ const std::map<std::string, std::vector<PrefRow>, std::less<>>& prefPages() {
         {"Appearance",
          {{R::Themes, ""}, {R::Contrast, "Accessible colour contrast"},
           {R::Accent, "Accent colour"}, {R::Line, "Interface scale"}, {R::Line, "Interface language"},
-          {R::Tick, "Right-to-left panel layout"}, {R::Tick, "Use Vazirmatn for Arabic text"}, {R::Own, "Reduce Contrast"}}},
+          {R::Tick, "Right-to-left panel layout"}, {R::Tick, "Use Vazirmatn for Arabic text"}, {R::Own, "Reduce Contrast"}, {R::Own, "Reduce motion"}}},
         {"Audio",
          {{R::Line, "Automatch time", "seconds"}, {R::Line, "5.1 mixdown type"}, {R::Line, "Large volume adjustment", "dB"},
           {R::Tick, "Play audio while scrubbing"}, {R::Tick, "Maintain pitch while shuttling"}, {R::Tick, "Mute input during timeline recording"},
@@ -927,9 +944,8 @@ const std::map<std::string, std::vector<PrefRow>, std::less<>>& prefPages() {
           {R::Box, "Media cache database"}, {R::Line, "Database", "", "Browse…"}, {R::End, ""},
           {R::Box, "Media cache management"}, {R::Pick, "Do not delete cache files automatically"}, {R::Pick, "Delete cache files older than", "days", "Field 7"},
           {R::Pick, "Delete oldest cache files when cache exceeds", "GB", "Cache limit"}, {R::Note, "Using "},
-          {R::Note, "The cache holds the waveforms that were measured. What is deleted is measured again when it is needed."}, {R::End, ""}}},
+          {R::End, ""}}},
         {"Memory", {{R::Installed, "Installed RAM"}, {R::Reserved, "RAM reserved for other apps", "GB"}, {R::Ram, "RAM available for"},
-          {R::Note, "Affects MotionDraft Pro, FilmDraft Pro, DraftEncoder, FotoDraft and AudioDraft."},
           {R::Line, "Optimise rendering for"}}},
         {"Playback",
          {{R::Line, "Preroll", "seconds"}, {R::Line, "Postroll", "seconds"}, {R::Line, "Step forward / back many frames", "frames"},
@@ -1290,15 +1306,20 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             float at = cx;
             for (const auto& [mark, app, open] : kFamily) {
                 const Rect box{at, y + 3, kIcon, kIcon};
-                m_c->pushMoved({.about = box, .opacity = open ? 1.f : 0.4f});
+                const std::string id = std::string("pref:app:") + mark, key = prefKey(page, std::string("With ") + app);
+                const bool on = open || prefBool(page, std::string("With ") + app, false);
+                const float lit = m_flow.to(id, on ? 1.f : hot(id) ? 0.65f : 0.35f);
+                m_c->pushMoved({.about = box, .opacity = lit});
                 icon(mark, box, C::textStrong);
                 m_c->popMoved();
-                auto& h = hit(box, std::string("pref:app:") + mark);
-                h.container = true;
+                if (on) m_c->fillRoundRect({box.x + 3, box.bottom() + 3, box.w - 6, 2}, 1, T(C::accent));
+                auto& h = hit({box.x - 3, box.y - 3, box.w + 6, box.h + 9}, id, open ? Cursor::Arrow : Cursor::Hand);
                 h.tip = app;
+                if (!open) h.down = [this, key, on](const Mouse&) { m_prefs[key] = !on; };
                 at += kIcon + kApart;
             }
             ownText(": " + shown, {at, y + 5, 90, 14}, 12, C::textStrong);
+            if (const double own = ownRam(); own < total - reserved - 1e-6) ownText("FilmDraft Pro: " + gb(own), {at + 80, y + 5, 200, 14}, 12, C::textMuted);
             break;
         }
         }

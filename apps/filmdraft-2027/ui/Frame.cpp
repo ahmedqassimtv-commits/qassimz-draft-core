@@ -41,7 +41,7 @@ bool Editor::paintMoving(float width, float height) {
     };
     if (width != m_w || height != m_h || m_groupHits.size() != m_groups.size() || m_groupMoves.size() != m_groups.size() || m_groups.empty() || m_restStale ||
         m_restMoves != Flow::Clock::time_point{} || !m_maximized.empty() || m_home || m_firstRun ||
-        m_fullScreen || m_dialog || m_tipShown || m_openBar >= 0 || !m_mode.empty() && m_mode != "edit" || signInShown() || m_carried != Carried::None ||
+        m_fullScreen || m_dialog || m_btnEdit.open || (m_work.beside && !prefBool("Timeline", kWorkBelow, false)) || m_tipShown || m_openBar >= 0 || !m_mode.empty() && m_mode != "edit" || signInShown() || m_carried != Carried::None ||
         m_layoutFollow || !works() || m_glide.moving(docking::Clock::now()) || m_rtl != m_mirroredBefore)
         return false;
     m_c->setMirror(m_mirrored = m_rtl);
@@ -96,6 +96,11 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
     m_paintedOn = &c, m_paintedScale = c.scale().factor();
     m_flow.begin();
+    if (m_dialogAt.w > 0 && !m_dialog && !m_dialogUnder && m_dialogGoes == Flow::Clock::time_point{} && !reducedMotion()) {
+        c.setMirror(m_rtl);
+        if (c.keep(m_dialogAt)) m_dialogGoes = Flow::Clock::now();  // what the last paint shows of it
+        else m_dialogAt = {};
+    }
     m_paintedWhole = !(movingOnly && m_wholePaints >= 3 && paintMoving(width, height));
     if (!m_paintedWhole) {
         m_c = nullptr;
@@ -162,6 +167,7 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
         }
     }
     m_dialogHits = m_nextHits.size();
+    if (m_dialog) m_dialogGoes = {};
     if (!m_dialog && m_dialogUnder) {
         m_dialog = std::move(m_dialogUnder);
         m_dialogUnder.reset();

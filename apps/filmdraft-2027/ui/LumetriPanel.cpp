@@ -578,7 +578,6 @@ void Editor::paintLumetri(const Rect& b) {
             }
             auto& h = hit({g.x - 5, g.y - 5, g.w + 10, g.h + 10}, id);
             h.tip = "Click to add a point, drag to move it";
-            h.tipBody = "Ctrl-click takes a point away; Shift keeps it on its line; double-click straightens the curve.";
             const auto put = [this, key, turned](const std::vector<P>& p) {
                 if (const qd_id e = clipEffect(kCurves, true)) qd_effect_set_string(m_project, m_seq, idOf(m_clipInfo.at("id")), e, key.c_str(), format(turned(p)).c_str());
                 reloadClip();

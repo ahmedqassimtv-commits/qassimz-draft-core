@@ -295,7 +295,6 @@ void Editor::paintAudioMixer(const Rect& b) {
                 icon("chevron-down", {f.right() - 13, f.y + 4, 8, 8}, C::textFaint);
                 auto& h = hit(f, hid, Cursor::Hand);
                 h.tip = shownText(send ? "Send" : "Effect");
-                h.tipBody = shownText(full ? "Click to set it below, right-click for more" : "Click to add one");
                 const auto open = [this, i, send, full, id, s, submixes = submixItems(id, full && send ? idOf(sends[std::size_t(i)].at("to")) : 0), chosenSubmix](const Mouse& m) {
                     std::vector<MenuItem> items;
                     if (!send) {

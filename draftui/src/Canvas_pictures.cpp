@@ -70,6 +70,7 @@ struct Canvas::Impl {
     struct Kept { std::uint64_t stamp = 0; int width = 0, height = 0; Picture picture; };
     std::map<std::string, Kept> kept;
     std::vector<PixelRect> clips;
+    cairo_surface_t* piece = nullptr;  // keep()
     std::vector<float> moved;  // pushMoved: how much of each is seen
     // What Direct2D refuses at the end of a frame is refused here too, or it is first found out on Windows.
     bool open = false, strayed = false;
@@ -78,6 +79,7 @@ struct Canvas::Impl {
     ~Impl() {
         files.clear();
         kept.clear();
+        if (piece) cairo_surface_destroy(piece);
         if (cr) cairo_destroy(cr);
         if (surface) cairo_surface_destroy(surface);
     }
@@ -409,6 +411,24 @@ void Canvas::popMoved() {
     }
     m->moved.pop_back();
     cairo_restore(m->cr);
+}
+
+bool Canvas::keep(const Rect& r) {
+    const PixelRect p = m->box(r);
+    if (m->piece) cairo_surface_destroy(std::exchange(m->piece, nullptr));
+    if (p.w <= 0 || p.h <= 0) return false;
+    m->piece = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, p.w, p.h);
+    cairo_t* to = cairo_create(m->piece);
+    cairo_set_source_surface(to, m->surface, -p.x, -p.y);
+    cairo_paint(to);
+    cairo_destroy(to);
+    return true;
+}
+void Canvas::drawKept(const Rect& r) {
+    if (!m->piece) return;
+    const PixelRect p = m->box(r);
+    cairo_set_source_surface(m->cr, m->piece, p.x, p.y);
+    cairo_paint(m->cr);
 }
 
 void Canvas::pushClip(const Rect& r) {

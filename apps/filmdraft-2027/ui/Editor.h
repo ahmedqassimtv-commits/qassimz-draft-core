@@ -260,6 +260,8 @@ public:
     void wheel(float x, float y, float notches, unsigned mods);
     void wheelAcross(float x, float y, float notches);  // > 0: to the right
     bool key(int vk, unsigned mods);
+    float projectScrollForTests() const { return m_projectScroll; }
+    bool inMotion() const;  // something is on its way: the window wants a frame with every one the screen shows
     void tick();  // ~60 Hz: playback, meters
     // A typed character (UTF-32) for the text field being edited; false when no field takes it.
     bool character(std::uint32_t cp);
@@ -623,7 +625,7 @@ public:
     int titleToolForTests() const { return m_titleTool; }
     std::string titleDumpForTests() const;
     // where the last paint put things on the timeline
-    void settleForTests() { m_flow.finish(); sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    void settleForTests() { rollOn(1e9); m_flow.finish(); sourceOpened(true); scopesMeasured(true); lookMade(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     float movedForTests(const std::string& key, float target) { return m_flow.to(key, target); }
     bool travellingForTests() const { return m_view.on(); }
@@ -1571,6 +1573,7 @@ private:
         std::string title;                         // "edit-text": the card's title
         std::function<void(const std::string&)> onText;  // "edit-text": what OK does with the text
         std::chrono::steady_clock::time_point openedAt{};  // the fade-in (Motion.h)
+        bool painted = false;                      // it begins to come in when it has been drawn once: that can take a while
         std::shared_ptr<void> hold;                // lives as long as the card: the undo step of what is done in it
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
@@ -1595,7 +1598,10 @@ private:
     bool autoDuck(double level, double under, double fade, std::string& why);  // Clip > Audio Options > Auto Ducking
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
     // The card over the window while an export or a render runs: how far it is, how long is left, and Cancel.
-    void beginWork(const std::string& title, const std::string& what);
+    // `beside`: the card stands over the picture and holds nothing up; it can be put down to the line at the bottom.
+    void beginWork(const std::string& title, const std::string& what, bool beside = false);
+    void paintWorkBeside(float w, float h);
+    static constexpr const char* kWorkBelow = "Renders go on at the bottom";
     void cancelWork();
     void sendCancel();     // to the engine; again with every step it reports, as one sent before it began is forgotten
     enum class WorkEnd { Finished, Cancelled, Quitting };
@@ -1604,7 +1610,7 @@ private:
     struct Work {
         std::string title, what;
         std::chrono::steady_clock::time_point since{};
-        bool cancelled = false, thenQuit = false;
+        bool cancelled = false, thenQuit = false, beside = false;
     } m_work;
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();
@@ -1612,6 +1618,10 @@ private:
     void acceptNewProject();
     void acceptNewSequence();
     bool dialogKey(int vk, unsigned mods);
+    struct Roll { std::string id, surface; float left = 0; unsigned mods = 0; } m_roll;  // what the wheel still has to give
+    void rollOn(double seconds);
+    draftui::Rect m_dialogAt{};               // where the last paint drew a dialog, for it to go from
+    Flow::Clock::time_point m_dialogGoes{};   // since when
     void openDialog(const std::string& kind);
     void paintDialog(float w, float h);
     void paintNewProject(const Rect& card);
@@ -1678,7 +1688,8 @@ private:
     float m_prefScroll = 0;  // how far a page that is longer than the window has gone up
     int cacheLimit() const;
     void resetPrefs();
-    double reservedRam() const;  // GB, for the rest of the computer
+    double reservedRam() const;
+    double ownRam() const;  // this program's part of what is left, beside the ones it shares it with  // GB, for the rest of the computer
     void applyMemory();
     bool sendsTo(const std::string& screen) const;
     std::vector<Host::Screen> outputs() const;  // the monitors the picture is on now, besides the program's own

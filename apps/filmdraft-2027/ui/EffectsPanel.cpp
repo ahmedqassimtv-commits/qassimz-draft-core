@@ -139,8 +139,6 @@ void Editor::paintEffects(const Rect& b) {
         if (favourite(it.type)) icon("effects/fx-star", {marks + 52, y, 13, 13}, C::accent);
         auto& h = hit({b.x, y - 3, b.w, 22}, id, Cursor::Hand);
         h.tip = it.name;
-        if (spec && !spec->at("description").asString().empty()) h.tipBody = spec->at("description").asString();
-        else if (it.kind != "audio") h.tipBody = std::string(it.gpu ? "GPU accelerated · " : "") + "32-bit";
         const Item item = it;
         h.down = [this, item, ic](const Mouse& m0) {
             m_fxSelected = item.type;
@@ -316,6 +314,15 @@ void Editor::paintCarriedEffect(float w, float h) {
     }
     if (std::exchange(m_carriedLands, lands) != lands) holdPointer();
     if (m_carried == Carried::Effect) return;  // the closed hand and the clip that lights up say it all
+    // Over the timeline the clip itself is seen where it would lie, so the hand holds nothing more: two pictures of one
+    // thing under the pointer only hide the place.
+    const float seen = m_flow.to("carried", lands && here("timeline") ? 0.f : 0.92f, 120);
+    if (seen <= 0.01f) return;
+    m_c->pushMoved({.about = {m_mouse.x, m_mouse.y, 1, 1}, .opacity = seen});
+    struct Held {
+        Canvas* c;
+        ~Held() { c->popMoved(); }
+    } held{m_c};
     if (m_carried == Carried::Media || m_carried == Carried::Sequence) return paintCarriedMedia(w, h, lands);
     const float wide = std::min(w - 16, measure(m_carriedName, 12, 600) + 40);
     const Rect tag{std::clamp(m_mouse.x + 14, 6.f, std::max(6.f, w - wide - 6)), std::clamp(m_mouse.y + 16, 6.f, std::max(6.f, h - 32)), wide, 26};

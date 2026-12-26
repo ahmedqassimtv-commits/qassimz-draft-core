@@ -1711,7 +1711,6 @@ void Editor::paintTimeline(const Rect& b) {
             text(t.video ? "V1" : "A1", {patch.x, cy - 6.5f, patch.w, 13}, 10.5f, on ? C::onAccent : C::textOff, on ? 600 : 400, 1, true);
             auto& ph = hit(patch, std::string("trk:patch:") + (t.video ? "V1" : "A1"));
             ph.tip = shownText(t.video ? "Source video goes here" : "Source audio goes here");
-            ph.tipBody = shownText("Click to leave it out, drag it to another track");
             ph.down = [this, video = t.video, y0 = tracks.y](const Mouse& m) {
                 const auto moved = std::make_shared<bool>(false);
                 startDrag([this, video, y0, moved, from = m.y](const Mouse& mm) {
@@ -1739,7 +1738,6 @@ void Editor::paintTimeline(const Rect& b) {
         text(t.label, {tb.x, cy - 6.5f, tb.w, 13}, 10.5f, t.target ? C::onAccent : C::textMuted, t.target ? 600 : 400, 1, true);
         auto& th = hit(tb, "trk:target:" + t.label);
         th.tip = shownText("Target track");
-        th.tipBody = shownText("Shift: every track of this kind");
         th.down = [this, ti](const Mouse& m) {
             const bool on = !m_tracks[ti].target;
             for (std::size_t i = 0; i < m_tracks.size(); ++i)
@@ -2360,19 +2358,12 @@ void Editor::paintTools(const Rect& b) {
                 }
                 if (const std::string pick = menu(items, r.right() + 4, r.y); !pick.empty()) m_tool = pick;
             };
-        static const std::map<std::string, std::pair<const char*, const char*>> names = {
-            {"select", {"Selection Tool", ""}},
-            {"track", {"Track Select Forward Tool", "Selects a clip and everything after it on the track."}},
-            {"ripple", {"Ripple Edit Tool", "Trims a clip and moves everything after it to close or open the gap."}},
-            {"blade", {"Razor Tool", "Cuts a clip in two where you click."}},
-            {"slip", {"Slip Tool", "Changes which part of the source a clip shows, keeping its place and length."}},
-            {"pen", {"Pen Tool", "Adds and moves keyframes on a clip's lines."}},
-            {"hand", {"Hand Tool", "Drags the timeline's view."}},
-            {"type", {"Type Tool", "Adds text in the Program monitor."}}};
+        static const std::map<std::string, const char*> names = {
+            {"select", "Selection Tool"}, {"track", "Track Select Forward Tool"}, {"ripple", "Ripple Edit Tool"}, {"blade", "Razor Tool"},
+            {"slip", "Slip Tool"}, {"pen", "Pen Tool"}, {"hand", "Hand Tool"}, {"type", "Type Tool"}};
         if (auto n = names.find(t.id); n != names.end()) {
-            th.tip = n->second.first;
-            th.tipKeys = shortcutOf(n->second.first);
-            th.tipBody = n->second.second;
+            th.tip = n->second;
+            th.tipKeys = shortcutOf(n->second);
         }
     }
 }

@@ -105,7 +105,6 @@ void Editor::paintMulticam(const Rect& b) {
         h.down = [this, i](const Mouse& m) { switchCamera(i, m.mods & ModCtrl); };
         h.tip = "Camera " + std::to_string(i + 1);
         h.tipKeys = std::to_string(i + 1);
-        h.tipBody = shownText("Ctrl cuts here; while playing with the record button on, every press is a cut");
     }
     if (n == 0)
         text("Stack the camera angles on video tracks V1, V2, … to switch between them here",

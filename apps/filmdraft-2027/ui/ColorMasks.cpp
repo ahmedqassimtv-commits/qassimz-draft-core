@@ -601,7 +601,6 @@ void Editor::paintMasksOnPicture() {
                 const std::string id = "cm:mask:point" + std::to_string(i);
                 auto& h = hit({p.x - 8, p.y - 8, 16, 16}, id, Cursor::Move);
                 if (kind == "pen") {
-                    h.tipBody = shownText("Ctrl-click takes the point away; double-click makes it a curve or a corner");
                     const auto plain = drag([shape, i](V from, V now, const Mouse&) { auto s = shape; s[0][i].at = s[0][i].at + (now - from); return s; }, Cursor::Move);
                     h.down = [this, shape, i, plain](const Mouse& mm) {
                         if (!(mm.mods & ModCtrl)) return plain(mm);

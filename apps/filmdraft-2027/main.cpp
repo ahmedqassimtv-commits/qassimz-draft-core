@@ -28,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -55,6 +56,7 @@ using namespace draftui;
 
 constexpr UINT kMsgPost = WM_APP + 10;
 constexpr ULONG_PTR kOpenHere = 0x46443237;  // WM_COPYDATA: a project path from a second start
+constexpr UINT kFrameMessage = WM_APP + 77;  // one more picture of the screen is due (FrameClock)
 constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3, kFrontTimer = 4;
 
 std::wstring wide(std::string_view s) {
@@ -364,6 +366,53 @@ std::string textOnClipboard(HWND owner) {
 
 struct FileAsk;  // one question of Windows' own file windows
 
+// While something moves the window is painted with every picture the screen shows: sixty a second, or a hundred and twenty
+// where the monitor does that. Windows' timers go by a clock of their own, some sixty-four a second at best, so what they
+// drive stumbles. A thread of its own waits for the screen and says when; it sleeps while nothing moves.
+class FrameClock {
+public:
+    void start(HWND h) {
+        m_hwnd = h;
+        m_thread = std::thread([this] {
+            while (true) {
+                {
+                    std::unique_lock lk(m_mutex);
+                    m_wake.wait(lk, [this] { return m_end || m_run; });
+                    if (m_end) return;
+                }
+                const auto before = std::chrono::steady_clock::now();
+                if (FAILED(DwmFlush()) || std::chrono::steady_clock::now() - before < std::chrono::microseconds(500)) Sleep(4);
+                if (m_run && !m_due.exchange(true)) PostMessageW(m_hwnd, kFrameMessage, 0, 0);
+            }
+        });
+    }
+    void run(bool on) {
+        if (m_run == on) return;
+        {
+            const std::lock_guard lk(m_mutex);
+            m_run = on;
+        }
+        m_wake.notify_one();
+    }
+    void taken() { m_due = false; }
+    ~FrameClock() {
+        {
+            const std::lock_guard lk(m_mutex);
+            m_end = true;
+        }
+        m_wake.notify_one();
+        if (m_thread.joinable()) m_thread.join();
+    }
+
+private:
+    HWND m_hwnd = nullptr;
+    std::mutex m_mutex;
+    std::condition_variable m_wake;
+    bool m_end = false;
+    std::atomic<bool> m_run{false}, m_due{false};
+    std::thread m_thread;
+};
+
 class AppShell final : public fd::Host {
 public:
     ~AppShell() {
@@ -375,6 +424,8 @@ public:
     // One frame into the window's target, the same path WM_PAINT takes.
     void paintFrame();
     std::atomic<bool> m_painting{false}, m_paintAgain{false};  // see invalidate()
+    FrameClock m_frames;
+    std::chrono::steady_clock::time_point m_framed{};  // when the last picture of a motion was made
     // A throw inside the paint used to leave the window procedure as an unhandled exception, which Windows turns
     // into 0xC000041D and the program is gone with no word about what it was drawing. It is a line in events.log now,
     // and the program keeps running. The window procedures are guarded separately, in guardedProc.
@@ -974,6 +1025,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     endStart();
     bringToFront(m_hwnd);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
+    m_frames.start(m_hwnd);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
     m_shot = seamVar(L"FILMDRAFT_SHOT");
@@ -1687,6 +1739,7 @@ void AppShell::paintFrame() {
         paintFailure("an unknown exception");
     }
     m_painting = false;
+    if (m_editor->inMotion()) m_frames.run(true);
     if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(m_hwnd, m_scale, true)) {
             m_canvas = std::move(c.value());
@@ -2099,10 +2152,25 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             g_frameStats.tickTotal += ms;
             g_frameStats.tickWorst = std::max(g_frameStats.tickWorst, ms);
             frameStatsReport();
-        } else if (m_editor) {
+        } else if (m_editor && std::chrono::steady_clock::now() - m_framed > std::chrono::milliseconds(12)) {
             m_editor->tick();
         }
+        if (m_editor) m_frames.run(m_editor->inMotion());
         return 0;
+    case kFrameMessage: {
+        m_frames.taken();
+        if (!m_editor) return 0;
+        if (m_paintAgain.exchange(false)) repaintAll();
+        m_editor->tick();
+        UpdateWindow(m_hwnd);
+        std::vector<HWND> own;  // a paint can close a panel's window
+        for (const auto& [panel, p] : m_panels) own.push_back(p->hwnd);
+        for (const HWND h : own)
+            if (IsWindow(h)) UpdateWindow(h);
+        m_framed = std::chrono::steady_clock::now();
+        m_frames.run(m_editor && m_editor->inMotion());
+        return 0;
+    }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE:
     case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
         if (m_fileModal) {

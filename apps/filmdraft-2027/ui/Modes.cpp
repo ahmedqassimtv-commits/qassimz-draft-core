@@ -602,7 +602,6 @@ void Editor::paintExportPage(const Rect& a) {
             if (d.available && std::string_view(d.key).starts_with("to:")) {
                 auto& h = m_nextHits.back();
                 h.tip = d.label;
-                h.tipBody = "When the file is written, its folder and the upload page open together.";
             }
             if (std::string_view(d.key) == "ftp") {
                 auto& h = hit({destW - 57, y + 6, 30, 20}, id, Cursor::Arrow);
@@ -696,7 +695,6 @@ void Editor::paintExportPage(const Rect& a) {
     {
         auto& h = m_nextHits.back();
         h.tip = "Format";
-        if (row) h.tipBody = "Writes " + (m_exportText["name"].empty() ? m_projectName : m_exportText["name"]) + "." + row->extension;
         std::string names, why;
         for (const auto& r : rows)
             if (!r.available) {

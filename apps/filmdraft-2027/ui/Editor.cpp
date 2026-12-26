@@ -392,6 +392,10 @@ void Editor::replaceSelected(const std::string& how) {
 }
 
 bool Editor::canClose() {
+    if (m_rendering || m_exporting) {  // the card over a render does not hold the window
+        say(shownText(m_exporting ? "Wait for the export to finish" : "Wait for the render to finish"));
+        return false;
+    }
     if (queueBusy() && m_host.ask("FilmDraft Pro", "The export queue has not finished. Stop it?", 2, {"Stop It", "Keep Going"}) != 0) return false;
     if (!m_dirty || !m_project) return true;
     const int r = m_host.ask("Save changes?", "Save changes to \"" + m_projectName + "\" before closing?\nUnsaved changes will be lost.", 3,
@@ -1354,7 +1358,7 @@ void Editor::renderPreviews(double from, double to, bool redOnly) {
     if (m_pb) qd_playback_pause(m_pb);
     m_rendering = true;
     m_renderProgress = 0.f;
-    beginWork("Rendering", timelineName());
+    beginWork("Rendering", timelineName(), true);
     if (m_renderThread.joinable()) m_renderThread.join();
     m_renderThread = std::thread([this, from, to, redOnly] {
         struct Ctx { Editor* e; };
@@ -1377,7 +1381,8 @@ void Editor::renderPreviews(double from, double to, bool redOnly) {
             m_renderProgress = 1.f;
             const bool whole = endWork() == WorkEnd::Finished;  // what was rendered before a cancel stays and plays, as green on the ruler
             m_host.invalidate();
-            if (whole && m_pb && prefBool("Timeline", kPlayRendered, false)) {
+            if (whole && prefBool("General", "Render audio when rendering video", false)) renderAudio();
+            else if (whole && m_pb && prefBool("Timeline", kPlayRendered, false)) {
                 seek(from);
                 qd_playback_play(m_pb, 1.0);
             }
@@ -2288,12 +2293,46 @@ void Editor::modifiers(unsigned mods) {
 void Editor::wheel(float x, float y, float notches, unsigned mods) {
     if (!m_surface.empty() && m_dialog) return;
     std::function<void(float, unsigned)> fn;
+    std::string id;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
-        if (under(*it, x, y) && it->wheel) fn = it->wheel;
-    if (fn) {
+        if (under(*it, x, y) && it->wheel) fn = it->wheel, id = it->id;
+    if (!fn) return;
+    // A list glides to where the wheel sends it: the notch is handed out over the next frames. What zooms has a way of its
+    // own, and tabs go one at a time.
+    const auto one = [&](std::string_view start) { return id.starts_with(start); };
+    const bool list = !one("tl:") && !one("tabrow") && !one("lm:") && id.find(":pic") == std::string::npos && !(mods & ModCtrl) && !m_view.on() && !reducedMotion();
+    if (!list) {
         fn(notches, mods);
         m_host.invalidate();
+        return;
     }
+    if (m_roll.id != id || m_roll.mods != mods || m_roll.surface != m_surface || m_roll.left * notches < 0) m_roll = {id, m_surface, 0, mods};
+    m_roll.left += notches;
+    rollOn(1.0 / 120);
+}
+
+// The next stretch of what the wheel still has to give.
+void Editor::rollOn(double seconds) {
+    if (m_roll.left == 0) return;
+    float now = m_roll.left * float(1 - std::exp(-seconds / 0.06));
+    if (std::fabs(m_roll.left - now) < 0.01f) now = m_roll.left;
+    m_roll.left -= now;
+    const OnSurface on(*this, m_roll.surface);
+    std::function<void(float, unsigned)> fn;
+    for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
+        if (it->id == m_roll.id && it->wheel) fn = it->wheel;
+    if (!fn) {
+        m_roll.left = 0;  // the list went away
+        return;
+    }
+    fn(now, m_roll.mods);
+    hovered(m_roll.id, {});  // the panel it is in is painted again
+}
+
+bool Editor::inMotion() const {
+    const auto none = Flow::Clock::time_point{};
+    return m_roll.left != 0 || m_view.on() || std::chrono::steady_clock::now() < m_motionUntil || m_restMoves != none || m_floatMoves != none ||
+           std::ranges::any_of(m_groupMoves, [none](const auto& t) { return t != none; });
 }
 
 void Editor::wheelAcross(float x, float y, float notches) {
@@ -2320,6 +2359,10 @@ bool Editor::key(int vk, unsigned mods) {
     if (m_firstRun && !m_dialog) return firstRunKey(vk);
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
+    if (vk == KeyEscape && m_work.beside && !m_dialog && !m_drag && m_editId.empty() && !prefBool("Timeline", kWorkBelow, false)) {
+        cancelWork();  // as long as its card is up
+        return true;
+    }
     if (m_drag && m_drag->cancel && vk == KeyEscape) {
         const auto back = m_drag->cancel;
         back();
@@ -2369,6 +2412,7 @@ void Editor::tick() {
     const auto now = std::chrono::steady_clock::now();
     const double since = std::clamp(std::chrono::duration<double>(now - m_lastTick).count(), 0.0, 0.1);
     m_lastTick = now;
+    rollOn(since);
     bool repaint = edgeScroll(since) || m_view.on();
     // While it plays, the playhead and the meters move with every tick and the picture only with every frame. Painting the
     // window for each of them took the processor the next frames needed, so they wait for the picture, or for a thirtieth

@@ -329,8 +329,30 @@ void Editor::openDialog(const std::string& kind) {
 void Editor::paintDialog(float w, float h) {
     // The Button Editor lives in this layer, not inside the monitor that opens it: drawn after every panel, outside
     // their clips, so it is free to be its own size and to overlap whatever it needs to.
-    if (m_btnEdit.open) paintButtonEditor(w, h);
-    if (!m_dialog) return;
+    if (m_btnEdit.open) {
+        const float come = m_flow.in("be:in", 0, 1, motion::openMs);
+        if (come < 1) m_c->pushMoved({.about = m_btnEdit.anchor, .scale = 0.97f + 0.03f * come, .opacity = come});
+        paintButtonEditor(w, h);
+        if (come < 1) m_c->popMoved();
+    } else {
+        m_flow.forget("be:in");
+    }
+    if (m_work.beside) paintWorkBeside(w, h);
+    if (!m_dialog) {
+        if (m_dialogAt.w > 0 && m_dialogGoes != Flow::Clock::time_point{}) {  // the one that was just closed goes the way it came
+            const float gone = easeOut(progress(m_dialogGoes, motion::closeMs));
+            if (gone < 1) {
+                m_c->pushMoved({.about = m_dialogAt, .scale = 1 - 0.02f * gone, .opacity = 1 - gone});
+                m_c->drawKept(m_dialogAt);
+                m_c->popMoved();
+                m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
+                return;
+            }
+        }
+        m_dialogAt = {};
+        m_dialogGoes = {};
+        return;
+    }
     if (m_dialogUnder) {  // the dialog this one was asked from stays in sight, and answers nothing until this one closes
         std::optional<Dialog> above = std::exchange(m_dialog, std::exchange(m_dialogUnder, std::nullopt));
         const std::size_t before = m_nextHits.size();
@@ -342,10 +364,16 @@ void Editor::paintDialog(float w, float h) {
         paintPalette(w, h);
         return;
     }
-    // Everything behind is dimmed and takes no input.
-    const float come = easeOut(progress(m_dialog->openedAt, motion::openMs));
+    // What is behind stays as it is and takes no input: a window over the program, not a curtain in front of it.
+    // Opened long before this paint - a script, a window that was hidden - it is simply there.
+    if (!m_dialog->painted && m_dialog->openedAt == Flow::Clock::time_point{}) m_dialog->openedAt = Flow::Clock::now();
+    const bool first = !std::exchange(m_dialog->painted, true) && Flow::Clock::now() - m_dialog->openedAt < std::chrono::milliseconds(300);
+    const float come = first && !reducedMotion() ? 0.f : easeOut(progress(m_dialog->openedAt, motion::openMs));
     if (come < 1) m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
-    if (!m_dialogUnder) m_c->fillRect({0, 0, w, h}, rgba(std::uint32_t(std::lround(0x99 * come))));  // once, however many there are
+    struct Began {  // drawing it the first time reads its pages and its icons: the way in begins after that
+        Editor* e;
+        ~Began() { if (e && e->m_dialog) e->m_dialog->openedAt = Flow::Clock::now(); }
+    } began{first ? this : nullptr};
     hit({0, 0, w, h}, "dlg:modal").down = [](const Mouse&) {};
     if (m_dialog->kind == "shortcuts") {  // the board is 1520 x 860: smaller windows draw it smaller
         m_dialog->w = std::min(1520.f, w - 40);
@@ -357,7 +385,10 @@ void Editor::paintDialog(float w, float h) {
         Canvas* c;
         ~Coming() { if (c) c->popMoved(); }
     } coming{come < 1 ? m_c : nullptr};
-    if (coming.c) m_c->pushMoved({.about = card, .dy = (1 - come) * motion::openRise, .opacity = come});
+    m_dialogAt = card;
+    if (coming.c) m_c->pushMoved({.about = card, .scale = 0.97f + 0.03f * come, .dy = (1 - come) * 8, .opacity = come});
+    for (int i = 6; i > 0; --i)  // the shade it throws, deeper towards the card
+        m_c->fillRoundRect({card.x - float(i) * 3, card.y - float(i) * 3 + 6, card.w + float(i) * 6, card.h + float(i) * 6}, kPopoverRadius + float(i) * 3, rgba(0x00000016));
     if (m_dialog->kind == "new-project") paintNewProject(card);
     else if (m_dialog->kind == "new-sequence") paintNewSequence(card);
     else if (m_dialog->kind == "preferences") paintPreferences(card);
@@ -445,8 +476,13 @@ void Editor::makeSubsequence() {
 // Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
 // ---------------------------------------------------------------- an export or a render while it runs
 // Premiere's: a card with the name, how far it is, about how long is left, and Cancel (Escape does the same).
-void Editor::beginWork(const std::string& title, const std::string& what) {
-    m_work = {title, what, std::chrono::steady_clock::now(), false, false};
+void Editor::beginWork(const std::string& title, const std::string& what, bool beside) {
+    m_work = {title, what, std::chrono::steady_clock::now(), false, false, beside};
+    if (beside) {
+        m_flow.forget("work:in");
+        m_host.invalidate();
+        return;
+    }
     Dialog d;
     d.kind = "work";
     d.w = 420;
@@ -514,6 +550,25 @@ void Editor::paintWork(const Rect& card) {
         const float bw = std::max(64.f, measure("Cancel", 12, 600) + 28);
         dialogButton("work:cancel", {card.right() - 16 - bw, card.bottom() - 37, bw, 24}, "Cancel", false, [this] { cancelWork(); });
     }
+}
+
+// A render does not hold the program up. Its card stands low on the right, over what is worked on; put down, it goes on
+// in the line at the bottom, and a press there brings it back. How it was left is how the next one begins.
+void Editor::paintWorkBeside(float w, float h) {
+    if (prefBool("Timeline", kWorkBelow, false)) return m_flow.forget("work:in");
+    const Rect card{std::round(w - 420 - 18), std::round(h - S::hintStrip - 186 - 14), 420, 186};
+    const float come = m_flow.in("work:in", 0, 1, motion::openMs);
+    if (come < 1) m_c->pushMoved({.about = card, .dy = (1 - come) * 14, .opacity = come});
+    hit(card, "work:card").down = [](const Mouse&) {};
+    for (int i = 6; i > 0; --i) m_c->fillRoundRect({card.x - float(i) * 3, card.y - float(i) * 3 + 4, card.w + float(i) * 6, card.h + float(i) * 6}, kPopoverRadius + float(i) * 3, rgba(0x00000014));
+    paintWork(card);
+    iconButton("work:below", "chevron-down", {card.right() - 36, card.y + 8, 24, 24}, 12, C::text, [this] {
+        m_prefs[prefKey("Timeline", kWorkBelow)] = true;
+        savePrefs();
+        m_host.invalidate();
+    });
+    m_nextHits.back().tip = shownText("Continue at the bottom");
+    if (come < 1) m_c->popMoved();
 }
 
 void Editor::askAddTracks() {
