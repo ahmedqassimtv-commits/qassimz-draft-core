@@ -17,6 +17,11 @@
   "lastFilter": {"en": "No filter was used yet", "ar": "لسه ما استعملتش فلتر"},
   "file": {"en": "The picture was not saved yet", "ar": "الصورة لسه ما اتحفظتش"},
   "several": {"en": "Select two layers or more", "ar": "اختار طبقتين أو أكتر"},
+  "docs2": {"en": "Open two pictures or more first", "ar": "افتح صورتين أو أكتر الأول"},
+  "docs3": {"en": "Open three pictures or more first", "ar": "افتح تلات صور أو أكتر الأول"},
+  "docs4": {"en": "Open four pictures or more first", "ar": "افتح أربع صور أو أكتر الأول"},
+  "docs6": {"en": "Open six pictures or more first", "ar": "افتح ست صور أو أكتر الأول"},
+  "guides": {"en": "There are no guides", "ar": "مفيش خطوط إرشاد"},
   "three": {"en": "Select three layers or more", "ar": "اختار تلات طبقات أو أكتر"},
   "turned": {"en": "Nothing was transformed yet", "ar": "لسه ما حوّلتش حاجة"},
   "pointText": {"en": "Select a line of text", "ar": "اختار نص سطر حر"},
@@ -834,10 +839,10 @@
     {"en": "Fit Layer on Screen", "ar": "الطبقة على قد الشاشة", "ui": "view.fitLayer", "needs": "layer"},
     {"en": "100%", "ar": "100%", "ui": "view.actual", "key": "Ctrl+1", "needs": "doc"},
     {"en": "200%", "ar": "200%", "ui": "view.double", "needs": "doc"},
-    {"en": "Print Size", "ar": "مقاس الطباعة", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Print Size", "ar": "مقاس الطباعة", "ui": "view.print", "needs": "doc"},
     {"en": "Flip Horizontal", "ar": "قلب العرض أفقي", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Pattern Preview", "ar": "معاينة الباترن", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Quick Compare", "ar": "مقارنة سريعة", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Quick Compare", "ar": "مقارنة سريعة", "ui": "view.compare", "needs": "doc", "check": "compare"},
     "-",
     {
      "en": "Screen Mode",
@@ -858,22 +863,22 @@
       {"en": "Selection Edges", "ar": "حدود التحديد", "ui": "view.ants", "check": "ants"},
       {"en": "Target Path", "ar": "المسار", "later": "Not yet", "laterAr": "لسه"},
       {"en": "Grid", "ar": "شبكة", "ui": "view.grid", "key": "Ctrl+'", "check": "grid"},
-      {"en": "Guides", "ar": "خطوط إرشاد", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+;"},
-      {"en": "Smart Guides", "ar": "خطوط ذكية", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Guides", "ar": "خطوط إرشاد", "ui": "view.guides", "check": "guides", "key": "Ctrl+;"},
+      {"en": "Smart Guides", "ar": "خطوط ذكية", "ui": "app.toggle", "args": {"key": "guides.smart"}, "check": "set:guides.smart"},
       {"en": "Pixel Grid", "ar": "شبكة البكسل", "ui": "view.pixelGrid", "check": "pixelGrid"}
      ]
     },
     {"en": "Rulers", "ar": "المساطر", "ui": "view.rulers", "key": "Ctrl+R", "check": "rulers"},
     "-",
-    {"en": "Snap", "ar": "التصاق", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+;"},
+    {"en": "Snap", "ar": "التصاق", "ui": "app.toggle", "args": {"key": "snap.on"}, "check": "set:snap.on", "key": "Ctrl+Shift+;"},
     {
      "en": "Snap To",
      "ar": "الالتصاق بـ",
      "items": [
-      {"en": "Guides", "ar": "خطوط الإرشاد", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Grid", "ar": "الشبكة", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Layers", "ar": "الطبقات", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Document Bounds", "ar": "حدود الصورة", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Guides", "ar": "خطوط الإرشاد", "ui": "app.toggle", "args": {"key": "snap.guides"}, "check": "set:snap.guides"},
+      {"en": "Grid", "ar": "الشبكة", "ui": "app.toggle", "args": {"key": "snap.grid"}, "check": "set:snap.grid"},
+      {"en": "Layers", "ar": "الطبقات", "ui": "app.toggle", "args": {"key": "snap.layers"}, "check": "set:snap.layers"},
+      {"en": "Document Bounds", "ar": "حدود الصورة", "ui": "app.toggle", "args": {"key": "snap.bounds"}, "check": "set:snap.bounds"}
      ]
     },
     "-",
@@ -881,10 +886,10 @@
      "en": "Guides",
      "ar": "خطوط إرشاد",
      "items": [
-      {"en": "New Guide…", "ar": "خط جديد…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "New Guide Layout…", "ar": "تخطيط خطوط…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Lock Guides", "ar": "قفل الخطوط", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+;"},
-      {"en": "Clear Guides", "ar": "مسح الخطوط", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "New Guide…", "ar": "خط جديد…", "ui": "dialog.guide", "needs": "doc"},
+      {"en": "New Guide Layout…", "ar": "تخطيط خطوط…", "ui": "dialog.guideLayout", "needs": "doc"},
+      {"en": "Lock Guides", "ar": "قفل الخطوط", "ui": "app.toggle", "args": {"key": "guides.lock"}, "check": "set:guides.lock", "key": "Ctrl+Alt+;"},
+      {"en": "Clear Guides", "ar": "مسح الخطوط", "do": "guide.clear", "needs": "guides"}
      ]
     }
    ]
@@ -904,14 +909,23 @@
      "en": "Arrange",
      "ar": "ترتيب النوافذ",
      "items": [
-      {"en": "Tile All Vertically", "ar": "جنب بعض رأسي", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Tile All Horizontally", "ar": "جنب بعض أفقي", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "2-up", "ar": "اتنين", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "4-up", "ar": "أربعة", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Consolidate All to Tabs", "ar": "الكل في تابات", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Float in Window", "ar": "نافذة عايمة", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Match Zoom", "ar": "نفس التكبير", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Match Location", "ar": "نفس المكان", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "Tile All Vertically", "ar": "جنب بعض رأسي", "ui": "view.arrange", "args": {"how": "vertical"}, "needs": "docs2", "check": "tiles:vertical"},
+      {"en": "Tile All Horizontally", "ar": "فوق بعض أفقي", "ui": "view.arrange", "args": {"how": "horizontal"}, "needs": "docs2", "check": "tiles:horizontal"},
+      {"en": "2-up Horizontal", "ar": "اتنين فوق بعض", "ui": "view.arrange", "args": {"how": "2h"}, "needs": "docs2", "check": "tiles:2h"},
+      {"en": "2-up Vertical", "ar": "اتنين جنب بعض", "ui": "view.arrange", "args": {"how": "2v"}, "needs": "docs2", "check": "tiles:2v"},
+      {"en": "3-up Horizontal", "ar": "تلاتة فوق بعض", "ui": "view.arrange", "args": {"how": "3h"}, "needs": "docs3", "check": "tiles:3h"},
+      {"en": "3-up Vertical", "ar": "تلاتة جنب بعض", "ui": "view.arrange", "args": {"how": "3v"}, "needs": "docs3", "check": "tiles:3v"},
+      {"en": "3-up Stacked", "ar": "واحدة كبيرة واتنين", "ui": "view.arrange", "args": {"how": "3s"}, "needs": "docs3", "check": "tiles:3s"},
+      {"en": "4-up", "ar": "أربعة", "ui": "view.arrange", "args": {"how": "4"}, "needs": "docs4", "check": "tiles:4"},
+      {"en": "6-up", "ar": "ستة", "ui": "view.arrange", "args": {"how": "6"}, "needs": "docs6", "check": "tiles:6"},
+      {"en": "Consolidate All to Tabs", "ar": "كله تابات", "ui": "view.arrange", "args": {"how": ""}, "needs": "doc"},
+      "-",
+      {"en": "Float in Window", "ar": "في نافذة لوحدها", "later": "Not yet", "laterAr": "لسه"},
+      {"en": "Float All in Windows", "ar": "كله في نوافذ", "later": "Not yet", "laterAr": "لسه"},
+      "-",
+      {"en": "Match Zoom", "ar": "نفس التكبير", "ui": "view.match", "args": {"what": "zoom"}, "needs": "docs2"},
+      {"en": "Match Location", "ar": "نفس المكان", "ui": "view.match", "args": {"what": "place"}, "needs": "docs2"},
+      {"en": "Match All", "ar": "نفس الكل", "ui": "view.match", "args": {"what": "all"}, "needs": "docs2"}
      ]
     },
     {
@@ -939,13 +953,13 @@
     {"en": "Color", "ar": "اللون", "ui": "panel.color", "key": "F6", "check": "panel.color"},
     {"en": "Glyphs", "ar": "الرموز", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Gradients", "ar": "التدرّجات", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Histogram", "ar": "الهيستوجرام", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Histogram", "ar": "الهيستوجرام", "ui": "panel.histogram", "check": "panel.histogram"},
     {"en": "History", "ar": "السجل", "ui": "panel.history", "check": "panel.history"},
-    {"en": "Info", "ar": "معلومات", "later": "Not yet", "laterAr": "لسه", "key": "F8"},
+    {"en": "Info", "ar": "معلومات", "ui": "panel.info", "check": "panel.info", "key": "F8"},
     {"en": "Layer Comps", "ar": "تركيبات الطبقات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Layers", "ar": "الطبقات", "ui": "panel.layers", "key": "F7", "check": "panel.layers"},
     {"en": "Libraries", "ar": "المكتبات", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Navigator", "ar": "الملاح", "later": "Not yet", "laterAr": "لسه"},
+    {"en": "Navigator", "ar": "الملاح", "ui": "panel.navigator", "check": "panel.navigator"},
     {"en": "Notes", "ar": "ملاحظات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Paragraph", "ar": "الفقرات", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Paths", "ar": "المسارات", "later": "Not yet", "laterAr": "لسه"},

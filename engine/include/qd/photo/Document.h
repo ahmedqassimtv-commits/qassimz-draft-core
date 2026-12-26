@@ -85,6 +85,13 @@ struct Layer {
     mutable std::shared_ptr<EffectCovers> covers;  // what they are drawn with, made when first drawn
 };
 
+// A line to line things up with: seen while working, never in a picture that is saved for others.
+struct Guide {
+    bool vertical = true;
+    float at = 0;  // pixels from the left, or from the top
+    friend bool operator==(const Guide&, const Guide&) = default;
+};
+
 struct State {
     int width = 0, height = 0;
     float ppi = 72;                   // pixels an inch of paper: it changes no pixel, only what the rulers and a printer say
@@ -92,8 +99,10 @@ struct State {
     std::vector<LayerId> selected;    // the last one is the active layer
     bool onMask = false;              // paint goes on the active layer's mask
     std::shared_ptr<const Raster> selection;  // null: nothing is selected, so everything may be touched
+    std::vector<Guide> guides;
 };
 
+enum class ShotFrom : uint8_t { Document, Merged, Layer };  // what a snapshot holds
 enum class Combine : uint8_t { New, Add, Subtract, Intersect };
 enum class MaskFrom : uint8_t { White, Black, Selection, NotSelection, Transparency };
 enum class TrimBy : uint8_t { Transparent, TopLeft, BottomRight };  // what counts as empty: nothing, or a corner's colour
@@ -214,7 +223,26 @@ public:
     Result<void> turn(int quarters);
     Result<void> flip(bool horizontal);
 
+    // ---- guides
+    static constexpr size_t kGuides = 1000;
+    Result<void> addGuide(Guide g);
+    Result<void> moveGuide(size_t index, float at);
+    Result<void> removeGuide(size_t index);
+    void clearGuides() { m_now.guides.clear(); }
+    struct GuideLayout { int columns = 0, rows = 0; float gutterX = 0, gutterY = 0, left = 0, top = 0, right = 0, bottom = 0; bool margins = false, clear = true; };
+    Result<void> layOutGuides(const GuideLayout& g);
+
     // ---- history
+    // Snapshots stay while the document is open, however many steps are taken after them. The first is the document as it
+    // was opened.
+    Result<void> takeSnapshot(std::string name, ShotFrom from);
+    Result<void> toSnapshot(size_t index);  // the document looks as it did then
+    Result<void> nameSnapshot(size_t index, std::string name);
+    Result<void> dropSnapshot(size_t index);
+    std::vector<std::string> snapshots() const;
+    const State& opened() const noexcept { return m_opened; }
+    void clearHistory();             // the document stays as it is, and only that is kept
+    Result<void> dropStep();         // the step the document is at, and those after it
     void commit(std::string label);
     bool undo();
     bool redo();
@@ -265,6 +293,8 @@ private:
 
     State m_now;
     std::vector<Entry> m_history;
+    std::vector<Entry> m_shots;
+    State m_opened;
     size_t m_at = 0, m_saved = 0, m_limit = kHistory;
     LayerId m_nextId = 1;
     std::shared_ptr<const Raster> m_lastSelection;

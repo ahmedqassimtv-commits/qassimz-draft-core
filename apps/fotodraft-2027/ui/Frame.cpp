@@ -595,8 +595,16 @@ void Editor::drawOptions(const Rect& r) {
             btn("done", "Done", [this] { finishTool(true); }, true);
         }
     } else if (id == "hand" || id == "zoom") {
-        btn("fit", "Fit on Screen", [this] { act("view.fit"); });
+        if (id == "zoom") {
+            ic("in", "plus", "Zoom in", [this] { act("view.in"); });
+            ic("out", "minus", "Zoom out", [this] { act("view.out"); });
+            rule();
+            chk("scrubby", "Scrubby Zoom", m_opt.scrubby);
+            rule();
+        }
         btn("actual", "100%", [this] { act("view.actual"); });
+        btn("fit", "Fit Screen", [this] { act("view.fit"); });
+        btn("fill", "Fill Screen", [this] { act("view.fill"); });
     } else if (id == "eyedropper") {
         (void)label("Click for the foreground colour, Alt+click for the background");
     }
@@ -659,16 +667,29 @@ void Editor::drawTools(const Rect& r) {
     Hit& fh = hit(front, "colours:front");
     fh.tip = "Foreground colour: " + m_front;
     fh.down = [this](const Mouse&) { show("color"); };
-    iconButton("quickmask", "quick-mask", {cx - 12, r.bottom() - 30, 24, 24}, "Quick Mask  (Q)", {}, false, "Not in this version yet", 15);
+    iconButton("quickmask", "quick-mask", {cx - 20, r.bottom() - 28, 20, 22}, "Quick Mask  (Q)", {}, false, "Not in this version yet", 14);
+    iconButton("compare:tool", "compare", {cx + 1, r.bottom() - 28, 20, 22}, "Quick Compare: beside the picture as it was opened", [this] { act("view.compare"); }, m_compare.has_value(), m_docs.empty() ? "Open a picture first" : "", 14);
 }
 
 // ---------------------------------------------------------------- the picture
 void Editor::drawDocument(const Rect& r) {
     m_c->fillRoundRect(r, S::panelRadius, C::bar);
     if (m_docs.empty()) { m_view = {}; drawStart(r); return; }
+    const std::vector<Rect> tiles = tileRects(r);
+    if (tiles.empty()) { drawPane(r, false); return; }
+    m_c->fillRect(r, m_theme == "light" ? C::gutterLight : C::gutter);
+    for (std::size_t i = 0; i < tiles.size() && i < m_tiles.size(); ++i) {
+        const auto it = std::ranges::find(m_docs, m_tiles[i], &Doc::key);
+        if (it == m_docs.end()) continue;
+        if (static_cast<std::size_t>(it - m_docs.begin()) == m_at) drawPane(tiles[i], true); else drawQuiet(*it, tiles[i]);
+    }
+}
+void Editor::drawPane(const Rect& r, bool alone) {
+    m_c->fillRoundRect(r, S::panelRadius, C::bar);
     float x = r.x + 6;
     for (std::size_t i = 0; i < m_docs.size(); ++i) {
         const Doc& d = m_docs[i];
+        if (alone && i != m_at) continue;
         const bool on = i == m_at;
         std::string s = d.name;
         if (on) {
@@ -686,7 +707,32 @@ void Editor::drawDocument(const Rect& r) {
             m_c->fillRoundRect({r.x + line.x, b.y, line.w, line.h}, 1, C::accent);
         } else lit(b, kSmall.radius, id);
         text(s, {b.x + 12, b.y, b.w - 38, b.h}, 12, on ? C::textStrong : C::textMuted, on ? 500 : 400);
-        hit(b, id).down = [this, i](const Mouse& m) { if (m.button == 2) closeDoc(i); else if (i != m_at) { finishTool(true); land(); m_at = i; refresh(); } };
+        Hit& tab = hit(b, id);
+        tab.down = [this, i, b](const Mouse& m) {
+            if (m.button == 2) { closeDoc(i); return; }
+            if (i != m_at) { finishTool(true); land(); m_at = i; refresh(); }
+            if (m.button != 1) return;
+            const auto row = [](const char* label, const char* ui, const char* later = "", const char* key = "") { Row k; k.label = label; k.ui = ui; k.later = later; k.key = key; return k; };
+            Row line;
+            line.separator = true;
+            openMenu({row("Close", "file.close", "", "Ctrl+W"), row("Close All", "file.closeAll", "", "Ctrl+Alt+W"), row("Close Others", "file.closeOthers", m_docs.size() < 2 ? "It is the only one open" : "", "Ctrl+Alt+P"), line,
+                      row("Move to New Window", "", "Windows of their own are not in this version yet"), line, row("New Document\u2026", "file.new", "", "Ctrl+N"), row("Open\u2026", "file.open", "", "Ctrl+O"), line,
+                      row("Show in Explorer", "file.reveal", m_docs[i].path.empty() ? "The picture was not saved yet" : "")}, m.x, b.bottom() + 4);
+        };
+        if (!alone) tab.drag = [this](const Mouse& m) {  // along the row: past the middle of a neighbour it takes its place
+            for (const Hit& h : m_hits) {
+                if (!h.id.starts_with("tab:") || h.id.ends_with(".close") || !inside(h.r, m.x, m.y)) continue;
+                const auto j = static_cast<std::size_t>(std::atoi(h.id.c_str() + 4));
+                const float mid = h.r.x + h.r.w / 2;
+                if (j >= m_docs.size() || j == m_at || (j > m_at ? m.x < mid : m.x > mid)) return;
+                land();
+                std::swap(m_docs[m_at], m_docs[j]);  // one at a time, so the others keep their order
+                m_at = j;
+                m_drawnOf = nullptr;
+                redraw();
+                return;
+            }
+        };
         iconButton(id + ".close", "close", {b.right() - 24, b.y + 5, 18, 18}, "Close  (Ctrl+W)", [this, i] { closeDoc(i); }, false, {}, 11);
         x += w + 4;
     }
@@ -697,7 +743,8 @@ void Editor::drawDocument(const Rect& r) {
     placeView({all.x + inset, all.y + inset, all.w - inset, all.h - inset});
     drawView(m_view);
     if (m_rulers) drawRulers(all);
-    if (m_barOn) drawTaskBar();
+    if (m_compare) drawCompareChoice();
+    else if (m_barOn) drawTaskBar();
     drawStatus(status);
 }
 
@@ -725,13 +772,15 @@ void Editor::drawView(const Rect& r) {
     m_drawnOf = photo();
     if (!m_stale) m_c->drawImage(m_pixels.data(), w, h, w * 4, r);
     m_c->pushClip(r);
-    if (m_extras) drawGrids();
+    if (m_compare) drawCompare(v);
+    if (m_extras) { drawGrids(); drawGuides(); }
     drawOver();
     m_c->popClip();
     Hit& k = hit(r, "view", Cursor::Cross);
     k.down = [this](const Mouse& m) { viewDown(m); };
     k.drag = [this](const Mouse& m) { viewDrag(m); };
     k.up = [this](const Mouse& m) { viewUp(m); };
+    if (m_compare) { m_c->pushClip(r); drawCompareBar(); m_c->popClip(); }
 }
 
 // The grid, the pixels' own when they are large enough to tell apart, and the edge of the active layer.
@@ -780,7 +829,7 @@ void Editor::drawOver() {
     if (m_drag.on && m_drag.moved) {
         const auto a = toScreen(m_drag.x0, m_drag.y0), b = toScreen(m_drag.x1, m_drag.y1);
         const std::string& t = m_drag.tool;
-        if (t == "marquee" || t == "rectangle" || t == "type") two({P(a), {b[0], a[1]}, P(b), {a[0], b[1]}, P(a)});
+        if (t == "marquee" || t == "rectangle" || t == "type" || (t == "zoom" && !m_opt.scrubby)) two({P(a), {b[0], a[1]}, P(b), {a[0], b[1]}, P(a)});
         else if (t == "ellipseMarquee" || t == "ellipse") two(round((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, std::fabs(b[0] - a[0]) / 2, std::fabs(b[1] - a[1]) / 2));
         else if (t == "line" || t == "gradient") two({P(a), P(b)});
         else if (t == "lasso") { std::vector<Canvas::Point> p; for (const auto& [x, y] : m_drag.points) p.push_back(P(toScreen(x, y))); if (p.size() > 1) two(p); }
@@ -923,9 +972,16 @@ void Editor::drawTaskBar() {
 void Editor::drawStatus(const Rect& r) {
     const float f = m_c->scale().factor();
     number("zoom", "", {r.x + 8, r.y + 3, 64, 20}, goal().zoom * f * 100, 0.2, 6400, 10, "%", [this, f](double v, bool live) { if (!live) zoomTo(v / 100 / f, m_view.w / 2, m_view.h / 2); }, goal().zoom * f >= 1 ? 1 : 2);
-    const double w = m_info.at("width").asNumber(), h = m_info.at("height").asNumber();
-    text(trimmed(w, 0) + " px \u00D7 " + trimmed(h, 0) + " px  \u00B7  RGB/8", {r.x + 84, r.y, 240, r.h}, 11.5f, C::textMuted);
-    if (const auto j = std::ranges::find(m_jobs, false, &Job::silent); j != m_jobs.end()) text("Saving " + j->name + "\u2026", {r.x + 330, r.y, 260, r.h}, 11.5f, C::text);
+    const std::string said = readout(setting("status.shows"));
+    const float sw = std::min(measure(said, 11.5f) + 2, 300.0f);
+    text(said, {r.x + 84, r.y, sw, r.h}, 11.5f, C::textMuted);
+    iconButton("status.menu", "chevron-right", {r.x + 88 + sw, r.y + 3, 20, 20}, "What is shown here", [this, x = r.x + 88 + sw, y = r.y] {
+        std::vector<Row> rows;
+        const std::string now = setting("status.shows");
+        for (const auto& [id, n] : {std::pair{"size", "Document Dimensions"}, {"sizes", "Document Sizes"}, {"profile", "Document Profile"}, {"timing", "Timing"}, {"layers", "Layer Count"}, {"tool", "Current Tool"}}) { Row q; q.label = n; q.ui = id; q.check = now == id ? "on" : ""; rows.push_back(q); }
+        openMenu(rows, x, y - 6 * 32 - 14, [this](const Row& q) { set("status.shows", q.ui); });
+    }, false, {}, 11);
+    if (const auto j = std::ranges::find(m_jobs, false, &Job::silent); j != m_jobs.end()) text("Saving " + j->name + "\u2026", {r.x + 122 + sw, r.y, 260, r.h}, 11.5f, C::text);
     if (m_inside && m_hot == "view" && r.w > 520) {
         const auto [x, y] = toDoc(m_mouse.x, m_mouse.y);
         text("X " + trimmed(std::floor(x), 0) + "   Y " + trimmed(std::floor(y), 0), {r.right() - 170, r.y, 158, r.h}, 11, C::textMuted, 400, 2, true);
@@ -947,6 +1003,7 @@ void Editor::drawRulers(const Rect& r) {
     return step;
     };
     const double stepX = stepFor(oneX), stepY = stepFor(oneY);
+    m_rulerStep = {stepX / 5 * oneX, stepY / 5 * oneY};
     const auto name = [](double v) { return std::fabs(v) >= 10000 ? trimmed(v / 1000, 1) + "k" : trimmed(v, 2); };
     const Color tick = C::rulerMinor;
     m_c->pushClip({r.x + s, r.y, r.w - s, s});
@@ -976,6 +1033,19 @@ void Editor::drawRulers(const Rect& r) {
         m_c->fillRect({m_mouse.x, r.y, 1, s}, C::accent);
         m_c->fillRect({r.x, m_mouse.y, s, 1}, C::accent);
     }
+    // A guide comes out of them; the other button says what they count in.
+    for (const bool vertical : {false, true}) {
+        Hit& k = hit(vertical ? Rect{r.x, r.y + s, s, r.h - s} : Rect{r.x + s, r.y, r.w - s, s}, vertical ? "ruler:left" : "ruler:top");
+        k.down = [this, vertical](const Mouse& m) {
+            if (m.button == 0) { guideDown(-1, vertical, m); return; }
+            std::vector<Row> rows;
+            const std::string now = setting("units.rulers");
+            for (const auto& [id, n] : {std::pair{"px", "Pixels"}, {"in", "Inches"}, {"cm", "Centimeters"}, {"mm", "Millimeters"}, {"pt", "Points"}, {"pc", "Picas"}, {"%", "Percent"}}) { Row q; q.label = n; q.ui = id; q.check = now == id ? "on" : ""; rows.push_back(q); }
+            openMenu(rows, m.x, m.y, [this](const Row& q) { set("units.rulers", q.ui); });
+        };
+        k.drag = [this](const Mouse& m) { guideDrag(m); };
+        k.up = [this](const Mouse& m) { guideUp(m); };
+    }
 }
 
 void Editor::drawStart(const Rect& r) {
@@ -1003,8 +1073,11 @@ void Editor::drawStrip(const Rect& r) {
     y += 8;
     one("swatches", "swatches", "Swatches", [this] { act("panel.swatches"); }, shown("swatches"));
     one("layers", "layers", "Layers", [this] { act("panel.layers"); }, shown("layers"));
-    one("histogram", "levels", "Histogram", {}, false, "Not in this version yet");
-    one("info", "info", "Info", {}, false, "Not in this version yet");
+    m_c->fillRect({r.x + 9, y, r.w - 18, 1}, C::divider);
+    y += 8;
+    one("navigator", "fit", "Navigator", [this] { act("panel.navigator"); }, shown("navigator"));
+    one("histogram", "levels", "Histogram", [this] { act("panel.histogram"); }, shown("histogram"));
+    one("info", "info", "Info", [this] { act("panel.info"); }, shown("info"));
 }
 
 // ---------------------------------------------------------------- menus, messages, hints
@@ -1086,7 +1159,7 @@ void Editor::drawPopup(std::size_t at) {
             it.enabled = p.why.back().empty();
             it.reason = p.why.back();
             it.submenu = !k.items.empty();
-            it.checked = k.check == "on" || (k.check == "extras" && m_extras) || (k.check == "rulers" && m_rulers) || (k.check == "edges" && m_edges) || (k.check == "ants" && m_antsOn) || (k.check == "grid" && m_grid) || (k.check == "pixelGrid" && m_pixelGrid) ||
+            it.checked = k.check == "on" || (k.check == "extras" && m_extras) || (k.check == "guides" && m_guidesOn) || (k.check == "compare" && m_compare) || (k.check.starts_with("set:") && turnedOn(k.check.substr(4))) || (k.check.starts_with("tiles:") && !m_tiling.empty() && k.check.substr(6) == m_tiling) || (k.check == "rulers" && m_rulers) || (k.check == "edges" && m_edges) || (k.check == "ants" && m_antsOn) || (k.check == "grid" && m_grid) || (k.check == "pixelGrid" && m_pixelGrid) ||
                          (k.check == "options" && m_optionsOn) || (k.check == "tools" && m_toolsOn) || (k.check == "taskbar" && m_barOn) || k.check == "screen." + std::to_string(m_screen) || k.check == "space." + m_workspace || (k.check == "lock" && turnedOn("workspace.lock")) || k.check == "theme." + m_theme || k.check == "accent." + m_accent ||
                          (k.check.rfind("panel.", 0) == 0 && shown(std::string_view(k.check).substr(6)));
             p.items.push_back(std::move(it));

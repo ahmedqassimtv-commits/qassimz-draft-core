@@ -128,6 +128,11 @@ public:
     }
     void capture(bool on) override { if (on) SetCapture(m_window); else ReleaseCapture(); }
     void setTitle(const std::string& t) override { if (m_window) SetWindowTextW(m_window, wide(t).c_str()); }
+    void reveal(const std::string& path) override {
+        std::filesystem::path p(wide(path));
+        const std::wstring args = L"/select,\"" + p.make_preferred().wstring() + L"\"";
+        ShellExecuteW(m_window, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    }
     std::string openFile() override {
         const COMDLG_FILTERSPEC kinds[] = {{L"Pictures", L"*.ftd;*.psd;*.psb;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff;*.bmp;*.gif;*.exr;*.heic"}, {L"FotoDraft", L"*.ftd"}, {L"Photoshop", L"*.psd;*.psb"}, {L"Every file", L"*.*"}};
         Com<IFileOpenDialog> d;

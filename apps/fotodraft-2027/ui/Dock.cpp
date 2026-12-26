@@ -7,6 +7,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -22,9 +23,12 @@ using qd::Json;
 namespace {
 constexpr float kNarrow = 268, kWide = 480;
 struct Known { const char *id, *name, *later; };
-constexpr std::array<Known, 9> kPanels{{{"color", "Color", ""}, {"swatches", "Swatches", ""}, {"gradients", "Gradients", "Not in this version yet"},
+// The last three are closed until they are asked for; the others always have their place.
+constexpr std::size_t kAlways = 9;
+constexpr std::array<Known, 12> kPanels{{{"color", "Color", ""}, {"swatches", "Swatches", ""}, {"gradients", "Gradients", "Not in this version yet"},
                                         {"properties", "Properties", ""}, {"adjustments", "Adjustments", ""}, {"history", "History", ""},
-                                        {"layers", "Layers", ""}, {"channels", "Channels", "Not in this version yet"}, {"paths", "Paths", "Not in this version yet"}}};
+                                        {"layers", "Layers", ""}, {"channels", "Channels", "Not in this version yet"}, {"paths", "Paths", "Not in this version yet"},
+                                        {"navigator", "Navigator", ""}, {"histogram", "Histogram", ""}, {"info", "Info", ""}}};
 const Known* known(std::string_view id) {
     const auto i = std::ranges::find_if(kPanels, [&](const Known& k) { return id == k.id; });
     return i == kPanels.end() ? nullptr : &*i;
@@ -38,7 +42,7 @@ std::string firstOf(const std::vector<std::string>& tabs) {
 // The layers' own controls take 140 of it, and a list of one row is not a list.
 float leastOf(const std::vector<std::string>& tabs) {
     const auto has = [&](const char* p) { return std::ranges::find(tabs, p) != tabs.end(); };
-    return has("layers") ? 220.0f : has("color") ? 130.0f : 96.0f;
+    return has("layers") ? 220.0f : has("navigator") || has("histogram") || has("info") ? 170.0f : has("color") ? 130.0f : 96.0f;
 }
 std::filesystem::path fileAt(const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); }
 }  // namespace
@@ -85,7 +89,12 @@ std::string Editor::arrangement() const {
 }
 void Editor::show(const std::string& panel, bool orHide) {
     Group* g = groupOf(panel);
-    if (!g) return;
+    if (!g) {  // asked for the first time: over the others, with the two that go with it
+        if (std::ranges::none_of(kPanels, [&](const Known& k) { return panel == k.id; })) return;
+        m_groups.insert(m_groups.begin(), Group{{"navigator", "histogram", "info"}, panel, false, 0});
+        for (Group& k : m_groups) k.share = 0;
+        g = &m_groups.front();
+    }
     if (!m_dockOn) { m_dockOn = true; orHide = false; }
     if (orHide && m_panels && g->open && g->front == panel) g->open = false;
     else {
@@ -109,15 +118,15 @@ std::vector<float> Editor::groupHeights(float room) const {
     const bool dragged = std::ranges::any_of(m_groups, [](const Group& g) { return g.open && g.share > 0; });
     const auto has = [](const Group& g, std::string_view p) { return std::ranges::find(g.tabs, p) != g.tabs.end(); };
     // As it comes: the colour keeps its height, and the layers get the larger part of what is left.
-    const float colour = std::min(152.0f, room * 0.3f);
+    const float colour = std::min(152.0f, room * 0.3f), watch = std::min(210.0f, room * 0.28f);
     float left = room, parts = 0;
     if (!dragged)
         for (const Group& g : m_groups)
-            if (g.open) { if (has(g, "color") && open > 1) left -= colour; else parts += has(g, "layers") ? 0.58f : 0.42f; }
+            if (g.open) { if (has(g, "color") && open > 1) left -= colour; else if (has(g, "navigator") && open > 1) left -= watch; else parts += has(g, "layers") ? 0.58f : 0.42f; }
     for (std::size_t i = 0; i < h.size(); ++i) {
         const Group& g = m_groups[i];
         if (!g.open) continue;
-        h[i] = dragged ? (g.share > 0 ? g.share : 160) : has(g, "color") && open > 1 ? colour : left * (has(g, "layers") ? 0.58f : 0.42f) / parts;
+        h[i] = dragged ? (g.share > 0 ? g.share : 160) : has(g, "color") && open > 1 ? colour : has(g, "navigator") && open > 1 ? watch : left * (has(g, "layers") ? 0.58f : 0.42f) / parts;
         sum += h[i];
     }
     if (dragged) {
@@ -148,7 +157,8 @@ Rect Editor::tabHeader(const Rect& r, std::size_t at) {
     std::vector<float> w;
     float all = 0;
     for (const std::string& id : g.tabs) { w.push_back(measure(known(id)->name, 12) + S::tabGap); all += w.back(); }
-    const float room = r.w - S::tabX - 30, squeeze = std::min(1.0f, room / all);  // many tabs in one group get shorter names
+    const bool lists = g.front == "layers" || g.front == "history";  // what else it can do is in a menu of its own
+    const float room = r.w - S::tabX - (lists ? 54.0f : 30.0f), squeeze = std::min(1.0f, room / all);  // many tabs in one group get shorter names
     float x = r.x + S::tabX;
     for (std::size_t i = 0; i < g.tabs.size(); ++i) {
         const std::string id = g.tabs[i], key = "tab." + id;
@@ -181,6 +191,7 @@ Rect Editor::tabHeader(const Rect& r, std::size_t at) {
         h.up = [this](const Mouse&) { if (m_tabDrag) dropTab(); };
         x += tw;
     }
+    if (lists) iconButton("panel.menu:" + g.front, "menu", {r.right() - 50, r.y + 5, 20, 20}, "Panel menu", [this, front = g.front, x = r.right() - 50, y = r.y + 28] { panelMenu(front, x, y); }, false, {}, 12);
     iconButton("fold:" + g.front, "close", {r.right() - 26, r.y + 5, 20, 20}, "Close this group (Window menu brings it back)", [this, front = g.front] { if (Group* q = groupOf(front)) q->open = false; remind(); }, false, {}, 11);
     return {r.x, r.y + S::tabRow, r.w, r.h - S::tabRow};
 }
@@ -203,6 +214,9 @@ void Editor::drawDock(const Rect& r) {
         else if (front == "adjustments") drawAdjustments(q);
         else if (front == "history") drawHistory(q);
         else if (front == "layers") drawLayers(q);
+        else if (front == "navigator") drawNavigator(q);
+        else if (front == "histogram") drawHistogram(q);
+        else if (front == "info") drawInfo(q);
         else drawProperties(q);
         m_c->popClip();
         if (m_tabDrag && m_drop.group < 0 && inside(q, m_tabDrag->x, m_tabDrag->y)) {  // over a panel: a group of its own, above or under
@@ -300,7 +314,7 @@ std::vector<Editor::Group> Editor::groupsFrom(const Json& d) {
         groups.push_back(std::move(k));
     }
     if (groups.empty()) return {};
-    for (const Known& k : kPanels)  // a panel that is new since the file was written
+    for (const Known& k : std::span(kPanels).first(kAlways))  // a panel that is new since the file was written
         if (std::ranges::find(seen, k.id) == seen.end()) groups.back().tabs.emplace_back(k.id);
     return groups;
 }

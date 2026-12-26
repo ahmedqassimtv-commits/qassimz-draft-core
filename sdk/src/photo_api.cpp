@@ -130,6 +130,22 @@ qd_photo* qd_photo_snapshot(qd_photo* doc) {
         return copy.release();
     }, nullptr);
 }
+qd_photo* qd_photo_opened(qd_photo* doc) {
+    if (!doc) { failed(kNoDocument); return nullptr; }
+    return guarded([&]() -> qd_photo* {
+        auto copy = std::make_unique<qd_photo>(Document(doc->doc.opened(), "Copy"));
+        setPlatformText(copy->doc);
+        return copy.release();
+    }, nullptr);
+}
+int qd_photo_layer_bounds(qd_photo* doc, uint32_t layer, int bounds[4]) {
+    if (!doc) return failed(kNoDocument);
+    if (!bounds) return failed("there is nowhere to put the answer");
+    if (!doc->doc.find(layer)) return failed("no such layer");
+    const Rect r = doc->doc.bounds(layer);
+    bounds[0] = r.x; bounds[1] = r.y; bounds[2] = r.w; bounds[3] = r.h;
+    return 1;
+}
 int qd_photo_mark_saved_at(qd_photo* doc, int index) {
     if (!doc) return failed(kNoDocument);
     if (index >= 0) doc->doc.markSavedAt(static_cast<size_t>(index));

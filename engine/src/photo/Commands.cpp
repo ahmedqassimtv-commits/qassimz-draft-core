@@ -407,10 +407,23 @@ const std::vector<Command>& table() {
         {{"image.canvas", "Canvas Size"}, [](D d, A a) { return d.resizeCanvas(a.i("w"), a.i("h"), std::clamp(a.f("anchorX", 0.5), 0.0f, 1.0f), std::clamp(a.f("anchorY", 0.5), 0.0f, 1.0f)); }},
         {{"image.rotate", "Rotate Canvas"}, [](D d, A a) { return d.turn(a.i("quarters", 1)); }},
         {{"image.flip", "Flip Canvas"}, [](D d, A a) { return d.flip(a.text("way") != "vertical"); }},
+        {{"guide.add", "New Guide"}, [](D d, A a) { return d.addGuide({a.text("way") != "horizontal", a.f("at")}); }},
+        {{"guide.move", "Move Guide"}, [](D d, A a) { return d.moveGuide(static_cast<size_t>(std::max(0, a.i("index"))), a.f("at")); }},
+        {{"guide.remove", "Delete Guide"}, [](D d, A a) { return d.removeGuide(static_cast<size_t>(std::max(0, a.i("index")))); }},
+        {{"guide.clear", "Clear Guides"}, [](D d, A) -> Result<void> { d.clearGuides(); return {}; }},
+        {{"guide.layout", "New Guide Layout"}, [](D d, A a) {
+             return d.layOutGuides({a.i("columns"), a.i("rows"), a.f("gutterX"), a.f("gutterY"), a.f("left"), a.f("top"), a.f("right"), a.f("bottom"), a.flag("margins"), a.flag("clear", true)});
+         }},
         {{"history.undo", "Undo"}, [](D d, A) -> Result<void> { return d.undo() ? Result<void>{} : makeError("there is nothing to undo"); }, false},
         {{"history.redo", "Redo"}, [](D d, A) -> Result<void> { return d.redo() ? Result<void>{} : makeError("there is nothing to redo"); }, false},
         // Drops what "live" changes did since the last step: a dialog that is cancelled, or about to try other values.
         {{"history.revert", "Revert"}, [](D d, A) -> Result<void> { d.goTo(d.historyIndex()); return {}; }, false},
+        {{"history.clear", "Clear History"}, [](D d, A) -> Result<void> { d.clearHistory(); return {}; }, false},
+        {{"history.delete", "Delete State"}, [](D d, A) { return d.dropStep(); }, false},
+        {{"snapshot.new", "New Snapshot"}, [](D d, A a) { return d.takeSnapshot(a.text("name"), a.text("from") == "merged" ? ShotFrom::Merged : a.text("from") == "layer" ? ShotFrom::Layer : ShotFrom::Document); }, false},
+        {{"snapshot.go", "Snapshot"}, [](D d, A a) { return d.toSnapshot(static_cast<size_t>(std::max(0, a.i("index")))); }},
+        {{"snapshot.name", "Rename Snapshot"}, [](D d, A a) { return d.nameSnapshot(static_cast<size_t>(std::max(0, a.i("index"))), a.text("name")); }, false},
+        {{"snapshot.delete", "Delete Snapshot"}, [](D d, A a) { return d.dropSnapshot(static_cast<size_t>(std::max(0, a.i("index")))); }, false},
         {{"history.go", "History"}, [](D d, A a) -> Result<void> { return d.goTo(static_cast<size_t>(std::max(0, a.i("index")))) ? Result<void>{} : makeError("no such history state"); }, false},
     };
     return all;
@@ -551,6 +564,16 @@ void readSettings(const Json& j, Layer& l) {
     if (a.has("effects") && l.kind != Kind::Adjustment)
         if (Effects e = effectsFrom(j.at("effects")); !e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
 }
+Json guidesToJson(const std::vector<Guide>& guides) {
+    Json a = Json::array();
+    for (const Guide& g : guides) {
+        Json j = Json::object();
+        j["way"] = Json(g.vertical ? "vertical" : "horizontal");
+        j["at"] = Json(g.at);
+        a.push(std::move(j));
+    }
+    return a;
+}
 } // namespace
 
 Json describe(const Document& doc) {
@@ -572,6 +595,10 @@ Json describe(const Document& doc) {
         return arr;
     };
     out["layers"] = list(list, s.layers);
+    Json shots = Json::array();
+    for (const std::string& n : doc.snapshots()) shots.push(Json(n));
+    out["snapshots"] = std::move(shots);
+    if (!s.guides.empty()) out["guides"] = guidesToJson(s.guides);
     Json sel = Json::array();
     for (const LayerId id : s.selected) sel.push(Json(static_cast<double>(id)));
     out["selected"] = std::move(sel);
@@ -672,6 +699,7 @@ Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& 
     if (state.ppi != 72) out["ppi"] = Json(state.ppi);
     out["height"] = Json(state.height);
     out["layers"] = list(list, state.layers);
+    if (!state.guides.empty()) out["guides"] = guidesToJson(state.guides);
     return out;
 }
 
@@ -684,6 +712,9 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
     s.height = top.i("height");
     s.ppi = std::clamp(top.f("ppi", 72), 1.0f, 30000.0f);
     if (s.width < 1 || s.height < 1 || s.width > 300000 || s.height > 300000) return makeError("the document has no valid size");
+    if (j.contains("guides") && j.at("guides").isArray())
+        for (const Json& g : j.at("guides").asArray())
+            if (g.isObject() && s.guides.size() < Document::kGuides) s.guides.push_back({g.at("way").asString() != "horizontal", Args{g}.f("at")});
     std::string bad;
     int count = 0;
     const auto raster = [&](const Json& n, int channels) -> std::shared_ptr<const Raster> {

@@ -360,6 +360,13 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
                 const float ppi = static_cast<float>(r.u32()) / 65536.0f;
                 if (ppi >= 1 && ppi <= 30000) doc.ppi = ppi;
             }
+            if (id == 1032 && size >= 16) {  // the grid and the guides, in 32nds of a pixel
+                r.skip(12);
+                for (uint32_t n = std::min<uint32_t>({r.u32(), static_cast<uint32_t>((size - 16) / 5), 1000}); n; --n) {
+                    const float at = static_cast<float>(r.i32()) / 32;
+                    doc.guides.push_back({r.u8() == 0, at});
+                }
+            }
             if (id == 1037 && size >= 4) doc.lightAngle = std::clamp(r.i32(), -360, 360);
             if (id == 1049 && size >= 4) doc.lightAltitude = std::clamp(r.i32(), 0, 90);
             if (next > end) break;
@@ -751,14 +758,20 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
     for (int i = 0; i < 6; ++i) o.u8(0);
     o.u16(4); o.u32(uint32_t(doc.height)); o.u32(uint32_t(doc.width)); o.u16(8); o.u16(3);
     o.u32(0);  // colour mode data
+    const size_t resources = o.mark();
     if (doc.ppi != 72 && doc.ppi >= 1 && doc.ppi <= 30000) {  // image resources: the resolution, when it says something
         const auto fixed = static_cast<uint32_t>(std::lround(static_cast<double>(doc.ppi) * 65536));
-        o.u32(28);
         o.str("8BIM"); o.u16(1005); o.u16(0); o.u32(16);
         for (int i = 0; i < 2; ++i) { o.u32(fixed); o.u16(1); o.u16(1); }
-    } else {
-        o.u32(0);
     }
+    if (!doc.guides.empty()) {
+        const size_t n = std::min<size_t>(doc.guides.size(), 1000), size = 16 + n * 5;
+        o.str("8BIM"); o.u16(1032); o.u16(0); o.u32(static_cast<uint32_t>(size));
+        o.u32(1); o.u32(576); o.u32(576); o.u32(static_cast<uint32_t>(n));
+        for (size_t i = 0; i < n; ++i) { o.u32(static_cast<uint32_t>(static_cast<int32_t>(std::lround(doc.guides[i].at * 32)))); o.u8(doc.guides[i].vertical ? 0 : 1); }
+        if (size % 2) o.u8(0);
+    }
+    o.patch(resources);
 
     // Layer and mask information.
     const size_t lmi = o.mark();

@@ -70,6 +70,10 @@ QD_API int qd_photo_mark_saved(qd_photo* doc);
  * (historyIndex of qd_photo_json at the time). Free the copy with qd_photo_free. */
 QD_API qd_photo* qd_photo_snapshot(qd_photo* doc);
 QD_API int qd_photo_mark_saved_at(qd_photo* doc, int history_index);
+/* The document as it was opened (or begun), to look at beside what became of it. Free it with qd_photo_free. */
+QD_API qd_photo* qd_photo_opened(qd_photo* doc);
+/* x, y, width, height of what a layer covers, in pixels of the picture; width 0 = nothing. */
+QD_API int qd_photo_layer_bounds(qd_photo* doc, uint32_t layer, int bounds[4]);
 /* How many steps are kept: 50 unless this says another number, 1 to 1000. */
 QD_API int qd_photo_history_limit(qd_photo* doc, int steps);
 /* Pixels an inch, without a history step: for a document that was just made. */

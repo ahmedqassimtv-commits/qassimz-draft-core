@@ -426,26 +426,111 @@ void Editor::drawAdjustments(const Rect& r) {
 void Editor::drawHistory(const Rect& r) {
     if (!m_info.contains("history")) return;
     const Json::Array& all = m_info.at("history").asArray();
+    const Json::Array& shots = m_info.at("snapshots").asArray();
     const int at = static_cast<int>(m_info.at("historyIndex").asNumber());
-    const float h = 28;
-    m_c->pushClip(r);
-    for (std::size_t i = 0; i < all.size(); ++i) {
+    const float h = 28, foot = 36, above = static_cast<float>(shots.size()) * h + 9;
+    const Rect list{r.x, r.y, r.w, r.h - foot};
+    m_c->pushClip(list);
+    // How it was, kept for as long as it is open; then every step.
+    for (std::size_t i = 0; i < shots.size(); ++i) {
         const Rect b{r.x + 6, r.y + 5 + static_cast<float>(i) * h - m_historyScroll, r.w - 18, h - 2};
-        if (b.bottom() < r.y || b.y > r.bottom()) continue;
+        if (b.bottom() < list.y || b.y > list.bottom()) continue;
+        const std::string id = "snapshot:" + std::to_string(i);
+        if (m_shot == static_cast<int>(i)) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft); else lit(b, kSmall.radius, id);
+        icon(i == 0 ? "image" : "copy", {b.x + 8, b.y + 6, 14, 14}, C::textMuted);
+        const Rect words{b.x + 30, b.y, b.w - 36, b.h};
+        if (m_field && m_field->id == id + ".name") {
+            fieldBox(m_field->id, {words.x - 6, b.y + 1, words.w + 6, b.h - 2}, true);
+            editing(words, 12, false, 0);
+            hit(words, id + ".name", Cursor::Text);
+            continue;
+        }
+        text(shots[i].asString(), words, 12, C::text, i == 0 ? 500 : 400);
+        hit(b, id).down = [this, i, id, name = shots[i].asString()](const Mouse& m) {
+            if (m.twice && i > 0) {
+                m_field = Field{id + ".name", name, name.size(), true, false, 1, [this, i](const std::string& t, bool done) { if (done && !t.empty()) run("snapshot.name", object({{"index", Json(static_cast<int>(i))}, {"name", Json(t)}})); }};
+                return;
+            }
+            if (m.twice) return;  // the first press went there
+            finishTool(true);
+            if (run("snapshot.go", object({{"index", Json(static_cast<int>(i))}, {"label", Json(name)}}))) m_shot = static_cast<int>(i);
+        };
+    }
+    m_c->fillRect({r.x + 10, r.y + above - 1 - m_historyScroll, r.w - 26, 1}, C::divider);
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const Rect b{r.x + 6, r.y + 5 + above + static_cast<float>(i) * h - m_historyScroll, r.w - 18, h - 2};
+        if (b.bottom() < list.y || b.y > list.bottom()) continue;
         const std::string id = "history:" + std::to_string(i);
         const bool now = static_cast<int>(i) == at, later = static_cast<int>(i) > at;
-        if (now) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft);
+        if (now && m_shot < 0) m_c->fillRoundRect(b, kSmall.radius, C::accentSoft);
         else lit(b, kSmall.radius, id);
-        icon(i == 0 ? "image" : "history", {b.x + 8, b.y + 6, 14, 14}, later ? C::textOff : C::textMuted);
+        icon("history", {b.x + 8, b.y + 6, 14, 14}, later ? C::textOff : C::textMuted);
         text(all[i].asString(), {b.x + 30, b.y, b.w - 36, b.h}, 12, later ? C::textOff : C::text);
-        hit(b, id).down = [this, i](const Mouse&) { finishTool(true); run("history.go", object({{"index", Json(static_cast<int>(i))}})); };
+        hit(b, id).down = [this, i](const Mouse&) { finishTool(true); m_shot = -1; run("history.go", object({{"index", Json(static_cast<int>(i))}})); };
     }
     m_c->popClip();
-    hit(r, "history.wheel").wheel = [this](float t) { m_historyScroll -= t * 40; };
+    // Nothing under the foot is pressed through it.
+    std::erase_if(m_nextHits, [&](const Hit& k) { return (k.id.starts_with("history:") || k.id.starts_with("snapshot:")) && k.r.y >= list.bottom(); });
+    for (Hit& k : m_nextHits) if ((k.id.starts_with("history:") || k.id.starts_with("snapshot:")) && k.r.bottom() > list.bottom()) k.r.h = list.bottom() - k.r.y;
+    hit(list, "history.wheel").wheel = [this](float t) { m_historyScroll -= t * 40; };
     std::rotate(m_nextHits.begin(), m_nextHits.end() - 1, m_nextHits.end());
     static std::size_t count = 0;
     if (count != all.size()) { count = all.size(); m_historyScroll = 1e6f; }  // a new step is brought into view
-    scrollbar("history.scroll", {r.x, r.y + 2, r.w, r.h - 4}, static_cast<float>(all.size()) * h + 12, m_historyScroll);
+    scrollbar("history.scroll", {r.x, r.y + 2, r.w, list.h - 4}, static_cast<float>(all.size()) * h + above + 12, m_historyScroll);
+    m_c->fillRect({r.x, list.bottom(), r.w, 1}, C::divider);
+    const float y = list.bottom() + 5;
+    iconButton("history.document", "new-layer", {r.right() - 94, y, 26, 26}, "New document from the picture as it is now", [this] { act("history.document"); });
+    iconButton("history.shot", "copy", {r.right() - 64, y, 26, 26}, "New snapshot", [this] { finishTool(true); run("snapshot.new"); });
+    iconButton("history.delete", "trash", {r.right() - 34, y, 26, 26}, m_shot > 0 ? "Delete the snapshot" : "Delete this step and what came after it", [this] { panelAct("history.delete"); }, false, m_shot == 0 || (m_shot < 0 && at == 0) ? "This is where the picture begins" : "");
+}
+
+void Editor::panelAct(const std::string& what) {
+    finishTool(true);
+    if (what == "history.delete") {
+        if (m_shot > 0) { if (run("snapshot.delete", object({{"index", Json(m_shot)}}))) m_shot = -1; }
+        else run("history.delete");
+    } else if (what == "snapshot.form") {
+        Form f;
+        f.title = "New Snapshot";
+        FormItem i;
+        i.kind = FormKind::Text; i.key = "name"; i.label = "Name"; i.text = "Snapshot " + std::to_string(m_info.at("snapshots").size()); f.items.push_back(i);
+        i = {}; i.kind = FormKind::Choice; i.key = "from"; i.label = "From"; i.text = "document"; i.choices = {{"document", "Full Document"}, {"merged", "Merged Layers"}, {"layer", "Current Layer"}}; f.items.push_back(i);
+        f.done = [this](Form& k) { return run("snapshot.new", object({{"name", Json(k.find("name")->text)}, {"from", Json(k.find("from")->text)}})); };
+        openForm(std::move(f));
+    }
+}
+
+// What a panel can do beside what it shows.
+void Editor::panelMenu(const std::string& panel, float x, float y) {
+    std::vector<Row> rows;
+    const auto line = [&] { Row k; k.separator = true; rows.push_back(k); };
+    if (panel == "history") {
+        const auto one = [&](const char* label, const char* ui, const char* command, const char* needs = "doc", const char* key = "") { Row k; k.label = label; k.ui = ui; k.command = command; k.needs = needs; k.key = key; rows.push_back(k); };
+        one("Step Forward", "", "history.redo", "redo", "Ctrl+Shift+Z");
+        one("Step Backward", "", "history.undo", "undo", "Ctrl+Z");
+        line();
+        one("New Snapshot\u2026", "snapshot.form", "");
+        one("Delete", "history.delete", "", m_shot > 0 ? "doc" : "undo");
+        line();
+        one("Clear History", "", "history.clear");
+        one("New Document", "history.document", "");
+        line();
+        Row k;
+        k.label = "History Options\u2026"; k.ui = "app.preferences"; k.args = object({{"page", Json("Performance")}});
+        rows.push_back(k);
+    } else {  // the layers': the rows of the Layer menu people look for here
+        const std::initializer_list<const char*> want{"layer.new", "layer.duplicate", "layer.delete", "-", "layer.newGroup", "layer.group", "-", "layer.lock", "-", "layer.clip", "style.open", "-", "layer.mergeDown", "layer.mergeVisible", "layer.flatten"};
+        const auto find = [&](const auto& self, const std::vector<Row>& in, std::string_view id) -> const Row* {
+            for (const Row& k : in) { if (k.command == id || (k.command.empty() && k.ui == id)) return &k; if (const Row* q = self(self, k.items, id)) return q; }
+            return nullptr;
+        };
+        for (const std::string_view id : want) {
+            if (id == "-") { if (!rows.empty() && !rows.back().separator) line(); continue; }
+            for (const Menu& m : m_spec.menus) if (m.title == "Layer") if (const Row* k = find(find, m.items, id)) rows.push_back(*k);
+        }
+        if (!rows.empty() && rows.back().separator) rows.pop_back();
+    }
+    openMenu(std::move(rows), x, y);
 }
 
 // ---------------------------------------------------------------- layers

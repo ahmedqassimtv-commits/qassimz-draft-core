@@ -5,6 +5,7 @@
 //
 // Every frame is drawn from the state, and drawing registers what can be clicked (hit). There is no widget to keep in
 // step with the document: after an edit the next frame simply shows it.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "Opening.h"
+#include "qassimz/draft_photo.h"
 #include "Painter.h"
 #include "Spec.h"
 #include "draftui/BoardColors.h"
@@ -66,6 +68,7 @@ public:
     virtual void quit() = 0;
     virtual bool running(int) { return false; }  // whether the program with this number is alive
     virtual int number() { return 0; }           // this one's
+    virtual void reveal(const std::string&) {}   // the folder a file is in, with the file chosen
     virtual void setFullScreen(bool) {}  // the window over the whole monitor, without its frame
 };
 
@@ -151,6 +154,9 @@ private:
         double zoom = 1, x = 0, y = 0;  // screen design pixels, from the view's corner
         bool fitted = true;
         std::uint64_t key = 0;       // tells documents apart while they are saved beside the work
+        int width = 0, height = 0;
+        std::vector<std::uint8_t> pixels;  // beside another one: what its tile shows, and of which view
+        std::array<double, 5> seen{};
         std::string kept;            // what the last recovery copy held: the history step and how many there were
     };
     struct Recent { std::string path, picture; std::int64_t when = 0; int width = 0, height = 0; };
@@ -225,6 +231,20 @@ private:
         double born = 0;
     };
     struct Spot { double zoom = 1, x = 0, y = 0; };
+    struct Compare {  // the document as it was opened, over the one it became
+        std::unique_ptr<qd_photo, Free> was;
+        std::uint64_t doc = 0;
+        std::string how = "leftRight";  // leftRight | topBottom | single
+        float at = 0.5f;                // where the line between them is
+        std::vector<std::uint8_t> pixels;
+        std::array<double, 5> drawn{};
+    };
+    struct Preview {  // the whole picture small, for the panels that watch it
+        std::uint64_t serial = 0, doc = 0;
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> pixels;
+        std::array<std::array<std::uint32_t, 256>, 4> counts{};  // red, green, blue, and how light
+    };
     struct Glide { Spot from, to; double born = 0; double ms = 0; };
     struct TabDrag { std::string id; float x = 0, y = 0; };
     struct Drop { int group = -1, index = -1; bool before = false; };
@@ -275,6 +295,36 @@ private:
     void drawStatus(const Rect& r);
     void drawRulers(const Rect& r);
     void drawStart(const Rect& r);
+    void drawPane(const Rect& r, bool alone);  // one document with its tabs, rulers and foot
+    // ---- looking at it (Views.cpp)
+    Color guideColour() const;
+    void drawGuides();
+    int guideAt(float x, float y) const;  // -1: none there
+    void guideDown(int index, bool vertical, const Mouse& m);
+    void guideDrag(const Mouse& m);
+    void guideUp(const Mouse& m);
+    void guideForm();
+    void guideLayoutForm();
+    double unitPixels(const std::string& unit, bool across) const;
+    void lookForLines(bool selfToo);
+    double snapped(double v, bool across, unsigned mods, std::initializer_list<double> with = {0.0});  // with: the edges that may land on a line, from v
+    void compare(const std::string& how);  // "": on, or off again
+    void drawCompare(const qd_photo_view& now);
+    void drawCompareBar();
+    void drawCompareChoice();
+    std::size_t tilesOf(const std::string& how) const;
+    void arrange(const std::string& how);
+    std::vector<Rect> tileRects(const Rect& r);
+    void drawQuiet(Doc& d, const Rect& r);
+    void match(bool zoom, bool place);
+    const Preview* preview();
+    void drawNavigator(const Rect& r);
+    void drawHistogram(const Rect& r);
+    void drawInfo(const Rect& r);
+    std::string readout(const std::string& what);
+    void panelAct(const std::string& what);
+    void panelMenu(const std::string& panel, float x, float y);
+    static Spot fitted(const Rect& view, double w, double h, bool fill = false);
     // ---- the home screen and the large dialogs (Home.cpp, Sheets.cpp)
     bool atHome() const;
     void drawHome(const Rect& r);
@@ -484,6 +534,20 @@ private:
     std::string m_lastFilter;
     qd::Json m_lastFilterArgs;
 
+    std::optional<Compare> m_compare;
+    Preview m_preview;
+    std::string m_histogram = "colours";
+    std::string m_tiling;                // how the documents lie beside each other; "": in tabs
+    std::vector<std::uint64_t> m_tiles;  // which, by their keys
+    std::uint64_t m_tileWas = 0;
+    std::vector<double> m_linesX, m_linesY;    // to snap to, while something is in the hand
+    std::optional<double> m_alongX, m_alongY;  // the ones it is on
+    std::array<double, 2> m_rulerStep{};       // from one mark of a ruler to the next, in pixels of the picture
+    bool m_guidesOn = true;
+    int m_shot = -1;                           // the snapshot that was gone to last; -1: a step of the history
+    double m_took = 0, m_layerBytes = 0;       // the last command, in milliseconds
+    std::uint64_t m_layerBytesAt = ~0ull;
+    int m_layerCount = 0;
     Rect m_view;                    // where the picture is on screen
     std::vector<std::uint8_t> m_pixels;
     std::array<double, 7> m_drawn{};  // what m_pixels shows: drawn again only when the picture or the view changed
@@ -516,7 +580,7 @@ private:
         float size = 60, hardness = 80, opacity = 100, flow = 100, strength = 50;
         bool pressure = true;
         float feather = 0, tolerance = 32, radius = 0, strokeWidth = 0, textSize = 72;
-        bool antialias = true, contiguous = true, allLayers = true, autoSelect = true, radial = false, filled = true, deleteCropped = false;
+        bool antialias = true, contiguous = true, allLayers = true, scrubby = true, autoSelect = true, radial = false, filled = true, deleteCropped = false;
         bool groups = false, controls = false;   // Move: whole groups; the box round the layer before it is asked for
         std::string style = "normal", ratio = "free";  // Marquee: normal | ratio | size; Crop: free | original | "4:5"
         float across = 1, down = 1;

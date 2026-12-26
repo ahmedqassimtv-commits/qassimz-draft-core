@@ -211,6 +211,7 @@ Document::Document(int width, int height) {
     m_now.width = std::clamp(width, 1, 300000);
     m_now.height = std::clamp(height, 1, 300000);
     m_history.push_back({"New", m_now});
+    m_opened = m_now;
 }
 
 Document::Document(State state, std::string label) : m_now(std::move(state)) {
@@ -223,6 +224,7 @@ Document::Document(State state, std::string label) : m_now(std::move(state)) {
     });
     if (top) m_now.selected = {top};
     m_history.push_back({std::move(label), m_now});
+    m_opened = m_now;
 }
 
 // ---------------------------------------------------------------- the tree
@@ -1311,6 +1313,7 @@ Result<void> Document::crop(Rect r, bool deleteOutside) {
         if (l.mask && !l.mask->linked) { l.mask->x -= r.x; l.mask->y -= r.y; }
         return false;
     });
+    for (Guide& g : m_now.guides) g.at -= static_cast<float>(g.vertical ? r.x : r.y);
     m_now.width = r.w;
     m_now.height = r.h;
     if (deleteOutside)
@@ -1355,6 +1358,7 @@ Result<void> Document::resizeImage(int w, int h) {
         l.effects = std::make_shared<const Effects>(std::move(fx));
         return false;
     });
+    for (Guide& g : m_now.guides) g.at *= g.vertical ? static_cast<float>(w) / static_cast<float>(m_now.width) : static_cast<float>(h) / static_cast<float>(m_now.height);
     m_now.width = w;
     m_now.height = h;
     m_now.selection.reset();
@@ -1370,6 +1374,12 @@ Result<void> Document::turn(int quarters) {
     unlinkedMasksToo(m_now.layers, unlinked);
     transformAll(m_now.layers, m);
     for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
+    for (Guide& g : m_now.guides) {
+        // Clockwise the left edge becomes the top one, and what was the top is at the right.
+        const float side = static_cast<float>(g.vertical ? w : h);
+        if (quarters == 2 || g.vertical == (quarters == 3)) g.at = side - g.at;
+        if (quarters != 2) g.vertical = !g.vertical;
+    }
     if (quarters != 2) std::swap(m_now.width, m_now.height);
     m_now.selection.reset();
     touchAll();
@@ -1378,6 +1388,7 @@ Result<void> Document::turn(int quarters) {
 Result<void> Document::flip(bool horizontal) {
     std::vector<LayerId> unlinked;
     unlinkedMasksToo(m_now.layers, unlinked);
+    for (Guide& g : m_now.guides) if (g.vertical == horizontal) g.at = static_cast<float>(horizontal ? m_now.width : m_now.height) - g.at;
     transformAll(m_now.layers, horizontal ? Affine{-1, 0, 0, 1, double(m_now.width), 0} : Affine{1, 0, 0, -1, 0, double(m_now.height)});
     for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
     m_now.selection.reset();
@@ -1385,7 +1396,114 @@ Result<void> Document::flip(bool horizontal) {
     return {};
 }
 
+// ---------------------------------------------------------------- guides
+
+Result<void> Document::addGuide(Guide g) {
+    if (!std::isfinite(g.at) || std::fabs(g.at) > 300000) return error("the guide would be nowhere near the picture");
+    if (m_now.guides.size() >= kGuides) return error("there are 1000 guides already");
+    m_now.guides.push_back(g);
+    return {};
+}
+Result<void> Document::moveGuide(size_t index, float at) {
+    if (index >= m_now.guides.size()) return error("no such guide");
+    if (!std::isfinite(at) || std::fabs(at) > 300000) return error("the guide would be nowhere near the picture");
+    m_now.guides[index].at = at;
+    return {};
+}
+Result<void> Document::removeGuide(size_t index) {
+    if (index >= m_now.guides.size()) return error("no such guide");
+    m_now.guides.erase(m_now.guides.begin() + static_cast<std::ptrdiff_t>(index));
+    return {};
+}
+Result<void> Document::layOutGuides(const GuideLayout& g) {
+    const auto w = static_cast<float>(m_now.width), h = static_cast<float>(m_now.height);
+    for (const float v : {g.gutterX, g.gutterY, g.left, g.top, g.right, g.bottom}) if (!std::isfinite(v) || v < 0) return error("a distance is less than nothing");
+    if (g.columns < 0 || g.rows < 0 || g.columns > 200 || g.rows > 200) return error("0 to 200 columns and rows");
+    const float left = g.margins ? g.left : 0, right = w - (g.margins ? g.right : 0), top = g.margins ? g.top : 0, bottom = h - (g.margins ? g.bottom : 0);
+    std::vector<Guide> made;
+    const auto once = [&](bool vertical, float at) { if (std::ranges::find(made, Guide{vertical, at}) == made.end()) made.push_back({vertical, at}); };
+    if (g.margins) { once(true, left); once(true, right); once(false, top); once(false, bottom); }
+    // What the columns share is what the gutters leave.
+    const auto split = [&](bool vertical, int n, float gutter, float from, float to) {
+        if (n < 1) return true;
+        const float each = (to - from - gutter * static_cast<float>(n - 1)) / static_cast<float>(n);
+        if (each <= 0) return false;
+        for (int i = 0; i < n; ++i) { const float at = from + static_cast<float>(i) * (each + gutter); once(vertical, at); once(vertical, at + each); }
+        return true;
+    };
+    if (left >= right || top >= bottom || !split(true, g.columns, g.gutterX, left, right) || !split(false, g.rows, g.gutterY, top, bottom)) return error("there is no room for that many");
+    if (made.empty()) return error("choose columns, rows or margins");
+    if (made.size() + (g.clear ? 0 : m_now.guides.size()) > kGuides) return error("that is more than 1000 guides");
+    if (g.clear) m_now.guides.clear();
+    m_now.guides.insert(m_now.guides.end(), made.begin(), made.end());
+    return {};
+}
+
 // ---------------------------------------------------------------- history
+
+Result<void> Document::takeSnapshot(std::string name, ShotFrom from) {
+    if (m_shots.size() >= 200) return error("there are 200 snapshots already");
+    State s = m_now;
+    if (from == ShotFrom::Merged) {
+        Document whole(m_now, "");
+        whole.m_text = m_text;
+        if (auto done = whole.flattenAll(); !done) return done;
+        s = whole.m_now;
+    } else if (from == ShotFrom::Layer) {
+        const Layer* a = active();
+        if (!a) return error("no layer is selected");
+        Layer alone = *a;
+        alone.clipped = false;
+        s.layers.clear();
+        s.layers.push_back(std::move(alone));
+        s.selected = {s.layers[0].id};
+    }
+    if (name.empty()) {  // Snapshot 1, 2, ...: the first number no other has
+        const auto taken = [&](const std::string& n) { return std::ranges::any_of(m_shots, [&](const Entry& e) { return e.label == n; }); };
+        for (int i = 1; name.empty() || taken(name); ++i) name = "Snapshot " + std::to_string(i);
+    }
+    m_shots.push_back({std::move(name), std::move(s)});
+    return {};
+}
+Result<void> Document::toSnapshot(size_t index) {
+    if (index > m_shots.size()) return error("no such snapshot");
+    m_stroke.reset();
+    m_before.reset();
+    m_now = index == 0 ? m_opened : m_shots[index - 1].state;
+    touchAll();
+    return {};
+}
+Result<void> Document::nameSnapshot(size_t index, std::string name) {
+    if (index == 0 || index > m_shots.size()) return error("no such snapshot");
+    if (name.empty()) return error("a snapshot needs a name");
+    m_shots[index - 1].label = std::move(name);
+    return {};
+}
+Result<void> Document::dropSnapshot(size_t index) {
+    if (index == 0) return error("the document as it was opened stays");
+    if (index > m_shots.size()) return error("no such snapshot");
+    m_shots.erase(m_shots.begin() + static_cast<std::ptrdiff_t>(index) - 1);
+    return {};
+}
+std::vector<std::string> Document::snapshots() const {
+    std::vector<std::string> names{"As opened"};
+    for (const Entry& e : m_shots) names.push_back(e.label);
+    return names;
+}
+void Document::clearHistory() {
+    const bool changed = dirty();
+    m_history = {{m_history[m_at].label, m_now}};
+    m_at = 0;
+    m_saved = changed ? static_cast<size_t>(-1) : 0;
+}
+Result<void> Document::dropStep() {
+    if (m_at == 0) return error("this is where the document begins");
+    const size_t from = m_at;
+    goTo(from - 1);
+    m_history.resize(from);
+    if (m_saved >= from) m_saved = static_cast<size_t>(-1);
+    return {};
+}
 
 void Document::commit(std::string label) {
     if (m_saved > m_at) m_saved = static_cast<size_t>(-1);  // the saved state was undone and is now gone
@@ -1411,6 +1529,8 @@ void Document::setResolution(float ppi) {
 }
 void Document::restart() {
     m_history = {{m_history.front().label, m_now}};
+    m_opened = m_now;
+    m_shots.clear();
     m_at = m_saved = 0;
 }
 bool Document::goTo(size_t index) {

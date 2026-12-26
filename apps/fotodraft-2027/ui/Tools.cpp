@@ -240,6 +240,8 @@ void Editor::viewDown(const Mouse& m) {
         m_box.reset();
         if (h < 8) beginTransform();
     }
+    if (tool == "move" && !m_box && !m_crop && !m_typing)
+        if (const int g = guideAt(m.x, m.y); g >= 0) { guideDown(g, m_info.at("guides").asArray()[static_cast<std::size_t>(g)].at("way").asString() != "horizontal", m); return; }
     const bool polygon = tool == "polygonLasso" && !m_polygon.empty();
     m_drag = {};
     m_drag.on = true;
@@ -251,7 +253,14 @@ void Editor::viewDown(const Mouse& m) {
     m_drag.viewX = doc()->x;
     m_drag.viewY = doc()->y;
     m_drag.mode = mode;
+    m_alongX.reset();
+    m_alongY.reset();
     if (tool == "hand") return;
+    if (m_box || m_crop || tool == "marquee" || tool == "ellipseMarquee" || draws(tool) || tool == "gradient" || tool == "type") {
+        lookForLines(true);
+        if (!m_box && !m_crop) { m_drag.x0 = m_drag.x1 = snapped(x, true, m.mods); m_drag.y0 = m_drag.y1 = snapped(y, false, m.mods); }
+    }
+    if (tool == "zoom") { m_drag.box.sx = doc()->zoom; return; }
     if (m_box || m_crop) {
         m_drag.tool = m_box ? "box" : "cropBox";
         m_drag.handle = handleAt(m.x, m.y);
@@ -274,7 +283,6 @@ void Editor::viewDown(const Mouse& m) {
         m_drag.y0 = m_drag.y1 = y;
         if (!again) return;
     }
-    if (tool == "zoom") return;
     if (tool == "eyedropper") { pick(x, y, (m.mods & ModAlt) && m_tool == "eyedropper"); return; }
     if (tool == "move") {
         if (m_opt.autoSelect || m_tool != "move") {
@@ -346,6 +354,7 @@ void Editor::viewDown(const Mouse& m) {
 
 void Editor::viewDrag(const Mouse& m) {
     if (!m_drag.on || !photo()) return;
+    if (m_drag.tool == "guide") { guideDrag(m); return; }
     m_stale = true;
     auto [x, y] = toDoc(m.x, m.y);
     const std::string& tool = m_drag.tool;
@@ -356,6 +365,15 @@ void Editor::viewDrag(const Mouse& m) {
         doc()->x = m_drag.viewX + m.x - m_drag.sx;
         doc()->y = m_drag.viewY + m.y - m_drag.sy;
         doc()->fitted = false;
+    } else if (tool == "zoom") {
+        if (m_opt.scrubby) {  // to the right is nearer, about the point that was pressed
+            const double z = std::clamp(m_drag.box.sx * std::exp((m.x - m_drag.sx) / 120.0), 0.002, 64.0), k = z / m_drag.box.sx;
+            const double px = m_drag.sx - m_view.x, py = m_drag.sy - m_view.y;
+            doc()->zoom = z;
+            doc()->x = px - (px - m_drag.viewX) * k;
+            doc()->y = py - (py - m_drag.viewY) * k;
+            doc()->fitted = false;
+        } else { m_drag.x1 = x; m_drag.y1 = y; }
     } else if (tool == "eyedropper") {
         pick(x, y, false);
     } else if (paints(tool)) {
@@ -364,8 +382,17 @@ void Editor::viewDrag(const Mouse& m) {
         if (first) {
             if ((m.mods & ModAlt) && !run("layer.duplicate", object({{"live", Json(true)}}))) { m_drag.on = false; return; }
             if (!qd_photo_transform_begin(photo())) { fails(); m_drag.on = false; return; }
+            lookForLines(false);
+            m_drag.rect = {};
+            if (m_info.contains("bounds")) for (std::size_t i = 0; i < 4; ++i) m_drag.rect[i] = m_info.at("bounds").asArray()[i].asNumber();
         }
         double dx = std::round(x - m_drag.x0), dy = std::round(y - m_drag.y0);
+        m_alongX.reset();
+        m_alongY.reset();
+        if (const auto& b = m_drag.rect; b[2] > 0) {  // an edge or the middle of it lands on what is near
+            dx = snapped(b[0] + dx, true, m.mods, {0, b[2] / 2, b[2]}) - b[0];
+            dy = snapped(b[1] + dy, false, m.mods, {0, b[3] / 2, b[3]}) - b[1];
+        }
         if (even) (std::fabs(dx) > std::fabs(dy) ? dy : dx) = 0;
         qd_photo_transform_to(photo(), 1, 0, 0, 1, dx, dy);
         m_drag.x1 = m_drag.x0 + dx;
@@ -408,8 +435,14 @@ void Editor::viewDrag(const Mouse& m) {
         sendTransform();
     } else if (tool == "cropBox") {
         auto [rx, ry, rw, rh] = m_drag.rect;
-        const double dx = x - m_drag.x0, dy = y - m_drag.y0;
         const int h = m_drag.handle;
+        if (h == 9) { x = snapped(x, true, m.mods); y = snapped(y, false, m.mods); }
+        else if (h < 8) {  // the edge that is held, not the pointer beside it
+            const bool l = h == 0 || h == 6 || h == 7, t = h <= 2;
+            if (h != 1 && h != 5) x += snapped((l ? rx : rx + rw) + x - m_drag.x0, true, m.mods) - ((l ? rx : rx + rw) + x - m_drag.x0);
+            if (h != 3 && h != 7) y += snapped((t ? ry : ry + rh) + y - m_drag.y0, false, m.mods) - ((t ? ry : ry + rh) + y - m_drag.y0);
+        }
+        const double dx = x - m_drag.x0, dy = y - m_drag.y0;
         if (h == 8) { rx += dx; ry += dy; }
         else if (h == 9) { rx = std::min(m_drag.x0, x); ry = std::min(m_drag.y0, y); rw = std::fabs(dx); rh = std::fabs(dy); }
         else {
@@ -432,6 +465,9 @@ void Editor::viewDrag(const Mouse& m) {
         }
         m_crop = {{rx, ry, rw, rh}};
     } else {
+        m_alongX.reset();
+        m_alongY.reset();
+        if (tool != "lasso") { x = snapped(x, true, m.mods); y = snapped(y, false, m.mods); }
         if (even && (tool == "marquee" || tool == "ellipseMarquee" || tool == "rectangle" || tool == "ellipse")) {
             const double s = std::max(std::fabs(x - m_drag.x0), std::fabs(y - m_drag.y0));
             x = m_drag.x0 + (x < m_drag.x0 ? -s : s);
@@ -463,13 +499,23 @@ void Editor::viewDrag(const Mouse& m) {
 
 void Editor::viewUp(const Mouse& m) {
     if (!m_drag.on || !photo()) return;
+    if (m_drag.tool == "guide") { guideUp(m); return; }
     const auto d = std::exchange(m_drag, {});
+    m_alongX.reset();
+    m_alongY.reset();
     m_drag.mode = d.mode;  // a polygon keeps the way it began
     const std::string& tool = d.tool;
     const double x = std::min(d.x0, d.x1), y = std::min(d.y0, d.y1), w = std::fabs(d.x1 - d.x0), h = std::fabs(d.y1 - d.y0);
-    if (tool == "hand" || tool == "eyedropper" || tool == "box" || tool == "cropBox" || tool == "polygonLasso") return;
+    if (tool == "eyedropper" || tool == "box" || tool == "cropBox" || tool == "polygonLasso") return;
+    if (tool == "hand") { if (d.moved && (m.mods & ModShift)) match(false, true); return; }
     if (tool == "zoom") {
-        zoomTo(goal().zoom * (m.mods & ModAlt ? 1 / 1.5 : 1.5), m.x - m_view.x, m.y - m_view.y);
+        if (!d.moved) zoomTo(goal().zoom * (m.mods & ModAlt ? 1 / 1.5 : 1.5), m.x - m_view.x, m.y - m_view.y);
+        else if (!m_opt.scrubby && w > 0 && h > 0) {  // what the frame was drawn round fills the window
+            const double z = std::clamp(std::min(m_view.w / w, m_view.h / h), 0.002, 64.0);
+            doc()->fitted = false;
+            goTo({z, m_view.w / 2 - (x + w / 2) * z, m_view.h / 2 - (y + h / 2) * z}, 160);
+        }
+        if (m.mods & ModShift) match(true, true);  // the others too
     } else if (paints(tool)) {
         const Tool* t = m_spec.tool(tool);
         if (!qd_photo_stroke_end(photo(), t ? t->label.c_str() : "Brush")) fails();
@@ -519,7 +565,10 @@ Cursor Editor::viewCursor(const Mouse& m) const {
         constexpr std::array<Cursor, 10> c{Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::Move, Cursor::Cross};
         return c[static_cast<std::size_t>(h)];
     }
-    if (t == "move") return Cursor::Move;
+    if (t == "move") {
+        if (const int g = guideAt(m.x, m.y); g >= 0) return m_info.at("guides").asArray()[static_cast<std::size_t>(g)].at("way").asString() != "horizontal" ? Cursor::SizeWE : Cursor::SizeNS;
+        return Cursor::Move;
+    }
     if (t == "type") return Cursor::Text;
     if (paints(t)) return Cursor::None;  // the brush's own outline is drawn
     return Cursor::Cross;

@@ -819,3 +819,167 @@ FTEST(fotodraft_reads_all_it_draws_from_one_sealed_file) {
     FCHECK(families == draftui::fontFamiliesIn(QD_DRAFTUI_FONTS) && !families.empty());
     draftui::assets::unmount();
 }
+
+FTEST(fotodraft_guides_belong_to_the_picture) {
+    const Folder f("fotodraft-guides");
+    qd_photo* d = qd_photo_new(400, 200, "#FFFFFF");
+    FCHECK(d);
+    const auto guides = [](qd_photo* p) {
+        std::string s;
+        auto j = Json::parse(qd_photo_json(p));
+        if (j && j->contains("guides")) for (const Json& g : j->at("guides").asArray()) { char t[32]; std::snprintf(t, sizeof t, "%c%g ", g.at("way").asString()[0], g.at("at").asNumber()); s += t; }
+        return s;
+    };
+    FCHECK(qd_photo_do(d, "guide.add", R"({"way":"vertical","at":100})") && qd_photo_do(d, "guide.add", R"({"way":"horizontal","at":50})") && guides(d) == "v100 h50 ");
+    FCHECK(qd_photo_do(d, "history.undo", "{}") && guides(d) == "v100 " && qd_photo_do(d, "history.redo", "{}"));
+    // They stay on what they marked when the page is turned, mirrored, cut and made larger.
+    FCHECK(qd_photo_do(d, "image.rotate", R"({"quarters":1})") && guides(d) == "h100 v150 ");
+    FCHECK(qd_photo_do(d, "image.rotate", R"({"quarters":3})") && guides(d) == "v100 h50 ");
+    FCHECK(qd_photo_do(d, "image.rotate", R"({"quarters":2})") && guides(d) == "v300 h150 " && qd_photo_do(d, "history.undo", "{}"));
+    FCHECK(qd_photo_do(d, "image.flip", R"({"way":"horizontal"})") && guides(d) == "v300 h50 " && qd_photo_do(d, "history.undo", "{}"));
+    FCHECK(qd_photo_do(d, "image.crop", R"({"x":20,"y":10,"w":300,"h":150})") && guides(d) == "v80 h40 " && qd_photo_do(d, "history.undo", "{}"));
+    FCHECK(qd_photo_do(d, "image.size", R"({"w":800,"h":100})") && guides(d) == "v200 h25 " && qd_photo_do(d, "history.undo", "{}"));
+    for (const char* name : {"g.ftd", "g.psd"}) {
+        const std::string file = f.file(name);
+        FCHECK(qd_photo_save(d, file.c_str(), 92));
+        qd_photo* r = qd_photo_open(file.c_str());
+        FCHECK(r && guides(r) == "v100 h50 ");
+        qd_photo_free(r);
+    }
+    // Columns share what the gutters leave; more than there is room for is refused and changes nothing.
+    FCHECK(qd_photo_do(d, "guide.layout", R"({"columns":2,"gutterX":20,"margins":true,"left":10,"right":10,"top":5,"bottom":5})") && guides(d) == "v10 v390 h5 h195 v190 v210 ");
+    FCHECK(!qd_photo_do(d, "guide.layout", R"({"columns":50,"gutterX":20})") && guides(d) == "v10 v390 h5 h195 v190 v210 ");
+    FCHECK(!qd_photo_do(d, "guide.add", R"({"at":1e9})") && !qd_photo_do(d, "guide.move", R"({"index":99,"at":1})") && !qd_photo_do(d, "guide.remove", R"({"index":99})"));
+    FCHECK(qd_photo_do(d, "guide.clear", "{}") && guides(d).empty());
+    qd_photo_free(d);
+}
+
+FTEST(fotodraft_snapshots_outlive_the_steps) {
+    qd_photo* d = qd_photo_new(64, 64, "#FFFFFF");
+    FCHECK(d);
+    const auto info = [&] { auto j = Json::parse(qd_photo_json(d)); return j ? *j : Json(); };
+    const auto go = [&](const char* c, const char* a = "{}") { return qd_photo_do(d, c, a) != 0; };
+    FCHECK(info().at("snapshots").size() == 1 && go("layer.new") && go("snapshot.new") && go("snapshot.new", R"({"name":"Flat","from":"merged"})"));
+    FCHECK(info().at("snapshots").asArray()[1].asString() == "Snapshot 1" && info().at("snapshots").asArray()[2].asString() == "Flat");
+    FCHECK(qd_photo_history_limit(d, 3));
+    for (int i = 0; i < 6; ++i) FCHECK(go("layer.new"));
+    FCHECK(info().at("layers").size() == 8 && info().at("history").size() == 4);
+    FCHECK(go("snapshot.go", R"({"index":1})") && info().at("layers").size() == 2);
+    FCHECK(go("history.undo") && info().at("layers").size() == 8);  // going there is a step like any other
+    FCHECK(go("snapshot.go", R"({"index":2})") && info().at("layers").size() == 1);
+    FCHECK(go("snapshot.go", R"({"index":0})") && info().at("layers").size() == 1);
+    FCHECK(go("snapshot.name", R"({"index":1,"name":"Two"})") && go("snapshot.delete", R"({"index":2})") && !go("snapshot.delete", R"({"index":0})") && !go("snapshot.go", R"({"index":9})"));
+    FCHECK(info().at("snapshots").size() == 2 && info().at("snapshots").asArray()[1].asString() == "Two");
+    // A step taken out takes those after it along; the history cleared leaves the picture, and it is still not saved.
+    FCHECK(qd_photo_history_limit(d, 50));
+    const auto steps = info().at("history").size();
+    FCHECK(go("layer.new") && go("history.delete") && info().at("history").size() == steps && info().at("layers").size() == 1);
+    FCHECK(go("history.clear") && info().at("history").size() == 1 && info().at("dirty").asBool() && !go("history.delete"));
+    qd_photo* was = qd_photo_opened(d);
+    FCHECK(was);
+    if (was) { auto j = Json::parse(qd_photo_json(was)); FCHECK(j.ok() && j->at("layers").size() == 1); }
+    qd_photo_free(was);
+    qd_photo_free(d);
+}
+
+FTEST(fotodraft_guides_come_out_of_the_rulers_and_hold_what_is_near) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"],["do","shape.new",{"shape":"rectangle","x":100,"y":100,"w":200,"h":100}],["press","tool:move"]])").empty());
+    const auto drag = [&](std::array<float, 2> a, std::array<float, 2> b, unsigned mods = 0) {
+        foto::Mouse m{a[0], a[1]};
+        m.mods = mods;
+        s.e.mouseMove(m, false);
+        s.e.mouseDown(m);
+        foto::Mouse half = m, to = m;
+        half.x = (a[0] + b[0]) / 2; half.y = (a[1] + b[1]) / 2;
+        to.x = b[0]; to.y = b[1];
+        s.e.mouseMove(half, true);
+        s.e.mouseMove(to, true);
+        s.frame();
+        s.e.mouseUp(to);
+        s.frame();
+    };
+    const auto on = [&](double x, double y) { return s.e.onScreen(x, y); };
+    const auto guides = [&] { return s.e.info().contains("guides") ? s.e.info().at("guides").size() : 0u; };
+    const auto left = [&] { return s.e.info().at("bounds").asArray()[0].asNumber(); };
+    // From the ruler at the left: a vertical one.
+    drag({66, 400}, {on(420, 0)[0], 400});
+    FCHECK(guides() == 1 && s.e.info().at("guides").asArray()[0].at("way").asString() == "vertical" && std::fabs(s.e.info().at("guides").asArray()[0].at("at").asNumber() - 420) <= 1);
+    const double at = s.e.info().at("guides").asArray()[0].at("at").asNumber();
+    // The layer is let go two pixels short of it, and lies on it; with Ctrl it lies where it was let go.
+    drag(on(200, 150), on(200 + at - 100 - 2, 150));
+    FCHECK(left() == at);
+    drag(on(at + 100, 150), on(at + 106, 150), foto::ModCtrl);
+    FCHECK(left() == at + 6);
+    FCHECK(s.run(R"([["act","app.toggle",{"key":"snap.on"}]])").empty());
+    drag(on(at + 100, 150), on(at + 95, 150));
+    FCHECK(left() == at + 1);
+    s.e.act("app.toggle", *Json::parse(R"({"key":"snap.on"})"));
+    // Taken hold of with the Move tool, locked, and put back in the ruler.
+    drag(on(at, 600), on(700, 600));
+    FCHECK(std::fabs(s.e.info().at("guides").asArray()[0].at("at").asNumber() - 700) <= 7 && left() == at + 1);
+    const double now = s.e.info().at("guides").asArray()[0].at("at").asNumber();
+    s.e.act("app.toggle", *Json::parse(R"({"key":"guides.lock"})"));
+    drag(on(now, 600), on(800, 600));
+    FCHECK(guides() == 1 && s.e.info().at("guides").asArray()[0].at("at").asNumber() == now);
+    s.e.act("app.toggle", *Json::parse(R"({"key":"guides.lock"})"));
+    drag(on(now, 600), {60, on(0, 600)[1]});
+    FCHECK(guides() == 0);
+    // Set exactly, in another unit: half the width.
+    FCHECK(s.run(R"([["act","dialog.guide"],["key","Enter"]])").empty() && guides() == 1);
+}
+
+FTEST(fotodraft_looks_at_several_and_at_what_was) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.e.open(kPhotos + "river.jpg") && s.e.open(kPhotos + "desert.jpg") && s.e.open(kPhotos + "night.jpg"));
+    s.frame();
+    FCHECK(!s.e.offers("tile:0"));
+    s.e.act("view.arrange", *Json::parse(R"({"how":"3v"})"));
+    s.frame();
+    FCHECK(s.e.offers("view") && s.e.offers("tile:0") && s.e.offers("tile:1") && !s.e.offers("tile:2"));
+    // A press on another makes it the one that is worked on, and it keeps its place.
+    FCHECK(s.run(R"([["press","tile:0"]])").empty());
+    s.frame();
+    FCHECK(!s.e.offers("tile:0") && s.e.offers("tile:2") && s.host.title.starts_with("river"));
+    // The others at the same zoom and place.
+    s.e.act("view.actual");
+    s.rest();
+    s.e.act("view.match", *Json::parse(R"({"what":"all"})"));
+    const double zoom = s.e.zoom();
+    FCHECK(s.run(R"([["press","tile:2"]])").empty() && s.e.zoom() == zoom);
+    s.e.act("file.close");
+    s.frame();
+    FCHECK(s.e.offers("tile:0") || s.e.offers("tile:1"));
+    s.e.act("view.arrange", *Json::parse(R"({"how":""})"));
+    s.frame();
+    FCHECK(!s.e.offers("tile:0") && !s.e.offers("tile:1"));
+    // Beside what it was: the document itself does not change by looking.
+    FCHECK(s.run(R"([["do","adjust.new",{"type":"bw"}],["act","view.compare"]])").empty());
+    s.frame();
+    const auto steps = s.e.info().at("history").size();
+    FCHECK(s.e.offers("compare:line") && s.e.offers("compare:done") && s.run(R"([["pull","compare:line",200,0],["press","compare:how"]])").empty());
+    s.frame();
+    FCHECK(s.run(R"([["press","menu:0:2"]])").empty());
+    s.frame();
+    FCHECK(!s.e.offers("compare:line") && s.run(R"([["press","compare:done"]])").empty());
+    s.frame();
+    FCHECK(!s.e.offers("compare:done") && s.e.info().at("history").size() == steps);
+    // The panels that watch are closed until they are asked for, and moving the frame moves the view.
+    FCHECK(!s.e.offers("tab.navigator"));
+    s.e.act("panel.navigator");
+    s.frame();
+    s.frame();
+    FCHECK(s.e.offers("navigator") && s.run(R"([["pull","navigator",40,10]])").empty());
+    s.e.act("panel.histogram");
+    s.frame();
+    FCHECK(s.e.offers("histogram:channel"));
+    s.e.act("panel.info");
+    s.frame();
+    FCHECK(s.e.offers("tab.info"));
+    // The Zoom tool by the hand's way, and what the foot says.
+    FCHECK(s.run(R"([["press","tool:zoom"]])").empty());
+    const double before = s.e.zoom();
+    FCHECK(s.run(R"([["drag",500,400,620,400]])").empty() && std::fabs(s.e.zoom() / before - std::exp(1.0)) < 0.02);
+}

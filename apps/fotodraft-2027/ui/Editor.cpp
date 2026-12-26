@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -348,7 +349,15 @@ void Editor::refresh() {
             }
         };
         list(list, m_info.at("layers"), 0, 0);
+        const auto count = [](const auto& self, const Json& layers) -> int { int n = 0; for (const Json& l : layers.asArray()) n += 1 + (l.contains("children") ? self(self, l.at("children")) : 0); return n; };
+        m_layerCount = count(count, m_info.at("layers"));
     }
+    if (Doc* k = doc()) {
+        k->width = static_cast<int>(m_info.at("width").asNumber());
+        k->height = static_cast<int>(m_info.at("height").asNumber());
+        k->seen = {};  // its tile is drawn again when another one is worked on
+    }
+    if (m_compare && (m_docs.empty() || m_compare->doc != m_docs[m_at].key)) m_compare.reset();
     const Doc* d = doc();
     m_host.setTitle(d ? d->name + (m_info.at("dirty").asBool() ? " *" : "") + " - FotoDraft" : std::string("FotoDraft"));
     redraw();
@@ -386,8 +395,11 @@ bool Editor::run(const std::string& command, const Json& args) {
     qd_photo* p = photo();
     if (!p) { say("Open a picture first"); return false; }
     const double w = m_info.at("width").asNumber(), h = m_info.at("height").asNumber();
+    const auto from = std::chrono::steady_clock::now();
     const bool ok = qd_photo_do(p, command.c_str(), args.dump(0).c_str()) != 0;
+    m_took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
     if (!ok) fails();
+    if (!command.starts_with("snapshot.")) m_shot = -1;
     refresh();
     if (m_info.at("width").asNumber() != w || m_info.at("height").asNumber() != h) fit();
     return ok;
@@ -407,6 +419,8 @@ std::string Editor::whyNot(const Row& r) const {
     const std::string kind = a ? a->at("kind").asString() : std::string();
     const std::string& n = r.needs;
     if (n == "doc") return {};
+    if (n.starts_with("docs")) return static_cast<int>(m_docs.size()) >= std::atoi(n.c_str() + 4) ? "" : why(n.c_str());
+    if (n == "guides") return m_info.contains("guides") ? "" : why("guides");
     if (n == "undo") return m_info.at("historyIndex").asNumber() > 0 ? "" : why("undo");
     if (n == "redo") return m_info.at("historyIndex").asNumber() + 1 < static_cast<double>(m_info.at("history").size()) ? "" : why("redo");
     if (n == "selection") return m_info.at("selection").isArray() ? "" : why("selection");
@@ -550,6 +564,22 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("view.fit")) fit(true);
     else if (is("view.actual")) zoomTo(m_c ? 1 / m_c->scale().factor() : 1.0, m_view.w / 2, m_view.h / 2);
     else if (is("view.double")) zoomTo(m_c ? 2 / m_c->scale().factor() : 2.0, m_view.w / 2, m_view.h / 2);
+    else if (is("view.fill")) { if (Doc* d = doc(); d && m_view.w > 0) { d->fitted = false; goTo(fitted(m_view, d->width, d->height, true), 160); } }
+    else if (is("view.print")) zoomTo(96 / m_info.at("ppi").asNumber(72), m_view.w / 2, m_view.h / 2);  // a design pixel is a 96th of an inch
+    else if (is("view.compare")) compare({});
+    else if (is("view.guides")) m_guidesOn = !m_guidesOn;
+    else if (is("view.arrange")) arrange(arg("how"));
+    else if (is("view.match")) match(arg("what") != "place", arg("what") != "zoom");
+    else if (is("app.toggle")) set(arg("key"), turnedOn(arg("key")) ? "0" : "1");
+    else if (is("history.delete") || is("snapshot.form")) panelAct(ui);
+    else if (is("dialog.guide")) guideForm();
+    else if (is("dialog.guideLayout")) guideLayoutForm();
+    else if (is("history.document")) {  // the picture as it is now, as one of its own
+        Doc* d = doc();
+        qd_photo* p = d ? qd_photo_snapshot(d->photo.get()) : nullptr;
+        if (!p) { fails(); return; }
+        addDoc(p, d->name.substr(0, d->name.find_last_of('.')) + " copy", "");
+    } else if (is("file.reveal")) { if (Doc* d = doc(); d && !d->path.empty()) m_host.reveal(d->path); }
     else if (is("view.extras")) m_extras = !m_extras;
     else if (is("view.rulers")) { m_rulers = !m_rulers; remind(); }
     else if (is("view.panels")) m_panels = !m_panels;
@@ -607,9 +637,13 @@ void Editor::fit(bool smooth) {
     if (!d) return;
     d->fitted = true;
     if (m_view.w <= 0) return;
-    const double w = m_info.at("width").asNumber(1), h = m_info.at("height").asNumber(1), pad = 28, bottom = 76;  // room for the task bar
-    const double z = std::clamp(std::min((m_view.w - 2 * pad) / w, (m_view.h - pad - bottom) / h), 0.002, 8.0);
-    goTo({z, (m_view.w - w * z) / 2, pad + (m_view.h - pad - bottom - h * z) / 2}, smooth ? 160.0f : 0.0f);
+    goTo(fitted(m_view, m_info.at("width").asNumber(1), m_info.at("height").asNumber(1)), smooth ? 160.0f : 0.0f);
+}
+Editor::Spot Editor::fitted(const Rect& view, double w, double h, bool fill) {
+    const double pad = fill ? 0 : 28, bottom = fill ? 0 : 76;  // room for the task bar
+    const double a = (view.w - 2 * pad) / std::max(1.0, w), b = (view.h - pad - bottom) / std::max(1.0, h), z = std::clamp(fill ? std::max(a, b) : std::min(a, b), 0.002, 64.0);
+    const double k = fill ? z : std::min(z, 8.0);
+    return {k, (view.w - w * k) / 2, pad + (view.h - pad - bottom - h * k) / 2};
 }
 void Editor::zoomTo(double z, float sx, float sy, bool smooth) {
     Doc* d = doc();
