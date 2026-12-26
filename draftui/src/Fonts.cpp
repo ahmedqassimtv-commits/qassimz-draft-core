@@ -1,5 +1,6 @@
 // DraftUI - the font families in a fonts folder, read from the files themselves (the OpenType 'name' table), so
 // the Preferences can offer every font the program ships, and any font an update adds, by its real family name.
+#include "draftui/Assets.h"
 #include "draftui/Canvas.h"
 #include "draftui/Tokens.h"
 
@@ -7,8 +8,6 @@
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -44,10 +43,7 @@ std::string utf16beToUtf8(const std::vector<unsigned char>& b, std::size_t at, s
 
 // The family name of one font file: name ID 16 (typographic family) if present, else 1 (family). Windows (3, 1 or
 // 3, 10) English names first, then Macintosh Roman (1, 0) names.
-std::optional<std::string> familyOf(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return std::nullopt;
-    const std::vector<unsigned char> b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+std::optional<std::string> familyOf(const std::vector<unsigned char>& b) {
     const std::uint32_t tag = be32(b, 0);
     if (tag != 0x00010000 && tag != 0x4F54544F /* OTTO */ && tag != 0x74727565 /* true */) return std::nullopt;
     const std::uint16_t tables = be16(b, 4);
@@ -81,12 +77,13 @@ std::optional<std::string> familyOf(const std::filesystem::path& file) {
 std::vector<std::string> fontFamiliesIn(const std::string& folder) {
     namespace fs = std::filesystem;
     std::vector<std::string> out;
-    std::error_code ec;
-    for (const auto& e : fs::directory_iterator(fs::path(std::u8string(reinterpret_cast<const char8_t*>(folder.data()), folder.size())), ec)) {
-        auto ext = e.path().extension().string();
+    // From the sealed pack when the program has one, as the canvas loads them: the house font is only ever in there.
+    for (const std::string& path : assets::filesIn(folder)) {
+        auto ext = fs::path(path).extension().string();
         std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         if (ext != ".ttf" && ext != ".otf") continue;
-        if (auto f = familyOf(e.path())) out.push_back(std::move(*f));
+        const auto bytes = assets::read(path);
+        if (auto f = bytes ? familyOf(*bytes) : std::nullopt) out.push_back(std::move(*f));
     }
     std::ranges::sort(out);
     out.erase(std::unique(out.begin(), out.end()), out.end());

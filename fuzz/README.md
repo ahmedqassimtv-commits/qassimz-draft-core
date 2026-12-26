@@ -14,6 +14,9 @@ absurd memory.
 | `fuzz-package` | Draft packages (.qdmovie and the other documents) |
 | `fuzz-psd` | Photoshop documents |
 | `fuzz-cube` | .cube colour LUTs |
+| `fuzz-abr` | Photoshop brush files |
+| `fuzz-psdtext` | the type layers of Photoshop documents |
+| `fuzz-plugins` | what a Photoshop filter plug-in file (.8bf) says of itself |
 | `fuzz-json` | the engine's JSON parser |
 | `fuzz-framecodec` | the render cache's frame codec |
 

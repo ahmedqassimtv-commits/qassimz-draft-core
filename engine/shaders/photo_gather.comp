@@ -1,0 +1,105 @@
+#version 450
+// Draft Core - the photo filters that look at many pixels for every one they make, the mirror of runFilter in
+// engine/src/photo/Filters.cpp: motion and radial blur, surface and smart blur, and the halftone's dots.
+// Bindings: 0 out (8-bit), 1 the layer (8-bit), 2 a second picture (the halftone's soft one).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 0) buffer B0 { uint o[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint src[]; };
+layout(std430, binding = 2) readonly buffer B2 { uint soft[]; };
+// have: what is in src, of the document. area: what is made. row0: the first of its rows this run makes, rows: how many.
+layout(push_constant) uniform C { int hx, hy, hw, hh, ax, ay, aw, ah, row0, rows, op; uint seed; float p[16]; } pc;
+
+uvec4 bytes(uint v) { return uvec4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, v >> 24); }
+uint at(int x, int y) { return src[clamp(y - pc.hy, 0, pc.hh - 1) * pc.hw + clamp(x - pc.hx, 0, pc.hw - 1)]; }
+vec4 load(uint v) { vec4 b = vec4(bytes(v)); return vec4(b.rgb * (b.a / 255.0), b.a); }
+uint packed(vec4 c) { uvec4 b = uvec4(clamp(c, 0.0, 255.0) + 0.5); return b.r | (b.g << 8) | (b.b << 16) | (b.a << 24); }
+uint store(vec4 c) { return c.a <= 0.25 ? 0u : packed(vec4(c.rgb * 255.0 / c.a, c.a)); }
+vec4 between(ivec4 r, vec2 p) {  // r: outside it the pixel at its edge goes on
+    vec2 f = floor(p), k = p - f;
+    ivec2 i = ivec2(f), lo = r.xy, hi = r.xy + r.zw - 1;
+    ivec2 a = clamp(i, lo, hi), b = clamp(i + 1, lo, hi);
+    if (k.x < 1e-4 && k.y < 1e-4) return load(at(a.x, a.y));
+    return load(at(a.x, a.y)) * ((1.0 - k.x) * (1.0 - k.y)) + load(at(b.x, a.y)) * (k.x * (1.0 - k.y)) + load(at(a.x, b.y)) * ((1.0 - k.x) * k.y) + load(at(b.x, b.y)) * (k.x * k.y);
+}
+float chance(int x, int y, uint seed) {
+    uint h = (uint(x) * 0x9E3779B1u) ^ ((uint(y) + 0x7F4A7C15u) * 0x85EBCA77u) ^ (seed * 0xC2B2AE3Du);
+    h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+    h = (h ^ (h >> 12)) * 0x297A2D39u;
+    return float((h ^ (h >> 15)) >> 8) / 16777216.0;
+}
+void main() {
+    int px = int(gl_GlobalInvocationID.x), py = int(gl_GlobalInvocationID.y) + pc.row0;
+    if (px >= pc.aw || py >= pc.row0 + pc.rows || py >= pc.ah) return;
+    int x = pc.ax + px, y = pc.ay + py;
+    uint own = at(x, y), made = own;
+    ivec4 have = ivec4(pc.hx, pc.hy, pc.hw, pc.hh), area = ivec4(pc.ax, pc.ay, pc.aw, pc.ah);
+    if (pc.op == 0) {  // motion: how many, the way, how far
+        int n = int(pc.p[0]);
+        vec4 s = vec4(0);
+        for (int i = 0; i < n; ++i) {
+            vec2 k = vec2(pc.p[1], pc.p[2]) * ((float(i) / float(n - 1) - 0.5) * pc.p[3]);
+            s += between(have, vec2(x, y) + (pc.p[4] > 0.5 ? floor(k + 0.501) : k)) * (1.0 / float(n));
+        }
+        made = store(s);
+    } else if (pc.op == 1) {  // radial: the middle, the arc, how many at most, spin, draft
+        float dx = float(x) - pc.p[0], dy = float(y) - pc.p[1], arc = pc.p[2];
+        bool spin = pc.p[4] > 0.5;
+        int n = clamp(int(ceil(sqrt(dx * dx + dy * dy) * arc)) + 1, 1, int(pc.p[3]));
+        float shake = pc.p[5] > 0.5 ? chance(x, y, pc.seed) - 0.5 : 0.0;
+        vec4 s = vec4(0);
+        for (int i = 0; i < n; ++i) {
+            float k = n == 1 ? 0.0 : ((float(i) + shake) / float(n - 1) - 0.5) * arc;
+            vec2 q = spin ? vec2(dx * cos(k) - dy * sin(k), dx * sin(k) + dy * cos(k)) : vec2(dx, dy) * (1.0 + k);
+            s += between(area, vec2(pc.p[0], pc.p[1]) + q) * (1.0 / float(n));
+        }
+        made = store(s);
+    } else if (pc.op == 2) {  // near in tone and in place: radius, threshold, Smart Blur or not
+        if (own >> 24 == 0u) { o[py * pc.aw + px] = own; return; }
+        int r = int(pc.p[0]);
+        float t = pc.p[1];
+        if (pc.p[2] > 0.5) {  // Smart Blur: a disc of those whose channels are all within it, every step-th one
+            ivec3 mine = ivec3(bytes(own).rgb);
+            int step_ = 1 + (r - 1) / 8, from = -(r / step_) * step_;
+            vec3 s = vec3(0);
+            float n = 0.0;
+            for (int j = from; j <= r; j += step_)
+                for (int i = from; i <= r; i += step_) {
+                    uint v = at(x + i, y + j);
+                    ivec3 d = abs(ivec3(bytes(v).rgb) - mine);
+                    if (i * i + j * j > r * r || v >> 24 == 0u || float(max(d.r, max(d.g, d.b))) > t) continue;
+                    s += vec3(bytes(v).rgb);
+                    n += 1.0;
+                }
+            o[py * pc.aw + px] = packed(vec4(n > 0.0 ? s / n : vec3(mine), float(own >> 24)));
+            return;
+        }
+        vec3 me = vec3(bytes(own).rgb), sum = vec3(0), all = vec3(0);
+        for (int j = -r; j <= r; ++j)
+            for (int i = -r; i <= r; ++i) {
+                uint v = at(x + i, y + j);
+                if (v >> 24 == 0u) continue;
+                vec3 c = vec3(bytes(v).rgb), w = max(vec3(0), 1.0 - abs(c - me) / t);
+                sum += w * c;
+                all += w;
+            }
+        vec3 v = mix(me, sum / max(all, vec3(1e-6)), greaterThan(all, vec3(0)));
+        made = packed(vec4(v, float(own >> 24)));
+    } else if (pc.op == 3) {  // halftone: the square's side, then cos and sin of each channel's angle
+        if (own >> 24 == 0u) { o[py * pc.aw + px] = own; return; }
+        float cell = pc.p[0];
+        vec4 c = vec4(0, 0, 0, float(own >> 24));
+        for (int k = 0; k < 3; ++k) {
+            float co = pc.p[1 + k * 2], si = pc.p[2 + k * 2], u = (float(px) * co + float(py) * si) / cell, v = (float(py) * co - float(px) * si) / cell, ink = 0.0;
+            for (int j = -1; j <= 1; ++j)
+                for (int i = -1; i <= 1; ++i) {
+                    float gu = floor(u) + 0.5 + float(i), gv = floor(v) + 0.5 + float(j), qx = (gu * co - gv * si) * cell, qy = (gu * si + gv * co) * cell;
+                    ivec2 s = clamp(ivec2(floor(vec2(qx, qy) + 0.5)), ivec2(0), ivec2(pc.aw, pc.ah) - 1);
+                    float dark = 1.0 - float(bytes(soft[s.y * pc.aw + s.x])[k]) / 255.0, size = cell * 0.97 * sqrt(dark / 3.14159265) * (1.0 + 0.2533 * dark * dark * dark * dark);
+                    if (size > 0.3) ink = max(ink, clamp(size - length(vec2(float(px) - qx, float(py) - qy)) + 0.5, 0.0, 1.0));
+                }
+            c[k] = 255.0 * (1.0 - ink);
+        }
+        made = packed(c);
+    }
+    o[py * pc.aw + px] = made;
+}

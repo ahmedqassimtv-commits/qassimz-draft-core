@@ -21,6 +21,7 @@
 - **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll`.
 - **EffectDraft Suite:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها (توأم Creative Cloud Desktop). تصميمه في `design/effectdraft-suite-2027/`.
 - **البرامج الـ 19:** FilmDraft Pro، MotionDraft Pro، FotoDraft، AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft. البرنامج المبني منهم: **FilmDraft Pro 2027**.
+- **RawDraft:** نافذة تحميض الصور جوه FotoDraft (توأم Camera Raw). جزء من FotoDraft وبيتحدّث معاه، مش برنامج لوحده (قرار المالك، 26 ديسمبر 2026).
 - **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Space (الاسم المعتمد **EffectDraft Suite**، قرار المالك من تصميم البرنامج).
 - **المعرّفات التقنية ما بتتغيرش**، لأن نسخ متثبتة بتقراها: أسماء الملفات التنفيذية (`FilmDraftPro2027.exe`)، أهداف CMake، الـ namespaces (`qd`، `qcore`)، مسار `sdk/include/qassimz/`، `qassimz-ipc-worker`، App IDs في الكتالوج، ProgIDs في الريجستري، امتدادات الملفات، أرقام REG، أسماء الاختبارات، الـ salt بتاع device id، ومسارات التثبيت اللي الـ hub بيدوّر عليها. المرجع: `qcore/docs/products/PRODUCT_MAP.md`.
 
@@ -78,7 +79,7 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 2. ما تلمسش ملف في PR مفتوح لحد تاني. شوف المفتوح الأول: `gh api repos/ahmedqassimtv-commits/qassimz-draft-core/pulls?state=open`.
 3. قبل الـ push: `qd-tests` واختبارات `qcore` خضر محلياً. ادفع لما الشغل يخلص مش كل شوية، لأن طابور CI مشترك.
 4. **`.github/expected_counts.json` بيكتبه `main` بس** (`record-counts`). الـ PR ما يعدّلوش. لو اختبارات قلّت، لازم `reason` جنب المجموعة (انظر `docs/CI.md`).
-5. **أرقام REG:** شوف آخر رقم على `main` واحجز اللي بعده. `check_register_ids.py` بيمسك أي تعارض.
+5. **أرقام REG:** شوف آخر رقم على `main` واحجز اللي بعده. شغل FotoDraft بياخد من REG-400 لـ REG-499، والباقي بيكمّل من بعد آخر رقم تحت الـ 400. `check_register_ids.py` بيمسك أي تعارض.
 6. **قاعدة الدمج واحدة:** فرع واحد وPR واحد لكل مرحلة، وCI أخضر على نفس الـ head قبل الدمج، وعدد الاختبارات ما يقلّش، ومافيش تحذير يتكتم، ومافيش حذف لوحدة قبل ما يثبت إنها مش مستخدمة. مفيش شرط تاني عليها في أي مستند.
 7. ما تغيّرش شاشة معتمدة وانت بتصلح منطقة تانية.
 8. مفيش تقديرات بأيام أو أسابيع في أي مستند.
@@ -102,4 +103,5 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 | صيغة ملف المشروع | `docs/FILE_FORMAT.md` |
 | الحسابات | `docs/ACCOUNT_API.md` |
 | غلطات اتعملت قبل كده | `docs/mistakes.md` (متجمّع) و`docs/mistakes.d/` (سطر لكل غلطة) |
+| شغل FotoDraft كله، وتقسيم الملفات بين الوكيلين | `docs/plans/FOTODRAFT.md` |
 | الاسم المعروض ↔ App ID | `qcore/docs/products/PRODUCT_MAP.md` |

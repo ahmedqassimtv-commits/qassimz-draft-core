@@ -196,6 +196,15 @@ std::string fallbackFor(char32_t c, int weight, bool italic) {
     return cache[key] = fonts_os::fallback(c, std::clamp(weight, 100, 900), italic);
 }
 
+} // namespace
+
+std::string fallbackFont(char32_t letter, int weight, bool italic) {
+    std::lock_guard lock(g_mutex);
+    lib();
+    return fallbackFor(letter, weight, italic);
+}
+
+namespace {
 char32_t capital(char32_t c) {
     if ((c >= U'a' && c <= U'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) || (c >= 0x430 && c <= 0x44F)) return c - 32;
     if (c >= 0x450 && c <= 0x45F) return c - 80;

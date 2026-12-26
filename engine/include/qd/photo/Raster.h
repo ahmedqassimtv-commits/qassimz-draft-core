@@ -61,6 +61,9 @@ public:
     }
 
     void fill(const Rect& r, std::span<const uint8_t> value);  // one pixel's bytes
+    // What holds the pixels of `r` (at the level): the same owners mean the same pixels, for as long as they are held.
+    void owners(const Rect& r, int level, std::vector<std::shared_ptr<const void>>& into) const;
+    bool has(int tx, int ty) const { return m_tiles.contains({ty, tx}); }  // a tile of the full size
     void prune();        // drops tiles that hold nothing but "outside"
     Rect tiles() const;  // the rectangle all tiles cover
     Rect inked() const;  // tight: alpha above zero, or grey that differs from "outside"

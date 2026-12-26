@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "photo_api.hpp"
+#include "qd/photo/Pattern.h"
 #include "qd/photo/Commands.h"
 
 using namespace qd;
@@ -40,6 +41,16 @@ bool parseColour(const char* s, Colour& out) {
     return true;
 }
 bool finite(std::initializer_list<double> v) { return std::ranges::all_of(v, [](double d) { return std::isfinite(d) && std::fabs(d) < 1e7; }); }
+
+int drawn(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba, bool again, int* at) {
+    if (!doc) return failed(kNoDocument);
+    if (!v || !rgba || v->width < 1 || v->height < 1 || !(v->zoom > 0.0005 && v->zoom <= 256) || !finite({v->x, v->y})) return failed("not a view");
+    return guarded([&] {
+        const Rect r = doc->doc.draw({v->zoom, v->x, v->y, v->width, v->height, v->ants, v->ants_scale}, rgba, again);
+        if (at) { at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h; }
+        return 1;
+    }, 0);
+}
 } // namespace
 
 namespace qd::photo::api {
@@ -99,8 +110,20 @@ const char* qd_photo_commands_json(void) {
         return keep(a.dump(0));
     }, "[]");
 }
+const char* qd_photo_patterns_json(void) {
+    return guarded([] {
+        Json all = Json::array();
+        for (const PatternPtr& p : knownPatterns()) {
+            Json j = Json::object();
+            j["id"] = Json(p->id); j["name"] = Json(p->name); j["width"] = Json(p->width); j["height"] = Json(p->height);
+            all.push(std::move(j));
+        }
+        return keep(all.dump(0));
+    }, "[]");
+}
 const char* qd_photo_effects_json(void) { return guarded([] { return keep(describeEffects().dump(0)); }, "[]"); }
 const char* qd_photo_adjustments_json(void) { return guarded([] { return keep(describeAdjustments().dump(0)); }, "[]"); }
+const char* qd_photo_filters_json(void) { return guarded([] { return keep(describeFilters().dump(0)); }, "[]"); }
 const char* qd_photo_json(qd_photo* doc) {
     if (!doc) return "{}";
     return guarded([&] { return keep(describe(doc->doc).dump(0)); }, "{}");
@@ -108,6 +131,47 @@ const char* qd_photo_json(qd_photo* doc) {
 int qd_photo_mark_saved(qd_photo* doc) {
     if (!doc) return failed(kNoDocument);
     doc->doc.markSaved();
+    return 1;
+}
+
+qd_photo* qd_photo_snapshot(qd_photo* doc) {
+    if (!doc) { failed(kNoDocument); return nullptr; }
+    return guarded([&]() -> qd_photo* {
+        auto copy = std::make_unique<qd_photo>(Document(doc->doc.state(), "Copy"));
+        setPlatformText(copy->doc);
+        return copy.release();
+    }, nullptr);
+}
+qd_photo* qd_photo_opened(qd_photo* doc) {
+    if (!doc) { failed(kNoDocument); return nullptr; }
+    return guarded([&]() -> qd_photo* {
+        auto copy = std::make_unique<qd_photo>(Document(doc->doc.opened(), "Copy"));
+        setPlatformText(copy->doc);
+        return copy.release();
+    }, nullptr);
+}
+int qd_photo_layer_bounds(qd_photo* doc, uint32_t layer, int bounds[4]) {
+    if (!doc) return failed(kNoDocument);
+    if (!bounds) return failed("there is nowhere to put the answer");
+    if (!doc->doc.find(layer)) return failed("no such layer");
+    const Rect r = doc->doc.bounds(layer);
+    bounds[0] = r.x; bounds[1] = r.y; bounds[2] = r.w; bounds[3] = r.h;
+    return 1;
+}
+int qd_photo_mark_saved_at(qd_photo* doc, int index) {
+    if (!doc) return failed(kNoDocument);
+    if (index >= 0) doc->doc.markSavedAt(static_cast<size_t>(index));
+    return 1;
+}
+int qd_photo_history_limit(qd_photo* doc, int steps) {
+    if (!doc) return failed(kNoDocument);
+    doc->doc.setHistoryLimit(static_cast<size_t>(std::max(1, steps)));
+    return 1;
+}
+int qd_photo_start_resolution(qd_photo* doc, float ppi) {
+    if (!doc) return failed(kNoDocument);
+    doc->doc.setResolution(ppi);
+    doc->doc.restart();
     return 1;
 }
 
@@ -121,6 +185,16 @@ int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, in
     }, 0);
 }
 
+uint32_t qd_photo_place(qd_photo* doc, uint32_t onto, const char* name, const uint8_t* rgba, int x, int y, int width, int height) {
+    if (!doc) return static_cast<uint32_t>(failed(kNoDocument));
+    if (!rgba || width < 1 || height < 1 || width > 300000 || height > 300000) return static_cast<uint32_t>(failed("there is no picture to add"));
+    return guarded([&]() -> uint32_t {
+        const Rect r{x, y, width, height};
+        const LayerId id = onto ? doc->doc.addOnto(onto, text(name), r, rgba) : doc->doc.addPixels(text(name), r, rgba);
+        return id ? id : static_cast<uint32_t>(failed("no such layer"));
+    }, 0u);
+}
+
 int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b, const char* colour, float x, float y, float pressure, float dx, float dy) {
     if (!doc) return failed(kNoDocument);
     if (!b || ink < 0 || ink >= static_cast<int>(Ink::Count) || !finite({x, y, pressure, dx, dy, b->size, b->hardness, b->opacity, b->flow, b->spacing})) return failed("not a brush");
@@ -130,6 +204,85 @@ int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b, const
         const Brush brush{b->size, b->hardness, b->opacity, b->flow, std::clamp(b->spacing, 0.0f, 10.0f), b->pressure_size != 0, b->pressure_flow != 0};
         return answer(doc->doc.strokeBegin(static_cast<Ink>(ink), brush, c, {x, y}, std::clamp(pressure, 0.0f, 1.0f), {dx, dy}));
     }, 0);
+}
+namespace {
+bool penOf(const qd_photo_pen* p, Pen& out) {
+    if (!p) return true;
+    if (!finite({p->pressure, p->tilt, p->leaning, p->turn, p->wheel})) return false;
+    out.pressure = std::clamp(p->pressure, 0.0f, 1.0f);
+    out.tilt = std::clamp(p->tilt, 0.0f, 1.0f);
+    out.leaning = std::remainder(p->leaning, 360.0f);
+    out.turn = std::remainder(p->turn, 360.0f);
+    out.wheel = std::clamp(p->wheel, 0.0f, 1.0f);
+    return true;
+}
+Brush brushOf(const char* json) {
+    if (!json || !*json) return {};
+    auto j = Json::parse(json);
+    return j ? brushFromJson(*j) : Brush{};
+}
+}  // namespace
+int qd_photo_stroke_start(qd_photo* doc, int ink, const char* brush, const char* colour, float x, float y, const qd_photo_pen* pen, float dx, float dy) {
+    if (!doc) return failed(kNoDocument);
+    Pen held;
+    if (ink < 0 || ink >= static_cast<int>(Ink::Count) || !finite({x, y, dx, dy}) || !penOf(pen, held)) return failed("not a brush");
+    return guarded([&] {
+        Colour c{0, 0, 0, 255};
+        (void)parseColour(colour, c);
+        return answer(doc->doc.strokeBegin(static_cast<Ink>(ink), brushOf(brush), c, {x, y}, held, {dx, dy}));
+    }, 0);
+}
+int qd_photo_stroke_pen(qd_photo* doc, float x, float y, const qd_photo_pen* pen) {
+    if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
+    Pen held;
+    if (!finite({x, y}) || !penOf(pen, held)) return failed("not a point");
+    return guarded([&] { doc->doc.strokeTo({x, y}, held); return 1; }, 0);
+}
+int qd_photo_stroke_hold(qd_photo* doc) {
+    if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
+    return guarded([&] { doc->doc.strokeHold(); return 1; }, 0);
+}
+const char* qd_photo_brushes_json(void) {
+    return guarded([] {
+        Json list = Json::array();
+        for (const BrushPreset& p : ownBrushes()) { Json j = Json::object(); j["name"] = Json(p.name); j["group"] = Json(p.group); j["brush"] = brushToJson(p.brush); list.push(std::move(j)); }
+        return keep(list.dump(0));
+    }, "[]");
+}
+const char* qd_photo_tips_json(void) {
+    return guarded([] {
+        Json list = Json::array();
+        for (const BrushTipPtr& t : knownTips()) { Json j = Json::object(); j["id"] = Json(t->id); j["name"] = Json(t->name); j["width"] = Json(t->width); j["height"] = Json(t->height); list.push(std::move(j)); }
+        return keep(list.dump(0));
+    }, "[]");
+}
+int qd_photo_brush_preview(const char* brush, int w, int h, uint8_t* cover) {
+    if (!cover || w < 1 || h < 1 || w > 4096 || h > 4096) return failed("not a size");
+    return guarded([&] { std::ranges::copy(strokePreview(brushOf(brush), w, h), cover); return 1; }, 0);
+}
+int qd_photo_brush_mark(const char* brush, int w, int h, uint8_t* cover) {
+    if (!cover || w < 1 || h < 1 || w > 4096 || h > 4096) return failed("not a size");
+    return guarded([&] {
+        const Brush b = brushOf(brush);
+        const BrushTipPtr tip = b.tip.empty() ? nullptr : tipOf(b.tip);
+        const Mark m{static_cast<float>(w) / 2, static_cast<float>(h) / 2, std::min(b.size, static_cast<float>(std::min(w, h) - 2)), b.angle, b.roundness, b.flipX, b.flipY};
+        std::vector<float> out(static_cast<size_t>(w) * h);
+        coverOf(m, tip.get(), b.hardness, b.pencil, {0, 0, w, h}, out);
+        std::ranges::transform(out, cover, [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); });
+        return 1;
+    }, 0);
+}
+const char* qd_photo_brush_define(qd_photo* doc, const char* name) {
+    if (!doc) { failed(kNoDocument); return ""; }
+    return guarded([&]() -> const char* {
+        auto tip = tipFrom(doc->doc, name ? name : "");
+        if (!tip) { failed(tip.error().message); return ""; }
+        Json j = Json::object();
+        j["id"] = Json((*tip)->id);
+        j["width"] = Json((*tip)->width);
+        j["height"] = Json((*tip)->height);
+        return keep(j.dump(0));
+    }, "");
 }
 int qd_photo_stroke_to(qd_photo* doc, float x, float y, float pressure) {
     if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
@@ -163,11 +316,8 @@ int qd_photo_transform_end(qd_photo* doc, int keepIt, const char* label) {
     }, 0);
 }
 
-int qd_photo_draw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba) {
-    if (!doc) return failed(kNoDocument);
-    if (!v || !rgba || v->width < 1 || v->height < 1 || !(v->zoom > 0.0005 && v->zoom <= 256) || !finite({v->x, v->y})) return failed("not a view");
-    return guarded([&] { doc->doc.draw({v->zoom, v->x, v->y, v->width, v->height, v->ants, v->ants_scale}, rgba); return 1; }, 0);
-}
+int qd_photo_draw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba) { return drawn(doc, v, rgba, false, nullptr); }
+int qd_photo_redraw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba, int at[4]) { return drawn(doc, v, rgba, true, at); }
 int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba) {
     if (!doc) return failed(kNoDocument);
     if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return failed("not a thumbnail size");

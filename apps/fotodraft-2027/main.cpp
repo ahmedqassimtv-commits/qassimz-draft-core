@@ -15,6 +15,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -34,6 +35,7 @@
 
 #include "Editor.h"
 #include "Opening.h"
+#include "draftui/Assets.h"
 #include "draftui/Canvas.h"
 
 namespace {
@@ -116,6 +118,7 @@ class Program final : public foto::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& file);
     int run();
+    void step();  // the time that passed, told to the editor
 
     void invalidate() override { if (m_window) InvalidateRect(m_window, nullptr, FALSE); }
     void setCursor(foto::Cursor c) override {
@@ -127,16 +130,43 @@ public:
     }
     void capture(bool on) override { if (on) SetCapture(m_window); else ReleaseCapture(); }
     void setTitle(const std::string& t) override { if (m_window) SetWindowTextW(m_window, wide(t).c_str()); }
+    void reveal(const std::string& path) override {
+        std::filesystem::path p(wide(path));
+        const std::wstring args = L"/select,\"" + p.make_preferred().wstring() + L"\"";
+        ShellExecuteW(m_window, nullptr, L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+    }
     std::string openFile() override {
-        const COMDLG_FILTERSPEC kinds[] = {{L"Pictures", L"*.ftd;*.psd;*.psb;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff;*.bmp;*.gif;*.exr;*.heic"}, {L"FotoDraft", L"*.ftd"}, {L"Photoshop", L"*.psd;*.psb"}, {L"Every file", L"*.*"}};
+        const COMDLG_FILTERSPEC kinds[] = {{L"Pictures", L"*.ftd;*.psd;*.psb;*.jpg;*.jpeg;*.png;*.webp;*.tif;*.tiff;*.bmp;*.gif;*.exr;*.heic;*.dng;*.cr2;*.nef;*.nrw;*.arw;*.rw2;*.orf;*.pef"}, {L"Files of cameras (raw)", L"*.dng;*.cr2;*.nef;*.nrw;*.arw;*.rw2;*.orf;*.pef"}, {L"FotoDraft", L"*.ftd"}, {L"Photoshop", L"*.psd;*.psb"}, {L"Every file", L"*.*"}};
         Com<IFileOpenDialog> d;
         if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
         d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);
         return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
     }
+    std::string openTable() override {
+        const COMDLG_FILTERSPEC kinds[] = {{L"3D tables", L"*.cube"}, {L"Every file", L"*.*"}};
+        Com<IFileOpenDialog> d;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
+        d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);
+        return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
+    }
+    std::string openBrushes() override {
+        const COMDLG_FILTERSPEC kinds[] = {{L"Brushes", L"*.abr"}, {L"Every file", L"*.*"}};
+        Com<IFileOpenDialog> d;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
+        d->SetFileTypes(static_cast<UINT>(std::size(kinds)), kinds);
+        return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
+    }
+    std::string openFolder() override {
+        Com<IFileOpenDialog> d;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(d.put())))) return {};
+        d->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        return SUCCEEDED(d->Show(m_window)) ? resultOf(d.get()) : std::string();
+    }
+    std::array<int, 4> place() override { RECT r{}; GetWindowRect(m_window, &r); return {static_cast<int>(r.left), static_cast<int>(r.top), static_cast<int>(r.right - r.left), static_cast<int>(r.bottom - r.top)}; }
+    void front() override { if (m_window) SetForegroundWindow(m_window); }
     std::string saveFile(const std::string& name, const std::string& ext) override {
         struct Kind { const char* ext; const wchar_t *name, *pattern; };
-        constexpr Kind all[] = {{"ftd", L"FotoDraft (.ftd)", L"*.ftd"}, {"psd", L"Photoshop (.psd)", L"*.psd"}, {"png", L"PNG", L"*.png"}, {"jpg", L"JPEG", L"*.jpg"}, {"webp", L"WebP", L"*.webp"}, {"tif", L"TIFF", L"*.tif"}};
+        constexpr Kind all[] = {{"ftd", L"FotoDraft (.ftd)", L"*.ftd"}, {"psd", L"Photoshop (.psd)", L"*.psd"}, {"png", L"PNG", L"*.png"}, {"jpg", L"JPEG", L"*.jpg"}, {"webp", L"WebP", L"*.webp"}, {"tif", L"TIFF", L"*.tif"}, {"abr", L"Brushes (.abr)", L"*.abr"}};
         std::vector<COMDLG_FILTERSPEC> kinds;
         for (const Kind& k : all)
             if (k.ext == ext || (ext == "ftd" && std::strcmp(k.ext, "psd") == 0)) kinds.push_back({k.name, k.pattern});
@@ -203,7 +233,59 @@ public:
         CloseClipboard();
         return out;
     }
+    void setWords(const std::string& s) override {
+        const std::wstring w = wide(s);
+        const HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t));
+        if (!mem) return;
+        if (void* to = GlobalLock(mem)) { std::memcpy(to, w.c_str(), (w.size() + 1) * sizeof(wchar_t)); GlobalUnlock(mem); }
+        if (!OpenClipboard(m_window)) { GlobalFree(mem); return; }
+        EmptyClipboard();
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        CloseClipboard();
+    }
+    std::string words() override {
+        if (!OpenClipboard(m_window)) return {};
+        std::wstring w;
+        if (const HANDLE mem = GetClipboardData(CF_UNICODETEXT)) {
+            const std::size_t most = GlobalSize(mem) / sizeof(wchar_t);
+            if (const auto* from = static_cast<const wchar_t*>(GlobalLock(mem))) { w.assign(from, wcsnlen(from, most)); GlobalUnlock(mem); }
+        }
+        CloseClipboard();
+        if (w.empty()) return {};
+        const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+        std::string s(static_cast<std::size_t>(std::max(0, n)), 0);
+        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+        return s;
+    }
     void quit() override { PostMessageW(m_window, WM_CLOSE, 0, 0); }
+    int number() override { return static_cast<int>(GetCurrentProcessId()); }
+    bool running(int id) override {
+        const HANDLE p = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(id));
+        if (!p) return false;
+        // A number is given again after its program ended: only this same program counts.
+        wchar_t theirs[MAX_PATH * 2] = {}, mine[MAX_PATH * 2] = {};
+        DWORD a = static_cast<DWORD>(std::size(theirs)), b = static_cast<DWORD>(std::size(mine));
+        const bool alive = WaitForSingleObject(p, 0) == WAIT_TIMEOUT && QueryFullProcessImageNameW(p, 0, theirs, &a) && QueryFullProcessImageNameW(GetCurrentProcess(), 0, mine, &b) && _wcsicmp(theirs, mine) == 0;
+        CloseHandle(p);
+        return alive;
+    }
+    void setFullScreen(bool on) override {
+        if (!m_window || !m_shot.empty() || on == m_full) return;
+        m_full = on;
+        const LONG_PTR style = GetWindowLongPtrW(m_window, GWL_STYLE);
+        if (on) {
+            GetWindowPlacement(m_window, &m_placement);
+            MONITORINFO to{};
+            to.cbSize = sizeof to;
+            GetMonitorInfoW(MonitorFromWindow(m_window, MONITOR_DEFAULTTONEAREST), &to);
+            SetWindowLongPtrW(m_window, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+            SetWindowPos(m_window, HWND_TOP, to.rcMonitor.left, to.rcMonitor.top, to.rcMonitor.right - to.rcMonitor.left, to.rcMonitor.bottom - to.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        } else {
+            SetWindowLongPtrW(m_window, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+            SetWindowPlacement(m_window, &m_placement);
+            SetWindowPos(m_window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+    }
 
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -219,7 +301,7 @@ private:
         return (GetKeyState(VK_SHIFT) < 0 ? foto::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? foto::ModCtrl : 0u) | (GetKeyState(VK_MENU) < 0 ? foto::ModAlt : 0u);
     }
     foto::Mouse mouse(LPARAM l, int button = 0, bool twice = false) const {
-        return {static_cast<float>(GET_X_LPARAM(l)) / f(), static_cast<float>(GET_Y_LPARAM(l)) / f(), mods(), button, twice, m_pressure};
+        return {static_cast<float>(GET_X_LPARAM(l)) / f(), static_cast<float>(GET_Y_LPARAM(l)) / f(), mods(), button, twice, m_pressure, m_tilt, m_leaning, m_turn};
     }
     static std::string resultOf(IFileDialog* d) {
         Com<IShellItem> item;
@@ -256,6 +338,8 @@ private:
     }
 
     HWND m_window = nullptr;
+    bool m_full = false;  // over the whole monitor
+    WINDOWPLACEMENT m_placement{sizeof(WINDOWPLACEMENT)};  // where it was before
     std::unique_ptr<Canvas> m_canvas;
     std::unique_ptr<foto::Editor> m_editor;
     HWND m_first = nullptr;  // the opening screen, while the program loads
@@ -268,7 +352,7 @@ private:
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
     std::wstring m_shot, m_script;
     int m_exit = 0, m_frames = 0;
-    float m_pressure = 1;
+    float m_pressure = 1, m_tilt = 0, m_leaning = 0, m_turn = 0;  // of the pen, where there is one
     bool m_tracking = false;
     std::chrono::steady_clock::time_point m_ticked = std::chrono::steady_clock::now();
 };
@@ -287,8 +371,11 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
+    // A copy that was handed out carries all it reads sealed in one file; one that does not open is refused.
+    if (const auto pack = dir / L"fotodraft.edpak"; std::filesystem::exists(pack))
+        if (auto r = draftui::assets::mount(pack, dir); !r) { sayError(L"The program's interface file is damaged or was changed. Get FotoDraft again. " + wide(r.error().message)); return false; }
     m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring()),
-               utf8((dir / L"fotodraft" / L"mark.svg").wstring()), utf8((dir / L"fotodraft" / L"effectdraft-wordmark.svg").wstring()), {}};
+               utf8((dir / L"fotodraft" / L"mark.svg").wstring()), utf8((dir / L"fotodraft" / L"effectdraft-wordmark.svg").wstring()), {}, utf8((dir / L"tokens" / L"md_tokens.json").wstring())};
     m_shot = seam(L"FOTODRAFT_SHOT");
     m_script = seam(L"FOTODRAFT_SCRIPT");
     if (m_shot.empty()) m_paths.settings = settingsFile();  // a picture shows the program as it comes, not as it was left here
@@ -296,6 +383,9 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     load("Loading the interface\u2026", 0.25f, {});
     m_editor = std::make_unique<foto::Editor>(*this, m_paths);
     if (std::string error; !m_editor->load(error)) { sayError(L"The interface could not be loaded: " + wide(error)); return false; }
+
+    // Goes on beside everything else; until the card answers the processor draws. A picture for a test is the processor's.
+    if (m_shot.empty() && m_editor->turnedOn("performance.card")) qd_gpu_prepare();
 
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DBLCLKS;
@@ -416,11 +506,27 @@ void Program::closeOpening() {
 
 int Program::run() {
     MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    for (;;) {
+        // While something moves: one step and one picture for every refresh of the screen, 60 or 120 or 144 of them a
+        // second. Else the program sleeps until it is told something.
+        if (m_editor->moving() && m_shot.empty() && !IsIconic(m_window)) {
+            if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                step();
+                UpdateWindow(m_window);
+                if (FAILED(DwmFlush())) Sleep(7);
+                continue;
+            }
+            if (msg.message == WM_QUIT) break;
+        } else if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
     return m_exit;
+}
+
+void Program::step() {
+    const auto now = std::chrono::steady_clock::now();
+    m_editor->tick(std::chrono::duration<double, std::milli>(now - std::exchange(m_ticked, now)).count());
 }
 
 void Program::paint() {
@@ -532,10 +638,7 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_window);
             return 0;
         }
-        {
-            const auto now = std::chrono::steady_clock::now();
-            m_editor->tick(std::chrono::duration<double, std::milli>(now - std::exchange(m_ticked, now)).count());
-        }
+        step();
         return 0;
     case WM_SETTINGCHANGE:
         m_editor->setMotion(wantsMotion());
@@ -543,10 +646,19 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
         // The pen's pressure; the message then goes on and becomes the ordinary mouse message the tools read.
-        if (POINTER_PEN_INFO pen{}; GetPointerPenInfo(GET_POINTERID_WPARAM(w), &pen)) m_pressure = pen.penMask & PEN_MASK_PRESSURE ? static_cast<float>(pen.pressure) / 1024 : 1.0f;
-        else m_pressure = 1;
+        m_pressure = 1;
+        m_tilt = m_leaning = m_turn = 0;
+        if (POINTER_PEN_INFO pen{}; GetPointerPenInfo(GET_POINTERID_WPARAM(w), &pen)) {
+            if (pen.penMask & PEN_MASK_PRESSURE) m_pressure = static_cast<float>(pen.pressure) / 1024;
+            if (pen.penMask & (PEN_MASK_TILT_X | PEN_MASK_TILT_Y)) {
+                const float across = static_cast<float>(pen.tiltX) / 90, down = static_cast<float>(pen.tiltY) / 90;
+                m_tilt = std::min(1.0f, std::hypot(across, down));
+                m_leaning = std::atan2(-down, across) * 57.29578f;
+            }
+            if (pen.penMask & PEN_MASK_ROTATION) m_turn = -static_cast<float>(pen.rotation);  // Windows counts with the clock
+        }
         break;
-    case WM_POINTERUP: m_pressure = 1; break;
+    case WM_POINTERUP: m_pressure = 1; m_tilt = m_leaning = m_turn = 0; break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK: SetFocus(m_window); m_editor->mouseDown(mouse(l, 0, m == WM_LBUTTONDBLCLK)); return 0;
     case WM_RBUTTONDOWN: SetFocus(m_window); m_editor->mouseDown(mouse(l, 1)); return 0;
@@ -590,11 +702,16 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_DROPFILES: {
         const HDROP drop = reinterpret_cast<HDROP>(w);
         const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        std::vector<std::string> paths;
         for (UINT i = 0; i < n; ++i) {
             wchar_t path[MAX_PATH * 4];
-            if (DragQueryFileW(drop, i, path, static_cast<UINT>(std::size(path)))) (void)m_editor->open(utf8(path));
+            if (DragQueryFileW(drop, i, path, static_cast<UINT>(std::size(path)))) paths.push_back(utf8(path));
         }
+        POINT at{};
+        DragQueryPoint(drop, &at);
         DragFinish(drop);
+        SetForegroundWindow(m_window);  // Enter and Escape then reach the picture that was put down
+        m_editor->drop(paths, static_cast<float>(at.x) / f(), static_cast<float>(at.y) / f());
         return 0;
     }
     case WM_CLOSE:
