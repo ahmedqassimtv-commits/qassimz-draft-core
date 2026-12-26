@@ -1852,11 +1852,7 @@ void Editor::paintTimeline(const Rect& b) {
         const auto line = [&](int row) { return cy + (float(row) - float(rows - 1) / 2) * 20; };
         const auto step = [&](int i) { return Rect{b.x + S::headerStep(i), (i > 2 ? line(0) : cy) - (rows > 1 ? 10 : S::control / 2), S::control, rows > 1 ? 20 : S::control}; };
         if (headerShows("Toggle Track Lock")) iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", step(1), S::smallIcon, t.locked ? C::accent : C::textMuted,
-                   [this, ti] {
-                       TrackView& tt = m_tracks[ti];
-                       qd_track_set(m_project, m_seq, tt.id, "locked", tt.locked ? 0 : 1);
-                       edited();
-                   });
+                   [this, ti] { flipTrack(ti, "locked"); });
         const Rect tb{b.x + S::headerStep(2), ry, S::control, t.h};
         if (t.target) m_c->fillRoundRect(tb, 3, T(C::accent));
         text(t.label, {tb.x, cy - 6.5f, tb.w, 13}, 10.5f, t.target ? C::onAccent : C::textMuted, t.target ? 600 : 400, 1, true);
@@ -1881,10 +1877,7 @@ void Editor::paintTimeline(const Rect& b) {
             };
         }
         if (rows > 2 && headerShows("Keyframe Navigator")) paintTrackKeys(ti, b.x, line(2));
-        const auto sync = [this, ti] {
-            qd_track_set(m_project, m_seq, m_tracks[ti].id, "syncLocked", m_tracks[ti].synced ? 0 : 1);
-            edited();
-        };
+        const auto sync = [this, ti] { flipTrack(ti, "syncLocked"); };
         if (t.video) {
             if (headerShows("Toggle Sync Lock")) {
                 iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
@@ -1892,10 +1885,7 @@ void Editor::paintTimeline(const Rect& b) {
             }
             if (headerShows("Toggle Track Output"))
                 iconButton("trk:eye:" + t.label, t.muted ? "eye-off" : "eye", step(4), S::smallIcon, t.muted ? C::textOff : C::textMuted,
-                       [this, ti] {
-                           qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
-                           edited();
-                       });
+                       [this, ti] { flipTrack(ti, "muted"); });
         } else {
             if (headerShows("Toggle Sync Lock")) {
                 iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
@@ -1905,10 +1895,7 @@ void Editor::paintTimeline(const Rect& b) {
             if (headerShows("Toggle Track Output")) {
                 if (t.muted) m_c->fillRoundRect(mb, 3, T(C::accent));
                 text("M", mb, 10, t.muted ? C::onAccent : C::textMuted, 600, 1);
-                hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) {
-                    qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
-                    edited();
-                };
+                hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) { flipTrack(ti, "muted"); };
             }
             if (headerShows("Solo Track")) {
                 if (t.solo) m_c->fillRoundRect(sb, 3, T(C::peak));

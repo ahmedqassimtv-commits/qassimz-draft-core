@@ -3656,6 +3656,79 @@ FTEST(filmdraft_panels_have_their_own_options) {
     d.paint();
 }
 
+// Shift on a track's lock, sync lock, eye or mute does it for every track of its kind, in one step.
+FTEST(filmdraft_shift_sets_every_track_of_a_kind) {
+    Desk d("fd_hand_allTracks");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    qd_track_add(p, d.seq, 0), qd_track_add(p, d.seq, 1);
+    d.ed.refreshForTests();
+    d.paint();
+    const auto count = [&](const char* kind, const char* what) {
+        const std::string ask = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\"}}";
+        const auto all = qd::Json::parse(qd_bridge_call(p, ask.c_str(), "project.read")).value();
+        const auto& tracks = all.at("result").at(std::string(kind) + "Tracks").asArray();
+        const auto on = std::ranges::count_if(tracks, [what](const qd::Json& t) { return t.at(what).asBool(); });
+        return std::pair{int(on), int(tracks.size())};
+    };
+    const auto press = [&](const std::string& what, unsigned mods) {
+        const auto [x, y] = d.spot(what);
+        d.ed.mouseDown(x, y, 0, false, mods);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    const int videos = count("video", "muted").second, audios = count("audio", "muted").second;
+    FCHECK(videos > 1 && audios > 1);
+    press("trk:eye:V1", 0);
+    FCHECK(count("video", "muted").first == 1);  // one alone, without Shift
+    press("trk:eye:V1", kShift);
+    FCHECK(count("video", "muted").first == 0);  // all as V1 now is
+    press("trk:eye:V1", kShift);
+    FCHECK(count("video", "muted").first == videos && count("audio", "muted").first == 0);
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK(count("video", "muted").first == 0);  // one step
+    press("trk:mute:A1", kShift);
+    FCHECK(count("audio", "muted").first == audios && count("video", "muted").first == 0);
+    press("trk:lock:V1", kShift);
+    FCHECK(count("video", "locked").first == videos && count("audio", "locked").first == 0);
+    const int synced = count("audio", "syncLocked").first;
+    press("trk:sync:A1", kShift);
+    FCHECK(synced == audios && count("audio", "syncLocked").first == 0);
+}
+
+// The keys a person has in the hand for layers and captions.
+FTEST(filmdraft_layers_and_captions_have_their_keys) {
+    Desk d("fd_hand_layerKeys");
+    if (!d.ready) return;
+    const auto clips = [&] { return d.ed.clipCountForTests(); };
+    d.ed.seekForTests(20);
+    const std::size_t before = clips();
+    FCHECK(d.ed.key('R', kCtrl | kAlt));  // what the menu says beside Rectangle
+    d.paint();
+    FCHECK(clips() == before + 1);
+    FCHECK(d.ed.key('E', kCtrl | kAlt));
+    d.paint();
+    for (const char* row : {"Bring to Front", "Bring Forward", "Send Backward", "Send to Back", "Select Next Layer", "Select Previous Layer"}) FCHECK(!d.ed.shortcutForTests(row).empty());
+    // From one caption to the next and back, wherever the other clips are.
+    qd_project* p = d.ed.projectForTests();
+    d.ed.command("trk+caption");
+    d.paint();
+    qd_id captions = 0;
+    const auto all = qd::Json::parse(qd_sequence_tracks_json(p, d.seq)).value();
+    for (const auto& t : all.asArray())
+        if (t.at("name").asString() == "Captions") captions = t.at("id").asU64(0);
+    FCHECK(captions != 0);
+    const char* g = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+    for (const double at : {31.0, 34.0, 38.0}) FCHECK(qd_clip_add_generator(p, d.seq, captions, g, at, 2.0, "C") != 0);
+    d.ed.refreshForTests();
+    d.ed.seekForTests(1);
+    FCHECK(d.ed.key(fd::KeyDown, kCtrl | kAlt) && near(d.ed.positionForTests(), 31));
+    FCHECK(d.ed.key(fd::KeyDown, kCtrl | kAlt) && near(d.ed.positionForTests(), 34));
+    FCHECK(d.ed.key(fd::KeyUp, kCtrl | kAlt) && near(d.ed.positionForTests(), 31));
+    FCHECK(d.ed.key(fd::KeyUp, kCtrl | kAlt) && near(d.ed.positionForTests(), 31));  // the first stays
+}
+
 // Track Output Channel Assignments, from the menu of a track's header: which side of the mix each side is heard on.
 FTEST(filmdraft_a_track_is_given_its_output_channels) {
     Desk d("fd_hand_outs");

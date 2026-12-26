@@ -45,6 +45,10 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
         {"Apply Video Transition", "Ctrl+D"}, {"Apply Audio Transition", "Ctrl+Shift+D"},
         {"Apply Default Transitions to Selection", "Shift+D"}, {"Lift", ";"}, {"Extract", "'"}, {"Zoom In", "="}, {"Zoom Out", "-"},
         {"Zoom to Sequence", "\\"}, {"Snap in Timeline", "S"}, {"Make Subsequence", "Shift+U"}, {"New Text Layer", "Ctrl+T"},
+        {"Rectangle", "Ctrl+Alt+R"}, {"Ellipse", "Ctrl+Alt+E"}, {"Bring to Front", "Ctrl+Shift+]"}, {"Bring Forward", "Ctrl+]"},
+        {"Send Backward", "Ctrl+["}, {"Send to Back", "Ctrl+Shift+["}, {"Select Next Layer", "Ctrl+Alt+]"}, {"Select Previous Layer", "Ctrl+Alt+["},
+        {"Add New Caption Track", "Ctrl+Alt+A"}, {"Add Caption", "Ctrl+Alt+C"}, {"Go to Next Caption", "Ctrl+Alt+Down"},
+        {"Go to Previous Caption", "Ctrl+Alt+Up"}, {"Get Properties for Selection…", "Ctrl+Shift+H"}, {"Hover Scrub", "Shift+H"},
         {"Next Gap in Sequence", "Shift+;"}, {"Previous Gap in Sequence", "Ctrl+Shift+;"},
         // Markers
         {"Mark In", "I"}, {"Mark Out", "O"}, {"Mark Clip", "X"}, {"Mark Selection", "/"}, {"Go to In", "Shift+I"}, {"Go to Out", "Shift+O"},
@@ -738,6 +742,29 @@ bool Editor::runShortcut(const std::string& cmd) {
         const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? std::clamp(std::atof(prefString("Audio", "Large volume adjustment", "6").c_str()), 0.1, 60.0) : 1);
         for (qd_id c : m_selected) addVolume(c, d);
         if (!m_selected.empty()) edited();
+        return true;
+    }
+    if (cmd == "Go to Next Caption" || cmd == "Go to Previous Caption") {
+        const bool next = cmd == "Go to Next Caption";
+        std::optional<double> best;
+        for (const auto& c : m_clips)
+            if (c.track < m_tracks.size() && captionTrack(m_tracks[c.track]) && !m_tracks[c.track].muted)
+                if ((next ? c.start > m_position + 1e-6 : c.start < m_position - 1e-6) && (!best || (next ? c.start < *best : c.start > *best))) best = c.start;
+        if (best) seek(*best);
+        else logEvent(cmd, "there is no caption that way");
+        return true;
+    }
+    // Rows of a submenu run under a name of their own.
+    static const std::map<std::string, std::string, std::less<>> kRows{
+        {"Rectangle", "newlayer:Rectangle"}, {"Ellipse", "newlayer:Ellipse"}, {"Add Caption", "layer:caption"},
+        {"Bring to Front", "more:arrange:Bring to Front"}, {"Bring Forward", "more:arrange:Bring Forward"}, {"Send Backward", "more:arrange:Send Backward"},
+        {"Send to Back", "more:arrange:Send to Back"}, {"Select Next Layer", "more:select:up"}, {"Select Previous Layer", "more:select:down"},
+        {"Get Properties for Selection…", "more:properties:selection"}, {"Add New Caption Track", "trk+caption"}, {"Hover Scrub", "opt:Hover Scrub"}};
+    if (const auto row = kRows.find(cmd); row != kRows.end()) {
+        const std::string& run = row->second;
+        const bool can = run == "trk+caption" ? m_seq != 0 && !m_exporting : run.starts_with("opt:") || enabled(run);
+        if (can) command(run);
+        else logEvent(cmd, disabledReason(run));
         return true;
     }
     // the rest are the menus' commands (Save, Mark In, Insert...); one that cannot run now says why in Events

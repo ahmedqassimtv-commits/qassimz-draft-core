@@ -5831,13 +5831,16 @@ int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhea
     return qd_snap_moving(p, seq, t, tolerance, playhead, &exclude, 1, snapped);
 }
 
-const char* qd_match_frame_json(qd_project* p, qd_id seq, double t) {
+const char* qd_match_frame_json(qd_project* p, qd_id seq, double t) { return qd_match_frame_on_json(p, seq, t, nullptr, 0); }
+
+const char* qd_match_frame_on_json(qd_project* p, qd_id seq, double t, const qd_id* tracks, int count) {
     try {
     static thread_local std::string out;
     out = "null";
     if (auto s = seqOf(p, seq)) {
         std::shared_lock pl(p->project->lock);
-        if (auto m = matchFrame(*s, secs(t))) {
+        const std::vector<ObjectId> only = tracks && count > 0 ? std::vector<ObjectId>(tracks, tracks + count) : std::vector<ObjectId>{};
+        if (auto m = matchFrame(*s, secs(t), only)) {
             Json o = Json::object();
             o["track"] = Json(m->track);
             o["clip"] = Json(m->clip);

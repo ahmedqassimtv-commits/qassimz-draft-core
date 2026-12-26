@@ -160,6 +160,16 @@ std::vector<MenuItem> Editor::trackRows(std::size_t track) {
     return out;
 }
 
+void Editor::flipTrack(std::size_t track, const char* what) {
+    const std::string_view which = what;
+    const TrackView one = m_tracks[track];
+    const bool on = which == "locked" ? one.locked : which == "syncLocked" ? one.synced : one.muted;
+    const Step step(*this);
+    for (std::size_t i = 0; i < m_tracks.size(); ++i)
+        if (i == track || ((m_mouse.mods & ModShift) && m_tracks[i].video == one.video)) qd_track_set(m_project, m_seq, m_tracks[i].id, what, on ? 0 : 1);
+    edited();
+}
+
 bool Editor::trackCommand(const std::string& cmd, std::size_t track) {
     if (cmd == "trk+submix") {
         if (!qd_submix_add(m_project, m_seq, nullptr)) m_host.ask("Add Audio Submix Track", qd_last_error(), 1);
