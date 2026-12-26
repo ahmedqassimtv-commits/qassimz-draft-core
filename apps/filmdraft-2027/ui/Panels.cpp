@@ -831,7 +831,6 @@ void Editor::paintProject(const Rect& b) {
     }
     m_c->popClip();
     // The wheel anywhere over the list or the tiles, above their own hits.
-    m_projectScroll = std::clamp(m_projectScroll, 0.f, std::max(0.f, m_projectLength - area.h));
     for (auto& h : m_nextHits)
         if (h.id == "prj:area" || h.id.rfind("media:", 0) == 0 || h.id.rfind("seq:", 0) == 0 || h.id.rfind("bin:", 0) == 0 || h.id.rfind("prjbin:", 0) == 0)
             h.wheel = [this](float notches, unsigned mods) { (mods & ModShift ? m_projectAcross : m_projectScroll) -= notches * 60; };
@@ -1053,6 +1052,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
     if (std::exchange(m_showItem, false))
         for (std::size_t i = 0; i < rows.size(); ++i)
             if (!rows[i].bin && rows[i].item == m_selectedMedia) m_projectScroll = std::clamp(m_projectScroll, 26 * float(i + 2) + 22 - area.h, 26 * float(i));
+    stopProjectScroll(area);
     float y = headerY + 22 - m_projectScroll;
     m_c->pushClip({area.x, firstY, area.w, area.bottom() - firstY});
     for (const auto& r : rows) {
@@ -1128,18 +1128,25 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
     // Pictures, 21 apart and 43 from row to row, scaled by the slider; the name under each and its length at the end.
     const float tw = S::tileW * m_tileZoom, th = S::tileH * m_tileZoom, sx = tw + 21, syStep = th + 43, pad = 11;
     const int cols = std::max(1, int((area.w - 2 * pad + 21) / sx));
-    int n = 0;
+    int n = int(std::ranges::count_if(rows, [](const ProjectRow& r) { return r.depth <= 0; }));
+    m_projectLength = float((n + cols - 1) / cols) * syStep + 8;
+    stopProjectScroll(area);
+    n = 0;
     for (const auto& r : rows) {
         if (r.depth > 0) continue;  // what is in a bin is seen by opening it
         if (m_showItem && !r.bin && r.item == m_selectedMedia) {
             m_showItem = false;
             m_projectScroll = std::clamp(m_projectScroll, float(n / cols + 1) * syStep + 10 - area.h, float(n / cols) * syStep);
+            stopProjectScroll(area);
         }
         paintProjectTile(area, r, area.x + pad + float(n % cols) * sx, area.y + 10 + float(n / cols) * syStep - m_projectScroll);
         ++n;
     }
-    m_projectLength = float((n + cols - 1) / cols) * syStep + 8;
 }
+
+// The end of the list is known before any of it is drawn: held to it afterwards, it was drawn past it for as long as the
+// wheel went on, and came back.
+void Editor::stopProjectScroll(const Rect& area) { m_projectScroll = std::clamp(m_projectScroll, 0.f, std::max(0.f, m_projectLength - area.h)); }
 
 // Freeform View: each item where it was put; what was never put anywhere follows in rows, as in the grid.
 void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows) {
@@ -1148,12 +1155,18 @@ void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& r
     float down = 0;
     int n = 0;
     const ProjectRow* last = nullptr;  // the selected one lies over the others
-    const auto draw = [&](const ProjectRow& r, int at) {
+    const auto placeOf = [&](const ProjectRow& r, int at) {
         const MediaView* m = r.bin || r.sequence ? nullptr : &m_media[std::size_t(r.item)];
         const bool placed = m && m->x >= 0 && m->y >= 0;
-        const float x = placed ? std::min(m->x * tw, std::max(0.f, area.w - 2 * pad - tw)) : float(at % cols) * (tw + 21);
-        const float y = placed ? m->y * th : float(at / cols) * (th + 43);
-        down = std::max(down, y + th + 43);
+        return std::pair{placed ? std::min(m->x * tw, std::max(0.f, area.w - 2 * pad - tw)) : float(at % cols) * (tw + 21), placed ? m->y * th : float(at / cols) * (th + 43)};
+    };
+    for (const auto& r : rows)
+        if (r.depth <= 0) down = std::max(down, placeOf(r, n++).second + th + 43);
+    n = 0;
+    m_projectLength = down + 8;
+    stopProjectScroll(area);
+    const auto draw = [&](const ProjectRow& r, int at) {
+        const auto [x, y] = placeOf(r, at);
         paintProjectTile(area, r, area.x + pad + x, area.y + 10 + y - m_projectScroll);
     };
     int lastAt = 0;
@@ -1165,7 +1178,6 @@ void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& r
     }
     if (last) draw(*last, lastAt);
     m_showItem = false;
-    m_projectLength = down + 8;
 }
 
 void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, float y) {

@@ -3623,6 +3623,61 @@ FTEST(filmdraft_lists_glide_under_the_wheel) {
     FCHECK(std::fabs(d.ed.projectScrollForTests() - 60) < 0.01f);
 }
 
+// A list that is at its end stands still under the wheel: no picture of it is drawn past the end and taken back.
+FTEST(filmdraft_a_list_never_goes_past_its_end) {
+    std::vector<std::string> files;
+    for (int i = 0; i < 24; ++i) files.push_back(twoShots(("qd-end-" + std::to_string(i) + ".mp4").c_str(), 64, 36));
+    Desk d("fd_hand_listEnd");
+    if (!d.ready || files.front().empty()) return;
+    d.ed.importFilesForTests(files);
+    d.paint();
+    // As the window paints while the list is on its way: nothing is waited for.
+    const auto lowest = [&](const std::string& what) {
+        d.canvas->begin();
+        d.ed.paint(*d.canvas, 1440, 900);
+        FCHECK(d.canvas->end().ok());
+        float y = -1e9f;
+        for (const auto& [name, r] : d.ed.hitPlacesForTests())
+            if (name.starts_with(what)) y = std::max(y, r.y);
+        return y;
+    };
+    const auto stands = [&](const char* list, const std::string& what, float x, float y) {
+        for (int i = 0; i < 12; ++i) d.ed.wheel(x, y, -20, 0), d.paint();
+        d.paint();
+        const float end = lowest(what);
+        FCHECK(end > 0);
+        bool still = true;
+        for (int i = 0; i < 6; ++i) {
+            d.ed.wheel(x, y, -3, 0);
+            for (int k = 0; k < 3; ++k) still = still && std::fabs(lowest(what) - end) < 0.5f, d.ed.tick();
+        }
+        if (!still) std::printf("  %s goes past its end\n", list);
+        FCHECK(still);
+        d.paint();
+    };
+    const auto at = d.group("project");
+    for (const char* view : {"prj:grid", "prj:list", "prj:freeform"}) {
+        FCHECK(d.ed.pressControl(view));
+        d.paint();
+        stands(view, "media:", at.x + at.w / 2, at.y + at.h / 2);
+    }
+    // Search: more rows than the panel has room for.
+    d.ed.command("Search");
+    d.paint();
+    if (const auto find = d.group("search"); find.w > 0) {
+        d.ed.findForTests("qd-end");
+        d.paint();
+        stands("Search", "find:group:file:", find.x + find.w / 2, find.y + find.h / 2);
+    } else FCHECK(!"the search panel is open");
+    // The settings of the Export page, with a section open.
+    d.ed.command("Media…");
+    d.paint();
+    FCHECK(d.ed.pressControl("exp:section:video"));
+    d.paint();
+    const auto [x, y] = d.spot("exp:list");
+    stands("Export", "exp:section:", x, y);
+}
+
 // A render does not hold the program up: its card stands beside the work, goes down to the line at the bottom and comes back.
 FTEST(filmdraft_one_works_on_beside_a_render) {
     Desk d("fd_hand_beside");

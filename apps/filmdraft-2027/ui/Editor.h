@@ -345,6 +345,7 @@ public:
         return m_selectedMedia >= 0 ? m_media[std::size_t(m_selectedMedia)].name : std::string();
     }
     float tileZoomForTests() const { return m_tileZoom; }
+    void findForTests(const std::string& words) { m_findWords = words; }
     void focusForTests(const std::string& panel) { m_focus = panel; }
     void keyForTests(const std::string& command, const std::string& key) { m_keys.insert(m_keys.begin(), {command, key}); }
     std::pair<int, int> rowsForTests() {  // the Project panel's rows: files, and sequences
@@ -1782,6 +1783,7 @@ private:
     void paintProject(const Rect& b);
     // Project panel: the list view of board ProjectList and the states of board States.
     std::vector<ProjectRow> projectRows();
+    void stopProjectScroll(const Rect& area);
     void paintProjectList(const Rect& area, const std::vector<ProjectRow>& rows);
     void paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& rows);
     void paintProjectEmpty(const Rect& area);
@@ -1847,6 +1849,7 @@ private:
     // SearchPanel.cpp: words looked for in the whole project.
     void paintSearch(const Rect& b);
     void goToFound(const qd::Json& one);
+    float m_findLength = 1e9f;  // of what was found, as it was drawn last
     std::string m_findWords, m_findDone;   // what is in its field, and what the list below answers
     bool m_findStale = true;               // the project changed since
     qd::Json m_foundAll = qd::Json::array();
@@ -2928,7 +2931,7 @@ private:
     std::map<std::string, int> m_exportChoice;
     std::map<std::string, double> m_exportNumber;  // the bit rates (Mbps) and the key frame distance
     std::pair<int, int> m_exportSize{0, 0};        // the sequence the preset's numbers were worked out for
-    float m_exportScroll = 0;
+    float m_exportScroll = 0, m_exportLength = 1e9f;  // of its settings, as they were drawn last
     void applyExportPreset();
     // What the Export page offers: the engine's own list (qd_export_formats_json), read once. A format this
     // machine cannot run keeps its row here so the page can say why, and is not offered in the list.
