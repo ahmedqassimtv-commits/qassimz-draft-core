@@ -3,9 +3,9 @@
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
 - مؤثرات فيديو: **123**
-- انتقالات: **104**
+- انتقالات: **107**
 - مولّدات وعُقد تركيب: **8**
-- مؤثرات صوت: **43**
+- مؤثرات صوت: **51**
 - تعمل على كرت الشاشة (GPU): **228**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
@@ -377,6 +377,7 @@
 | Motion Camera | `transition.motion_camera` | Motion Camera | ✅ |
 | Shape Dissolve | `transition.shape_dissolve` | Shape Dissolve | ✅ |
 | Shape Flow | `transition.shape_flow` | Shape Flow | ✅ |
+| Motion Tween | `transition.motion_tween` | Motion Tween | CPU |
 
 ### Transformers
 
@@ -390,6 +391,13 @@
 | Page Peel | `transition.page_peel` | Page Peel | ✅ |
 | Slice | `transition.slice` | Slice | ✅ |
 | Wave | `transition.wave` | Wave | ✅ |
+
+### Text
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Text Animator | `transition.text_animator` | Text Animator | CPU |
+| Typewriter | `transition.typewriter` | Typewriter | CPU |
 
 ## المولّدات والتركيب
 
@@ -450,10 +458,15 @@
 | Highpass | `afx.highpass` | Highpass |
 | Lowpass | `afx.lowpass` | Lowpass |
 | Bandpass | `afx.bandpass` | Bandpass |
-| Notch Filter | `afx.notch` | Notch Filter |
+| Simple Notch Filter | `afx.notch` | Simple Notch Filter |
 | Bass | `afx.bass` | Bass |
 | Treble | `afx.treble` | Treble |
 | Graphic Equalizer (10 Bands) | `afx.graphic_eq` | Graphic Equalizer (10 Bands) |
+| Graphic Equalizer (20 Bands) | `afx.graphic_eq20` | Graphic Equalizer (20 Bands) |
+| Graphic Equalizer (30 Bands) | `afx.graphic_eq30` | Graphic Equalizer (30 Bands) |
+| Notch Filter | `afx.notch_filter` | Notch Filter |
+| Scientific Filter | `afx.scientific_filter` | Scientific Filter |
+| FFT Filter | `afx.fft_filter` | FFT Filter |
 
 ### Modulation
 
@@ -479,6 +492,7 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي |
 |---|---|---|
 | Studio Reverb | `afx.studio_reverb` | Studio Reverb |
+| Convolution Reverb | `afx.convolution_reverb` | Convolution Reverb |
 
 ### Special
 
@@ -487,6 +501,8 @@
 | Distortion | `afx.distortion` | Distortion |
 | Invert | `afx.invert` | Invert |
 | Vocal Enhancer | `afx.vocal_enhancer` | Vocal Enhancer |
+| Mastering | `afx.mastering` | Mastering |
+| Guitar Suite | `afx.guitar_suite` | Guitar Suite |
 
 ### Stereo Imagery
 

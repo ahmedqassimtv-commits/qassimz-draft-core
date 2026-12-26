@@ -224,7 +224,7 @@ void Editor::paintFader(const std::string& grip, float left, float ft, float fb,
         last = at;
         text(p->first <= kFloor ? "-\u221e" : std::to_string(int(p->first)), {left - 4, at - 6, 20, 12}, 10, p->first == 0 ? C::text : C::textMuted, 400, 2);
     }
-    const int every = h > 170 ? 6 : 12;
+    const int every = h > 170 ? 6 : h > 84 ? 12 : 24;
     for (int db = 0; db >= int(kMeterFloor); db -= 2) {
         const bool named = db % every == 0;
         m_c->fillRect({sx, std::round(meterAt(db)), named ? 5.f : 3.f, 1}, T(named ? C::rulerMajor : C::rulerMinor));
@@ -263,8 +263,8 @@ void Editor::paintAudioClipMixer(const Rect& b) {
     if (own.empty()) return text("The sequence has no audio tracks", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);
     constexpr float below = 48;
     const Rect area{b.x + 6, b.y, b.w - 12, b.h - 8};
-    const bool tight = area.h < 8 + 74 + 26 + 110 + below;
-    const float panH = tight ? 52.f : 74.f, knobR = tight ? 13.f : 20.f, high = std::max(area.h, 8 + panH + 26 + (tight ? 64.f : 110.f) + below);
+    const bool tight = area.h < 8 + 74 + 26 + 72 + below;
+    const float panH = tight ? 58.f : 74.f, knobR = tight ? 13.f : 20.f, high = std::max(area.h, 8 + panH + 26 + (tight ? 64.f : 72.f) + below);
     const float wide = float(own.size()) * (kStrip + kGap);
     m_clipMixerX = std::clamp(m_clipMixerX, 0.f, std::max(0.f, wide - area.w));
     m_clipMixerY = std::clamp(m_clipMixerY, 0.f, high - area.h);
@@ -384,9 +384,9 @@ void Editor::paintAudioMixer(const Rect& b) {
     // A low panel first gives up what is only comfort: the row of the input, the size of the knob and the length of the
     // fader; the level and the name stay in sight below whatever is scrolled.
     constexpr float below = 22 + 26;
-    const bool tight = area.h < 8 + rackH + 24 + 24 + 74 + 24 + 26 + 110 + below;
-    const float inputH = tight ? 0.f : 24.f, panH = tight ? 52.f : 74.f, knobR = tight ? 13.f : 20.f;
-    const float above = 8 + rackH + inputH + 24 + panH + 24 + 26, least = above + (tight ? 70 : 110) + below;
+    const bool tight = area.h < 8 + rackH + 24 + 24 + 74 + 24 + 26 + 72 + below;
+    const float inputH = tight ? 0.f : 24.f, panH = tight ? 58.f : 74.f, knobR = tight ? 13.f : 20.f;
+    const float above = 8 + rackH + inputH + 24 + panH + 24 + 26, least = above + (tight ? 64 : 72) + below;
     const float high = std::max(area.h, least);
     m_mixerY = std::clamp(m_mixerY, 0.f, high - area.h);
     const float wide = float(strips.size() - 1) * (kStrip + kGap);
@@ -704,7 +704,7 @@ void Editor::paintAudioMixer(const Rect& b) {
             }
             const std::string number = "A" + std::to_string(n);
             text(number, {plate.x + 2, plate.y + 3, 22, 14}, 12, C::textMuted);
-            if (shown.empty()) shown = number;
+            if (shown.empty()) shown = shownText("Audio") + " " + std::to_string(n);
         }
         // Its name on a line that says it can be written on, in the colour of its label.
         const Rect named = kind == "track" ? Rect{plate.x + 26, plate.y, plate.w - 28, plate.h} : plate;

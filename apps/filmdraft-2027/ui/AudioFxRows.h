@@ -82,7 +82,19 @@ inline std::vector<Row> layout(std::string_view type) {
         for (const char* k : {"output_gain", "limiter", "brickwall", "lim_thresh", "lim_attack", "lim_release", "lim_margin"}) rows.push_back({Kind::Value, k, {}});
         return rows;
     }
-    if (type == "afx.graphic_eq") return {{Kind::Graph, "faders", {}}, {Kind::Value, "master", {}}};
+    if (type.substr(0, 14) == "afx.graphic_eq") return {{Kind::Graph, "faders", {}}, {Kind::Value, "master", {}}};
+    if (type == "afx.convolution_reverb")
+        return lead({{Kind::Choice, "impulse", {"Room", "Hall", "Cathedral", "Plate", "Chamber", "Spring", "Small Speaker", "Tunnel"}}},
+                    values({"mix", "size", "dampLow", "dampHigh", "predelay", "width", "output"}));
+    if (type == "afx.guitar_suite")
+        return {{Kind::Heading, "Compressor", {}}, {Kind::Value, "comp_on", {}}, {Kind::Value, "comp", {}},
+                {Kind::Heading, "Filter", {}}, {Kind::Value, "filter_on", {}}, {Kind::Choice, "filter", {"Low Pass", "High Pass", "Band Pass"}}, {Kind::Value, "filterFreq", {}}, {Kind::Value, "resonance", {}},
+                {Kind::Heading, "Distortion", {}}, {Kind::Value, "dist_on", {}}, {Kind::Choice, "dist", {"Overdrive", "Fuzz", "Crunch", "Metal"}}, {Kind::Value, "drive", {}},
+                {Kind::Heading, "Amplifier", {}}, {Kind::Value, "amp_on", {}}, {Kind::Choice, "amp", {"Small Combo", "British Stack", "American Stack", "Bass Cabinet", "Pocket Radio"}},
+                {Kind::Heading, "Output", {}}, {Kind::Value, "mix", {}}, {Kind::Value, "output", {}}};
+    if (type == "afx.scientific_filter")
+        return lead({{Kind::Choice, "family", {"Bessel", "Butterworth", "Chebyshev", "Chebyshev 2"}}, {Kind::Choice, "mode", {"Low Pass", "High Pass", "Band Pass", "Band Stop"}}},
+                    values({"cutoff", "highCutoff", "order", "ripple", "attenuation", "output"}));
     if (type == "afx.compressor") return values({"threshold", "ratio", "attack", "release", "knee", "makeup"});
     if (type == "afx.tube_compressor") return values({"threshold", "ratio", "attack", "release", "drive", "output"});
     if (type == "afx.vocal_enhancer") return {{Kind::Choice, "mode", {"Male", "Female", "Music"}}, {Kind::Value, "amount", {}}};
@@ -96,7 +108,7 @@ inline std::vector<Row> layout(std::string_view type) {
 // The engine parameters a graph already shows and moves, so they are not listed under it a second time.
 inline bool drawnInGraph(std::string_view type, std::string_view key) {
     if (type == "afx.dynamics_processing") return key == "points" || (key.size() > 2 && key[0] == 'p' && key[2] == '_');
-    return type == "afx.graphic_eq" && key.substr(0, 4) == "band";
+    return type.substr(0, 14) == "afx.graphic_eq" && key.substr(0, 4) == "band";
 }
 
 // The rows of one effect, given the parameters the engine says it has (key and limits, in any order).

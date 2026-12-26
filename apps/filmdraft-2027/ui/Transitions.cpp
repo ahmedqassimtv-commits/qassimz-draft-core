@@ -108,6 +108,9 @@ std::optional<Editor::TransitionHit> Editor::transitionUnder(const Mouse& m) con
 
 bool Editor::setTransition(qd_id clip, bool out, const std::string& type, double duration, double before) {
     if (mixAt(clip, out, type, duration, before) != 1) return false;
+    if (type == "transition.typewriter" || type == "transition.text_animator")  // written from the right: read from there
+        if (const auto c = std::ranges::find(m_clips, clip, &ClipView::id); c != m_clips.end() && hasArabic(c->name))
+            qd_transition_set(m_project, m_seq, clip, out ? 1 : 0, "{\"values\":{\"reading\":1}}");
     edited();
     return true;
 }

@@ -12,6 +12,7 @@ void registerVideoEffectsBatch2(NodeRegistry& reg);  // effects/VideoEffectsBatc
 void registerTransitions(NodeRegistry& reg);   // effects/Transitions.cpp
 void registerGraphicShapes(NodeRegistry& reg);  // effects/GraphicShapes.cpp
 void registerSceneTransitions(NodeRegistry& reg);  // effects/SceneTransitions.cpp
+void registerTextTransitions(NodeRegistry& reg);   // effects/TextTransitions.cpp
 void registerPictureEffects(NodeRegistry& reg);  // effects/PictureEffects.cpp
 void registerContractEffects(NodeRegistry& reg);  // effects/ContractEffects.cpp
 void registerTextColorEffects(NodeRegistry& reg);  // effects/TextColorFx.cpp
@@ -172,6 +173,7 @@ NodeRegistry::NodeRegistry() {
     registerVideoEffectsBatch2(*this);
     registerTransitions(*this);
     registerSceneTransitions(*this);
+    registerTextTransitions(*this);
     registerGraphicShapes(*this);
     registerPictureEffects(*this);
     registerContractEffects(*this);

@@ -104,6 +104,7 @@ TTEST(scene_transitions_are_the_same_on_the_graphics_card) {
     for (const auto& e : mine())
         for (const float t : {0.31f, 0.72f}) {
             auto n = NodeRegistry::instance().create(e.type);
+            if (!n->supportsGpu()) continue;  // those that look for letters are done by the processor
             n->setFloat("progress", t);
             RenderContext ctx;
             ctx.width = 160;
@@ -130,4 +131,51 @@ TTEST(scene_transitions_look_the_same_in_a_small_preview) {
         if (d >= 0.02f) std::printf("  %s: %.4f\n", e.type.c_str(), double(d));
         TCHECK(d < 0.02f);
     }
+}
+
+// Letters come one after another, whole, and stand where they stood; the other way round they leave from the end.
+TTEST(text_transitions_bring_the_letters_one_by_one) {
+    const int w = 320, h = 120;
+    auto none = std::make_shared<Image>(w, h);
+    auto title = std::make_shared<Image>(w, h);
+    const int at[6][2] = {{20, 20}, {60, 20}, {140, 20}, {20, 70}, {60, 70}, {100, 70}};  // two words and one, on two lines
+    for (const auto& [x, y] : at)
+        for (int j = 0; j < 30; ++j)
+            for (int i = 0; i < 28; ++i) title->setPixel(x + i, y + j, Color(1, 1, 1, 1));
+    for (int j = 0; j < 4; ++j)
+        for (int i = 0; i < 6; ++i) title->setPixel(30 + i, 12 + j, Color(1, 1, 1, 1));  // a dot over the first letter: part of its line
+    const auto count = [&](const ImagePtr& m) {
+        std::string s;
+        for (const auto& [x, y] : at) s += m->pixel(x + 14, y + 15).a > 0.99f ? '1' : m->pixel(x + 14, y + 15).a > 0 ? '+' : '0';
+        return s;
+    };
+    const auto with = [&](const char* type, float t, const ConstImagePtr& a, const ConstImagePtr& b, const std::vector<std::pair<const char*, float>>& set) {
+        auto n = NodeRegistry::instance().create(type);
+        n->setFloat("progress", t);
+        for (const auto& [k, v] : set) n->setFloat(k, v);
+        RenderContext ctx;
+        ctx.width = w, ctx.height = h;
+        const std::vector<ConstImagePtr> in{a, b};
+        return n->process(ctx, in);
+    };
+    const char* typed = "transition.typewriter";
+    TCHECK(count(with(typed, 0.5f, none, title, {{"cursor", 0}})) == "111000");
+    TCHECK(count(with(typed, 0.5f, none, title, {{"cursor", 0}, {"reading", 1}})) == "111000");
+    TCHECK(count(with(typed, 0.18f, none, title, {{"cursor", 0}, {"reading", 1}})) == "001000");  // from the right
+    TCHECK(count(with(typed, 0.34f, none, title, {{"cursor", 0}, {"by", 1}})) == "110000");       // by words: two, one, three
+    TCHECK(count(with(typed, 0.5f, title, none, {{"cursor", 0}})) == "111000");                    // taken back from the end
+    TCHECK(with(typed, 0.5f, none, title, {})->pixel(21, 85).a > 0.99f);                           // the cursor waits where the fourth will be
+    const char* anim = "transition.text_animator";
+    TCHECK(count(with(anim, 0.5f, none, title, {{"overlap", 0}, {"style", 0}})) == "111000");
+    TCHECK(count(with(anim, 0.5f, none, title, {{"overlap", 0}, {"style", 0}, {"order", 1}})) == "000111");
+    for (int style = 0; style < 9; ++style) {
+        TCHECK(ops::meanAbsDiff(*with(anim, 1, none, title, {{"style", float(style)}}), *title) < 1e-3f);
+        TCHECK(ops::meanAbsDiff(*with(anim, 0, none, title, {{"style", float(style)}}), *none) < 1e-6f);
+    }
+    // Motion Tween: a small picture at the left goes to the large one at the right.
+    auto small = std::make_shared<Image>(w, h), large = std::make_shared<Image>(w, h);
+    for (int y = 10; y < 40; ++y) for (int x = 10; x < 60; ++x) small->setPixel(x, y, Color(1, 0, 0, 1));
+    for (int y = 10; y < 110; ++y) for (int x = 200; x < 300; ++x) large->setPixel(x, y, Color(0, 0, 1, 1));
+    const auto half = with("transition.motion_tween", 0.5f, small, large, {});
+    TCHECK(half->pixel(142, 42).a > 0.99f && half->pixel(20, 20).a < 0.01f && half->pixel(280, 90).a < 0.01f);
 }

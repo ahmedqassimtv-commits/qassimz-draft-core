@@ -246,6 +246,7 @@ public:
         float x = 0, y = 0, w = 0, h = 0;  // on the screen; until it has stood there, in the program's window
         bool onScreen = false;
     };
+    draftui::Rect leastWindow(const std::string& panel) const;  // how small the window of a floating panel may be made
     static bool isSoundWindow(const std::string& panel);  // the window of one sound effect
     std::vector<Floating> floating() const;  // the windows there should be now
     static constexpr std::string_view kOutput = "output:";  // a window that is only the picture, over the monitor of that id
@@ -1201,7 +1202,24 @@ private:
     void paintAnalogDelay(const SoundView& v, const Rect& r);
     void paintHardLimiter(const SoundView& v, const Rect& r);
     void paintMultiband(const SoundView& v, const Rect& r);
-    static float soundWindowLeast(const std::string& type);  // how high what is in the window is at least; 0: it scrolls by itself
+    struct PitchGraph {  // pitch across, level up
+        draftui::Rect in;
+        double lo, hi;
+        float x(double hz) const;
+        float y(double db) const;
+        double hz(float at) const;
+        double db(float at) const;
+    };
+    PitchGraph paintPitchGraph(const SoundView& v, const Rect& r, double lo, double hi, const std::function<double(double)>& level);
+    void pitchNode(const SoundView& v, const PitchGraph& g, const std::string& name, const std::string& hz, const std::string& gain, const std::string& width, bool on);
+    void bandColumn(const SoundView& v, const Rect& r, const std::string& name, const std::array<std::string, 3>& keys, const std::string& on);
+    void paintParametricEq(const SoundView& v, const Rect& r);
+    void paintNotches(const SoundView& v, const Rect& r);
+    void paintScientific(const SoundView& v, const Rect& r);
+    void paintFftFilter(const SoundView& v, const Rect& r);
+    void paintMastering(const SoundView& v, const Rect& r);
+    float paintFilterLine(const SoundView& v, const Rect& r);
+    static std::pair<float, float> soundWindowRoom(const std::string& type);
     void paintDynamicsCurve(const SoundView& v, const Rect& r);
     void paintGraphicEq(const SoundView& v, const Rect& r);
     void sendSound(const SoundView& v, const std::string& key, double value);
@@ -1217,7 +1235,7 @@ private:
     };
     std::map<qd_id, SoundSpectrum> m_spectra;
     const std::vector<float>& soundSpectrum(const SoundView& v, bool after);
-    std::map<qd_id, float> m_soundScroll;
+    std::map<qd_id, float> m_soundScroll, m_soundLine;  // how far down, and what the line over the sliders takes
     std::map<qd_id, bool> m_soundTab;  // Dynamics Processing: Settings instead of the curve
     std::map<qd_id, int> m_soundPoint;
     void paintEssentialSound(const Rect& b);

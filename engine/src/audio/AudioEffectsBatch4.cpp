@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <span>
 #include <vector>
 
 #include "qd/audio/AudioEffects.h"
@@ -196,8 +198,9 @@ private:
 // ================================================================ Graphic Equalizer (10 octave bands)
 class GraphicEqFx final : public AudioEffect {
 public:
-    GraphicEqFx() : AudioEffect("afx.graphic_eq") {
-        for (std::size_t i = 0; i < kHz.size(); ++i) add(key(i), kNames[i], 0, -24, 24, "dB");
+    // `perOctave` bands to an octave, from the lowest up; as narrow as they are close.
+    GraphicEqFx(std::string type, std::span<const float> hz, float q) : AudioEffect(std::move(type)), m_hz(hz.begin(), hz.end()), m_q(q), m_bands(hz.size()) {
+        for (std::size_t i = 0; i < m_hz.size(); ++i) add(key(i), named(m_hz[i]), 0, -24, 24, "dB");
         add("master", "Master Gain", 0, -24, 24, "dB");
     }
 
@@ -206,11 +209,11 @@ protected:
         for (auto& f : m_bands) f.reset(ch);
     }
     void process(AudioBuffer& b, int sr) override {
-        for (std::size_t i = 0; i < kHz.size(); ++i) {
+        for (std::size_t i = 0; i < m_hz.size(); ++i) {
             const float gain = get(key(i));
             // A flat band still runs while its neighbours ring; it costs what the others cost and never clicks.
-            if (kHz[i] < static_cast<float>(sr) * 0.49f) {
-                m_bands[i].setup(Band::Shape::Peak, kHz[i], 1.41f, gain, sr);
+            if (m_hz[i] < static_cast<float>(sr) * 0.49f) {
+                m_bands[i].setup(Band::Shape::Peak, m_hz[i], m_q, gain, sr);
                 m_bands[i].run(b);
             }
         }
@@ -219,11 +222,20 @@ protected:
     }
 
 private:
-    static constexpr std::array<float, 10> kHz{31.25f, 62.5f, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
-    static constexpr std::array<const char*, 10> kNames{"31 Hz", "63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz"};
     static std::string key(std::size_t i) { return "band" + std::string(i < 9 ? "0" : "") + std::to_string(i + 1); }
-    std::array<Band, 10> m_bands;
+    static std::string named(float hz) {
+        char s[24];
+        if (hz >= 1000) std::snprintf(s, sizeof s, "%.3g kHz", static_cast<double>(hz / 1000));
+        else std::snprintf(s, sizeof s, "%.0f Hz", static_cast<double>(std::round(hz)));
+        return s;
+    }
+    std::vector<float> m_hz;
+    float m_q;
+    std::vector<Band> m_bands;
 };
+constexpr std::array<float, 10> kOctaves{31.25f, 62.5f, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+constexpr std::array<float, 20> kHalves{31.25f, 44, 63, 88, 125, 180, 250, 355, 500, 710, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11300, 16000, 20000};
+constexpr std::array<float, 30> kThirds{25, 31.25f, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000};
 
 // ================================================================ Tube-modeled Compressor
 // A soft-knee compressor whose release slows as it works harder, into a stage that adds even harmonics.
@@ -389,7 +401,9 @@ void registerAudioEffectsBatch4(AudioEffectRegistry& reg) {
     reg.add({"afx.analog_delay", "Analog Delay", "Delay and Echo", "Analog Delay", mk<AnalogDelayFx>()});
     reg.add({"afx.dynamics_processing", "Dynamics Processing", amp, "Dynamics Processing", mk<DynamicsProcessingFx>()});
     reg.add({"afx.tube_compressor", "Tube-modeled Compressor", amp, "Tube-modeled Compressor", mk<TubeCompressorFx>()});
-    reg.add({"afx.graphic_eq", "Graphic Equalizer (10 Bands)", "Filter and EQ", "Graphic Equalizer (10 Bands)", mk<GraphicEqFx>()});
+    reg.add({"afx.graphic_eq", "Graphic Equalizer (10 Bands)", "Filter and EQ", "Graphic Equalizer (10 Bands)", [] { return std::make_shared<GraphicEqFx>("afx.graphic_eq", kOctaves, 1.41f); }});
+    reg.add({"afx.graphic_eq20", "Graphic Equalizer (20 Bands)", "Filter and EQ", "Graphic Equalizer (20 Bands)", [] { return std::make_shared<GraphicEqFx>("afx.graphic_eq20", kHalves, 2.87f); }});
+    reg.add({"afx.graphic_eq30", "Graphic Equalizer (30 Bands)", "Filter and EQ", "Graphic Equalizer (30 Bands)", [] { return std::make_shared<GraphicEqFx>("afx.graphic_eq30", kThirds, 4.32f); }});
     reg.add({"afx.vocal_enhancer", "Vocal Enhancer", "Special", "Vocal Enhancer", mk<VocalEnhancerFx>()});
     reg.add({"afx.click_remover", "Automatic Click Remover", "Noise Reduction/Restoration", "Automatic Click Remover", mk<ClickRemoverFx>()});
 }
