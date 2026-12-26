@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <shared_mutex>
+#include <tuple>
+#include <utility>
 
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
@@ -21,7 +24,26 @@ constexpr size_t kAudioBlock = 1024;
 constexpr double kIdleSeconds = 20;      // paused with nothing to render for this long: memory kept for speed is given back
 constexpr double kKeptThroughAnEdit = 0.08;  // seconds of the sound already mixed that an edit while it plays leaves alone
 constexpr std::chrono::milliseconds kQuietAfterEdit{200};
+constexpr double kDragSeconds = 0.1;     // seeks no farther apart than this are one drag
+constexpr int kStillWanted = 6;          // frames after the playhead that a decode begun for another place may go on to
 constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the wall clock
+
+// The last cut on any video track at or before a frame, and the first one after it.
+std::pair<int64_t, int64_t> cutsAround(const Sequence& seq, int64_t frame) {
+    std::pair cuts{std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max()};
+    for (const auto& track : seq.videoTracks) {
+        if (!track || track->muted) continue;
+        for (const auto& clip : track->clips) {
+            if (!clip || !clip->enabled) continue;
+            for (const Time& t : {clip->start, clip->end()}) {
+                const int64_t at = seq.frameRate.frameAt(t);
+                if (at <= frame) cuts.first = std::max(cuts.first, at);
+                else cuts.second = std::min(cuts.second, at);
+            }
+        }
+    }
+    return cuts;
+}
 } // namespace
 
 PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options options)
@@ -173,8 +195,18 @@ void PlaybackEngine::seek(Time t) {
     m_audioDriven = false;
     flushAudioLocked(s);
     m_passedOver = -1;
-    m_seekRequest = frameOf(s);
+    aimLocked(frameOf(s));
     m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::aimLocked(int64_t frame) {
+    const auto now = Clock::now();
+    m_dragging = m_soughtAt != Clock::time_point{} && now - m_soughtAt < std::chrono::duration<double>(kDragSeconds);
+    m_soughtAt = now;
+    m_seekRequest = frame;
+    m_glimpsed.reset();
+    m_aim.store(frame, std::memory_order_relaxed);
+    m_seeks.fetch_add(1, std::memory_order_release);  // after the aim: whoever sees the number sees the aim it goes with
 }
 
 // Something in the sequence was changed. The clock is not touched: going back to where the window last saw the playhead
@@ -563,7 +595,9 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         int64_t target = -1;
         float quality;
-        bool muted = false, grid = false, keepAlpha = false;
+        bool muted = false, grid = false, keepAlpha = false, glimpse = false;
+        uint64_t seeks = 0;
+        int span = kStillWanted;
         Rational frameFps;
         {
             std::unique_lock lk(m_mutex);
@@ -583,12 +617,20 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 const int64_t first = frameOf(rangeIn());
                 const int64_t last = std::max(first, frameOf(std::max(0.0, rangeOut() - 1e-9)));
                 const int64_t cur = std::clamp(frameOf(pos), first, last);
+                const bool playing = m_state == PlayState::Playing;
+                glimpse = false;
                 if (m_seekRequest) {
                     const int64_t s = std::clamp(*m_seekRequest, int64_t(0), last);
-                    if (!m_frames.count(s) && !m_rendering.count(s)) return s;
+                    // Standing still, something of the place is seen first when the frame itself is far to reach: deep in a
+                    // long stretch without key frames it takes as long as everything before it. In a drag the frame is begun
+                    // only when that is there, since the hand has mostly gone on by then; after a jump both are begun at once.
+                    if (!m_frames.count(s) && !m_rendering.count(s) && (playing || !m_dragging || !m_glimpsing)) {
+                        glimpse = !playing && m_glimpsed != s && !m_glimpsing;
+                        if (glimpse) m_glimpsed = s;
+                        return s;
+                    }
                     if (m_frames.count(s)) m_seekRequest.reset();
                 }
-                const bool playing = m_state == PlayState::Playing;
                 const int dir = playing && m_rate < 0 ? -1 : 1;
                 const int stride = playing ? std::max(1, int(std::floor(std::abs(m_rate)))) : 1;
                 // As many ahead as asked for, fewer when a frame is large for this computer's memory.
@@ -601,6 +643,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
                     if (d < -m_opt.framesBehind || d > int64_t(ahead) * stride) it = m_frames.erase(it);
                     else ++it;
                 }
+                if (!playing && secondsSince(m_soughtAt) < kDragSeconds) return -1;  // frames for later are for when the hand rests
                 // Slower than real time with nothing in hand: aim past the playhead by what a frame takes, and at every
                 // second (third...) frame, so what is made is made in time and goes by evenly. Making the frame under the
                 // playhead, late every time, showed next to nothing.
@@ -648,12 +691,26 @@ void PlaybackEngine::videoLoop(size_t worker) {
             grid = m_grid;
             keepAlpha = m_keepAlpha;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
+            seeks = m_seeks.load(std::memory_order_relaxed);
+            if (playing) span = 2 * std::max(1, m_opt.framesAhead) * std::max(1, int(std::abs(m_rate)));
+            if (glimpse) m_glimpsing = true;
             m_rendering.insert(target);
         }
 
         const auto t0 = Clock::now();
         Result<ConstImagePtr> r = makeError("not rendered");
         uint64_t renderedRev;
+        FrameWish wish;
+        wish.glimpse = glimpse;
+        bool letGo = false;  // another worker makes the frame itself meanwhile
+        int64_t cutBefore = std::numeric_limits<int64_t>::min(), cutAfter = std::numeric_limits<int64_t>::max();
+        // A glimpse is always finished: were it given up too, a quick drag would show nothing until it ended.
+        wish.stillWanted = [this, target, seeks, span, glimpse] {
+            if (m_quit) return false;
+            if (glimpse || m_seeks.load(std::memory_order_acquire) == seeks) return true;
+            const int64_t aim = m_aim.load(std::memory_order_relaxed);
+            return target >= aim && target <= aim + span;
+        };
         {
             const Time at = Rational(target) * frameFps.inverse();
             RenderSettings rs;
@@ -664,7 +721,23 @@ void PlaybackEngine::videoLoop(size_t worker) {
             rs.muteEffects = muted;
             rs.transparencyGrid = grid && !keepAlpha;
             rs.keepAlpha = keepAlpha;
-            if (const auto pictures = picturesAt(at); pictures->seq) {
+            const auto pictures = picturesAt(at);
+            if (glimpse) {
+                // Between two cuts what is on the screen can be nearer than anything that is at hand. A picture of another
+                // clip is near to nothing, however short the way to it is.
+                if (pictures->seq) std::tie(cutBefore, cutAfter) = cutsAround(*pictures->seq, target);
+                std::lock_guard lk(m_mutex);
+                if (m_lastShown && m_shownRevision == m_framesRevision && m_lastShownIndex >= cutBefore && m_lastShownIndex < cutAfter)
+                    wish.within = double(std::abs(m_lastShownIndex - target)) * frameFps.inverse().toDouble();
+                wish.onApproximate = [&] {
+                    std::lock_guard held(m_mutex);
+                    if (m_dragging) return;
+                    m_rendering.erase(target);
+                    letGo = true;
+                    m_wakeVideo.notify_all();
+                };
+            }
+            if (pictures->seq) {
                 renderedRev = pictures->revision;
                 r = renderer.renderFrame(*pictures->seq, at, rs);
             } else {  // another sequence is seen in it: the whole project stays as it is meanwhile
@@ -675,8 +748,22 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         const double ms = secondsSince(t0) * 1000.0;
         std::unique_lock lk(m_mutex);
-        m_rendering.erase(target);
+        if (glimpse) m_glimpsing = false;
+        if (!letGo) m_rendering.erase(target);
         m_wakeVideo.notify_all();  // a seek target another worker skipped may be free now
+        if (wish.givenUp) {
+            if (!glimpse) ++m_stats.framesGivenUp;
+            continue;
+        }
+        if (wish.approximate) {  // never a frame of the timeline: only on the screen, until something better is there
+            const int64_t of = std::clamp<int64_t>(target + std::llround(wish.offBy * frameFps.toDouble()), cutBefore, cutAfter - 1);
+            const bool asked = muted == m_muteEffects && grid == m_grid && keepAlpha == m_keepAlpha;
+            if (r && r.value() && asked && m_state != PlayState::Playing) {
+                ++m_stats.glimpses;
+                showWhatIsMadeLocked(of, r.value(), renderedRev);
+            }
+            continue;
+        }
         if (!r) {
             QD_WARN("playback: frame {} failed: {}", target, r.error().message);
             if (m_seekRequest == target) m_seekRequest.reset();
@@ -712,8 +799,10 @@ void PlaybackEngine::videoLoop(size_t worker) {
 // is gone to as soon as the one before it has been reached.
 void PlaybackEngine::scoutLoop() {
     std::map<ObjectId, uint64_t> gone;  // clips gone to, and in which revision
+    uint64_t since = 0;                 // the seek they were gone to after
     while (!m_quit) {
         double front = -1;
+        uint64_t seeks = 0;
         {
             std::unique_lock lk(m_mutex);
             m_wakeScout.wait_for(lk, std::chrono::milliseconds(m_state == PlayState::Playing ? 40 : 200), [&] { return m_quit.load(); });
@@ -722,6 +811,8 @@ void PlaybackEngine::scoutLoop() {
                 gone.clear();
                 continue;
             }
+            seeks = m_seeks.load(std::memory_order_relaxed);
+            if (std::exchange(since, seeks) != seeks) gone.clear();
             front = clockSecondsLocked();
             if (!m_frames.empty()) front = std::max(front, double(m_frames.rbegin()->first) / std::max(1e-6, m_fps.toDouble()));
         }
@@ -744,6 +835,8 @@ void PlaybackEngine::scoutLoop() {
             }
         }
         std::ranges::sort(next, {}, &Next::start);
+        FrameWish wish;  // the way to a cut can be long: not gone to its end when the playhead is elsewhere meanwhile
+        wish.stillWanted = [this, seeks] { return !m_quit && m_seeks.load(std::memory_order_acquire) == seeks; };
         for (const Next& n : next) {
             if (m_quit) return;
             gone[n.clip] = n.revision;

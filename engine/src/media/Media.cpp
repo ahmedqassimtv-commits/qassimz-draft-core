@@ -17,6 +17,8 @@
 
 namespace qd {
 
+thread_local FrameWish* FrameWish::s_now = nullptr;
+
 #ifdef QD_HAS_FFMPEG
 std::unique_ptr<MediaReader> createFFmpegReader(const std::string& path, Error& err);
 std::unique_ptr<MediaWriter> createFFmpegWriter(const std::string& path, const EncodeSettings& s, Error& err);

@@ -237,7 +237,7 @@ Result<ConstImagePtr> Renderer::interpolatedSource(const Clip& clip, Time ts, co
                 if (e.key == cacheKey && e.index == i) return e.image;
         }
         auto r = fetch(srcRate.timeOfFrame(i));
-        if (!r || !r.value()) return r;
+        if (!r || !r.value() || !FrameWish::keepable()) return r;
         std::lock_guard lock(m_interpMutex);
         m_interpCache.push_back({cacheKey, i, r.value()});
         if (m_interpCache.size() > 8) m_interpCache.erase(m_interpCache.begin());
@@ -258,6 +258,7 @@ Result<ConstImagePtr> Renderer::interpolatedSource(const Clip& clip, Time ts, co
             if (e.key == cacheKey && e.index == idx) flow = e.flow;
     }
     if (!flow) {
+        if (!FrameWish::keepable()) return a;  // only to look at for a moment: not worth finding the way between two frames
         flow = std::make_shared<interp::FlowPair>(interp::computeFlowPair(*a.value(), *b.value()));
         std::lock_guard lock(m_interpMutex);
         m_flowCache.push_back({cacheKey, idx, flow});
@@ -526,10 +527,10 @@ ConstImagePtr Renderer::frameBefore(const Sequence& seq, const Clip& clip, const
 }
 
 Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t,
-                                          float quality) {
+                                          float quality, bool forDisplay) {
     int aw = 0, ah = 0;
     const Time sampleT = posterizedTimelineTime(seq, clip, t);
-    auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah);
+    auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah, forDisplay);
     if (!srcR) return srcR;
     ConstImagePtr src = srcR.value();
     if (!src) return src;
@@ -663,11 +664,11 @@ NodePtr transitionNode(const Track::Joint& joint, const Sequence& seq, float qua
 }
 }  // namespace
 
-Result<ConstImagePtr> Renderer::jointImage(const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality) {
+Result<ConstImagePtr> Renderer::jointImage(const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality, bool forDisplay) {
     const int cw = std::max(1, static_cast<int>(seq.width * quality)), ch = std::max(1, static_cast<int>(seq.height * quality));
     const auto side = [&](const ClipPtr& c) -> ConstImagePtr {
         const Clip* clip = sideOf(c);
-        auto layer = clip ? clipImage(seq, track, *clip, t, quality) : Result<ConstImagePtr>(ConstImagePtr());
+        auto layer = clip ? clipImage(seq, track, *clip, t, quality, forDisplay) : Result<ConstImagePtr>(ConstImagePtr());
         if (!layer || !layer.value()) return std::make_shared<Image>(cw, ch);
         const float o = opacityAt(*clip, t);
         if (o >= 1.0f) return layer.value();
@@ -869,6 +870,10 @@ Result<gpu::TexturePtr> Renderer::jointGpu(gpu::Device& dev, const Sequence& seq
     return joint.progress < 0.5 ? from : to;
 }
 
+// The thread asked for a frame and does not want it any more (FrameWish): what is drawn so far lacks a clip, and is nothing.
+static bool gaveUp() { return FrameWish::now() && FrameWish::now()->givenUp; }
+static Error notWanted() { return makeError("the frame is not wanted any more"); }
+
 // What Transparency Grid shows through: forty squares down the frame.
 static Image chequered(int w, int h) {
     Image floor(w, h);
@@ -902,6 +907,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
             continue;
         }
         auto layer = clipLayerGpu(dev, seq, *track, *clip, ft, rs.quality, rs.forDisplay && t_nestDepth == 0);
+        if (gaveUp()) return notWanted();
         if (!layer) {
             QD_WARN("clip '{}' failed to render on GPU: {}", clip->name, layer.error().message);
             continue;
@@ -986,10 +992,13 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
             } catch (const gpu::DeviceError& e) {
                 r = makeError(e.what());
             }
+            if (gaveUp()) return notWanted();
             if (r) {
                 m_lastBackend = "GPU: " + dev->info().name;
-                m_cache.put(key, r.value());
-                remember();
+                if (FrameWish::keepable()) {
+                    m_cache.put(key, r.value());
+                    remember();
+                }
                 return r;
             }
             QD_WARN("GPU render failed ({}), falling back to CPU", r.error().message);
@@ -1010,7 +1019,7 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(ft);
         if (const auto joint = track->transitionAt(ft); joint && (sideOf(joint->from) || sideOf(joint->to))) {
-            if (auto both = jointImage(seq, *track, *joint, ft, rs.quality); both && both.value())
+            if (auto both = jointImage(seq, *track, *joint, ft, rs.quality, rs.forDisplay && t_nestDepth == 0); both && both.value())
                 ops::composite(*canvas, *both.value(), Mat3::identity(), 1.0f, clip->motion.blend);
             continue;
         }
@@ -1019,7 +1028,8 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
             applyAdjustmentCpu(seq, *clip, canvas, ft, rs.quality);
             continue;
         }
-        auto layer = clipImage(seq, *track, *clip, ft, rs.quality);
+        auto layer = clipImage(seq, *track, *clip, ft, rs.quality, rs.forDisplay && t_nestDepth == 0);
+        if (gaveUp()) return notWanted();
         if (!layer) {
             QD_WARN("clip '{}' failed to render: {}", clip->name, layer.error().message);
             continue;
@@ -1040,6 +1050,8 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
         canvas->toRGBA8(px.data(), w * 4);
         canvas = std::make_shared<Image>(Image::fromRGBA8(std::move(px), w, h, w * 4));
     }
+    if (gaveUp()) return notWanted();
+    if (!FrameWish::keepable()) return ConstImagePtr(canvas);
     m_cache.put(key, canvas);
     remember();
     return ConstImagePtr(canvas);
@@ -1522,6 +1534,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         for (int i = 0; i < workers; ++i) {
             renderers.push_back(std::make_unique<Renderer>(m_project));
             renderers.back()->setUseProxies(opts.useProxies);
+            if (m_gpuChosen) renderers.back()->setGpuDevice(m_gpu);
             renderers.back()->setUseDiskCache(opts.usePreviews);
         }
         for (int i = 0; i < workers; ++i) {

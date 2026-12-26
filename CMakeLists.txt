@@ -283,7 +283,7 @@ if(QD_BUILD_APPS)
     target_sources(qdraft-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
   endif()
   # Internal benchmark (links the engine directly, never shipped).
-  add_executable(qd-bench tools/qd_bench/main.cpp)
+  add_executable(qd-bench tools/qd_bench/main.cpp tools/qd_bench/hands.cpp)
   target_link_libraries(qd-bench PRIVATE qd_core)
   if(MSVC)
     target_compile_options(qd-bench PRIVATE /utf-8)

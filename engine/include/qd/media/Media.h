@@ -1,10 +1,12 @@
 #pragma once
 // Draft Core engine (EffectDraft Suite) - media I/O interfaces. Backends: FFmpeg (default). Other backends
 // (e.g. platform hardware decoders, RAW camera SDKs) implement the same interfaces.
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qd/audio/AudioBuffer.h"
@@ -105,6 +107,44 @@ struct CompressedFormat {
 struct CompressedFrame {
     std::vector<uint8_t> data;
     bool keyframe = true;
+};
+
+// What a thread that asks for frames wants of them, for as long as the wish stands: every reader it asks meanwhile sees it,
+// through whatever stands between them (a renderer, a nested sequence). Without one a reader decodes to the frame that was
+// asked for and gives exactly that. One wish belongs to one thread.
+class FrameWish {
+public:
+    FrameWish() : m_before(s_now) { s_now = this; }
+    ~FrameWish() { s_now = m_before; }
+    FrameWish(const FrameWish&) = delete;
+    FrameWish& operator=(const FrameWish&) = delete;
+    static FrameWish* now() { return s_now; }
+
+    // Asked between two decoded frames, and from another thread that waits for this one's place: it must be quick, take no
+    // lock and be safe to call from anywhere. False: the reader stops where it is (the next one goes on from there), gives
+    // an error, and `givenUp` says so.
+    std::function<bool()> stillWanted;
+    // Something to look at now rather than the frame itself later: where that would take long, the nearest frame that is at
+    // hand or the key frame before it. `approximate` says that it was so. What is no nearer than `within` seconds is of no
+    // use, and given up.
+    bool glimpse = false;
+    double within = 1e18;
+    std::function<void()> onApproximate;  // called once, as soon as it is known that it will be, with no lock of a reader held
+
+    bool givenUp = false;
+    bool approximate = false;
+    double offBy = 0;  // the picture's time less the one asked for, in the file's seconds: the farthest of all that were given
+
+    void willApproximate() {
+        if (const auto tell = std::exchange(onApproximate, nullptr)) tell();
+    }
+    bool wanted() const { return !stillWanted || stillWanted(); }
+    bool exact() const { return !givenUp && !approximate; }
+    static bool keepable() { return !s_now || s_now->exact(); }  // what is made now is what was asked for: caches may have it
+
+private:
+    static thread_local FrameWish* s_now;
+    FrameWish* m_before;
 };
 
 class MediaReader {

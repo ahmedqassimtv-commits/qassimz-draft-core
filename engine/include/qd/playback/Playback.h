@@ -44,6 +44,8 @@ struct PlaybackStats {
     uint64_t framesRendered = 0;  // by the video thread
     uint64_t framesShown = 0;     // distinct frames handed to the display on time
     uint64_t framesDropped = 0;   // playhead frames that weren't ready when displayed
+    uint64_t framesGivenUp = 0;   // begun, and left when the playhead had gone elsewhere
+    uint64_t glimpses = 0;        // something near the playhead shown while its own frame was made
     uint64_t audioUnderruns = 0;  // device asked for audio the audio thread hadn't mixed yet
     double avgRenderMs = 0;       // per video frame
     size_t bufferedFrames = 0;
@@ -181,6 +183,15 @@ private:
     double m_userOffset = 0;
     std::optional<double> m_in, m_out;
     std::optional<int64_t> m_seekRequest;
+    // What a frame being decoded is still wanted for, read without a lock from inside the reader: the last seek went to
+    // m_aim, and it was the m_seeks-th. A frame begun since then is wanted, and an older one when it lies just after it.
+    std::atomic<int64_t> m_aim{0};
+    std::atomic<uint64_t> m_seeks{0};
+    void aimLocked(int64_t frame);
+    std::chrono::steady_clock::time_point m_soughtAt{};
+    bool m_dragging = false;        // one seek close on another
+    bool m_glimpsing = false;       // one worker is at it
+    std::optional<int64_t> m_glimpsed;  // the frame that has had its glimpse
 
     // timeline snapshot (m_mutex)
     Rational m_fps{25};

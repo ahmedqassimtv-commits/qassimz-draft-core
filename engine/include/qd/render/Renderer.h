@@ -122,7 +122,7 @@ public:
     void releaseIdleMemory();
 
     // One clip's layer (effects + motion + transition), without other tracks. Used for thumbnails.
-    Result<ConstImagePtr> clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality);
+    Result<ConstImagePtr> clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality, bool forDisplay = false);
 
     // The picture an effect of the clip is given at t: the source with the effects before it. author: its full size.
     Result<ConstImagePtr> effectInput(const Sequence& seq, const Clip& clip, ObjectId effect, Time t, float quality, int* authorW, int* authorH);
@@ -162,7 +162,7 @@ private:
     Result<ConstImagePtr> renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs);
     Result<ConstImagePtr> renderFrameGpu(gpu::Device& dev, const Sequence& seq, Time t, const RenderSettings& rs);
     // Two clips under a transition, each with its own opacity.
-    Result<ConstImagePtr> jointImage(const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality);
+    Result<ConstImagePtr> jointImage(const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality, bool forDisplay);
     Result<gpu::TexturePtr> jointGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Track::Joint& joint, Time t, float quality, bool forDisplay);
     Result<gpu::TexturePtr> clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality,
                                          bool forDisplay = false);

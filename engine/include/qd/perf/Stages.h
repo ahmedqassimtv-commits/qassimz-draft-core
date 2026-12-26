@@ -15,7 +15,14 @@ void enableStageTiming(bool on);
 bool stageTimingEnabled();
 void addStageTime(Stage s, int64_t micros);
 std::array<double, size_t(Stage::Count)> stageMillis();  // totals since the last reset
-void resetStageTimes();
+void resetStageTimes();  // the counts below as well
+
+// What the readers have done, counted while the timing is on: pictures a decoder gave out, packets it was let off (no
+// other picture needs them), jumps to a key frame, key frames decoded only to have something to show at once, and
+// readings given up because nobody waited for them any more.
+enum class Work : int { Decoded, Passed, Sought, Glimpsed, GivenUp, Count };
+void addWork(Work w, int64_t n = 1);
+int64_t workDone(Work w);
 
 class ScopedStage {
 public:

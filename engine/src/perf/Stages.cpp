@@ -6,6 +6,7 @@ namespace qd::perf {
 namespace {
 std::atomic<bool> g_on{false};
 std::array<std::atomic<int64_t>, size_t(Stage::Count)> g_micros{};
+std::array<std::atomic<int64_t>, size_t(Work::Count)> g_work{};
 } // namespace
 
 const char* stageName(Stage s) {
@@ -33,6 +34,12 @@ std::array<double, size_t(Stage::Count)> stageMillis() {
 
 void resetStageTimes() {
     for (auto& v : g_micros) v.store(0, std::memory_order_relaxed);
+    for (auto& v : g_work) v.store(0, std::memory_order_relaxed);
 }
+
+void addWork(Work w, int64_t n) {
+    if (w < Work::Count && stageTimingEnabled()) g_work[size_t(w)].fetch_add(n, std::memory_order_relaxed);
+}
+int64_t workDone(Work w) { return w < Work::Count ? g_work[size_t(w)].load(std::memory_order_relaxed) : 0; }
 
 } // namespace qd::perf

@@ -8,6 +8,7 @@
 // and prints the machine, the adaptive profile and a table; --out writes everything as JSON.
 //
 //   qd-bench [--quick] [--out report.json] [--media-dir DIR]
+//   qd-bench --hands [--gpu] [--clip FILE] [--media-dir DIR]     only what a hand feels: see hands.cpp
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,8 @@
 #include "qd/project/Project.h"
 #include "qd/render/Renderer.h"
 
+int handsBench(const std::filesystem::path& mediaDir, const std::string& clip, bool gpu);  // hands.cpp
+
 using namespace qd;
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
@@ -39,6 +42,8 @@ double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::
 
 struct Options {
     bool quick = false;
+    bool hands = false, gpu = false;
+    std::string clip;
     bool recalibrate = false;  // forget this machine's decode choices and measure again
     std::string out;
     fs::path mediaDir = fs::temp_directory_path() / "qd_bench";
@@ -264,10 +269,13 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--quick")) o.quick = true;
         else if (!std::strcmp(argv[i], "--recalibrate")) o.recalibrate = true;
+        else if (!std::strcmp(argv[i], "--hands")) o.hands = true;
+        else if (!std::strcmp(argv[i], "--gpu")) o.gpu = true;
+        else if (!std::strcmp(argv[i], "--clip") && i + 1 < argc) o.clip = argv[++i];
         else if (!std::strcmp(argv[i], "--out") && i + 1 < argc) o.out = argv[++i];
         else if (!std::strcmp(argv[i], "--media-dir") && i + 1 < argc) o.mediaDir = argv[++i];
         else {
-            std::printf("usage: qd-bench [--quick] [--recalibrate] [--out report.json] [--media-dir DIR]\n");
+            std::printf("usage: qd-bench [--quick] [--recalibrate] [--hands [--gpu] [--clip FILE]] [--out report.json] [--media-dir DIR]\n");
             return 2;
         }
     }
@@ -275,6 +283,7 @@ int main(int argc, char** argv) {
         std::printf("qd-bench needs the FFmpeg media backend.\n");
         return 1;
     }
+    if (o.hands) return handsBench(o.mediaDir, o.clip, o.gpu);
     const auto& machine = perf::measuredMachine();
     const auto& prof = perf::currentProfile();
     std::printf("Draft Core benchmark\n");
