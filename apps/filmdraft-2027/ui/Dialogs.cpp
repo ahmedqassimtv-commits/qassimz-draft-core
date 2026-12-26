@@ -332,6 +332,17 @@ void Editor::openDialog(const std::string& kind) {
     m_host.invalidate();
 }
 
+// The window that was closed over another one, on its way out in front of it.
+void Editor::paintOverGoing() {
+    if (m_overAt.w <= 0) return;
+    const float gone = easeOut(progress(m_overGoes, motion::closeMs));
+    if (gone >= 1 || !m_dialog) return void(m_overAt = {});
+    m_c->pushMoved({.about = m_overAt, .scale = 1 - 0.02f * gone, .opacity = 1 - gone});
+    m_c->drawKept(m_overAt);
+    m_c->popMoved();
+    m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
+}
+
 void Editor::paintDialog(float w, float h) {
     // The Button Editor lives in this layer, not inside the monitor that opens it: drawn after every panel, outside
     // their clips, so it is free to be its own size and to overlap whatever it needs to.
@@ -359,6 +370,7 @@ void Editor::paintDialog(float w, float h) {
         m_dialogGoes = {};
         return;
     }
+    const bool over = m_dialogUnder.has_value();
     if (m_dialogUnder) {  // the dialog this one was asked from stays in sight, and answers nothing until this one closes
         std::optional<Dialog> above = std::exchange(m_dialog, std::exchange(m_dialogUnder, std::nullopt));
         const std::size_t before = m_nextHits.size();
@@ -390,10 +402,10 @@ void Editor::paintDialog(float w, float h) {
     m_dialog->dx = std::clamp(m_dialog->dx, 90 - m_dialog->w - midX, w - 90 - midX);
     m_dialog->dy = std::clamp(m_dialog->dy, -midY, std::max(-midY, h - 41 - midY));
     const Rect card{std::round(midX + m_dialog->dx), std::round(midY + m_dialog->dy), m_dialog->w, m_dialog->h};
-    hit({card.x, card.y, card.w, 40}, "dlg:move").down = [this, way = m_mirrored ? -1.f : 1.f](const Mouse& m) {
-        startDrag([this, way, x = m.x, y = m.y, dx = m_dialog->dx, dy = m_dialog->dy](const Mouse& mm) {
-            if (!m_dialog) return;
-            m_dialog->dx = dx + (mm.x - x) * way, m_dialog->dy = dy + mm.y - y;
+    hit({card.x, card.y, card.w, 40}, "dlg:move").down = [this](const Mouse& m) {
+        startDrag([this, x = m.x, y = m.y, dx = m_dialog->dx, dy = m_dialog->dy](const Mouse& mm) {
+            if (!m_dialog) return;  // in a mirrored layout the pointer and the window both count from the right
+            m_dialog->dx = dx + mm.x - x, m_dialog->dy = dy + mm.y - y;
             m_host.invalidate();
         }, [](const Mouse&) {}, Cursor::Move);
     };
@@ -403,6 +415,7 @@ void Editor::paintDialog(float w, float h) {
         ~Coming() { if (c) c->popMoved(); }
     } coming{come < 1 ? m_c : nullptr};
     m_dialogAt = card;
+    m_dialogOver = over;
     if (coming.c) m_c->pushMoved({.about = card, .scale = 0.97f + 0.03f * come, .dy = (1 - come) * 8, .opacity = come});
     for (int i = 6; i > 0; --i)  // the shade it throws, deeper towards the card
         m_c->fillRoundRect({card.x - float(i) * 3, card.y - float(i) * 3 + 6, card.w + float(i) * 6, card.h + float(i) * 6}, kPopoverRadius + float(i) * 3, rgba(0x00000016));
