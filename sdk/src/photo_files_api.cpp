@@ -127,6 +127,7 @@ struct qd_photo_plugin {
     std::unique_ptr<PluginRun> run;
     Rect may;
 };
+extern "C++" {  // it gives back a class, which a function of C cannot
 namespace {
 Result<PluginAsk> pluginAsk(qd_photo* doc, const char* options, Rect& may) {
     auto w = doc->doc.wholeLayer();
@@ -144,6 +145,7 @@ Result<PluginAsk> pluginAsk(qd_photo* doc, const char* options, Rect& may) {
     return a;
 }
 }  // namespace
+}
 const char* qd_photo_plugins_json(const char* folders) {
     return guarded([&]() -> const char* {
         std::vector<std::string> all = pluginFolders();
