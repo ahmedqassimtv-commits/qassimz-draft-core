@@ -342,11 +342,16 @@ struct Command {
     bool step = true;  // adds to the history
 };
 
+Result<void> bendLayers(Document& d, const Args& a) {
+    if (auto r = d.transformBegin(a.text("what") == "selection" ? Document::Moves::Selection : a.flag("copy") ? Document::Moves::Copy : Document::Moves::Picture); !r) return r;
+    const auto r = d.transformBend(bendFromJson(a.j));
+    d.transformEnd(static_cast<bool>(r));
+    return r;
+}
 Result<void> turnLayer(Document& d, const Args& a) {
-    const Layer* l = d.active();
-    if (!l) return makeError("no layer is selected");
-    const Rect b = d.bounds(l->id);
-    if (auto r = d.transformBegin(); !r) return r;
+    if (!d.active()) return makeError("no layer is selected");
+    if (auto r = d.transformBegin(a.text("what") == "selection" ? Document::Moves::Selection : a.flag("copy") ? Document::Moves::Copy : Document::Moves::Picture); !r) return r;
+    const Rect b = d.transformBox();
     const double cx = b.x + b.w / 2.0, cy = b.y + b.h / 2.0, t = a.num("degrees") * 3.14159265358979323846 / 180;
     double c = std::cos(t), s = std::sin(t);
     // Quarter turns land on whole pixels.
@@ -415,6 +420,7 @@ const std::vector<Command>& table() {
         {{"layer.all", "Select All Layers"}, [](D d, A) -> Result<void> { d.selectAllLayers(); return {}; }},
         {{"layer.none", "Deselect Layers"}, [](D d, A) -> Result<void> { d.selectNoLayer(); return {}; }},
         {{"layer.turn", "Transform Layer"}, turnLayer},
+        {{"layer.bend", "Free Transform"}, bendLayers},
         {{"layer.clip", "Clipping Mask"}, [](D d, A) -> Result<void> {
              const Layer* l = d.active();
              if (!l) return makeError("no layer is selected");
@@ -578,6 +584,8 @@ const std::vector<Command>& table() {
              return raw.plain() ? Result<void>(makeError("nothing was changed")) : d.applyRaw(raw);
          }},
         {{"filter.liquify", "Liquify"}, [](D d, A a) { return d.applyLiquify(liquidFromJson(a.has("strokes") ? a.j.at("strokes") : a.j)); }},
+        {{"filter.puppet", "Puppet Warp"}, [](D d, A a) { return d.applyPuppet(puppetFromJson(a.j)); }},
+        {{"filter.planes", "Perspective Warp"}, [](D d, A a) { return d.applyPlanes(planesFromJson(a.j)); }},
         {{"smart.convert", "Convert to Smart Object"}, [](D d, A) { return d.toSmart(); }},
         {{"smart.copy", "New Smart Object via Copy"}, [](D d, A) { return d.smartCopy(); }},
         {{"smart.layers", "Convert to Layers"}, [](D d, A) { return d.smartToLayers(); }},
@@ -690,7 +698,7 @@ std::vector<CommandInfo> commands() {
 
 namespace {
 // What stays a filter on a smart object instead of changing pixels.
-bool staysFilter(std::string_view name) { return name == "filter.run" || name == "filter.blur" || name == "filter.sharpen" || name == "filter.gallery" || name == "filter.raw" || name == "filter.liquify" || name == "image.adjust"; }
+bool staysFilter(std::string_view name) { return name == "filter.run" || name == "filter.blur" || name == "filter.sharpen" || name == "filter.gallery" || name == "filter.raw" || name == "filter.liquify" || name == "filter.puppet" || name == "filter.planes" || name == "image.adjust"; }
 }  // namespace
 Result<void> run(Document& doc, std::string_view name, const Json& args) {
     const auto it = std::ranges::find(table(), name, [](const Command& c) { return c.info.name; });
@@ -779,6 +787,12 @@ Json shapeJson(const ShapeSpec& s, bool withPath) {
     return j;
 }
 constexpr std::array<const char*, 6> kKinds{"pixel", "group", "adjustment", "text", "shape", "smart"};
+Affine affineFrom(const Json& j) {
+    const Json::Array v = j.asArray();
+    if (v.size() != 6) return {};
+    const auto n = [&](size_t i) { const double k = v[i].asNumber(); return std::isfinite(k) ? std::clamp(k, -1e6, 1e6) : 0.0; };
+    return {n(0), n(1), n(2), n(3), n(4), n(5)};
+}
 Json affineJson(const Affine& m) { return Json(Json::Array{Json(m.a), Json(m.b), Json(m.c), Json(m.d), Json(m.e), Json(m.f)}); }
 Json smartJson(const Smart& s) {  // what it holds is saved beside this (treeToJson)
     Json j = Json::object(), list = Json::array();
@@ -787,6 +801,11 @@ Json smartJson(const Smart& s) {  // what it holds is saved beside this (treeToJ
     j["on"] = Json(s.filtersOn);
     if (s.inside) { j["width"] = Json(s.inside->width); j["height"] = Json(s.inside->height); }
     if (s.mask) j["masked"] = Json(true);
+    if (!s.bends.empty()) {
+        Json bends = Json::array();
+        for (const Smart::Bent& b : s.bends) { Json k = bendToJson(b.by); k["before"] = affineJson(b.before); bends.push(std::move(k)); }
+        j["bends"] = std::move(bends);
+    }
     for (const SmartFilter& f : s.filters) {
         Json k = Json::object();
         k["command"] = Json(f.command); k["label"] = Json(f.label); k["args"] = f.args; k["on"] = Json(f.on); k["opacity"] = Json(f.opacity); k["blend"] = Json(std::string(blendPsdKey(f.blend)));
@@ -856,6 +875,8 @@ std::shared_ptr<const Smart> smartFrom(const Json& j, State inside, Fn&& of) {
     s.mask = of("mask", 1);
     s.maskX = a.i("maskX");
     s.maskY = a.i("maskY");
+    for (const Json& e : j.at("bends").asArray())
+        if (Bend b = bendFromJson(e); s.bends.size() < 8 && b.w > 0 && b.h > 0) s.bends.push_back({affineFrom(e.at("before")), std::move(b)});
     if (j.at("filters").isArray())
         for (const Json& e : j.at("filters").asArray()) {
             if (!e.isObject() || s.filters.size() == 100) break;
@@ -1090,11 +1111,7 @@ Result<State> treeAt(const Json& j, const std::vector<std::shared_ptr<const Rast
                 mask.feather = std::clamp(k.f("feather", 0), 0.0f, 1000.0f);
                 if (mask.grey) *into = std::move(mask);
             }
-            if (e.at("at").isArray() && e.at("at").asArray().size() == 6) {
-                const Json::Array& v = e.at("at").asArray();
-                const auto n = [&](size_t i) { return std::clamp(v[i].asNumber(), -1e6, 1e6); };
-                l.at = {n(0), n(1), n(2), n(3), n(4), n(5)};
-            }
+            l.at = affineFrom(e.at("at"));
             if (l.kind == Kind::Group) l.children = self(self, e.at("children"), depth + 1);
             if (l.kind == Kind::Smart) {  // one that cannot be read is still the picture it was
                 auto inside = nested < kNested ? treeAt(e.at("smart").at("inside"), rasters, nested + 1) : Result<State>(makeError("nested too deeply"));

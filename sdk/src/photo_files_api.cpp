@@ -32,7 +32,6 @@ using namespace qd::photo;
 using namespace qd::photo::api;
 
 namespace {
-Json parsed(const char* text) { auto j = Json::parse(text && *text ? text : "{}"); return j ? std::move(*j) : Json::object(); }
 std::string listOf(const std::vector<std::string>& notes) {
     Json a = Json::array();
     for (const std::string& n : notes) a.push(Json(n));

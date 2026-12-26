@@ -38,7 +38,7 @@ std::array<float, 2> Editor::toScreen(double x, double y) const {
 
 std::string Editor::toolNow(unsigned mods) const {
     if (m_space) return "hand";
-    if (m_box || m_crop) return m_tool;
+    if (m_box || m_crop || m_warping) return m_tool;
     if ((mods & ModAlt) && (m_tool == "brush" || m_tool == "bucket" || m_tool == "gradient")) return "eyedropper";
     if ((mods & ModCtrl) && !(mods & ModAlt) && (paints(m_tool) || selects(m_tool) || draws(m_tool)) && m_polygon.empty()) return "move";
     return m_tool;
@@ -65,15 +65,8 @@ void Editor::finishTool(bool keep) {
         else if (t.made && t.before.empty() && t.was == t.text) {}  // it was only looked at
         else if (t.made) run("text.set", object({{"id", Json(static_cast<double>(t.id))}, {"text", Json(t.text)}, {"label", Json(t.was.empty() ? "Type Tool" : "Edit Text")}}));
     }
-    if (m_box) {
-        const Box& k = *m_box;
-        if (keep && !m_placing) m_turned = {{k.sx, k.sy, k.turn * 180 / 3.14159265358979323846, k.cx - k.ox - k.w / 2, k.cy - k.oy - k.h / 2}};
-        m_box.reset();
-        const bool placing = std::exchange(m_placing, false);
-        qd_photo_transform_end(photo(), keep, placing ? "Place" : "Free Transform");
-        if (placing && !keep) qd_photo_do(photo(), "history.revert", nullptr);  // the picture came with the box and goes with it
-        refresh();
-    }
+    endTransform(keep);
+    closeWarping(keep);
     if (!m_polygon.empty()) {
         const auto p = std::exchange(m_polygon, {});
         if (keep && p.size() > 2)
@@ -97,24 +90,7 @@ void Editor::finishTool(bool keep) {
     redraw();
 }
 
-// ---------------------------------------------------------------- free transform
-void Editor::beginTransform() {
-    if (m_box || !photo()) return;
-    const Json b = m_info.contains("bounds") ? m_info.at("bounds") : Json();
-    if (!qd_photo_transform_begin(photo())) { fails(); return; }
-    Box k;
-    if (b.isArray()) {
-        k.ox = b.asArray()[0].asNumber();
-        k.oy = b.asArray()[1].asNumber();
-        k.w = b.asArray()[2].asNumber();
-        k.h = b.asArray()[3].asNumber();
-    }
-    if (k.w < 1 || k.h < 1) { qd_photo_transform_end(photo(), 0, ""); say("Select one layer to transform"); return; }
-    k.cx = k.ox + k.w / 2;
-    k.cy = k.oy + k.h / 2;
-    m_box = k;
-    redraw();
-}
+// ---------------------------------------------------------------- free transform (Transform.cpp)
 std::optional<Editor::Box> Editor::controlsBox() const {
     if (!m_opt.controls || m_tool != "move" || m_box || m_crop || m_typing || m_drag.on || !m_info.contains("bounds")) return std::nullopt;
     const Json* a = activeLayer();
@@ -176,31 +152,6 @@ void Editor::fitCrop() {
     redraw();
 }
 
-void Editor::sendTransform() {
-    if (!m_box) return;
-    const Box& k = *m_box;
-    const double c = std::cos(k.turn), s = std::sin(k.turn), mx = k.ox + k.w / 2, my = k.oy + k.h / 2;
-    const double a = c * k.sx, b = s * k.sx, cc = -s * k.sy, d = c * k.sy;
-    m_stale = true;
-    if (!qd_photo_transform_to(photo(), a, b, cc, d, k.cx - a * mx - cc * my, k.cy - b * mx - d * my)) fails();
-    redraw();
-}
-std::array<std::array<float, 2>, 4> Editor::boxOnScreen() const {
-    std::array<std::array<float, 2>, 4> q{};
-    if (m_crop) {
-        const auto [x, y, w, h] = *m_crop;
-        return {toScreen(x, y), toScreen(x + w, y), toScreen(x + w, y + h), toScreen(x, y + h)};
-    }
-    if (!m_box) return q;
-    const Box& k = *m_box;
-    const double c = std::cos(k.turn), s = std::sin(k.turn);
-    constexpr std::array<std::array<double, 2>, 4> at{{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
-    for (std::size_t i = 0; i < 4; ++i) {
-        const double x = at[i][0] * k.w * k.sx, y = at[i][1] * k.h * k.sy;
-        q[i] = toScreen(k.cx + c * x - s * y, k.cy + s * x + c * y);
-    }
-    return q;
-}
 int Editor::handleAt(float x, float y) const {
     const auto q = boxOnScreen();
     for (int i = 0; i < 8; ++i) {
@@ -230,6 +181,16 @@ void Editor::viewDown(const Mouse& m) {
     const auto [x, y] = toDoc(m.x, m.y);
     const std::string tool = m.button == 2 ? "hand" : toolNow(m.mods);
     if (m.button == 1 && brushes(tool)) { openPicker(m.x + 6, m.y + 6); return; }  // the brushes, beside the pointer
+    if (m_warping && tool != "hand") {
+        m_drag = {};
+        m_drag.x0 = m_drag.x1 = x;
+        m_drag.y0 = m_drag.y1 = y;
+        m_drag.sx = m.x;
+        m_drag.sy = m.y;
+        m_drag.on = warpingDown(m, x, y);
+        return;
+    }
+    if (m.button == 1 && m_box) { boxMenu(m.x, m.y); return; }
     if (m.button == 1) {  // the layers under the pointer
         std::vector<Row> rows;
         if (const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y)))
@@ -270,11 +231,11 @@ void Editor::viewDown(const Mouse& m) {
     }
     if (tool == "zoom") { m_drag.box.sx = doc()->zoom; return; }
     if (m_crop && (m_levelling || (m.mods & ModCtrl))) { m_drag.tool = "level"; return; }  // along what should lie level or stand upright
-    if (m_box || m_crop) {
-        m_drag.tool = m_box ? "box" : "cropBox";
+    if (m_box) { m_drag.on = boxDown(m, x, y); return; }
+    if (m_crop) {
+        m_drag.tool = "cropBox";
         m_drag.handle = handleAt(m.x, m.y);
-        if (m_box) m_drag.box = *m_box;
-        else {
+        {
             m_drag.rect = *m_crop;
             // The whole picture is where a crop starts; dragging inside it draws the crop instead of pushing the frame away.
             const auto [cx, cy, cw, ch] = *m_crop;
@@ -390,6 +351,7 @@ void Editor::viewDrag(const Mouse& m) {
     m_stale = true;
     auto [x, y] = toDoc(m.x, m.y);
     const std::string& tool = m_drag.tool;
+    if (tool == "warping") { if (std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) >= 3 || m_drag.moved) { m_drag.moved = true; warpingDrag(m, x, y); } return; }
     if (tool == "typing") {
         if (!m_drag.moved && std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) < 3) return;
         m_drag.moved = true;
@@ -443,39 +405,7 @@ void Editor::viewDrag(const Mouse& m) {
     } else if (tool == "lasso" || tool == "patch") {
         m_drag.points.push_back({x, y});
     } else if (tool == "box") {
-        Box k = m_drag.box;
-        const double c = std::cos(k.turn), s = std::sin(k.turn), dx = x - m_drag.x0, dy = y - m_drag.y0;
-        if (m_drag.handle == 8) {
-            k.cx += dx;
-            k.cy += dy;
-        } else if (m_drag.handle == 9) {
-            k.turn += std::atan2(y - k.cy, x - k.cx) - std::atan2(m_drag.y0 - k.cy, m_drag.x0 - k.cx);
-            if (even) k.turn = std::round(k.turn / (std::numbers::pi / 12)) * std::numbers::pi / 12;
-        } else {
-            // The side across from the handle stays; Alt keeps the middle, and a corner keeps the shape unless Shift.
-            const double lx = c * dx + s * dy, ly = -s * dx + c * dy;
-            const int h = m_drag.handle;
-            const double hx = h == 0 || h == 7 || h == 6 ? -1 : h == 1 || h == 5 ? 0 : 1, hy = h <= 2 ? -1 : h == 3 || h == 7 ? 0 : 1;
-            const bool middle = (m.mods & ModAlt) != 0;
-            const double w0 = k.w * k.sx, h0 = k.h * k.sy, many = middle ? 2 : 1;
-            double w = w0 + hx * lx * many, hh = h0 + hy * ly * many;
-            if (hx != 0 && hy != 0 && !even) {
-                const double f = std::fabs(w / w0) > std::fabs(hh / h0) ? w / w0 : hh / h0;
-                w = w0 * f;
-                hh = h0 * f;
-            }
-            if (std::fabs(w) < 1) w = w < 0 ? -1 : 1;
-            if (std::fabs(hh) < 1) hh = hh < 0 ? -1 : 1;
-            k.sx = w / k.w;
-            k.sy = hh / k.h;
-            if (!middle) {
-                const double mx = hx * (w - w0) / 2, my = hy * (hh - h0) / 2;
-                k.cx += c * mx - s * my;
-                k.cy += s * mx + c * my;
-            }
-        }
-        m_box = k;
-        sendTransform();
+        boxDrag(m, x, y);
     } else if (tool == "cropBox") {
         auto [rx, ry, rw, rh] = m_drag.rect;
         const int h = m_drag.handle;
@@ -571,6 +501,7 @@ void Editor::viewUp(const Mouse& m) {
         straighten(-by);
         return;
     }
+    if (tool == "warping") { if (m_warping && m_warping->planes) planeUp(d.handle); return; }
     if (tool == "eyedropper" || tool == "box" || tool == "cropBox" || tool == "polygonLasso") return;
     if (tool == "hand") { if (d.moved && (m.mods & ModShift)) match(false, true); return; }
     if (tool == "zoom") {
@@ -632,6 +563,8 @@ Cursor Editor::viewCursor(const Mouse& m) const {
     const std::string t = toolNow(m.mods);
     if (t == "hand") return Cursor::Hand;
     if (m_crop && (m_levelling || (m.mods & ModCtrl))) return Cursor::Cross;
+    if (m_warping) { std::array<double, 2> p{}; const auto d = toDoc(m.x, m.y); return m_warping->planes ? Cursor::Cross : pinAt(m.x, m.y) >= 0 ? Cursor::Move : throughNet(d[0], d[1], p) ? Cursor::Cross : Cursor::Arrow; }
+    if (m_box && m_box->mode == "warp") { const int h = m_split.empty() ? warpAt(m.x, m.y) : 0; return !m_split.empty() ? Cursor::Cross : h == 9 ? Cursor::Arrow : Cursor::Move; }
     if (m_box || m_crop) {
         const int h = handleAt(m.x, m.y);
         constexpr std::array<Cursor, 10> c{Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::Move, Cursor::Cross};

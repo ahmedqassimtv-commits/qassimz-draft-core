@@ -459,10 +459,13 @@ std::string Editor::whyNot(const Row& r) const {
 void Editor::choose(const Row& r) {
     if (!r.later.empty()) { say(r.label + ": not in this version yet"); return; }
     if (const std::string why = whyNot(r); !why.empty()) { say(why); return; }
-    if (!r.command.empty()) {
+    if (m_box && r.command == "layer.turn") {  // of the box that is open
+        const auto n = [&](const char* k, double d) { return r.args.contains(k) ? r.args.at(k).asNumber(d) : d; };
+        turnBox(n("degrees", 0), n("scaleX", 1) < 0, n("scaleY", 1) < 0);
+    } else if (!r.command.empty()) {
         finishTool(true);
         const auto n = [&](const char* k, double d) { return r.args.contains(k) ? r.args.at(k).asNumber(d) : d; };
-        if (run(r.command, r.args) && r.command == "layer.turn") m_turned = {{n("scaleX", 1), n("scaleY", 1), n("degrees", 0), 0, 0}};
+        if (run(r.command, r.args) && r.command == "layer.turn") m_turned = {"layer.turn", object({{"scaleX", Json(n("scaleX", 1))}, {"scaleY", Json(n("scaleY", 1))}, {"degrees", Json(n("degrees", 0))}})};
     } else if (!r.ui.empty()) {
         act(r.ui, r.args);
     }
@@ -533,7 +536,11 @@ void Editor::act(const std::string& ui, const Json& args) {
         qd_photo_do(photo(), "select.none", R"({"live":true})");
         refresh();
     } else if (is("edit.fillFront") || is("edit.fillBack")) run("edit.fill", object({{"colour", Json(is("edit.fillFront") ? m_front : m_back)}}));
-    else if (is("edit.transform")) beginTransform();
+    else if (is("edit.transform")) {
+        const std::string mode = args.at("mode").asString();
+        if (args.at("copy").asBool() && !m_box && !m_info.at("selection").isArray() && !run("layer.duplicate")) return;
+        beginTransform(mode.empty() ? "free" : mode, args.at("copy").asBool() ? 1 : 0);
+    } else if (is("select.transform")) beginTransform("free", 2);
     else if (is("edit.pasteInPlace")) pasteAs(Paste::InPlace);
     else if (is("edit.pasteInto")) pasteAs(Paste::Into);
     else if (is("edit.pasteOutside")) pasteAs(Paste::Outside);
@@ -545,8 +552,13 @@ void Editor::act(const std::string& ui, const Json& args) {
     }
     else if (is("edit.again")) {
         if (!m_turned) { say(m_spec.needs.at("turned")); return; }
-        const auto& t = *m_turned;
-        run("layer.turn", object({{"scaleX", Json(t[0])}, {"scaleY", Json(t[1])}, {"degrees", Json(t[2])}, {"dx", Json(t[3])}, {"dy", Json(t[4])}}));
+        const auto t = *m_turned;
+        Json a = t.second;
+        if (args.at("copy").asBool()) {  // with something selected the copy lies on the same layer
+            if (m_info.at("selection").isArray()) a["copy"] = Json(true);
+            else if (!run("layer.duplicate")) return;
+        }
+        run(t.first, a);
     } else if (is("select.grow") || is("select.alike")) run(ui, object({{"tolerance", Json(m_opt.tolerance)}, {"allLayers", Json(m_opt.allLayers)}}));
     else if (is("layer.hide")) { if (const Json* a = activeLayer()) setLayer("visible", Json(!a->at("visible").asBool())); }
     else if (is("layer.rename")) {
@@ -573,6 +585,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("dialog.sharpen")) sharpenForm();
     else if (is("filter.raw")) openRaw();
     else if (is("filter.liquify")) openLiquify();
+    else if (is("edit.puppet") || is("edit.planes")) openWarping(is("edit.planes"));
     else if (ui.starts_with("smart.")) (void)smartAct(ui);
     else if (is("filter.gallery")) openGallery();
     else if (is("plugin.run")) runPlugin(args.at("plugin"), false);
@@ -901,6 +914,8 @@ bool Editor::key(int vk, unsigned mods) {
         if (vk == 'H' && !(mods & ModShift)) { act("app.toggle", object({{"key", Json("crop.outside")}})); return true; }
         if (vk == 'X') { std::swap((*m_crop)[2], (*m_crop)[3]); if (m_opt.ratio.find(':') != std::string::npos) { const auto i = m_opt.ratio.find(':'); m_opt.ratio = m_opt.ratio.substr(i + 1) + ":" + m_opt.ratio.substr(0, i); } std::swap(m_opt.cropW, m_opt.cropH); redraw(); return true; }
     }
+    if (m_box && !m_form && !m_sheet && boxKey(vk)) return true;
+    if (m_warping && !m_form && !m_sheet && !m_picker && warpingKey(vk, mods)) return true;
     if (vk == kEnter && (m_box || m_crop || !m_polygon.empty())) { finishTool(true); return true; }
     if (vk == kEsc) {
         if (m_picker) m_picker.reset();
@@ -928,7 +943,8 @@ bool Editor::key(int vk, unsigned mods) {
     };
     for (const Menu& m : m_spec.menus) look(look, m.items);
     if (found) { choose(*found); return true; }
-    if (vk == 'T' && mods == (ModCtrl | ModAlt | ModShift) && m_turned && activeLayer()) { if (run("layer.duplicate")) act("edit.again"); return true; }  // step and repeat
+    if (vk == 'T' && mods == (ModCtrl | ModAlt | ModShift) && m_turned && activeLayer()) { act("edit.again", object({{"copy", Json(true)}})); return true; }  // step and repeat
+    if (vk == 'T' && mods == (ModCtrl | ModAlt) && activeLayer() && !m_box) { act("edit.transform", object({{"copy", Json(true)}})); return true; }
     if (vk == kBack && photo() && mods == 0) { if (m_info.at("selection").isArray()) run("edit.clear"); else run("layer.delete"); return true; }
     if (vk == kDelete && photo()) { run("layer.delete"); return true; }
     if (mods & (ModCtrl | ModAlt)) return false;
@@ -1026,6 +1042,7 @@ void Editor::tick(double ms) {
     if (std::exchange(m_again, false)) redraw();
     for (m_beat += ms; m_beat >= 15; m_beat = std::max(0.0, m_beat - 16)) beat();  // the clock that calls when nothing moves is not exact
     sendStyle();
+    warpingBeat();
     if (m_formDirty && m_form && m_form->changed) {
         m_formDirty = false;
         m_form->changed(*m_form, "");

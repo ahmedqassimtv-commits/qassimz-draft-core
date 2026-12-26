@@ -201,7 +201,7 @@ void Editor::paint(Canvas& c, float w, float h) {
     }
     if (home || m_docs.empty()) m_picker.reset();
     if (m_docs.empty() && m_raw && m_raw->path.empty()) m_raw.reset();
-    if (m_docs.empty()) { m_liquid.reset(); m_gallery.reset(); }
+    if (m_docs.empty()) { m_liquid.reset(); m_gallery.reset(); m_warping.reset(); }
     drawPicker();
     drawTabDrag();
     drawStyle();
@@ -403,11 +403,48 @@ void Editor::drawOptions(const Rect& r) {
         openMenu({one, all}, sign.x, sign.bottom() + 4);
     };
     x += 46;
-    const std::string title = m_box ? "Free Transform" : t->label;
+    const std::string title = m_warping ? m_warping->planes ? "Perspective Warp" : "Puppet Warp" : m_box ? m_box->how == 2 ? "Transform Selection" : m_box->mode == "warp" ? "Warp" : "Free Transform" : t->label;
     const float tw = measure(title, 13, 600);
     text(title, {x, r.y, tw + 2, r.h}, 13, C::textStrong, 600);
     x += tw + 12;
     rule();
+    if (m_warping) {
+        const Warping& k = *m_warping;
+        const auto again = [this] { m_warping->dirty = true; redraw(); };
+        if (k.planes) {
+            btn("layout", "Layout", [this] { layPlanes(false); }, !k.laid);
+            btn("warp", "Warp", [this] { layPlanes(true); }, k.laid, k.plane.empty() ? "Draw a plane on the picture first" : "");
+            rule();
+            for (const auto& [id, name, tip, level, upright] : std::initializer_list<std::tuple<const char*, const char*, const char*, bool, bool>>{{"upright", "stand-upright", "Straighten the nearly vertical sides", false, true}, {"level", "stand-level", "Level the nearly horizontal sides", true, false}, {"both", "stand-both", "Both of them", true, true}})
+                ic(std::string("straight.") + id, name, tip, [this, level, upright] { if (m_warping->laid) straightenPlanes(level, upright); else say("Press Warp first: the planes are only being laid now"); });
+            ic("planes.clear", "undo", "Take all planes away", [this, again] { m_warping->plane.clear(); m_warping->straight.clear(); m_warping->laid = m_warping->wasLaid = false; again(); });
+        } else {
+            pickOne("mode", "Mode", 90, {{"rigid", "Rigid"}, {"normal", "Normal"}, {"distort", "Distort"}}, k.mode, [this, again](const std::string& v) { m_warping->mode = v; again(); });
+            pickOne("density", "Density", 118, {{"0", "Fewer Points"}, {"1", "Normal"}, {"2", "More Points"}}, std::to_string(k.density), [this, again](const std::string& v) { m_warping->density = std::atoi(v.c_str()); again(); });
+            if (fits(measure("Expansion", 13) + 67)) {
+                (void)label("Expansion");
+                number("opt:expansion", "", {x, y, 60, h}, k.expansion, -100, 100, 1, "px", [this, again](double v, bool) { if (m_warping) { m_warping->expansion = v; again(); } });
+                x += 70;
+            }
+            chk("mesh", "Show Mesh", m_warping->mesh);
+            rule();
+            const bool one_ = k.chosen.size() == 1;
+            (void)label("Pin Depth");
+            ic("pin.front", "pin-front", "Bring the pin forward", [this] { warpingDo("front"); });
+            ic("pin.back", "pin-back", "Send the pin back", [this] { warpingDo("back"); });
+            x += 6;
+            pickOne("rotate", "Rotate", 80, {{"auto", "Auto"}, {"fixed", "Fixed"}}, one_ && k.pins[k.chosen[0]].fixed ? "fixed" : "auto", [this, again](const std::string& v) { for (const std::size_t n : m_warping->chosen) { Warping::Pin& p = m_warping->pins[n]; if (v == "fixed" && !p.fixed) p.turn = std::round(turnAt(p)); p.fixed = v == "fixed"; } again(); });
+            if (one_ && fits(70)) {
+                number("opt:pinTurn", "", {x, y, 60, h}, k.pins[k.chosen[0]].fixed ? k.pins[k.chosen[0]].turn : turnAt(k.pins[k.chosen[0]]), -180, 180, 1, "\u00B0", [this, again](double v, bool) { if (m_warping && m_warping->chosen.size() == 1) { m_warping->pins[m_warping->chosen[0]].turn = v; m_warping->pins[m_warping->chosen[0]].fixed = true; again(); } });
+                x += 70;
+            }
+            ic("pins.clear", "undo", "Remove all pins", [this] { warpingDo("clear"); });
+        }
+        rule();
+        btn("cancel", "Cancel", [this] { closeWarping(false); });
+        btn("done", "Done", [this] { closeWarping(true); }, true);
+        return;
+    }
     if (m_box) {
         const Box& k = *m_box;
         const auto set = [this](auto change) { return [this, change](double v, bool) { if (m_box) { change(*m_box, v); sendTransform(); } }; };
@@ -417,11 +454,48 @@ void Editor::drawOptions(const Rect& r) {
             number(std::string("box:") + id, "", {x, y, w, h}, v, min, max, 1, unit, std::move(fn), digits);
             x += w + 10;
         };
-        one("x", "X", k.cx - std::fabs(k.w * k.sx) / 2, -100000, 100000, "px", 78, set([](Box& b, double v) { b.cx = v + std::fabs(b.w * b.sx) / 2; }));
-        one("y", "Y", k.cy - std::fabs(k.h * k.sy) / 2, -100000, 100000, "px", 78, set([](Box& b, double v) { b.cy = v + std::fabs(b.h * b.sy) / 2; }));
-        one("w", "W", k.sx * 100, -10000, 10000, "%", 68, set([](Box& b, double v) { if (v != 0) b.sx = v / 100; }), 1);
-        one("h", "H", k.sy * 100, -10000, 10000, "%", 68, set([](Box& b, double v) { if (v != 0) b.sy = v / 100; }), 1);
-        one("turn", "Angle", k.turn * 180 / 3.14159265358979, -360, 360, "\u00B0", 60, set([](Box& b, double v) { b.turn = v * 3.14159265358979 / 180; }), 1);
+        if (k.mode == "warp") {
+            (void)label("Split");
+            for (const auto& [way, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"both", "split-both", "Split the warp crosswise"}, {"upright", "split-upright", "Split the warp vertically"}, {"level", "split-level", "Split the warp horizontally"}})
+                ic(std::string("split.") + way, name, tip, [this, w = std::string(way)] { m_split = m_split == w ? std::string() : w; redraw(); }, m_split == way);
+            x += 6;
+            const std::string grid = std::to_string(k.across.size() + 1) + "x" + std::to_string(k.down.size() + 1);
+            pickOne("grid", "Grid", 88, {{"1x1", "Default"}, {"3x3", "3 x 3"}, {"4x4", "4 x 4"}, {"5x5", "5 x 5"}, {"own", "Custom\u2026"}}, grid, [this](const std::string& g) {
+                const auto parts = [this](double c, double r) { Json p = Json::array(); p.push(Json(c)); p.push(Json(r)); warpMesh(object({{"parts", std::move(p)}})); };
+                if (g != "own") { parts(std::atof(g.c_str()), std::atof(g.c_str() + 2)); return; }
+                Form f;
+                f.title = "Custom Grid Size";
+                for (const auto& [key, name, was] : std::initializer_list<std::tuple<const char*, const char*, std::size_t>>{{"cols", "Columns", m_box->across.size()}, {"rows", "Rows", m_box->down.size()}}) {
+                    FormItem i;
+                    i.key = key; i.label = name; i.min = 1; i.max = 50; i.value = static_cast<double>(was + 1);
+                    f.items.push_back(i);
+                }
+                f.done = [parts](Form& form) { parts(form.number("cols"), form.number("rows")); return true; };
+                openForm(std::move(f));
+            });
+            pickOne("warp", "Warp", 110, {{"none", "None"}, {"custom", "Custom"}, {"arc", "Arc"}, {"arcLower", "Arc Lower"}, {"arcUpper", "Arc Upper"}, {"arch", "Arch"}, {"bulge", "Bulge"}, {"shellLower", "Shell Lower"}, {"shellUpper", "Shell Upper"}, {"flag", "Flag"}, {"wave", "Wave"}, {"fish", "Fish"}, {"rise", "Rise"}, {"fisheye", "Fisheye"}, {"inflate", "Inflate"}, {"squeeze", "Squeeze"}, {"twist", "Twist"}, {"cylinder", "Cylinder"}},
+                    k.style == "none" && !k.mesh.empty() ? "custom" : k.style, [this](const std::string& s) { warpStyle(s); });
+            if (k.style != "none") {
+                if (k.style != "cylinder") ic("warp.way", "way-turn", "Turn the way it bends", [this] { m_box->upright = !m_box->upright; sendTransform(); }, k.upright);
+                one("bend", "Bend", k.bend_, -100, 100, "%", 62, set([](Box& b, double v) { b.bend_ = v; }));
+                one("across", "H", k.across_, -100, 100, "%", 62, set([](Box& b, double v) { b.across_ = v; }));
+                one("down", "V", k.down_, -100, 100, "%", 62, set([](Box& b, double v) { b.down_ = v; }));
+            }
+        } else {
+            // Where the place it turns about is, how large, which way round and how slanted.
+            const auto p = k.at({{k.rx, k.ry}}, false)[0];
+            const auto about = [this](auto change) { return [this, change](double v, bool) { if (!m_box) return; Box& b = *m_box; const auto was = b.at({{b.rx, b.ry}}, false)[0]; change(b, v); const auto now = b.at({{b.rx, b.ry}}, false)[0]; b.cx += was[0] - now[0]; b.cy += was[1] - now[1]; sendTransform(); }; };
+            ic("pivot", "pivot", "Show the reference point", [this] { m_pivot = !m_pivot; redraw(); }, m_pivot);
+            one("x", "X", p[0], -100000, 100000, "px", 78, set([at = p[0]](Box& b, double v) { b.cx += v - at; }), 1);
+            one("y", "Y", p[1], -100000, 100000, "px", 78, set([at = p[1]](Box& b, double v) { b.cy += v - at; }), 1);
+            one("w", "W", k.sx * 100, -10000, 10000, "%", 68, about([this](Box& b, double v) { if (v == 0) return; if (m_boxLinked) b.sy *= v / 100 / b.sx; b.sx = v / 100; }), 1);
+            ic("link", "chain", "Keep the proportion", [this] { m_boxLinked = !m_boxLinked; redraw(); }, m_boxLinked);
+            one("h", "H", k.sy * 100, -10000, 10000, "%", 68, about([this](Box& b, double v) { if (v == 0) return; if (m_boxLinked) b.sx *= v / 100 / b.sy; b.sy = v / 100; }), 1);
+            one("turn", "Angle", k.turn * 180 / 3.14159265358979, -360, 360, "\u00B0", 60, about([](Box& b, double v) { b.turn = v * 3.14159265358979 / 180; }), 1);
+            one("slantX", "H", k.kx * 180 / 3.14159265358979, -89, 89, "\u00B0", 60, about([](Box& b, double v) { b.kx = v * 3.14159265358979 / 180; }), 1);
+            one("slantY", "V", k.ky * 180 / 3.14159265358979, -89, 89, "\u00B0", 60, about([](Box& b, double v) { b.ky = v * 3.14159265358979 / 180; }), 1);
+        }
+        ic("warp", "warp-mode", "Switch between free transform and warp", [this] { beginTransform(m_box->mode == "warp" ? "free" : "warp"); }, k.mode == "warp");
         rule();
         btn("cancel", "Cancel", [this] { finishTool(false); });
         btn("done", "Done", [this] { finishTool(true); }, true);
@@ -1002,14 +1076,9 @@ void Editor::drawOver() {
             m_c->fillRect({r, t, m_view.right() - r, b - t}, shade);
             drawCropGuide({l, t, r - l, b - t});
         }
-        m_c->polyline({P(q[0]), P(q[1]), P(q[2]), P(q[3]), P(q[0])}, 1.4f, accentLine);
-        for (std::size_t i = 0; i < 8; ++i) {
-            const auto &a = q[i / 2], &b = q[(i / 2 + 1) % 4];
-            const float x = i % 2 ? (a[0] + b[0]) / 2 : a[0], y = i % 2 ? (a[1] + b[1]) / 2 : a[1];
-            m_c->fillRoundRect({x - 5, y - 5, 10, 10}, 2, accent);
-            m_c->fillRoundRect({x - 3.5f, y - 3.5f, 7, 7}, 1, C::white);
-        }
+        if (m_box) drawBox(); else drawBoxFrame();
     }
+    drawWarping();
     if (m_typing) drawTyping();
     drawFolds();
     // The brush as large as it paints.
@@ -1031,7 +1100,7 @@ void Editor::drawOver() {
 }
 
 void Editor::drawTaskBar() {
-    if (m_form || m_style || m_drag.on || m_box || m_crop || m_typing || !m_popups.empty()) return;
+    if (m_form || m_style || m_drag.on || m_box || m_crop || m_warping || m_typing || !m_popups.empty()) return;
     const bool sel = m_info.at("selection").isArray();
     const Json* a = activeLayer();
     if (!a) return;

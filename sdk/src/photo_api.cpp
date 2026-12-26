@@ -302,6 +302,91 @@ int qd_photo_transform_begin(qd_photo* doc) {
     if (!doc) return failed(kNoDocument);
     return guarded([&] { return answer(doc->doc.transformBegin()); }, 0);
 }
+int qd_photo_transform_begin_as(qd_photo* doc, int how) {
+    if (!doc) return failed(kNoDocument);
+    if (how < 0 || how > 2) return failed("no such way to move");
+    return guarded([&] { return answer(doc->doc.transformBegin(static_cast<Document::Moves>(how))); }, 0);
+}
+int qd_photo_transform_box(const qd_photo* doc, double box[4]) {
+    if (!doc || !box || !doc->doc.transforming()) return failed("no transform is open");
+    const Rect& r = doc->doc.transformBox();
+    box[0] = r.x; box[1] = r.y; box[2] = r.w; box[3] = r.h;
+    return 1;
+}
+int qd_photo_transform_bend(qd_photo* doc, const char* bend) {
+    if (!doc) return failed(kNoDocument);
+    return guarded([&] { return answer(doc->doc.transformBend(bendFromJson(parsed(bend)))); }, 0);
+}
+int qd_photo_bend_at(const char* bend, int back, const double* from, int count, double* to) {
+    if (!from || !to || count < 0) return failed("no places");
+    return guarded([&] {
+        const Bend b = bendFromJson(parsed(bend));
+        if (!(b.w > 0) || !(b.h > 0)) return failed("the box is empty");
+        for (int i = 0; i < count; ++i) {
+            const Spot p{from[i * 2], from[i * 2 + 1]}, q = back ? b.back(p) : b(p);
+            to[i * 2] = q.x;
+            to[i * 2 + 1] = q.y;
+        }
+        return 1;
+    }, 0);
+}
+const char* qd_photo_bend_mesh(const char* bend, const char* how) {
+    return guarded([&]() -> const char* {
+        Bend b = bendFromJson(parsed(bend));
+        const Json h = parsed(how);
+        const auto had = [&](std::string_view style) {  // a style becomes points of its own when it is taken by hand
+            const Bend was = b;
+            b.warp = {};
+            b.mesh = flatMesh(b.across, b.down);
+            if (style == "none" || !(was.w > 0)) return;
+            Bend only = was;
+            only.corners = Bend{}.corners;
+            only.at = {};
+            // Points of the curves so that they pass where the style goes at every third of a part.
+            const size_t cols = static_cast<size_t>(b.cols()) * 3 + 1, rows = static_cast<size_t>(b.rows()) * 3 + 1;
+            for (Spot& p : b.mesh) { const Spot q = only({was.x + p.x * was.w, was.y + p.y * was.h}); p = {(q.x - was.x) / was.w, (q.y - was.y) / was.h}; }
+            const auto pull = [&](size_t a, size_t step) {
+                const Spot p0 = b.mesh[a], f = b.mesh[a + step], g = b.mesh[a + 2 * step], p3 = b.mesh[a + 3 * step];
+                b.mesh[a + step] = {(-5 * p0.x + 18 * f.x - 9 * g.x + 2 * p3.x) / 6, (-5 * p0.y + 18 * f.y - 9 * g.y + 2 * p3.y) / 6};
+                b.mesh[a + 2 * step] = {(2 * p0.x - 9 * f.x + 18 * g.x - 5 * p3.x) / 6, (2 * p0.y - 9 * f.y + 18 * g.y - 5 * p3.y) / 6};
+            };
+            for (size_t r = 0; r < rows; ++r) for (size_t c = 0; c + 3 < cols; c += 3) pull(r * cols + c, 1);
+            for (size_t c = 0; c < cols; ++c) for (size_t r = 0; r + 3 < rows; r += 3) pull(r * cols + c, cols);
+        };
+        if (b.mesh.empty() || b.warp.style != "none") had(b.warp.style);
+        if (h.contains("split")) {
+            const std::string way = h.at("split").asString();
+            if (way != "level") splitMesh(b, true, h.at("x").asNumber());
+            if (way != "upright") splitMesh(b, false, h.at("y").asNumber());
+        } else if (h.contains("join")) joinMesh(b, h.at("join").asString() != "level", static_cast<size_t>(std::clamp(h.at("which").asNumber(), 0.0, 1000.0)));
+        else if (h.at("parts").isArray() && h.at("parts").asArray().size() == 2) {
+            const Json::Array n = h.at("parts").asArray();
+            for (const bool upright : {true, false}) {
+                auto& splits = upright ? b.across : b.down;
+                while (!splits.empty()) joinMesh(b, upright, splits.size() - 1);
+                const int parts = static_cast<int>(std::clamp(n[upright ? 0 : 1].asNumber(1), 1.0, double(kMeshParts)));
+                for (int i = 1; i < parts; ++i) splitMesh(b, upright, static_cast<double>(i) / parts);
+            }
+        }
+        return keep(bendToJson(b).dump(0));
+    }, "");
+}
+const char* qd_photo_net(const qd_photo* doc) {
+    if (!doc || !doc->doc.net()) return "";
+    return guarded([&]() -> const char* {
+        const Net& n = *doc->doc.net();
+        Json j = Json::object(), to = Json::array(), cells = Json::array(), from = Json::array();
+        for (const double v : {n.x, n.y, n.across, n.down}) from.push(Json(v));
+        j["from"] = std::move(from);
+        j["cols"] = Json(n.cols);
+        j["rows"] = Json(n.rows);
+        for (const Spot& p : n.to) { to.push(Json(p.x)); to.push(Json(p.y)); }
+        for (int y = 0; y < n.rows; ++y) for (int x = 0; x < n.cols; ++x) cells.push(Json(n.there(x, y) ? 1 : 0));
+        j["to"] = std::move(to);
+        j["cells"] = std::move(cells);
+        return keep(j.dump(0));
+    }, "");
+}
 int qd_photo_transform_to(qd_photo* doc, double a, double b, double c, double d, double e, double f) {
     if (!doc) return failed(kNoDocument);
     if (!finite({a, b, c, d, e, f})) return failed("not a matrix");

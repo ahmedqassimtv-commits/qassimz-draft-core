@@ -86,6 +86,7 @@ Result<Raster> Document::smartDone(const Raster& from, const Smart& s, size_t co
             if (static_cast<int>(i) == must) return r.error();
             continue;
         }
+        if (one.m_net) m_net = one.m_net;
         const Layer& made = *one.find(id);
         Raster after(4);
         if (made.x == 0 && made.y == 0) after = *made.pixels;
@@ -117,7 +118,15 @@ Result<Raster> Document::smartDone(const Raster& from, const Smart& s, size_t co
 Result<void> Document::repaintSmart(Layer& l, bool filters, int must) {
     const Smart& s = *l.smart;
     const Affine& m = l.at;
-    if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
+    if (!s.bends.empty()) {
+        const Rect in = s.look->inked();
+        const Net net = netOf(in.empty() ? Rect{0, 0, 1, 1} : in, [&](Spot p) {
+            for (const Smart::Bent& b : s.bends) p = b.by({b.before.a * p.x + b.before.c * p.y + b.before.e, b.before.b * p.x + b.before.d * p.y + b.before.f});
+            return Spot{m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f};
+        });
+        l.pixels = std::make_shared<const Raster>(throughNet(*s.look, 0, 0, net, round({0, 0, 1, 1})));
+        l.x = l.y = 0;
+    } else if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
         l.pixels = s.look;
         l.x = static_cast<int>(m.e);
         l.y = static_cast<int>(m.f);
@@ -232,6 +241,7 @@ Result<void> Document::smartToLayers() {
     Layer& l = *findNow(a->id);
     std::vector<Layer> list = l.smart->inside->layers;
     numbered(list, m_nextId);
+    for (const Smart::Bent& b : l.smart->bends) { transformAll(list, b.before); for (Layer& k : list) bendLayer(k, b.by); }
     transformAll(list, l.at);
     allLayers(list, [&](Layer& k) { for (auto* m : {&k.mask, &k.outline}) if (*m && !(*m)->linked && l.at.onlyMoves()) { (*m)->x += static_cast<int>(l.at.e); (*m)->y += static_cast<int>(l.at.f); } });
     Layer g;

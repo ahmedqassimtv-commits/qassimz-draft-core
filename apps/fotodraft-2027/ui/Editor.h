@@ -277,6 +277,22 @@ private:
     struct Drop { int group = -1, index = -1; bool before = false; };
     struct Box {  // free transform
         double w = 0, h = 0, cx = 0, cy = 0, sx = 1, sy = 1, turn = 0, ox = 0, oy = 0;
+        double kx = 0, ky = 0;                                                    // slanted, in radians
+        std::array<std::array<double, 2>, 4> corner{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};  // of the box from 0 to 1, pulled one by one
+        double rx = 0.5, ry = 0.5;                                                // what it turns about
+        bool pivoted = false;
+        int how = 0;                                                              // what is moved (qd_photo_transform_begin_as)
+        std::string mode = "free";                                                // free | scale | rotate | skew | distort | perspective | warp
+        std::string style = "none";                                               // of a warp; with "none" its mesh, when it has one
+        double bend_ = 0, across_ = 0, down_ = 0;
+        bool upright = false;
+        std::vector<double> across, down, mesh;                                   // where it is split, and its points
+        std::array<double, 6> matrix() const;
+        qd::Json bend(bool mesh_) const;
+        std::vector<std::array<double, 2>> at(const std::vector<std::array<double, 2>>& in, bool through) const;
+        std::array<double, 2> back(double x, double y, bool through) const;
+        std::array<double, 2> along(double dx, double dy) const;
+        bool bent(bool through) const;
     };
 
     // ---- drawing helpers (Frame.cpp)
@@ -512,7 +528,67 @@ private:
     void viewDrag(const Mouse& m);
     void viewUp(const Mouse& m);
     void finishTool(bool keep);  // closes a crop, transform or text being made
-    void beginTransform();
+    // ---- the transform box (Transform.cpp)
+    void beginTransform(const std::string& mode = "free", int how = 0);
+    void endTransform(bool keep);
+    bool boxDown(const Mouse& m, double x, double y);
+    void boxDrag(const Mouse& m, double x, double y);
+    bool boxKey(int vk);
+    void boxMenu(float x, float y);
+    void turnBox(double degrees, bool across, bool down);
+    void drawBox();
+    void drawBoxFrame();
+    std::vector<std::array<double, 2>> warpPoints() const;
+    void warpMesh(const qd::Json& how);
+    void warpStyle(const std::string& style);
+    bool warpHolds(std::size_t n) const;
+    int warpAt(float x, float y) const;  // 100 on: a point; 50, 51: how much a style bends; 60: the picture; 9: beside it
+    std::vector<std::size_t> m_boxPoints;  // of the mesh, that are chosen
+    std::string m_split;                   // upright | level | both: the next press splits the mesh there
+    bool m_pivot = false;                  // the place it turns about is shown
+    bool m_boxLinked = true;               // width and height go together
+    // ---- pins and planes on the picture (Puppet.cpp)
+    struct Warping {
+        struct Pin { std::array<double, 2> from{}, to{}; bool fixed = false; double turn = 0; int depth = 0; };
+        struct Plane { std::array<std::array<double, 2>, 4> from{}, to{}; };
+        struct Side { std::size_t plane = 0, side = 0; bool level = false; };
+        bool planes = false, dirty = false, hidden = false;
+        std::string mode = "normal";
+        int density = 1;
+        double expansion = 2;
+        bool mesh = true;
+        std::vector<Pin> pins, before;
+        std::vector<std::size_t> chosen;
+        qd::Json net;                       // as it lies now (qd_photo_net)
+        bool laid = false, wasLaid = false;  // the planes are laid down, and it is now they that are pulled
+        std::vector<Plane> plane, planesBefore;
+        std::vector<Side> straight;         // sides that stay level or upright
+        std::pair<std::size_t, std::size_t> taken{99, 0};  // a plane, and its corner or side
+        std::size_t at = 0;
+        qd::Json args() const;
+    };
+    void openWarping(bool planes);
+    bool warpingRuns() const;
+    void warpingBeat();
+    void closeWarping(bool keep);
+    int pinAt(float x, float y) const;
+    bool throughNet(double x, double y, std::array<double, 2>& was) const;
+    double turnAt(const Warping::Pin& p) const;
+    bool warpingDown(const Mouse& m, double x, double y);
+    void warpingDrag(const Mouse& m, double x, double y);
+    void warpingDo(const std::string& what);
+    void pinMenu(float x, float y, int pin);
+    void moveCorner(std::array<double, 2> from, std::array<double, 2> to, bool laid);
+    bool planeDown(const Mouse& m, double x, double y);
+    void planeDrag(const Mouse& m, double x, double y);
+    void planeUp(int took);
+    void straightSides();
+    void straightenPlanes(bool level, bool upright);
+    void layPlanes(bool laid);
+    bool warpingKey(int vk, unsigned mods);
+    void drawWarping();
+    std::optional<Warping> m_warping;
+
     std::optional<Box> controlsBox() const;  // round the layer, while Show Transform Controls is on
     void resetTool(bool all);
     void fitCrop();                          // the crop's frame in the proportion that was chosen
@@ -879,7 +955,7 @@ private:
     bool m_edges = false, m_antsOn = true, m_grid = false, m_pixelGrid = true;
     int m_screen = 0;  // 0: a window, 1: the whole monitor, 2: the picture alone on it
     std::string m_workspace = "Essentials";
-    std::optional<std::array<double, 5>> m_turned;  // the last transform: scale x, y, degrees, how far x, y
+    std::optional<std::pair<std::string, qd::Json>> m_turned;  // the last transform, as the command that does it again
     std::optional<std::array<double, 2>> m_toggled;  // the step Toggle Last State went to, and which way it goes next
     std::array<int, 4> m_copied{};  // where what this program copied last came from
     std::vector<Group> m_groups;
