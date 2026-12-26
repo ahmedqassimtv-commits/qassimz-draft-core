@@ -8,6 +8,7 @@
 //          │               speed/reverse, effects chain, motion, opacity, blend
 //          └─ Audio tracks
 //                └─ Clips: media audio, volume (dB, animated), pan
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -71,6 +72,16 @@ struct Transition {
     // How much of it is over before the cut: nothing starts at the cut, half is centred on it, all of it ends there. Both
     // clips play on under it, past the cut, from what their files hold there. Only where two clips touch.
     Time before{};
+    // Its own settings, by the keys of its node; those not here are as the node comes.
+    Json settings;
+    // How far along it stands at its beginning and at its end, how gently it leaves the one and comes to the other
+    // (0 straight .. 100), and whether it runs the other way.
+    float from = 0, to = 1, easeOut = 0, easeIn = 0;
+    bool reverse = false;
+    double progressAt(double along) const;  // `along` 0..1 in time
+    uint64_t signature() const;             // of everything but the time
+    void lookToJson(Json& j) const;
+    void lookFromJson(const Json& j);
 };
 
 // Markers (Premiere): on the sequence, or on a clip (then `time` is in source media time, so they stay on
@@ -200,6 +211,12 @@ public:
     // Keyframes are counted from the clip's start. When the start moves over the material (a trim, a cut), they are
     // moved the other way, so each stays on the frame it was put on; those left outside come back with the material.
     void shiftKeyframes(Time by);
+    // Responsive Design: the seconds at its start and at its end that keep their time when the clip gets longer or shorter;
+    // only what lies between them is stretched.
+    double intro = 0, outro = 0;
+    void respond(Time from, Time to);
+    void moveKeyframes(const std::function<Time(Time)>& to);
+    void scaleKeyframes(double by, double later = 0);  // each as far into the clip, times `by`, and `later` seconds after that
 
     std::shared_ptr<Clip> clone() const; // deep copy with a new id (effects/generator via JSON)
     Json toJson() const;

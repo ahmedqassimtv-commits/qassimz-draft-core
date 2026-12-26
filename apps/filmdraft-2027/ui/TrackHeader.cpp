@@ -144,6 +144,36 @@ void Editor::paintMixRow(const Rect& row) {
 // ---------------------------------------------------------------- voice-over
 void Editor::startVoice(std::size_t track) {
     if (m_voice || track >= m_tracks.size() || m_tracks[track].locked || m_exporting || !m_project) return;
+    if (m_countIn) return m_countIn.reset(), m_host.invalidate();  // pressed again while it counts: not now
+    const int wait = std::atoi(prefString("Voice-over", "Count-in", "0").c_str());
+    if (wait <= 0) return beginVoice(track);
+    m_countIn = CountIn{m_tracks[track].id, std::chrono::steady_clock::now() + std::chrono::seconds(wait)};
+    lookAgain();
+}
+
+// The seconds before a recording starts, large over the picture.
+void Editor::paintCountIn(const Rect& over) {
+    if (!m_countIn) return;
+    const double left = std::chrono::duration<double>(m_countIn->begins - std::chrono::steady_clock::now()).count();
+    if (left <= 0) {
+        const qd_id id = m_countIn->track;
+        m_countIn.reset();
+        m_host.post([this, id] {
+            for (std::size_t i = 0; i < m_tracks.size(); ++i)
+                if (m_tracks[i].id == id) return beginVoice(i);
+        });
+        return;
+    }
+    const float r = 44;
+    const Rect disc{over.x + over.w / 2 - r, over.y + over.h / 2 - r, 2 * r, 2 * r};
+    m_c->fillRoundRect(disc, r, rgba(0x000000B0));
+    m_c->strokeRoundRect(disc, r, 3, T(C::renderRed));
+    text(std::to_string(int(std::ceil(left))), {disc.x, disc.y + 22, disc.w, 44}, 38, C::white, 700, 1);
+    lookAgain();
+}
+
+void Editor::beginVoice(std::size_t track) {
+    if (m_voice || track >= m_tracks.size() || m_tracks[track].locked || m_exporting || !m_project) return;
     // Beside the project once it is saved; until then with the program's own documents.
     fs::path dir = m_projectPath.empty() ? pathOf(m_host.documentsDir()) / "FilmDraft Pro" : pathOf(m_projectPath).parent_path();
     dir /= "Voice-overs";
@@ -151,9 +181,9 @@ void Editor::startVoice(std::size_t track) {
     fs::create_directories(dir, ec);
     fs::path file;
     for (int n = 1; n < 10000; ++n) {
-        char name[32];
-        std::snprintf(name, sizeof name, "Voice-over %02d.wav", n);
-        file = dir / name;
+        char number[16];
+        std::snprintf(number, sizeof number, " %02d.wav", n);
+        file = dir / pathOf(prefString("Voice-over", "Name", "Voice-over") + number);
         if (!fs::exists(file, ec)) break;
     }
     Voice v;

@@ -3417,6 +3417,103 @@ FTEST(filmdraft_a_split_edit_leads_with_the_sound) {
     }
 }
 
+// Sequence tools: a cut that cuts nothing is joined, empty time is closed, a copy is simplified and the first one stays.
+FTEST(filmdraft_a_sequence_is_tidied_and_simplified) {
+    const std::string shot = twoShots("qd-tidy.mp4", 320, 180);
+    Desk d("fd_hand_tidy");
+    if (!d.ready || shot.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    d.ed.importFilesForTests({shot});
+    FCHECK(qd_clip_remove(p, d.seq, d.b) == 1);
+    d.b = qd_clip_add_media(p, d.seq, d.v, shot.c_str(), 2, 0, 2);
+    FCHECK(d.b && qd_clip_split(p, d.seq, d.b, 3.0) != 0);
+    d.ed.refreshForTests();
+    FCHECK(d.ed.clipCountForTests() == 4);
+    d.ed.command("Join Through Edits");
+    FCHECK(d.ed.clipCountForTests() == 3 && is(d.at(d.b), 2, 2));
+    d.ed.command("Undo");
+    FCHECK(d.ed.clipCountForTests() == 4);
+    d.ed.command("Redo");
+    FCHECK(qd_clip_move(p, d.seq, d.c, 7.0, 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.command("Close Gap");
+    FCHECK(is(d.at(d.c), 4, 2));
+    FCHECK(qd_clip_set_enabled(p, d.seq, d.b, 0) == 1);
+    d.ed.refreshForTests();
+    const qd_id first = d.ed.sequenceForTests();
+    d.ed.command("Simplify Sequence…");
+    d.paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    d.paint();
+    for (const char* tick : {"sim:Disabled clips", "sim:Empty tracks"}) {
+        const auto [x, y] = d.spot(tick);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    }
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() != first && d.ed.clipCountForTests() == 2);
+    FCHECK(qd::Json::parse(qd_sequence_tracks_json(p, d.ed.sequenceForTests())).value().size() == 2);
+    d.ed.openSequenceForTests(first);
+    FCHECK(d.ed.clipCountForTests() == 3);
+}
+
+// A transition's own settings, its easing and its look are changed in Effect Controls, kept through a change of length.
+FTEST(filmdraft_a_transition_has_settings) {
+    Desk d("fd_hand_mix");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    FCHECK(qd_clip_set_transition_at(p, d.seq, d.b, 0, "transition.whip", 1, 0.5) == 1);
+    FCHECK(qd_transition_set(p, d.seq, d.b, 0, R"({"easeOut":30,"easeIn":60,"values":{"count":3}})") == 1);
+    FCHECK(qd_transition_set(p, d.seq, d.b, 0, R"({"values":{"nothing":3}})") == 0);
+    FCHECK(qd_clip_set_transition_at(p, d.seq, d.b, 0, "transition.whip", 0.8, 0.4) == 1);
+    const auto look = qd::Json::parse(qd_transition_json(p, d.seq, d.b, 0, nullptr)).value();
+    FCHECK(look.at("easeOut").asNumber() == 30 && look.at("easeIn").asNumber() == 60);
+    double count = 0;
+    for (const auto& one : look.at("params").asArray())
+        if (one.at("key").asString() == "count") count = one.at("value").asArray()[0].asNumber();
+    FCHECK(count == 3);
+    d.ed.refreshForTests();
+    d.ed.pickTransitionForTests(d.b, false);
+    d.ed.command("Effect Controls");
+    d.paint();
+    (void)d.spot("tr:length");
+    (void)d.spot("tr:from");
+    const auto [x, y] = d.spot("tr:reverse");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    FCHECK(qd::Json::parse(qd_transition_json(p, d.seq, d.b, 0, nullptr)).value().at("reverse").asBool());
+}
+
+// The Sequence Index lists the clips, finds them by name and by what they are, and picks them in the timeline.
+FTEST(filmdraft_the_sequence_index_finds_clips) {
+    Desk d("fd_hand_index");
+    if (!d.ready) return;
+    FCHECK(qd_clip_set_enabled(d.ed.projectForTests(), d.seq, d.b, 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.command("Sequence Index");
+    d.paint();
+    const auto row = [&](qd_id clip) { float x, y; return d.ed.controlPoint("idx:row:" + std::to_string(clip), &x, &y); };
+    FCHECK(row(d.a) && row(d.b) && row(d.c));
+    d.host.answers = {"kind:Disabled Clips"};
+    FCHECK(d.ed.pressControl("idx:filter"));
+    d.paint();
+    FCHECK(!row(d.a) && row(d.b) && !row(d.c));
+    const auto [x, y] = d.spot("idx:row:" + std::to_string(d.b));
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    FCHECK(std::fabs(d.ed.positionForTests() - 2) < 0.05);
+    FCHECK(d.ed.pressControl("idx:select"));
+    d.host.saveTo = d.host.dir + "/index.csv";
+    FCHECK(d.ed.pressControl("idx:csv"));
+    std::ifstream in(d.host.saveTo);
+    std::string all((std::istreambuf_iterator<char>(in)), {});
+    FCHECK(all.find("Clip Name") != std::string::npos && std::ranges::count(all, '\n') == 2);
+}
+
 // The monitors' "+": the card stays in sight while the picture under it goes on being painted. It was painted over by the
 // next step of the playhead, and what was left was a program that did not answer.
 FTEST(filmdraft_the_button_editor_stays_in_sight) {
@@ -3466,4 +3563,118 @@ FTEST(filmdraft_one_works_on_beside_a_render) {
     FCHECK(d.ed.pressControl("work:back"));
     d.paint();
     FCHECK(d.ed.pressControl("work:cancel"));
+}
+
+// A graphic by its layers: a shape over the words, chosen, turned off, sent below; a style kept and taken again.
+FTEST(filmdraft_a_graphic_has_layers_and_styles) {
+    Desk d("fd_hand_layers");
+    if (!d.ready) return;
+    d.ed.seekForTests(8);
+    d.ed.command("newlayer:Text");
+    const qd_id clip = d.ed.selectionForTests().empty() ? 0 : *d.ed.selectionForTests().begin();
+    FCHECK(clip != 0);
+    d.ed.command("newlayer:Ellipse");
+    const auto graph = [&] { return qd::Json::parse(qd_clip_generator_json(d.ed.projectForTests(), d.seq, clip)).value(); };
+    FCHECK(graph().at("nodes").size() == 2 && graph().at("connections").size() == 1);
+    d.ed.command("Essential Graphics");
+    d.paint();
+    (void)d.spot("gl:fill_type");
+    d.ed.command("more:arrange:Send to Back");
+    std::string top;
+    for (const auto& n : graph().at("nodes").asArray())
+        if (n.at("id").asU64(0) == graph().at("output").asU64(0)) top = n.at("type").asString();
+    FCHECK(top == "fx.generate.text");
+    d.ed.command("more:select:up");
+    d.paint();
+    d.host.answers = {"create"};
+    FCHECK(d.ed.pressControl("gl:style"));
+    d.paint();
+    FCHECK(d.ed.pressControl("et:ok"));
+    d.paint();
+    bool styled = false;
+    for (const auto& n : graph().at("nodes").asArray()) styled = styled || (n.at("params").at("style").isString() && !n.at("params").at("style").asString().empty());
+    FCHECK(styled);
+    d.ed.command("Audio Track Effect Editor");
+    d.paint();
+    d.host.answers = {"afx.hard_limiter"};
+    FCHECK(d.ed.pressControl("rack:0"));
+    d.paint();
+    (void)d.spot("rack:0:on");
+}
+
+// Another shape for a sequence, and the page's sizes and effects of an export.
+FTEST(filmdraft_a_sequence_is_reframed) {
+    const std::string shot = twoShots("qd-reframe.mp4", 320, 180);
+    Desk d("fd_hand_reframe");
+    if (!d.ready || shot.empty()) return;
+    d.ed.importFilesForTests({shot});
+    FCHECK(qd_clip_add_media(d.ed.projectForTests(), d.seq, d.v, shot.c_str(), 10, 0, 2) != 0);
+    d.ed.refreshForTests();
+    const qd_id first = d.ed.sequenceForTests();
+    d.ed.command("Auto Reframe Sequence…");
+    d.paint();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    d.paint();
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    d.paint();
+    const auto [w, h] = d.ed.sequenceSize();
+    FCHECK(d.ed.sequenceForTests() != first && std::fabs(double(w) / h - 9.0 / 16) < 0.01);
+}
+
+// What the panels' own menus turn on: columns, the picture area, a bin in a tab of its own, the two monitors together.
+FTEST(filmdraft_panels_have_their_own_options) {
+    const std::string shot = twoShots("qd-options.mp4", 320, 180);
+    Desk d("fd_hand_options");
+    if (!d.ready || shot.empty()) return;
+    d.ed.importFilesForTests({shot});
+    d.ed.command("opt:Preview Area");
+    d.ed.command("List");
+    d.ed.command("opt:metadata");
+    d.paint();
+    FCHECK(d.ed.pressControl("md:File path"));
+    d.paint();
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    d.paint();
+    (void)d.spot("prjsort:10");
+    const qd_id bin = qd_bin_add(d.ed.projectForTests(), "Interviews", 0);
+    d.ed.refreshForTests();
+    d.ed.openBinForTests(bin, "Open in new tab");
+    d.paint();
+    d.paint();
+    (void)d.spot("prj:search@bin:" + std::to_string(bin));
+    
+    for (const char* what : {"opt:Overlays", "opt:Time Ruler Numbers", "opt:Show Dropped Frame Indicator", "opt:channel:2", "opt:Show Transport Controls"}) {
+        d.ed.command(what);
+        d.paint();
+    }
+    d.ed.command("opt:Show Transport Controls");
+    d.ed.command("trk+caption");
+    d.ed.command("trk+submix");
+    d.paint();
+}
+
+// An effect kept as a preset keeps its settings and keyframes, and goes to another clip.
+FTEST(filmdraft_an_effect_is_kept_as_a_preset) {
+    Desk d("fd_hand_fxpreset");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id one = qd_clip_add_adjustment(p, d.seq, d.v, 20, 4, "One"), two = qd_clip_add_adjustment(p, d.seq, d.v, 30, 8, "Two");
+    const qd_id fx = qd_effect_add(p, d.seq, one, "fx.blur.focus");
+    const double v0 = 5, v1 = 50;
+    const std::string key = [&] {
+        const auto all = qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(one) + "\",\"time\":0}}").c_str(), "project.read"));
+        for (const auto& q : all.value().at("result").at("effects").asArray().at(0).at("params").asArray())
+            if (q.at("type").asString() == "float") return q.at("key").asString();
+        return std::string();
+    }();
+    FCHECK(qd_effect_set(p, d.seq, one, fx, key.c_str(), &v0, 1, 0) == 1 && qd_effect_set(p, d.seq, one, fx, key.c_str(), &v1, 1, 2) == 1);
+    const std::string look = qd_clip_look_json(p, d.seq, one, fx, 4);
+    FCHECK(!look.empty() && qd_clips_apply_look(p, d.seq, look.c_str(), &two, 1, 4 | 64) == 1);
+    const auto got = qd::Json::parse(qd_clip_look_json(p, d.seq, two, 0, 4)).value().at("effects");
+    FCHECK(got.size() == 1 && got.dump(0).find("\"" + key + "\"") != std::string::npos);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({one});
+    d.ed.command("opt:preset-all");
+    d.paint();
+    FCHECK(d.ed.dialogForTests() == "effect-preset");
 }

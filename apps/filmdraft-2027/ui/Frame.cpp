@@ -337,7 +337,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
     }
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
-    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T")};
+    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T"), row("Vertical Text", "newlayer:Vertical Text"), row("Rectangle", "newlayer:Rectangle", "Ctrl+Alt+R"), row("Ellipse", "newlayer:Ellipse", "Ctrl+Alt+E"), row("Polygon", "newlayer:Polygon"), row("Star", "newlayer:Star")};
     // Help: the Draft Space account (sign-in; the boards' Help menu has no row for it)
     if (index == int(m_menus.menuBar.size()) - 1) {
         draftui::MenuItem sep;
@@ -452,20 +452,22 @@ void Editor::paintHeader(float w) {
         x += tw + 20;
     }
     // Right: the whole screen, what is heard, notifications, export, search (36 apart), a divider, the workspaces and their menu.
-    const char* icons[] = {"fullscreen", "speaker", "bell", "export", "search"};
+    const char* icons[] = {"fullscreen", "speaker", "bell", "progress", "export", "search"};
     float ix = w - 30;
     for (const char* ic : icons) {
         const std::string id = std::string("hdr:") + ic;
         std::function<void()> act;
         const std::string_view what = ic;
         if (what == "bell" && !prefBool("General", "Show events indicator", true)) continue;
+        const bool busy = what == "progress" && (m_exporting || m_rendering || m_sandboxBusy);
+        if (what == "progress") act = [this] { m_mode = "edit"; command("Progress"); };
         if (what == "export") act = [this] { m_mode = "export"; };
         else if (what == "bell") act = [this] { m_mode = "edit"; command("Events"); };
         else if (what == "search" && m_project) act = [this] { m_mode = "edit"; command("Find…"); };
         else if (what == "speaker") act = [this] { m_quiet = !m_quiet; m_host.invalidate(); };
         else if (what == "fullscreen" && m_seq) act = [this] { command("Toggle Full Screen"); };
-        iconButton(id, what == "speaker" && m_quiet ? "speaker-off" : ic, {ix - 6, y0 + 6, 28, 28}, 16, !act ? C::textOff : what == "speaker" && m_quiet ? C::accent : C::text, act);
-        m_nextHits.back().tip = shownText(what == "bell" ? "Events" : what == "search" ? "Find…" : what == "export" ? "Export" : what == "speaker" ? m_quiet ? "Sound is off: click to hear again" : "Turn the sound off" : "Full Screen");
+        iconButton(id, what == "speaker" && m_quiet ? "speaker-off" : ic, {ix - 6, y0 + 6, 28, 28}, 16, !act ? C::textOff : busy || (what == "speaker" && m_quiet) ? C::accent : C::text, act);
+        m_nextHits.back().tip = shownText(what == "progress" ? "Progress" : what == "bell" ? "Events" : what == "search" ? "Find…" : what == "export" ? "Export" : what == "speaker" ? m_quiet ? "Sound is off: click to hear again" : "Turn the sound off" : "Full Screen");
         if (!act) m_nextHits.back().tipWhy = shownText(what == "fullscreen" ? "open a sequence first" : "open or make a project first");
         ix -= 36;
     }
@@ -475,11 +477,22 @@ void Editor::paintHeader(float w) {
         std::vector<MenuItem> items = barItems(7);
         for (auto& it : items)
             if (it.label == "Workspaces") {
+                MenuItem line, tabs = optionRow("Show Workspace Label");
+                line.separator = true;
+                tabs.enabled = !shows("Workspaces Bar");
+                if (!tabs.enabled) tabs.reason = "the workspaces stand side by side already";
+                it.items.insert(it.items.begin(), {tabs, MenuItem{}, line});
+                it.items[1].label = "Show Workspace Tabs", it.items[1].command = "Workspaces Bar", it.items[1].checked = shows("Workspaces Bar");
                 command(menu(it.items, wx - 120, y0 + 34));
                 return;
             }
     });
     wx -= 30;
+    if (!shows("Workspaces Bar") && option("Show Workspace Label")) {
+        const float tw = measure(m_workspaceName, 12);
+        text(m_workspaceName, {wx - tw, y0 + 13, tw + 2, 14}, 12, C::textStrong);
+        wx -= tw + 18;
+    }
     const char* spaces[] = {"Captions and Graphics", "Audio", "Color", "Editing"};
     if (shows("Workspaces Bar")) {  // the ground behind the one that is open, under all the names it passes on its way
         float end = wx;
@@ -686,6 +699,7 @@ std::string Editor::panelTitle(const std::string& id) const {
     if (id == "program")
         return m_seq ? shownText("Program: ") + m_seqName : shownText("Program: ") + shownText("(no sequences)");
     if (id == "project") return shownText("Project: ") + (m_projectName == "Untitled" ? shownText("Untitled") : m_projectName);
+    if (const qd_id bin = binPanel(id)) return shownText("Bin: ") + (binOf(bin) ? binOf(bin)->name : std::string());
     if (id == "timeline") return m_seq ? m_seqName : shownText("Timeline: ") + shownText("(no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
@@ -974,18 +988,41 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
     if (!m) return;
     std::vector<MenuItem> items = m->items;
     for (auto& it : items) {
-        if (it.label == "Thumbnails" || it.label == "List" || it.label == "Font Size") it.enabled = panel == "project";
+        if (it.label == "Thumbnails" || it.label == "List" || it.label == "Font Size") it.enabled = panel == "project" || binPanel(panel);
     }
     bind(items);
     for (auto& it : items) {
-        if (it.label == "Thumbnails") { it.enabled = panel == "project"; it.checked = panel == "project" && !m_listView; }
-        if (it.label == "List") { it.enabled = panel == "project"; it.checked = panel == "project" && m_listView; }
+        if (it.label == "Thumbnails") { it.enabled = panel == "project" || binPanel(panel); it.checked = it.enabled && !m_listView && !m_freeView; }
+        if (it.label == "List") { it.enabled = panel == "project" || binPanel(panel); it.checked = it.enabled && m_listView; }
         if (it.label == "Close Panel" || it.label == "Close Other Panels in Group" || it.label == "Maximize Panel") it.enabled = true;
         if (it.label == "Undock Panel") {
             it.enabled = true;
             if (floats(panel)) it.label = it.command = "Dock Panel";
         }
     }
+    if (panel == "project" || binPanel(panel))
+        for (MenuItem& it : projectPanelRows()) items.push_back(std::move(it));
+    if (panel == "effects") {
+        MenuItem line, take;
+        line.separator = true;
+        take.label = "Import Presets…";
+        take.command = "opt:preset-import";
+        items.push_back(line);
+        items.push_back(take);
+    }
+    if (panel == "effect_controls") {
+        MenuItem line, all, none, timed;
+        line.separator = true;
+        all.label = "Save All as Preset…", all.command = "opt:preset-all";
+        none.label = none.command = "Remove Attributes…";
+        all.enabled = none.enabled = m_selected.size() == 1;
+        if (!all.enabled) all.reason = none.reason = "select one clip first";
+        timed.label = "Show Timeline View", timed.command = "opt:ec-timeline";
+        timed.checked = prefBool("Effect Controls", "Show Timeline View", true);
+        for (const MenuItem& it : {line, all, none, line, timed}) items.push_back(it);
+    }
+    if (panel == "program" || panel == "source")
+        for (MenuItem& it : monitorRows(panel == "program")) items.push_back(std::move(it));
     if (panel == "lumetri_color") {
         MenuItem line, one;
         line.separator = true;

@@ -165,7 +165,7 @@ void Editor::addMarkerOf(const char* type, const char* colour) {
 
 // The commands of this file; false: not one of them.
 bool Editor::viewCommand(const std::string& cmd) {
-    if (moreCommand(cmd)) return true;
+    if (moreCommand(cmd) || optionCommand(cmd)) return true;
     const auto flip = [this](const char* what, bool now) {
         m_prefs[prefKey("Timeline view", what)] = !now;
         savePrefs();
@@ -211,6 +211,7 @@ bool Editor::viewCommand(const std::string& cmd) {
 
 // Whether one of them can be done now; no value: not one of them.
 std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
+    if (cmd.starts_with("opt:")) return true;
     if (const auto known = moreEnabled(cmd)) return known;
     const bool idle = !m_exporting;
     if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop" || cmd == "Comparison View" ||

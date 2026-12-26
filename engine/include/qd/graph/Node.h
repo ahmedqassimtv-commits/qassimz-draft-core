@@ -46,6 +46,7 @@ struct RenderContext {
     std::string mediaFileName;
     Time sequenceTime;
     Time mediaTime;
+    Time clipLength;                 // how long the clip it is drawn for lasts; 0 = not known
 };
 
 // A parameter: animatable float / vec2 / color, with UI metadata.
@@ -171,5 +172,9 @@ private:
 
 // Helper: create a node and load params from JSON.
 NodePtr nodeFromJson(const Json& j);
+// The masks of a clip's opacity: inside them the picture stays, outside it is clear. It is the last of a clip's effects,
+// and does nothing while it has no mask that is on.
+inline constexpr const char* kOpacityMask = "fx.opacity.mask";
+bool plays(const Node& fx);  // switched on, and with something to do
 
 } // namespace qd

@@ -43,12 +43,42 @@ public:
         addFloat("line_spacing", "Line Spacing", 1.25f, 0.5f, 4);
         addFloat("tracking", "Tracking", 0, -20, 200);
         addFloat("reveal", "Typewriter Reveal", 1, 0, 1);
+        addBool("italic", "Italic", false);
+        addBool("faux_bold", "Faux Bold", false);
+        addChoice("caps", "Capitals", {"As Typed", "All Caps", "Small Caps"}, 0);
+        addChoice("script", "Script", {"Normal", "Superscript", "Subscript"}, 0);
+        addBool("underline", "Underline", false);
+        addBool("strikethrough", "Strikethrough", false);
+        addFloat("baseline", "Baseline Shift", 0, -500, 500);
+        addBool("vertical", "Vertical Text", false);
+        addChoice("fill_type", "Fill Type", {"Solid", "Linear Gradient", "Radial Gradient"}, 0);
+        addColor("fill_2", "Second Fill Color", {0.94f, 0.64f, 0.29f, 1});
+        addFloat("fill_angle", "Gradient Angle", 90, -360, 360);
+        addChoice("stroke_position", "Stroke Position", {"Outer", "Center", "Inner"}, 0);
+        addFloat("stroke_2_width", "Second Stroke Width", 0, 0, 60);
+        addColor("stroke_2", "Second Stroke", {1, 1, 1, 1});
+        addFloat("background_opacity", "Background Opacity", 0, 0, 100);
+        addColor("background", "Background", {0, 0, 0, 1});
+        addFloat("background_size", "Background Size", 24, 0, 500);
+        addFloat("background_radius", "Background Radius", 0, 0, 500);
+        addBool("roll", "Roll", false);
+        addBool("roll_from_below", "Start Offscreen", true);
+        addBool("roll_past_top", "End Offscreen", true);
+        addFloat("roll_wait", "Preroll", 0, 0, 60);
+        addFloat("roll_rest", "Postroll", 0, 0, 60);
+        addFloat("roll_ease_in", "Ease In", 0, 0, 60);
+        addFloat("roll_ease_out", "Ease Out", 0, 0, 60);
+        addBool("mask", "Mask with Text", false);
+        addString("style", "Style", "");
     }
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         ImagePtr out = in[0] ? std::make_shared<Image>(*in[0]) : std::make_shared<Image>(ctx.outWidth(), ctx.outHeight());
+        const bool cuts = in[0] && getFloat("mask", ctx.time) > 0.5f;  // what lies below is seen through the letters
+        ImagePtr letters_ = cuts ? std::make_shared<Image>(out->width(), out->height()) : out;
         if (const auto drawn = letters(ctx, out->width(), out->height()))
-            ops::composite(*out, drawn->image, drawn->place, getFloat("opacity", ctx.time));
+            ops::composite(*letters_, drawn->image, drawn->place, getFloat("opacity", ctx.time));
+        if (cuts) seenThrough(*out, *letters_);
         return out;
     }
 
@@ -58,7 +88,7 @@ public:
         if (!block) return std::nullopt;
         const float s = getFloat("scale", ctx.time);
         const Vec2 half(float(block->width - 2 * block->pad) * 0.5f, float(block->height - 2 * block->pad) * 0.5f);
-        const Mat3 place = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", ctx.time))) * Mat3::scale({s, s});
+        const Mat3 place = Mat3::translate(standing(ctx, float(block->height - 2 * block->pad))) * Mat3::rotate(degToRad(getFloat("rotation", ctx.time))) * Mat3::scale({s, s});
         std::array<float, 4> box{1e30f, 1e30f, -1e30f, -1e30f};
         for (const Vec2 corner : {Vec2(-half.x, -half.y), Vec2(half.x, -half.y), Vec2(-half.x, half.y), half}) {
             const Vec2 at = place.apply(corner);
@@ -70,6 +100,7 @@ public:
     bool supportsGpu() const override { return true; }
 
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (in[0] && getFloat("mask", ctx.time) > 0.5f) return nullptr;
         gpu::TexturePtr out = in[0] ? dev.copy(*in[0]) : dev.create(ctx.outWidth(), ctx.outHeight());
         if (const auto drawn = letters(ctx, out->width(), out->height())) {
             const auto glyphs = dev.upload(drawn->image);
@@ -89,6 +120,32 @@ private:
         std::shared_ptr<const Raster> held;  // keeps `image`
     };
 
+    // Where the middle of the words is. Credits that roll go up through the frame over the whole clip, whatever its length.
+    Vec2 standing(const RenderContext& ctx, float height) const {
+        Vec2 at = pxv("position", ctx);
+        const double length = ctx.clipLength.toDouble();
+        if (getFloat("roll", ctx.time) < 0.5f || length <= 0) return at;
+        height *= getFloat("scale", ctx.time);
+        const float frame = float(ctx.outHeight()), rest = at.y;
+        const float from = getFloat("roll_from_below", ctx.time) > 0.5f ? frame + height / 2 : rest, to = getFloat("roll_past_top", ctx.time) > 0.5f ? -height / 2 : rest - std::max(0.0f, height - frame);
+        const double wait = getFloat("roll_wait", ctx.time), run = std::max(1e-3, length - wait - double(getFloat("roll_rest", ctx.time)));
+        const double t = std::clamp((ctx.time.toDouble() - wait) / run, 0.0, 1.0);
+        double a = std::clamp(getFloat("roll_ease_in", ctx.time) / run, 0.0, 1.0), b = std::clamp(getFloat("roll_ease_out", ctx.time) / run, 0.0, 1.0);
+        if (a + b > 1) a /= a + b, b = 1 - a;
+        // Even speed between a part that gathers it and a part that loses it.
+        const double top = 1 / (1 - a / 2 - b / 2);
+        const double k = t < a ? top * t * t / (2 * a) : t > 1 - b ? 1 - top * (1 - t) * (1 - t) / (2 * b) : top * (t - a / 2);
+        at.y = from + (to - from) * float(k);
+        return at;
+    }
+
+    static void seenThrough(Image& below, const Image& cut) {
+        float* d = below.data();
+        const float* c = cut.data();
+        for (size_t i = 0, n = size_t(below.width()) * size_t(below.height()); i < n; ++i, d += 4, c += 4)
+            for (int k = 0; k < 4; ++k) d[k] *= c[3];
+    }
+
     // The letters, and where they go. A block much bigger than the frame - rolling credits, or huge letters - is drawn only
     // where the frame shows it: all of it could be gigabytes, and more than a graphics card takes in one piece.
     std::optional<Placed> letters(const RenderContext& ctx, int frameW, int frameH) {
@@ -96,12 +153,12 @@ private:
         if (st.text.empty()) return std::nullopt;
         const Time t = ctx.time;
         const float s = getFloat("scale", t);
-        const Mat3 turn = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t)));
         const double most = std::max(4.0e6, 2.0 * frameW * frameH);
 
         std::string look = keyOf(st);
         auto block = measured(look, st);
         if (!block) return std::nullopt;
+        const Mat3 turn = Mat3::translate(standing(ctx, float(block->height - 2 * block->pad))) * Mat3::rotate(degToRad(getFloat("rotation", t)));
         std::optional<text::Part> part;
         float enlarge = 1.0f;  // letters drawn smaller than asked, and by how much
         if (double(block->width) * block->height > most) {
@@ -111,7 +168,7 @@ private:
             if (area > most) {  // a huge block shown tiny: smaller letters look the same
                 const float k = float(std::sqrt(most / area));
                 enlarge = 1.0f / k;
-                for (float* v : {&st.size, &st.strokeWidth, &st.shadowOffset.x, &st.shadowOffset.y, &st.shadowBlur, &st.maxWidth, &st.tracking}) *v *= k;
+                for (float* v : {&st.size, &st.strokeWidth, &st.shadowOffset.x, &st.shadowOffset.y, &st.shadowBlur, &st.maxWidth, &st.tracking, &st.baseline, &st.stroke2Width, &st.behindRoom, &st.behindRadius}) *v *= k;
                 look = keyOf(st);
                 block = measured(look, st);
                 if (!block) return std::nullopt;
@@ -182,6 +239,26 @@ private:
         st.lineSpacing = getFloat("line_spacing", t);
         st.tracking = px("tracking", ctx);
         st.reveal = getFloat("reveal", t);
+        const auto pick = [&](const char* key) { return std::clamp(int(std::lround(getFloat(key, t))), 0, 2); };
+        const auto on = [&](const char* key) { return getFloat(key, t) > 0.5f; };
+        st.italic = on("italic");
+        st.bolder = on("faux_bold");
+        st.caps = static_cast<text::TextStyle::Caps>(pick("caps"));
+        st.script = static_cast<text::TextStyle::Script>(pick("script"));
+        st.underline = on("underline");
+        st.strike = on("strikethrough");
+        st.baseline = px("baseline", ctx);
+        st.vertical = on("vertical");
+        st.paint = static_cast<text::TextStyle::Paint>(pick("fill_type"));
+        st.fill2 = getColor("fill_2", t);
+        st.paintAngle = getFloat("fill_angle", t);
+        st.strokeAt = static_cast<text::TextStyle::StrokeAt>(pick("stroke_position"));
+        st.stroke2Width = px("stroke_2_width", ctx);
+        st.stroke2 = getColor("stroke_2", t);
+        st.behind = getColor("background", t);
+        st.behind.a *= std::clamp(getFloat("background_opacity", t) / 100, 0.0f, 1.0f);
+        st.behindRoom = px("background_size", ctx);
+        st.behindRadius = px("background_radius", ctx);
 
         return st;
     }
@@ -190,7 +267,10 @@ private:
         const auto colour = [](const Color& c) { return std::format("{},{},{},{}", c.r, c.g, c.b, c.a); };
         return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{},{}|{}|{}{}|{}|{}|{}|{}", st.text, st.family, st.weight, st.size, colour(st.fill),
                            st.strokeWidth, colour(st.stroke), colour(st.shadow), st.shadowOffset.x, st.shadowOffset.y, st.shadowBlur,
-                           int(st.align), int(st.direction), st.maxWidth, st.lineSpacing, st.tracking, st.reveal);
+                           int(st.align), int(st.direction), st.maxWidth, st.lineSpacing, st.tracking, st.reveal) +
+               std::format("|{}{}{}{}{}{}{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", int(st.italic), int(st.bolder), int(st.caps), int(st.script), int(st.underline), int(st.strike), int(st.vertical),
+                           st.baseline, int(st.paint), st.paint == text::TextStyle::Paint::Solid ? "" : colour(st.fill2), st.paintAngle, int(st.strokeAt), st.stroke2Width, st.stroke2Width > 0 ? colour(st.stroke2) : "",
+                           st.behind.a > 0 ? colour(st.behind) : "", st.behindRoom, st.behindRadius);
     }
 
     Remembered<text::Block> m_block;

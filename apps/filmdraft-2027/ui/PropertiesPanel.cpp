@@ -489,6 +489,7 @@ void Editor::paintProperties(const Rect& all) {
         };
         y += 26;
     }
+    if (isVideo && ci.at("kind").asString() == "generator") y = paintLayers({b.x, b.y, b.w - bar, b.h}, y, clip);
     m_c->popClip();
     m_propLength = y - top + 8;
     clipHits(firstHit, body);

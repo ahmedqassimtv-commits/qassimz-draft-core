@@ -477,6 +477,7 @@ void Editor::rememberRecent(const std::string& path) {
 void Editor::refresh() {
     if (!m_project) return;
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
+    qd_set_native_size(m_project, prefString("Media", "Default media scaling", "Set to frame size") == "None");
     const Json info = parse(qd_project_info_json(m_project));
     m_sequences.clear();
     for (const Json& s : info.at("sequences").isArray() ? info.at("sequences").asArray() : Json::Array{}) {
@@ -786,8 +787,10 @@ void Editor::stopPlayback() {
 }
 
 void Editor::seek(double t) {
+    const double was = m_position;
     m_position = std::clamp(t, 0.0, std::max(m_duration, 0.0));
     if (m_pb) qd_playback_seek(m_pb, m_position);
+    gang(true, m_position - was);
     m_host.invalidate();
 }
 
@@ -1278,8 +1281,10 @@ void Editor::sourceOpened(bool wait) {
 }
 
 void Editor::sourceSeek(double t) {
+    const double was = m_src.position;
     m_src.position = std::clamp(t, 0.0, std::max(0.0, m_src.duration));
     if (m_src.pb) qd_playback_seek(m_src.pb, m_src.position);
+    gang(false, m_src.position - was);
     m_host.invalidate();
 }
 
@@ -1359,6 +1364,7 @@ void Editor::renderPreviews(double from, double to, bool redOnly) {
     m_rendering = true;
     m_renderProgress = 0.f;
     beginWork("Rendering", timelineName(), true);
+    m_work.frames = std::llround((to - from) * m_fps);
     if (m_renderThread.joinable()) m_renderThread.join();
     m_renderThread = std::thread([this, from, to, redOnly] {
         struct Ctx { Editor* e; };
@@ -1538,11 +1544,12 @@ void Editor::exportMedia() {
 namespace {
 // Window menu rows -> panel ids of the engine's workspace.
 const std::map<std::string, std::string, std::less<>> kPanelOf{
+    {"Audio Clip Effect Editor", "audio_clip_effect_editor"}, {"Audio Track Effect Editor", "audio_track_effect_editor"},
     {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"},
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
     {"Draft Color", "lumetri_color"}, {"Color Controls", "color_controls"}, {"Clip Grid", "clip_grid"}, {"Draft Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
-    {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Project", "project"},
+    {"Sequence Index", "sequence_index"}, {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Project", "project"},
     {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
     {"Timelines", "timeline"}, {"Tools", "tools"}};
 }  // namespace
@@ -1556,18 +1563,10 @@ namespace {
 // filmdraft2027_every_disabled_command_says_why enforces.
 const std::map<std::string, std::string, std::less<>>& notPossible() {
     static const std::map<std::string, std::string, std::less<>> t{
-        {"Audio Clip Effect Editor", "a sound effect opens in Effect Controls; an editor of its own is not built yet"},
-        {"Audio Track Effect Editor", "effects on a whole audio track are not built yet"},
         {"Capture", "capturing from a device is not in the engine yet"},
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
-        {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
         {"Find Faces", "face detection is not in the engine yet"},
-        {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
-        {"Install Graphics Template…", "graphics templates are not in the engine yet"},
-        {"Upgrade Caption to Graphic", "graphics templates are not in the engine yet"},
-        {"Export As Graphics Template…", "graphics templates are not in the engine yet"},
-        {"Replace Fonts in Projects…", "the engine lists fonts but cannot replace them yet"},
     };
     return t;
 }
@@ -1609,7 +1608,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame")
         return "select one clip and open its media in the Source Monitor first";
     if (cmd == "From Bin") return "select one Project item first";
-    if (cmd == "layer:text" || cmd == "layer:caption") return "open a sequence first";
+    if (cmd == "layer:text" || cmd == "layer:caption" || cmd.starts_with("newlayer:")) return "open a sequence first";
     if (cmd == "Ripple Delete") return "select a clip, or click an empty stretch of a track to select the gap";
     if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return "select a clip first";
@@ -1658,7 +1657,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (!p) return false;
     if (cmd == "Save" || cmd == "Save As…" || cmd == "Save a Copy…" || cmd == "Import…" || cmd == "Close Project") return idle;
     if (cmd == "Revert") return idle && !m_projectPath.empty() && m_dirty;
-    if (cmd == "layer:text" || cmd == "layer:caption") return m_seq != 0;
+    if (cmd == "layer:text" || cmd == "layer:caption" || cmd.starts_with("newlayer:")) return m_seq != 0;
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts" || cmd == "Command Palette…") return true;
     if (cmd == "account:sign-in" || cmd == "account:sign-out") return true;
     if (cmd == "Trim Edit" || cmd == "Multi-Camera View" || cmd == "Safe Margins") return m_seq != 0;
@@ -1673,7 +1672,7 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
-    if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
+    if (cmd == "Enable" || cmd == "Duplicate") return idle && (!m_selected.empty() || (cmd == "Duplicate" && m_pickedSequence && projectChosen()));
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
     if (cmd == "Copy") return idle && !m_selected.empty();
@@ -1731,6 +1730,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Global FX Mute") return m_effectsMuted;
     if (cmd == "Comparison View" || cmd == "compare") return m_compare.on;
     if (cmd.starts_with("more:")) return moreChecked(cmd);
+    if (cmd.starts_with("opt:")) return option(cmd.substr(4));
     if (cmd == "Loop") return shows("Loop", false);
     if (cmd == "Multi-Camera Record On/Off") return m_multicam.record;
     if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
@@ -1814,6 +1814,7 @@ void Editor::command(const std::string& cmd) {
         updateGate();
         return;
     }
+    if (cmd.starts_with("newlayer:")) return addLayer(cmd.substr(9));
     if (cmd == "layer:text" || cmd == "layer:caption") {
         // A new text layer opens in the Title tool straight away (board TitleEdit): the tool is where its words,
         // its box and its handles are. A caption has no such board, so it asks for its words in place.
@@ -2063,7 +2064,7 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Make Subsequence") { makeSubsequence(); return; }
     if (cmd == "Add Tracks…") { askAddTracks(); return; }
-    if (cmd == "Duplicate") { duplicateSelected(); return; }
+    if (cmd == "Duplicate" && !(m_pickedSequence && projectChosen())) { duplicateSelected(); return; }
     if (cmd == "Delete Render Files In to Out") { deleteRenderFilesInToOut(); return; }
     if (cmd == "Render In to Out") { renderPreviews(m_in, m_out); return; }
     if (cmd == "Render Selection") {
@@ -2374,6 +2375,11 @@ bool Editor::key(int vk, unsigned mods) {
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
     if (m_fullScreen && vk == KeyEscape) { command("Toggle Full Screen"); return true; }
     if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
+    if (!m_drawPath.empty() && (vk == KeyEscape || vk == KeyEnter)) {
+        vk == KeyEnter ? finishPath() : m_drawPath.clear();
+        m_host.invalidate();
+        return true;
+    }
     if (colourKey(vk)) return true;
     // every other key is the keyboard shortcuts table (Shortcuts.cpp)
     return shortcutKey(vk, mods);

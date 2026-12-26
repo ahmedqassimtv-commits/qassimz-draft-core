@@ -124,6 +124,7 @@ public:
         // extension does not mean what a user means by it: .m4v is raw MPEG-4 video to FFmpeg, an Apple .m4v is
         // the ipod muxer.
         const char* container = s.container.empty() ? nullptr : s.container.c_str();
+        m_metadata = s.metadata;
         if (int e = avformat_alloc_output_context2(&m_fmt, nullptr, container, path.c_str()); e < 0 || !m_fmt)
             return makeError("output format: " + ffErr(e));
         m_pkt = av_packet_alloc();
@@ -153,6 +154,7 @@ public:
                 avcodec_free_context(&ctx);
                 continue;
             }
+            if (s.level > 0 && (ctx->codec_id == AV_CODEC_ID_H264 || ctx->codec_id == AV_CODEC_ID_HEVC)) ctx->level = ctx->codec_id == AV_CODEC_ID_HEVC ? s.level * 3 : s.level;
             ctx->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
             ctx->color_primaries = avPrimaries(s.primaries);
             ctx->color_trc = avTransfer(s.transfer);
@@ -287,6 +289,7 @@ public:
             if (int e = avio_open(&m_fmt->pb, path.c_str(), AVIO_FLAG_WRITE); e < 0)
                 return makeError("cannot write '" + path + "': " + ffErr(e));
         }
+        for (const auto& [key, value] : m_metadata) av_dict_set(&m_fmt->metadata, key.c_str(), value.c_str(), 0);
         if (int e = avformat_write_header(m_fmt, nullptr); e < 0) return makeError("write header: " + ffErr(e));
         m_headerWritten = true;
         return {};
@@ -477,6 +480,7 @@ private:
     std::string m_encoderName;
     bool m_encoderHw = false;
     AVFormatContext* m_fmt = nullptr;
+    std::map<std::string, std::string> m_metadata;
     AVCodecContext *m_venc = nullptr, *m_aenc = nullptr;
     AVStream *m_vst = nullptr, *m_ast = nullptr;
     AVFrame *m_vframe = nullptr, *m_aframe = nullptr;

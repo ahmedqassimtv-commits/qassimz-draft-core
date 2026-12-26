@@ -223,6 +223,9 @@ QD_API const char* qd_mixer_json(qd_project* p, qd_id seq, double time);
 /* ---- clips (every call is undoable) */
 QD_API qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path,
                                double start, double source_in, double duration /* <=0: whole file */);
+/* What a generator clip is made of, as qd_clip_add_generator takes it, and another in its place (one undo step). */
+QD_API const char* qd_clip_generator_json(qd_project* p, qd_id seq, qd_id clip);
+QD_API int qd_clip_set_generator(qd_project* p, qd_id seq, qd_id clip, const char* graph_json);
 QD_API qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* graph_json,
                                    double start, double duration, const char* name);
 /* A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed. duration
@@ -331,6 +334,12 @@ QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const ch
  * there: 0 starts at the cut, half the duration is centred on it, all of it ends at it. Both clips play on under it.
  * Sound clips take the "atrans." types. An empty type takes it off. */
 QD_API int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type, double duration, double before);
+/* What it looks like. {"type", "from", "to", "easeOut", "easeIn", "reverse", "params": [{"key", "label", "type", "min",
+ * "max", "unit", "coded", "choices", "value"}]}; "" when there is none. seq = 0: the type given as `type` at rest. */
+QD_API const char* qd_transition_json(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type);
+/* Changes what the object names and leaves the rest: {"from": 0..1, "to": 0..1, "easeOut": 0..100, "easeIn": 0..100,
+ * "reverse": bool, "values": {key: number | [x, y] | [r, g, b, a]}}. One undo step. */
+QD_API int qd_transition_set(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* changes_json);
 
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
@@ -541,6 +550,15 @@ QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
 QD_API void qd_set_linked_selection(qd_project* p, int on);
 /* Ripple Sequence Markers (off by default): an edit that moves what comes after it moves the sequence markers too. */
 QD_API void qd_set_ripple_markers(qd_project* p, int on);
+/* Pictures put on the timeline from now on: fitted to the frame (0), or in their own size (1). */
+/* Responsive Design: the seconds at a graphic's start and end that keep their time when its length changes; the keyframes
+ * between them are stretched. clip.get gives them as "intro" and "outro". */
+QD_API int qd_clip_set_responsive(qd_project* p, qd_id seq, qd_id clip, double intro, double outro);
+/* The layers of a Photoshop file that have pixels, each written to `dir` as a PNG of the document's size (what is outside a
+ * layer is clear): {"width","height","layers":[{"name","file","opacity" 0..1,"blend","visible"}]}, the lowest first.
+ * "" on error. */
+QD_API const char* qd_psd_layers(const char* path, const char* dir);
+QD_API void qd_set_native_size(qd_project* p, int on);
 /* A file placed like Premiere: video on video_track, audio on audio_track (either may be 0), linked.
  * duration <= 0: the whole file from source_in. Writes the new clip ids to out_ids; returns how many, or -1. */
 QD_API int qd_clip_add_media_linked(qd_project* p, qd_id seq, qd_id video_track, qd_id audio_track, const char* path,
@@ -580,8 +598,14 @@ QD_API qd_id qd_marker_add(qd_project* p, qd_id seq, qd_id clip, const char* mar
 QD_API int qd_marker_update(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* "id" picks the marker */
 QD_API int qd_marker_remove(qd_project* p, qd_id seq, qd_id clip, qd_id marker);
 QD_API const char* qd_markers_json(qd_project* p, qd_id seq, qd_id clip); /* array, time order */
-/* Paste / Remove Attributes. what: 1 motion, 2 opacity, 4 effects, 8 time remap, 16 volume, 32 audio effects. */
+/* Paste / Remove Attributes. what: 1 motion, 2 opacity, 4 effects, 8 time remap, 16 volume, 32 audio effects; with
+ * 64 the pasted keyframes are spread over each clip as they were over the first. */
 QD_API int qd_clips_paste_attributes(qd_project* p, qd_id seq, qd_id from_clip, const qd_id* to_clips, int count, unsigned what);
+/* An effect preset: what a clip carries, written down, and given to other clips later. effect: that one alone with its
+ * settings and keyframes (of the picture or the sound), 0 = everything `what` names. what as above, and 128: the
+ * keyframes keep their distance from the clip's end. qd_clip_look_json returns "" on error. */
+QD_API const char* qd_clip_look_json(qd_project* p, qd_id seq, qd_id clip, qd_id effect, unsigned what);
+QD_API int qd_clips_apply_look(qd_project* p, qd_id seq, const char* look_json, const qd_id* to_clips, int count, unsigned what);
 QD_API int qd_clips_remove_attributes(qd_project* p, qd_id seq, const qd_id* clips, int count, unsigned what);
 /* Replace With Clip (same place, length and effects; another source from source_in). */
 QD_API int qd_clip_replace_source(qd_project* p, qd_id seq, qd_id clip, const char* path, double source_in);
@@ -823,6 +847,7 @@ typedef struct qd_export_options {
     int audio_channels;  /* 1 or 2; 0 = the sequence's */
     int use_previews;    /* 1 = take the rendered previews where there are any */
     int no_audio;        /* 1 = a video file with its picture and no sound */
+    const char* extras;  /* JSON: what is put on for this file alone (engine/include/qd/media/ExportQueue.h lists it) */
 } qd_export_options;
 
 /* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format
@@ -952,6 +977,8 @@ QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const cha
 QD_API int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested_sequence, double at, qd_id video_track, qd_id audio_track, int insert,
                         qd_id* out_ids, int max_ids);
 /* One undo step each. A project keeps one sequence, and one that lies in another is not removed: 0 with the reason. */
+/* A copy of the sequence, with all it holds, under `name` (null: its own name and "Copy"). One step to undo. */
+QD_API qd_id qd_sequence_duplicate(qd_project* p, qd_id seq, const char* name);
 QD_API int qd_sequence_rename(qd_project* p, qd_id seq, const char* name);
 QD_API int qd_sequence_remove(qd_project* p, qd_id seq);
 /* Place another sequence of the same project as one clip. Refuses a sequence that would contain itself. */

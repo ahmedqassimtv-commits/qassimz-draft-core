@@ -28,7 +28,11 @@ struct SeqPreset {
     int w, h, fpsNum, fpsDen;
 };
 const SeqPreset kPresets[] = {{"Documentary · 4K 25p", 3840, 2160, 25, 1},  {"Social · 9:16 1080p", 1080, 1920, 25, 1},
-                              {"Social · 1:1 1080p", 1080, 1080, 25, 1},    {"Broadcast · HD 25i", 1920, 1080, 25, 1},
+                              {"Social · 1:1 1080p", 1080, 1080, 25, 1},    {"Social · 4:5 1080p", 1080, 1350, 25, 1},
+                              {"HD · 1080p 25", 1920, 1080, 25, 1},         {"HD · 1080p 29.97", 1920, 1080, 30000, 1001},
+                              {"HD · 1080p 50", 1920, 1080, 50, 1},         {"HD · 720p 50", 1280, 720, 50, 1},
+                              {"UHD · 2160p 23.976", 3840, 2160, 24000, 1001}, {"UHD · 2160p 50", 3840, 2160, 50, 1},
+                              {"Broadcast · HD 25i", 1920, 1080, 25, 1},
                               {"Cinema · DCI 4K 24p", 4096, 2160, 24, 1},   {"Custom", 1920, 1080, 25, 1}};
 struct Rate {
     const char* label;
@@ -306,7 +310,9 @@ void Editor::openDialog(const std::string& kind) {
         d.choice["fields"] = 0;
         d.choice["colour"] = 0;
         d.choice["rate-display"] = 0;
-        d.choice["sample"] = 0;
+        d.choice["sample"] = 1;
+        d.text["vtracks"] = d.text["atracks"] = "3";
+        d.text["submixes"] = "0";
         d.choice["preview"] = 0;
         const int n = m_project ? 1 + int(Json::parse(qd_project_info_json(m_project)).value().at("sequences").size()) : 1;
         d.text["name"] = std::string("Sequence ") + (n < 10 ? "0" : "") + std::to_string(n);
@@ -398,6 +404,12 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "title-edit") paintTitleEdit(card);
     else if (isClipDialog(m_dialog->kind))
         paintClipDialog(card);
+    else if (m_dialog->kind == "simplify") paintSimplify(card);
+    else if (m_dialog->kind == "preset-manager") paintPresetManager(card);
+    else if (m_dialog->kind == "font-list") paintFontList(card);
+    else if (isJobDialog(m_dialog->kind)) paintJobDialog(card);
+    else if (m_dialog->kind == "effect-preset") paintEffectPresetDialog(card);
+    else if (isOptionDialog(m_dialog->kind)) paintOptionDialog(card);
     else if (m_dialog->kind == "work") paintWork(card);
     else if (m_dialog->kind == "colour") paintColourPicker(card);
     else if (m_dialog->kind == "add-tracks") {
@@ -535,6 +547,15 @@ void Editor::paintWork(const Rect& card) {
     m_c->fillRoundRect(bar, 3, T(C::sliderTrack));
     if (done > 0) m_c->fillRoundRect({bar.x, bar.y, std::max(6.f, bar.w * done), bar.h}, 3, T(C::accent));
     text(std::to_string(int(done * 100)) + " %", {bar.x, bar.bottom() + 10, 80, 14}, 12, C::text);
+    {
+        const auto clock = [](double s) {
+            char c[32];
+            std::snprintf(c, sizeof c, "%d:%02d", int(s) / 60, int(s) % 60);
+            return std::string(c);
+        };
+        if (m_work.frames > 0) text(shownText("Frame") + " " + std::to_string(std::min(m_work.frames, 1 + (long long)(double(done) * double(m_work.frames)))) + " " + shownText("of") + " " + std::to_string(m_work.frames), {bar.x, bar.bottom() + 30, 220, 14}, 12, C::textMuted);
+        text(shownText("Elapsed") + "  " + clock(std::chrono::duration<double>(std::chrono::steady_clock::now() - m_work.since).count()), {bar.right() - 220, bar.bottom() + 30, 220, 14}, 12, C::textMuted, 400, 2);
+    }
     // The time left once there is enough behind it to say something true.
     const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_work.since).count();
     std::string left;
@@ -756,7 +777,22 @@ void Editor::acceptNewSequence() {
     m_dialog.reset();
     m_editId.clear();
     if (!m_project && !newProject()) return;
+    const qd_id had = m_seq;
     createSequence(dd.text.at("name").empty() ? "Sequence" : dd.text.at("name"), w, h, r.num, r.den);
+    if (m_seq == had) return;
+    constexpr int kRate[] = {44100, 48000, 96000};
+    if (const int rate = kRate[std::clamp(dd.choice.at("sample"), 0, 2)]; rate != 48000) qd_sequence_set_format(m_project, m_seq, w, h, r.num, r.den, rate, 0);
+    const auto wanted = [&](const char* key, int least, int most) { return std::clamp(std::atoi(dd.text.at(key).c_str()), least, most); };
+    for (const bool video : {true, false}) {
+        const int want = wanted(video ? "vtracks" : "atracks", video ? 1 : 0, 99);
+        std::vector<qd_id> have;
+        for (const TrackView& t : m_tracks)
+            if (t.video == video) have.push_back(t.id);
+        for (int i = int(have.size()); i < want; ++i) addTrack(m_seq, video);
+        for (int i = want; i < int(have.size()); ++i) qd_track_remove(m_project, m_seq, have[std::size_t(i)]);
+    }
+    for (int i = 0; i < wanted("submixes", 0, 16); ++i) qd_submix_add(m_project, m_seq, nullptr);
+    edited();
 }
 
 void Editor::acceptDialog() {
@@ -769,6 +805,10 @@ void Editor::acceptDialog() {
     }
     if (isClipDialog(m_dialog->kind)) {
         acceptClipDialog();
+        return;
+    }
+    if (m_dialog->kind == "simplify" || m_dialog->kind == "preset-manager" || m_dialog->kind == "font-list" || isJobDialog(m_dialog->kind) || isOptionDialog(m_dialog->kind) || m_dialog->kind == "effect-preset") {
+        if (const auto go = m_dialog->primary) go();
         return;
     }
     if (m_dialog->kind == "crash") {
@@ -857,13 +897,16 @@ void Editor::fitToFirst(int width, int height, double fps) {
 void Editor::paintNewSequence(const Rect& card) {
     Dialog& d = *m_dialog;
     dialogFrame(card, "New Sequence");
-    // Tabs: Presets, Settings (shown), Tracks, VR Video.
+    // The presets stand on the left; the tabs are what is set beside them.
     m_c->fillRect({card.x, card.y + 73, card.w, 1}, T(C::fieldRing));
     float tx = card.x + 22;
-    for (const char* t : {"Presets", "Settings", "Tracks", "VR Video"}) {
-        const bool on = std::string_view(t) == "Settings";
+    if (d.page.empty()) d.page = "Settings";
+    for (const char* t : {"Settings", "Tracks"}) {
+        const bool on = d.page == t;
         const float w = measure(t, 12);
-        text(t, {tx, card.y + 50, w + 2, 14}, 12, on ? C::textStrong : C::textMuted);
+        const std::string id = std::string("ns:tab:") + t;
+        text(t, {tx, card.y + 50, w + 2, 14}, 12, on ? Ink(C::textStrong) : lit(id, C::textStrong, C::textMuted));
+        hit({tx - 8, card.y + 44, w + 18, 28}, id, Cursor::Hand).down = [this, t](const Mouse&) { m_dialog->page = t; m_editId.clear(); m_editText = nullptr; };
         if (on) m_c->fillRect({tx - 1, card.y + 70, w + 2, 2}, T(C::accent));
         tx += w + 22;
     }
@@ -893,6 +936,47 @@ void Editor::paintNewSequence(const Rect& card) {
         y += 24;
     };
     auto label = [&](const char* s) { text(s, {lx, y + 4, 120, 14}, 12, C::textMuted); };
+    if (!m_sequences.empty()) {  // the settings of a sequence that is there already
+        const std::string say = shownText("Load from Sequence…");
+        const float w = measure(say, 12) + 26;
+        const Rect r{card.right() - 16 - w, card.y + 44, w, 24};
+        text(say, {r.x + 6, r.y + 5, w - 20, 14}, 12, lit("ns:load", C::textStrong, C::text));
+        icon("chevron-down", {r.right() - 14, r.y + 8, 9, 9}, C::textMuted);
+        hit(r, "ns:load", Cursor::Hand).down = [this, r](const Mouse&) {
+            std::vector<MenuItem> items;
+            for (const SequenceView& s : m_sequences) {
+                MenuItem it;
+                it.label = s.name;
+                it.command = std::to_string(s.id);
+                items.push_back(it);
+            }
+            const std::string got = menu(items, r.x, r.bottom() + 2);
+            if (got.empty() || !m_dialog) return;
+            const qd_id from = std::strtoull(got.c_str(), nullptr, 10);
+            int w = 0, h = 0, num = 25, den = 1, rate = 48000, video = 0, audio = 0;
+            if (qd_sequence_format(m_project, from, &w, &h, &num, &den, &rate) != 1) return;
+            Dialog& to = *m_dialog;
+            to.choice["preset"] = int(std::size(kPresets)) - 1;
+            to.text["width"] = std::to_string(w), to.text["height"] = std::to_string(h);
+            to.choice["rate"] = rateIndex(num, den);
+            to.choice["sample"] = rate == 44100 ? 0 : rate == 96000 ? 2 : 1;
+            if (const auto tracks = Json::parse(qd_sequence_tracks_json(m_project, from)); tracks && tracks.value().isArray())
+                for (const Json& t : tracks.value().asArray()) ++(t.at("kind").asString() == "video" ? video : audio);
+            to.text["vtracks"] = std::to_string(std::max(1, video)), to.text["atracks"] = std::to_string(std::max(1, audio));
+        };
+    }
+    if (d.page == "Tracks") {
+        section("VIDEO");
+        label("Video tracks");
+        numericField("ns:vtracks", {fx, y, 70, 24}, d.text["vtracks"], 1, 1, 99, nullptr);
+        y += 40;
+        section("AUDIO");
+        label("Audio tracks");
+        numericField("ns:atracks", {fx, y, 70, 24}, d.text["atracks"], 1, 0, 99, nullptr);
+        y += 32;
+        label("Submix tracks");
+        numericField("ns:submixes", {fx, y, 70, 24}, d.text["submixes"], 1, 0, 16, nullptr);
+    } else {
     section("VIDEO");
     label("Frame size");
     textField("ns:width", {fx, y, 70, 24}, d.text["width"]);
@@ -921,7 +1005,7 @@ void Editor::paintNewSequence(const Rect& card) {
     y += 34;
     section("AUDIO");
     label("Sample rate");
-    choiceField("ns:sample", {fx, y, fw, 24}, {"48000 Hz"}, d.choice["sample"]);
+    choiceField("ns:sample", {fx, y, fw, 24}, {"44100 Hz", "48000 Hz", "96000 Hz"}, d.choice["sample"]);
     y += 32;
     label("Display format");
     choiceField("ns:adisplay", {fx, y, fw, 24}, {"Audio samples", "Milliseconds"}, d.choice["adisplay"]);
@@ -933,6 +1017,7 @@ void Editor::paintNewSequence(const Rect& card) {
     checkBox("ns:bitdepth", lx, y + 4, d.flag["bitdepth"], "Maximum bit depth", false);
     y += 30;
     checkBox("ns:quality", lx, y + 4, d.flag["quality"], "Maximum render quality", false);
+    }
     // Footer: the sequence's name, Save Preset…, Cancel, OK.
     const float by = card.bottom() - 37;
     text("Sequence name", {card.x + 16, by + 5, 110, 14}, 12, C::textMuted);

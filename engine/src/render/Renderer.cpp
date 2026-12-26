@@ -279,6 +279,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         if (!clip.generator) return ConstImagePtr{};
         RenderContext ctx;
         ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(t);  // a held generator stays on its frame
+        ctx.clipLength = clip.duration;
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;  // generators author in sequence pixel space
         ctx.height = seq.height;
@@ -383,7 +384,7 @@ Result<ConstImagePtr> Renderer::effectInput(const Sequence& seq, const Clip& cli
     ctx.width = aw, ctx.height = ah, ctx.quality = quality;
     for (const auto& fx : clip.effects) {
         if (fx->id() == effect) return img;
-        if (!fx->enabled()) continue;
+        if (!plays(*fx)) continue;
         if (ImagePtr out = runMasked(*fx, ctx, img)) img = out;
     }
     return img;
@@ -441,7 +442,7 @@ static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& 
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (t_muteEffects || !fx->enabled()) continue;
+        if (t_muteEffects || !plays(*fx)) continue;
         ctx.maxGrow = growAllowance(w, h, src->width(), src->height());
         if (ImagePtr out = runMasked(*fx, ctx, src)) src = out;
     }
@@ -467,7 +468,7 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (t_muteEffects || !fx->enabled()) continue;
+        if (t_muteEffects || !plays(*fx)) continue;
         ctx.maxGrow = growAllowance(w, h, cur->width(), cur->height());
         gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur);
         if (!next) {  // no GPU kernel: the same CPU fallback the per-clip chain uses
@@ -547,7 +548,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
-            if (t_muteEffects || !fx->enabled()) continue;
+            if (t_muteEffects || !plays(*fx)) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
             if (fx->typeName() == "fx.keying.track_matte_key") {
                 const int matteIdx = static_cast<int>(std::lround(fx->getFloat("matte", ctx.time)));
@@ -598,6 +599,11 @@ float opacityAt(const Clip& c, Time t) { return clamp01(c.motion.opacity.valueAt
 NodePtr transitionNode(const Track::Joint& joint, const Sequence& seq, float quality, RenderContext& ctx) {
     NodePtr node = NodeRegistry::instance().create(joint.how->type);
     if (!node || node->inputCount() != 2) return nullptr;
+    if (joint.how->settings.isObject()) {
+        Json own = Json::object();
+        own["params"] = joint.how->settings;
+        node->paramsFromJson(own);
+    }
     node->setFloat("progress", static_cast<float>(joint.progress));
     ctx.width = seq.width;
     ctx.height = seq.height;
@@ -666,6 +672,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         if (!clip.generator) return gpu::TexturePtr{};
         RenderContext ctx;
         ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(sampleT);
+        ctx.clipLength = clip.duration;
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;
         ctx.height = seq.height;
@@ -702,7 +709,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
-            if (t_muteEffects || !fx->enabled()) continue;
+            if (t_muteEffects || !plays(*fx)) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
             gpu::TexturePtr matteTex;
             if (fx->typeName() == "fx.keying.track_matte_key") {
@@ -1335,7 +1342,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         bool disk;
         ~Originals() { r.m_useProxies = was; r.m_useDiskCache = disk; }
     } originals{*this, m_useProxies, m_useDiskCache};
-    m_useProxies = false;
+    m_useProxies = opts.useProxies;
     m_useDiskCache = opts.usePreviews;
     {
         std::lock_guard lk(m_interpMutex);
@@ -1409,7 +1416,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     if (workers > 1) {
         for (int i = 0; i < workers; ++i) {
             renderers.push_back(std::make_unique<Renderer>(m_project));
-            renderers.back()->setUseProxies(false);
+            renderers.back()->setUseProxies(opts.useProxies);
             renderers.back()->setUseDiskCache(opts.usePreviews);
         }
         for (int i = 0; i < workers; ++i) {
@@ -1575,7 +1582,7 @@ uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq) {
             if (e.isObject()) e.asObject().erase("id");
     // The length only changes the picture of a reversed clip (it plays from its end); trimming the out point
     // of any other clip keeps its renders.
-    if (!clip.reverse) o.erase("duration");
+    if (!clip.reverse && clip.kind != Clip::Kind::Generator) o.erase("duration");  // a graphic may roll over the whole of it
     const uint64_t h = fnv64(j.dump(0));
     std::lock_guard lk(m_sigMutex);
     if (m_clipHashes.size() > 20000) m_clipHashes.clear();
@@ -1650,7 +1657,7 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
         uint64_t lh = 0;
         if (from || to) {
             *weight += 1;
-            lh = hashKey(from ? clipPart(*from, t) : 0, to ? clipPart(*to, t) : 0, fnv64(joint->how->type), uint64_t(std::llround(joint->progress * 1e6)));
+            lh = hashKey(from ? clipPart(*from, t) : 0, to ? clipPart(*to, t) : 0, joint->how->signature(), uint64_t(std::llround(joint->progress * 1e6)));
         } else {
             lh = clipPart(*clip, t);
         }

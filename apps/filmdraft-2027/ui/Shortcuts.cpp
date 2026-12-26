@@ -703,6 +703,10 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Pen Tool") return tool("pen");
     if (cmd == "Hand Tool") return tool("hand");
     if (cmd == "Type Tool") return tool("type");
+    if (cmd == "Vertical Type Tool") return tool("type-vertical");
+    if (cmd == "Rectangle Tool") return tool("shape-rect");
+    if (cmd == "Ellipse Tool") return tool("shape-ellipse");
+    if (cmd == "Polygon Tool") return tool("shape-polygon");
     if (cmd == "Zoom to Sequence") { zoomToSequence(); return true; }
     if (cmd == "FilmDraft Pro Help…") { m_host.about(); return true; }
     if (cmd == "New Project…") { openDialog("new-project"); return true; }

@@ -91,6 +91,45 @@ void Clip::shiftKeyframes(Time by) {
         for (const auto& [key, unused] : e->params()) e->param(key).value.shiftKeyframes(by);
 }
 
+void Clip::scaleKeyframes(double by, double later) {
+    if (!(by > 0) || (by == 1 && later == 0)) return;
+    moveKeyframes([by, later](Time t) { return Rational(std::llround((t.toDouble() * by + later) * 1e6), 1'000'000); });
+}
+
+void Clip::moveKeyframes(const std::function<Time(Time)>& to) {
+    motion.position.moveKeyframes(to);
+    motion.scale.moveKeyframes(to);
+    motion.rotation.moveKeyframes(to);
+    motion.anchor.moveKeyframes(to);
+    motion.opacity.moveKeyframes(to);
+    volumeDb.moveKeyframes(to);
+    const auto node = [&to](Node& n) {
+        for (const auto& [key, unused] : n.params()) {
+            Param& p = n.param(key);
+            p.f.moveKeyframes(to);
+            p.v2.moveKeyframes(to);
+            p.c.moveKeyframes(to);
+        }
+        for (auto& m : n.masks()) m.moveKeyframes(to);
+    };
+    for (const auto& e : effects) node(*e);
+    if (generator)
+        for (const auto& [id, n] : generator->nodes()) node(*n);
+    for (const auto& e : audioEffects)
+        for (const auto& [key, unused] : e->params()) e->param(key).value.moveKeyframes(to);
+}
+
+void Clip::respond(Time from, Time to) {
+    if (from == to || (intro <= 0 && outro <= 0) || !(to > Time{})) return;
+    const double was = from.toDouble(), now = to.toDouble(), a = std::min(intro, was), z = std::min(outro, was - a), middle = was - a - z;
+    const double stretch = middle > 1e-6 ? std::max(0.0, now - a - z) / middle : 1;
+    moveKeyframes([=](Time at) {
+        const double t = at.toDouble();
+        const double there = t <= a ? t : t >= was - z ? t + now - was : a + (t - a) * stretch;
+        return Rational(std::llround(std::max(0.0, there) * 1e6), 1'000'000);
+    });
+}
+
 float Clip::fadeAt(Time local) const {
     double in = std::max(0.0, fadeIn.toDouble()), out = std::max(0.0, fadeOut.toDouble());
     const double length = duration.toDouble(), at = local.toDouble();
@@ -359,16 +398,20 @@ Json Clip::toJson() const {
         t["type"] = transitionIn->type;
         t["duration"] = timeToJson(transitionIn->duration);
         if (transitionIn->before > Time{}) t["before"] = timeToJson(transitionIn->before);
+        transitionIn->lookToJson(t);
         j["transitionIn"] = std::move(t);
     }
     if (transitionOut) {
         Json t = Json::object();
         t["type"] = transitionOut->type;
         t["duration"] = timeToJson(transitionOut->duration);
+        transitionOut->lookToJson(t);
         j["transitionOut"] = std::move(t);
     }
     if (fadeIn > Time{}) j["fadeIn"] = timeToJson(fadeIn);
     if (fadeOut > Time{}) j["fadeOut"] = timeToJson(fadeOut);
+    if (intro > 0) j["intro"] = intro;
+    if (outro > 0) j["outro"] = outro;
     j["volumeDb"] = volumeDb.toJson();
     j["pan"] = pan;
     if (soundKind >= 0) j["soundKind"] = soundKind;
@@ -417,6 +460,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->sourceIn = timeFromJson(j.at("sourceIn"));
     c->enabled = j.at("enabled").asBool(true);
     c->mediaPath = j.at("media").asString();
+    c->intro = std::max(0.0, j.at("intro").asNumber(0));
+    c->outro = std::max(0.0, j.at("outro").asNumber(0));
     c->useVideo = j.at("useVideo").asBool(true);
     c->useAudio = j.at("useAudio").asBool(true);
     if (j.contains("generator")) {
@@ -444,12 +489,14 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         Transition t;
         t.type = j.at("transitionOut").at("type").asString();
         t.duration = timeFromJson(j.at("transitionOut").at("duration"));
+        t.lookFromJson(j.at("transitionOut"));
         c->transitionOut = t;
     }
     if (j.contains("transitionIn")) {
         Transition t;
         t.type = j.at("transitionIn").at("type").asString();
         t.duration = timeFromJson(j.at("transitionIn").at("duration"));
+        t.lookFromJson(j.at("transitionIn"));
         if (j.at("transitionIn").contains("before")) t.before = timeFromJson(j.at("transitionIn").at("before"));
         c->transitionIn = t;
     }
@@ -504,10 +551,56 @@ Track::Span Track::transitionSpan(const Clip& c) const {
     return {c.start - before, std::min(c.start - before + how.duration, c.end())};
 }
 
+double Transition::progressAt(double along) const {
+    double t = std::clamp(along, 0.0, 1.0);
+    if (easeOut > 0 || easeIn > 0) {
+        // The line from corner to corner, bent by a handle at each end: x is the time, y how far it has come.
+        const double x1 = std::clamp(easeOut / 100.0, 0.0, 1.0), x2 = 1 - std::clamp(easeIn / 100.0, 0.0, 1.0);
+        double lo = 0, hi = 1, s = t;
+        for (int i = 0; i < 40; ++i) {
+            s = (lo + hi) / 2;
+            const double x = 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+            (x < t ? lo : hi) = s;
+        }
+        t = 3 * (1 - s) * s * s + s * s * s;
+        if (along <= 0) t = 0;
+        if (along >= 1) t = 1;
+    }
+    return std::clamp(from + (to - from) * (reverse ? 1 - t : t), 0.0, 1.0);
+}
+
+uint64_t Transition::signature() const {
+    uint64_t h = 14695981039346656037ull;
+    for (const char c : settings.isObject() ? type + settings.dump(0) : type) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    return h;
+}
+
+void Transition::lookToJson(Json& j) const {
+    if (settings.isObject() && settings.size() > 0) j["settings"] = settings;
+    if (from != 0) j["from"] = from;
+    if (to != 1) j["to"] = to;
+    if (easeOut != 0) j["easeOut"] = easeOut;
+    if (easeIn != 0) j["easeIn"] = easeIn;
+    if (reverse) j["reverse"] = true;
+}
+
+void Transition::lookFromJson(const Json& j) {
+    const auto number = [&j](const char* key, double rest, double least, double most) {
+        const double v = j.at(key).asNumber(rest);
+        return static_cast<float>(std::isfinite(v) ? std::clamp(v, least, most) : rest);
+    };
+    if (j.at("settings").isObject()) settings = j.at("settings");
+    from = number("from", from, 0, 1);
+    to = number("to", to, 0, 1);
+    easeOut = number("easeOut", easeOut, 0, 100);
+    easeIn = number("easeIn", easeIn, 0, 100);
+    reverse = j.at("reverse").asBool(reverse);
+}
+
 std::optional<Track::Joint> Track::transitionAt(Time t) const {
     const ClipPtr c = clipAt(t);
     if (!c) return std::nullopt;
-    const auto along = [t](Span s, const Transition& how) { return std::clamp(((t - s.from) / how.duration).toDouble(), 0.0, 1.0); };
+    const auto along = [t](Span s, const Transition& how) { return how.progressAt(((t - s.from) / how.duration).toDouble()); };
     if (c->transitionIn)
         if (const Span s = transitionSpan(*c); t < s.to) return Joint{touching(*c, false), c, &*c->transitionIn, along(s, *c->transitionIn)};
     const ClipPtr next = touching(*c, true);

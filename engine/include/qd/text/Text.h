@@ -42,6 +42,21 @@ struct TextStyle {
     Vec2 shadowOffset = {0, 0};        // zero offset and zero blur = no shadow
     float shadowBlur = 0;
     std::vector<Feature> features;     // over the font's own defaults; a tag that is not four characters is skipped
+    bool bolder = false;               // the outline thickened, for a font that has no bold of its own
+    enum class Caps { AsTyped, All, Small } caps = Caps::AsTyped;
+    enum class Script { Normal, Super, Sub } script = Script::Normal;
+    bool underline = false, strike = false;
+    float baseline = 0;                // pixels up from where the line runs
+    bool vertical = false;             // letters under one another, columns from the right
+    // The fill: one colour, or on its way from `fill` to `fill2` along a line (degrees, 0 = to the right) or from the middle.
+    enum class Paint { Solid, Linear, Radial } paint = Paint::Solid;
+    Color fill2 = Color(1, 1, 1, 1);
+    float paintAngle = 90;
+    enum class StrokeAt { Outer, Center, Inner } strokeAt = StrokeAt::Outer;
+    Color stroke2 = Color(0, 0, 0, 1);
+    float stroke2Width = 0;            // a second line round the first
+    Color behind = Color(0, 0, 0, 0);  // a plate behind the words; no alpha = none
+    float behindRoom = 0, behindRadius = 0;
     float reveal = 1;                  // typewriter: fraction of characters shown, in reading order
 };
 
@@ -52,6 +67,7 @@ struct PlacedGlyph {
     int paragraph = 0;
     int order = 0;         // reading-order index of its cluster across the whole text (for reveal)
     bool rtl = false;
+    float scale = 1;       // smaller in small capitals
     int font = 0;          // index into Layout::fonts (0 = the chosen font, others = automatic fallbacks)
 };
 
@@ -61,6 +77,8 @@ struct Layout {
     int lines = 0;
     int clusters = 0;             // total characters (reading order), for reveal
     bool rtlBase = false;         // direction of the first paragraph
+    struct Rule { float x, baseline, width; };
+    std::vector<Rule> rules;      // where each line of words runs, for what is drawn under or through it
     std::string fontPath;         // resolved font file
     std::vector<std::string> fonts;  // [0] = fontPath, then fallback fonts for characters it lacks (e.g. Latin in an Arabic font)
 };

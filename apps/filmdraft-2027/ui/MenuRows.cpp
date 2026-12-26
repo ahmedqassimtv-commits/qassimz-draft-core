@@ -82,7 +82,8 @@ std::vector<MenuItem> Editor::submenuRows(const std::string& label) {
     } else if (label == "Get Properties for") {
         out = {rowOf("File…", "more:properties:file"), rowOf("Selection…", "more:properties:selection")};
     } else if (label == "Video Options") {
-        out = {rowOf("Frame Hold Options…"), rowOf("Add Frame Hold"), lineOf(), rowOf("Scale to Frame Size"), rowOf("Set to Frame Size")};
+        out = {rowOf("Frame Hold Options…"), rowOf("Add Frame Hold"), rowOf("Insert Frame Hold Segment"), lineOf(), rowOf("Scale to Frame Size"), rowOf("Set to Frame Size"),
+               rowOf("Fit to Frame"), rowOf("Fill Frame")};
     } else if (label == "Modify") {
         out = {rowOf("Interpret Footage…"), rowOf("Audio Channels…")};
     } else if (label == "Project Settings") {
@@ -96,6 +97,8 @@ std::vector<MenuItem> Editor::submenuRows(const std::string& label) {
             out.push_back(*way == '-' ? lineOf() : rowOf(way, std::string("more:align:") + way));
     } else if (label == "Arrange") {
         for (const char* way : {"Bring to Front", "Bring Forward", "Send Backward", "Send to Back"}) out.push_back(rowOf(way, std::string("more:arrange:") + way));
+    } else if (label == "Select") {
+        out = {rowOf("Select Next Graphic", "more:select:next"), rowOf("Select Previous Graphic", "more:select:prev"), lineOf(), rowOf("Select Next Layer", "more:select:up"), rowOf("Select Previous Layer", "more:select:down")};
     } else if (label == "Go to Gap") {
         out = {rowOf("Next in Sequence", "more:gap:next"), rowOf("Previous in Sequence", "more:gap:prev"), rowOf("Next in Track", "more:gap:next-track"),
                rowOf("Previous in Track", "more:gap:prev-track")};
@@ -199,9 +202,23 @@ bool Editor::moreCommand(const std::string& cmd) {
     } else if (const auto go = after("to-split:")) {
         sourceSeek(m_src.split[std::size_t(go->front() - '0')]);
     } else if (const auto way = after("align:")) {
-        alignText(*way);
+        const qd_id clip = m_selected.size() == 1 ? *m_selected.begin() : 0;
+        if (clip && layerAt(layersOf(clip)) >= 0) alignLayer(clip, m_layer, *way);
+        else alignText(*way);
+    } else if (const auto to = after("select:")) {
+        selectGraphic(*to);
     } else if (const auto way = after("arrange:")) {
-        arrangeGraphic(*way);
+        const qd_id clip = m_selected.size() == 1 ? *m_selected.begin() : 0;
+        auto layers = clip ? layersOf(clip) : std::vector<Json>{};
+        if (const int at = layerAt(layers); at >= 0 && layers.size() > 1) {  // among the layers of the graphic
+            const Json one = layers[std::size_t(at)];
+            const int last = int(layers.size()) - 1, to = *way == "Bring to Front" ? last : *way == "Send to Back" ? 0 : std::clamp(at + (*way == "Bring Forward" ? 1 : -1), 0, last);
+            layers.erase(layers.begin() + at);
+            layers.insert(layers.begin() + to, one);
+            if (to != at) setLayers(clip, layers);
+        } else {
+            arrangeGraphic(*way);
+        }
     } else if (c == "composite") {
         if (m_compare.on) command("Comparison View");
         if (m_multicam.on) command("Multi-Camera View");
@@ -258,6 +275,8 @@ std::optional<bool> Editor::moreEnabled(const std::string& command) const {
     if (c.starts_with("to-split:")) return source && m_src.split[std::size_t(c.back() - '0')] >= 0;
     if (c.starts_with("align:")) return idle && oneGraphic();
     if (c.starts_with("arrange:")) return idle && m_selected.size() == 1 && oneGraphic();
+    if (c == "select:up" || c == "select:down") return idle && m_selected.size() == 1 && layersOf(*m_selected.begin()).size() > 1;
+    if (c.starts_with("select:")) return idle && std::ranges::any_of(m_clips, [](const ClipView& v) { return v.kind == "generator"; });
     if (c == "guides:save") return m_seq != 0 && !guides().empty();
     if (c.starts_with("guides:delete:")) return true;
     return m_seq != 0;
@@ -269,6 +288,8 @@ std::string Editor::moreDisabledReason(const std::string& command) const {
     if (command.starts_with("more:import:")) return m_exporting ? "wait for the export to finish" : "open or make a project first";
     if (command == "more:guides:save" && m_seq) return "there are no guides";
     if (command.starts_with("more:align:") || command.starts_with("more:arrange:")) return "select one title first";
+    if (command == "more:select:up" || command == "more:select:down") return "select a graphic with more than one layer";
+    if (command.starts_with("more:select:")) return "there is no graphic in the timeline";
     if (command.starts_with("more:split:")) return "click the Source Monitor with a clip that has picture and sound";
     if (command.starts_with("more:to-split:")) return "mark that split point first";
     return "open a sequence first";

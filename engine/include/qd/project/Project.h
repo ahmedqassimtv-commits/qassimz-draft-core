@@ -304,6 +304,8 @@ public:
     // Nested sequence: place another sequence of this project on a track (refuses cycles).
     Result<ClipPtr> addNestedClip(Sequence& seq, ObjectId trackId, ObjectId nestedSequence, Time start,
                                   std::optional<Time> duration = std::nullopt);
+    // A second sequence with everything the first holds and ids of its own; undo takes it out again.
+    Result<SequencePtr> duplicateSequence(const Sequence& seq, const std::string& name = {});
     // Premiere's "Nest": move the clips into a new sequence (same format, transparent background)
     // and put one nested clip in their place, on the lowest of their tracks. One undo step.
     Result<ClipPtr> nestClips(Sequence& seq, const std::vector<ObjectId>& clipIds, const std::string& name = {});
@@ -356,6 +358,8 @@ public:
     // nothing before 0) and refused whole if anything breaks. Ripple edits also shift sync-locked tracks.
     // Ripple Sequence Markers: with it on, an edit that moves what comes after it moves the sequence markers too. A
     // marker inside a stretch that is taken out stands at the cut.
+    // What a picture put on the timeline starts at: fitted to the frame, or in its own size.
+    void setNativeSize(bool on) { m_nativeSize = on; }
     void setRippleMarkers(bool on) { m_rippleMarkers = on; }
     bool rippleMarkers() const { return m_rippleMarkers; }
     // Linked selection (Premiere's toggle, on by default): linked clips move, trim, split and delete together.
@@ -466,7 +470,11 @@ public:
         AttrVolume = 16,       // volume and pan
         AttrAudioEffects = 32,
         AttrAll = 63,
+        AttrScaleTimes = 64,   // with the others, when pasting: the keyframes fill the clip as they filled the first one
     };
+    // From a clip that was written down (Clip::toJson): an effect preset, kept in a file.
+    enum : unsigned { AttrFromEnd = 128 };  // the keyframes stand as far from the clip's end as they stood from the first one's
+    Result<void> applyLook(Sequence& seq, const Json& from, const std::vector<ObjectId>& toClips, unsigned what);
     Result<void> pasteAttributes(Sequence& seq, ObjectId fromClip, const std::vector<ObjectId>& toClips, unsigned what);
     Result<void> removeAttributes(Sequence& seq, const std::vector<ObjectId>& clips, unsigned what);
 
@@ -521,6 +529,8 @@ private:
     UndoStack m_history;
     bool m_linkedSelection = true;
     bool m_rippleMarkers = false;
+    bool m_nativeSize = false;
+    void sizeNew(const Sequence& seq, Clip& clip);
 };
 
 } // namespace qd

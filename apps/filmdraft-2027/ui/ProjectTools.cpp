@@ -137,6 +137,30 @@ std::vector<std::string> Editor::pickedFiles() const {
 }
 
 // ---------------------------------------------------------------- Find
+std::vector<std::string> Editor::findColumns() {
+    std::vector<std::string> out{"Name"};
+    for (const ProjectColumn& c : kProjectColumns) out.push_back(c.label);
+    return out;
+}
+
+// Whether a line of the Find card is so of one thing: `said` gives what stands in a column (0 the name).
+bool Editor::findAgrees(const std::function<std::string(int)>& said) const {
+    const auto one = [&](const FindLine& l) {
+        std::string in = said(l.column == 0 ? 0 : kProjectColumns[std::size_t(l.column - 1)].index), words = l.words;
+        if (!m_findRule->exact)
+            for (std::string* s : {&in, &words}) std::ranges::transform(*s, s->begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        switch (l.how) {
+            case 1: return in.starts_with(words);
+            case 2: return in.ends_with(words);
+            case 3: return in == words;
+            case 4: return in.find(words) == std::string::npos;
+            default: return in.find(words) != std::string::npos;
+        }
+    };
+    if (m_findRule->second.words.empty()) return one(m_findRule->first);
+    return m_findRule->any ? one(m_findRule->first) || one(m_findRule->second) : one(m_findRule->first) && one(m_findRule->second);
+}
+
 void Editor::findNext(const std::string& words, bool timeline) {
     if (words.empty() || !m_project) return;
     struct Found { std::string kind; qd_id id; };
@@ -144,18 +168,23 @@ void Editor::findNext(const std::string& words, bool timeline) {
     if (timeline) {
         std::vector<const ClipView*> on;
         for (const ClipView& c : m_clips)
-            if (has(c.name, words)) on.push_back(&c);
+            if (m_findRule ? findAgrees([&](int column) {
+                    if (column == 0) return c.name;
+                    for (std::size_t i = 0; i < m_media.size(); ++i)
+                        if (m_media[i].path == c.media) return projectCell(rowOfMedia(int(i)), column);
+                    return std::string();
+                }) : has(c.name, words)) on.push_back(&c);
         std::ranges::stable_sort(on, {}, &ClipView::start);
         for (const ClipView* c : on) found.push_back({"clip", c->id});
     } else {
         for (const BinView& b : m_bins)
-            if (has(b.name, words)) found.push_back({"bin", b.id});
-        for (const MediaView& m : m_media)
-            if (has(m.name, words) || has(m.path, words)) found.push_back({"item", m.id});
+            if (m_findRule ? findAgrees([&](int column) { return column == 0 ? b.name : std::string(); }) : has(b.name, words)) found.push_back({"bin", b.id});
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (const MediaView& m = m_media[i]; m_findRule ? findAgrees([&](int column) { return column == 0 ? m.name : projectCell(rowOfMedia(int(i)), column); }) : has(m.name, words) || has(m.path, words)) found.push_back({"item", m.id});
         const auto info = Json::parse(qd_project_info_json(m_project));
         if (info && info.value().at("sequences").isArray())
             for (const Json& s : info.value().at("sequences").asArray())
-                if (has(s.at("name").asString(), words)) found.push_back({"sequence", std::strtoull(s.at("id").asString().c_str(), nullptr, 10)});
+                if (m_findRule ? findAgrees([&](int column) { return column == 0 ? s.at("name").asString() : std::string(); }) : has(s.at("name").asString(), words)) found.push_back({"sequence", std::strtoull(s.at("id").asString().c_str(), nullptr, 10)});
     }
     if (found.empty()) {
         if (m_dialog) m_dialog->text["result"] = "Nothing matches.";
@@ -201,6 +230,7 @@ void Editor::openSequence(qd_id seq) {
     qd_project_set_active_sequence(m_project, seq);
     const auto known = std::ranges::find(m_openSeqs, seq, &OpenSequence::id);
     const OpenSequence was = known != m_openSeqs.end() ? *known : OpenSequence{};
+    for (std::size_t i = 0; i < 2; ++i) m_patchTo[i] = was.patchTo[i], m_patch[i] = was.patch[i];
     if (was.left) m_position = was.position;  // open already: it is as it was left
     refresh();
     startPlayback();
@@ -222,7 +252,7 @@ void Editor::openSequence(qd_id seq) {
 
 void Editor::leaveSequence() {
     const auto it = std::ranges::find(m_openSeqs, m_seq, &OpenSequence::id);
-    if (m_seq && it != m_openSeqs.end()) *it = {m_seq, true, m_position, m_scrollSec, m_pxPerSec, m_in, m_out, m_videoScroll, m_audioScroll};
+    if (m_seq && it != m_openSeqs.end()) *it = {m_seq, true, m_position, m_scrollSec, m_pxPerSec, m_in, m_out, m_videoScroll, m_audioScroll, {m_patchTo[0], m_patchTo[1]}, {m_patch[0], m_patch[1]}};
 }
 
 // timelines.json: for each project's path, the sequences that had a tab when it was saved, in their order. The last fifty
@@ -481,7 +511,11 @@ void Editor::automateToSequence(const Dialog& d) {
             if (r.item >= 0 && (items.size() < 2 || std::ranges::find(items, r.item) != items.end())) shown.push_back(r.item);
         items = shown;
     }
-    std::erase_if(items, [this](int i) { return !m_media[std::size_t(i)].online; });
+    const bool pictures = !d.flag.at("novideo"), sounds = !d.flag.at("noaudio");
+    std::erase_if(items, [&](int i) {
+        const MediaView& m = m_media[std::size_t(i)];
+        return !m.online || !((m.hasVideo && pictures) || (m.hasAudio && sounds));
+    });
     qd_id v = 0, a = 0;
     for (const TrackView& t : m_tracks) {
         if (t.locked) continue;
@@ -493,6 +527,7 @@ void Editor::automateToSequence(const Dialog& d) {
         if (m.at("time").asNumber() >= m_position - 1e-6) marks.push_back(m.at("time").asNumber());
     std::ranges::sort(marks);
     const bool atMarkers = d.choice.at("place") == 1, insert = d.choice.at("how") == 1;
+    const auto frames = [this](const std::string& n) { return std::max(0.0, std::round(std::atof(n.c_str()))) / std::max(1.0, m_fps); };
     const Step oneStep(*this);
     std::set<qd_id> made;
     double at = m_position;
@@ -505,10 +540,16 @@ void Editor::automateToSequence(const Dialog& d) {
             at = marks[n];
         }
         ++n;
-        const double length = m.duration > 0 && !m.still ? m.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+        const bool still = m.still || m.duration <= 0;
+        double length = still ? std::max(0.04, frames(d.text.at("still"))) : m.duration, from = m.in;
+        // Two clips that overlap by a transition's length meet in the middle of it, each with half of it left over.
+        if (const double half = frames(d.text.at("overlap")) / 2; !atMarkers && !still && half > 0 && length > 4 * half) {
+            if (n > 1) from += half, length -= half;
+            if (n < items.size()) length -= half;
+        }
         qd_id ids[8];
         const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
-        const int k = put(m_project, m_seq, m.path.c_str(), m.in, m.in + length, at, m.hasVideo ? v : 0, m.hasAudio ? a : 0, ids, 8);
+        const int k = put(m_project, m_seq, m.path.c_str(), from, from + length, at, m.hasVideo && pictures ? v : 0, m.hasAudio && sounds ? a : 0, ids, 8);
         if (k < 0) {
             why = lastError();
             break;
@@ -558,9 +599,13 @@ bool Editor::openToolDialog(const std::string& kind) {
         d.choice["sound"] = int(std::ranges::find(kSound, rate) - std::begin(kSound)) % int(std::size(kSound));
         d.flag["scale"] = true;
     } else if (kind == "find") {
-        d.w = 400;
-        d.h = 186;
+        d.w = 520;
+        d.h = 284;
         d.text["words"] = m_foundWords;
+        d.text["words2"] = "";
+        d.choice["column"] = d.choice["column2"] = d.choice["how"] = d.choice["how2"] = 0;
+        d.choice["match"] = 0;
+        d.flag["case"] = false;
         d.text["result"] = "";
         d.choice["where"] = m_focus == "timeline" ? 1 : 0;
         m_foundLast = 0;
@@ -624,7 +669,10 @@ bool Editor::openToolDialog(const std::string& kind) {
                 if (all.asArray()[i].at("id").asString() == now.at("preset").asString()) d.choice["proxy"] = int(i);
     } else if (kind == "automate") {
         d.w = 400;
-        d.h = 268;
+        d.h = 388;
+        d.text["overlap"] = "0";
+        d.text["still"] = std::to_string(std::lround(std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str())) * m_fps));
+        d.flag["novideo"] = d.flag["noaudio"] = false;
         d.choice["order"] = 0;
         d.choice["place"] = 0;
         d.choice["how"] = 0;
@@ -669,10 +717,21 @@ void Editor::paintToolDialog(const Rect& card) {
         text("Clips keep their times.", {x, row(4) + 2, card.w - 32, 14}, 11, C::textFaint);
     } else if (d.kind == "find") {
         dialogFrame(card, "Find");
-        label("Find what", 0);
-        textField("dlg:words", field(0), d.text["words"]);
-        label("Look in", 1);
-        choiceField("dlg:where", field(1), {"Project", "Timeline"}, d.choice["where"]);
+        const float cw = 128, full = card.w - 32 - 2 * (cw + 8);
+        const char* heads[] = {"Column", "Operator", "Find what"};
+        for (int i = 0; i < 3; ++i) text(heads[i], {x + float(i) * (cw + 8), row(0) - 4, cw, 14}, 11, C::textMuted);
+        for (int i = 0; i < 2; ++i) {
+            const std::string n = i ? "2" : "";
+            const float fy = row(0) + 14 + float(i) * 32;
+            choiceField("dlg:column" + n, {x, fy, cw, 24}, findColumns(), d.choice["column" + n]);
+            choiceField("dlg:how" + n, {x + cw + 8, fy, cw, 24}, {"Contains", "Starts with", "Ends with", "Matches exactly", "Contains no"}, d.choice["how" + n]);
+            textField("dlg:words" + n, {x + 2 * (cw + 8), fy, full, 24}, d.text["words" + n]);
+        }
+        label("Match", 3);
+        choiceField("dlg:match", field(3, 128), {"All", "Any"}, d.choice["match"]);
+        checkBox("dlg:case", wide.x + 144, row(3) + 4, d.flag["case"], "Case Sensitive");
+        label("Look in", 4);
+        choiceField("dlg:where", field(4, 128), {"Project", "Timeline"}, d.choice["where"]);
         text(d.text["result"], {x, by + 5, 130, 14}, 12, C::textMuted);
         ok = "Find Next";
     } else if (d.kind == "subclip") {
@@ -742,8 +801,16 @@ void Editor::paintToolDialog(const Rect& card) {
         choiceField("dlg:place", field(1), {"One After Another", "At the Markers"}, d.choice["place"]);
         label("Method", 2);
         choiceField("dlg:how", field(2), {"Overwrite", "Insert"}, d.choice["how"]);
-        checkBox("dlg:vtrans", x, row(3) + 2, d.flag["vtrans"], "Apply Default Video Transition");
-        checkBox("dlg:atrans", x, row(3) + 28, d.flag["atrans"], "Apply Default Audio Transition");
+        label("Clip Overlap", 3);
+        numericField("dlg:overlap", {wide.x, row(3), 70, 24}, d.text["overlap"], 1, 0, 1000, nullptr);
+        text("frames", {wide.x + 78, row(3) + 5, 90, 14}, 12, C::textFaint);
+        label("Still Clip Duration", 4);
+        numericField("dlg:still", {wide.x, row(4), 70, 24}, d.text["still"], 1, 1, 100000, nullptr);
+        text("frames", {wide.x + 78, row(4) + 5, 90, 14}, 12, C::textFaint);
+        checkBox("dlg:vtrans", x, row(5) + 2, d.flag["vtrans"], "Apply Default Video Transition");
+        checkBox("dlg:atrans", x, row(5) + 28, d.flag["atrans"], "Apply Default Audio Transition");
+        checkBox("dlg:noaudio", x, row(5) + 54, d.flag["noaudio"], "Ignore Audio");
+        checkBox("dlg:novideo", x, row(5) + 80, d.flag["novideo"], "Ignore Video");
     } else if (d.kind == "pauses") {
         dialogFrame(card, "Remove Pauses");
         label("Shortest pause", 0);
@@ -783,7 +850,10 @@ bool Editor::acceptToolDialog() {
     const Dialog d = *m_dialog;
     if (d.kind == "find") {  // it stays open, for the next one
         m_foundWords = d.text.at("words");
-        findNext(m_foundWords, d.choice.at("where") == 1);
+        m_findRule = {{d.choice.at("column"), d.choice.at("how"), d.text.at("words")}, {d.choice.at("column2"), d.choice.at("how2"), d.text.at("words2")}, d.choice.at("match") == 1, d.flag.at("case")};
+        if (m_foundWords.empty() && !d.text.at("words2").empty()) std::swap(m_findRule->first, m_findRule->second);
+        findNext(m_foundWords.empty() ? d.text.at("words2") : m_foundWords, d.choice.at("where") == 1);
+        m_findRule.reset();
         return true;
     }
     const auto close = [this] {
@@ -941,7 +1011,7 @@ bool Editor::toolCommand(const std::string& cmd) {
         bool& on = m_patch[cmd.ends_with("Audio")];
         on = !on;
         m_host.invalidate();
-    } else return itemCommand(cmd);
+    } else return sequenceToolCommand(cmd) || jobCommand(cmd) || itemCommand(cmd);
     return true;
 }
 
@@ -971,11 +1041,15 @@ std::optional<bool> Editor::toolEnabled(const std::string& cmd) const {
     if (cmd == "Make Subclip…")
         return idle && ((m_sourceActive && !m_src.path.empty() && !m_src.offline && (m_src.in >= 0 || m_src.out >= 0)) ||
                         std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && c.kind == "media" && !c.remapped; }));
+    if (const auto can = sequenceToolEnabled(cmd)) return can;
+    if (const auto can = jobEnabled(cmd)) return can;
     return itemEnabled(cmd);
 }
 
 std::string Editor::toolDisabledReason(const std::string& cmd) const {
     if (itemEnabled(cmd)) return itemDisabledReason(cmd);
+    if (jobEnabled(cmd)) return jobWhy(cmd);
+    if (m_project && sequenceToolEnabled(cmd)) return sequenceToolWhy(cmd);
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
     if (m_rendering) return "wait for the render to finish";

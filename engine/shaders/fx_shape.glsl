@@ -12,8 +12,18 @@ vec4 shapes(int mode, vec2 u, float t) {
     vec2 v = centred(u), m = centred(vec2(P(5), P(6)));
     vec3 tone = colourA();
     if (mode == 0) {  // Rounded Crop
-        float d = inBox(x, y, P(0) * W, P(1) * H, W - P(2) * W, H - P(3) * H, P(4)), soft = max(P(7), 1.0f), k = sat(d / soft + 0.5f), edge = P(5);
+        // The box is moved, turned and sized about its own middle; with Zoom to Crop it fills the frame instead.
+        float x0 = P(0) * W, y0 = P(1) * H, x1 = W - P(2) * W, y1 = H - P(3) * H, mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
+        float grow = max(P(14), 0.01f), turn = P(13) * 0.0174532925f, cs = cos(turn), sn = sin(turn);
+        if (P(15) > 0.5f) {
+            float fit = min(W / max(x1 - x0, 1.0f), H / max(y1 - y0, 1.0f));
+            x = mx + (x - W * 0.5f) / fit, y = my + (y - H * 0.5f) / fit;
+            u = vec2((x + 0.5f) / W, (y + 0.5f) / H);
+        }
+        float qx = x - mx - P(11), qy = y - my - P(12), bx = mx + (qx * cs + qy * sn) / grow, by = my + (qy * cs - qx * sn) / grow;
+        float d = inBox(bx, by, x0, y0, x1, y1, P(4)) * grow, soft = max(P(7), 1.0f), k = sat(d / soft + 0.5f), edge = P(5);
         vec4 c = A(u);
+        if (P(16) > 0.5f) return c * (1.0f - k);
         if (edge > 0.01f) c = mix(inked(tone, 1.0f), c, sat(d - edge + 0.5f));
         return c * k;
     }

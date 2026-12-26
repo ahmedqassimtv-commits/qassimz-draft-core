@@ -390,6 +390,7 @@ public:
         if (!m_after.empty()) { restore(m_after); return {}; }
         m_before = capture();
         if (auto r = m_apply(); !r) { restore(m_before); return r; }
+        respond();
         m_after = capture();
         return {};
     }
@@ -397,6 +398,28 @@ public:
     void undo() override { restore(m_before); }
 
 private:
+    // A clip whose start or end keep their time (Clip::intro, outro) and whose length is another now: its keyframes as they
+    // were before, put where they belong in the new length.
+    void respond() {
+        for (std::size_t i = 0; i < m_before.tracks.size(); ++i)
+            for (const ClipPtr& was : m_before.tracks[i]) {
+                if (was->intro <= 0 && was->outro <= 0) continue;
+                for (const auto& t : m_tracks)
+                    for (const ClipPtr& now : t->clips) {
+                        if (now->id != was->id || now->duration == was->duration || now->speed != was->speed) continue;
+                        const auto again = Clip::fromJson(was->toJson());
+                        if (!again) continue;
+                        Clip& c = *again.value();
+                        c.start = now->start;
+                        c.duration = now->duration;
+                        c.transitionIn = now->transitionIn, c.transitionOut = now->transitionOut;
+                        c.linkGroup = now->linkGroup, c.group = now->group;
+                        c.respond(was->duration, now->duration);
+                        *now = c;
+                    }
+            }
+    }
+
     // Clips of the tracks, plus the sequence markers (edits of either undo together).
     struct Snapshot {
         std::vector<std::vector<ClipPtr>> tracks;
@@ -554,9 +577,10 @@ class AddSequenceCommand final : public Command {
 public:
     AddSequenceCommand(Project& p, SequencePtr s, std::unique_ptr<Command> edit)
         : m_project(p), m_seq(std::move(s)), m_edit(std::move(edit)) {}
-    std::string name() const override { return m_edit->name(); }
+    std::string name() const override { return m_edit ? m_edit->name() : "Duplicate Sequence"; }
     Result<void> redo() override {
         m_project.sequences.push_back(m_seq);
+        if (!m_edit) return {};
         if (auto r = m_edit->redo(); !r) {
             std::erase(m_project.sequences, m_seq);
             return r;
@@ -564,7 +588,7 @@ public:
         return {};
     }
     void undo() override {
-        m_edit->undo();
+        if (m_edit) m_edit->undo();
         std::erase(m_project.sequences, m_seq);
     }
 
@@ -619,6 +643,15 @@ Result<void> Editor::removeTracks(Sequence& seq, const std::vector<ObjectId>& tr
     return {};
 }
 
+void Editor::sizeNew(const Sequence& seq, Clip& clip) {
+    if (!m_nativeSize || clip.kind != Clip::Kind::Media || !clip.useVideo) return;
+    const auto info = m_project->media.probe(clip.mediaPath);
+    if (!info || !info.value().hasVideo || info.value().width <= 0 || info.value().height <= 0) return;
+    // At 1 the whole picture is in the frame; its own pixels are this much larger or smaller than that.
+    const float own = std::max(float(info.value().width) / float(seq.width), float(info.value().height) / float(seq.height));
+    clip.motion.scale = Vec2{own, own};
+}
+
 Result<ClipPtr> Editor::addMediaClip(Sequence& seq, ObjectId trackId, const std::string& path, Time start,
                                      Time sourceIn, std::optional<Time> duration) {
     TrackPtr track = seq.findTrack(trackId);
@@ -637,6 +670,7 @@ Result<ClipPtr> Editor::addMediaClip(Sequence& seq, ObjectId trackId, const std:
     clip->duration = duration.value_or(defaultLen);
     if (clip->duration <= Time{}) return makeError("clip has no duration");
     if (track->type == TrackType::Audio) clip->useVideo = false;
+    sizeNew(seq, *clip);
     if (track->overlaps(clip->start, clip->end())) return makeError("clip overlaps an existing clip");
     auto cmd = std::make_unique<TrackSnapshotCommand>("Add Clip", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
         auto copy = Clip::fromJson(clip->toJson());
@@ -940,6 +974,47 @@ Result<ClipPtr> Editor::nestClips(Sequence& seq, const std::vector<ObjectId>& cl
     return target->findClip(nested->id);
 }
 
+Result<SequencePtr> Editor::duplicateSequence(const Sequence& seq, const std::string& name) {
+    Result<SequencePtr> made = [&] {
+        std::shared_lock lock(m_project->lock);
+        return Sequence::fromJson(seq.toJson());
+    }();
+    if (!made) return made.error();
+    const SequencePtr& copy = made.value();
+    // Nothing of the copy may answer to an id of the first one. What pointed at a track, a link or a group of it points
+    // at the copy's own.
+    std::map<ObjectId, ObjectId> now;
+    const auto renew = [&now](ObjectId& id) {
+        if (!id) return;
+        const auto [it, fresh] = now.try_emplace(id, 0);
+        if (fresh) it->second = generateId();
+        id = it->second;
+    };
+    renew(copy->id);
+    for (Marker& m : copy->markers) m.id = generateId();
+    for (const auto* list : {&copy->videoTracks, &copy->audioTracks, &copy->submixes})
+        for (const TrackPtr& t : *list) renew(t->id);
+    renew(copy->mix->id);
+    const auto strip = [&](Track& t) {
+        if (const auto it = now.find(t.output); it != now.end()) t.output = it->second;
+        for (Send& s : t.sends)
+            if (const auto it = now.find(s.to); it != now.end()) s.to = it->second;
+    };
+    for (const auto* list : {&copy->videoTracks, &copy->audioTracks, &copy->submixes})
+        for (const TrackPtr& t : *list) {
+            strip(*t);
+            for (const ClipPtr& c : t->clips) {
+                c->id = generateId();
+                renew(c->linkGroup);
+                renew(c->group);
+                for (Marker& m : c->markers) m.id = generateId();
+            }
+        }
+    copy->name = name.empty() ? seq.name + " Copy" : name;
+    if (auto r = m_history.push(std::make_unique<AddSequenceCommand>(*m_project, copy, nullptr)); !r) return r.error();
+    return copy;
+}
+
 Result<void> Editor::setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed, bool reverse, bool maintainPitch, bool ripple) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
@@ -1217,7 +1292,8 @@ Result<NodePtr> Editor::addEffect(Sequence& seq, ObjectId clipId, const std::str
     Json fxJson = fx->toJson();
     auto r = m_history.push(std::make_unique<TrackSnapshotCommand>("Add Effect", seq, std::vector<TrackPtr>{track},
         [track = track, clipId, fxJson, &seq]() -> Result<void> {
-            track->findClip(clipId)->effects.push_back(nodeFromJson(fxJson));
+            auto& all = track->findClip(clipId)->effects;
+            all.insert(all.end() - (!all.empty() && all.back()->typeName() == kOpacityMask ? 1 : 0), nodeFromJson(fxJson));  // the opacity stays the last
             seq.touch();
             return {};
         }));

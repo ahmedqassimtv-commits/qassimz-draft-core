@@ -794,6 +794,7 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
             c->useVideo = video;
             c->useAudio = !video;
             c->linkGroup = group;
+            sizeNew(seq, *c);
             track->clips.push_back(c);
             track->sortClips();
             made.push_back(c->id);
@@ -1234,13 +1235,24 @@ Result<void> Editor::pasteAttributes(Sequence& seq, ObjectId fromClip, const std
         if (!c) return makeError("clip not found");
         if (t->locked) return makeError("track is locked");
     }
-    const Json src = from->toJson();  // the attributes as they are now
+    return applyLook(seq, from->toJson(), toClips, what);  // the attributes as they are now
+}
+
+Result<void> Editor::applyLook(Sequence& seq, const Json& src, const std::vector<ObjectId>& toClips, unsigned what) {
+    if (auto readable = Clip::fromJson(src); !readable) return readable.error();
+    for (ObjectId id : toClips) {
+        auto [t, c] = seq.findClip(id);
+        if (!c) return makeError("clip not found");
+        if (t->locked) return makeError("track is locked");
+    }
     return edit(seq, "Paste Attributes", [this, &seq, src, toClips, what]() -> Result<void> {
         for (ObjectId id : toClips) {
             auto copy = Clip::fromJson(src);  // fresh effect objects and keyframes for every target
             if (!copy) return copy.error();
             Clip& from = *copy.value();
             Clip& to = *seq.findClip(id).second;
+            if ((what & AttrScaleTimes) && from.duration > Time{}) from.scaleKeyframes(to.duration.toDouble() / from.duration.toDouble());
+            else if (what & AttrFromEnd) from.scaleKeyframes(1, to.duration.toDouble() - from.duration.toDouble());
             if (what & AttrMotion) {
                 to.motion.position = from.motion.position;
                 to.motion.scale = from.motion.scale;
@@ -1254,7 +1266,7 @@ Result<void> Editor::pasteAttributes(Sequence& seq, ObjectId fromClip, const std
             if (what & AttrEffects)
                 for (auto& fx : from.effects) {  // added after the clip's own, as Premiere does; ids of their own
                     fx->setId(generateId());
-                    to.effects.push_back(fx);
+                    to.effects.insert(to.effects.end() - (!to.effects.empty() && to.effects.back()->typeName() == kOpacityMask ? 1 : 0), fx);
                 }
             if (what & AttrTimeRemap) to.timeRemap = from.timeRemap;
             if (what & AttrVolume) {

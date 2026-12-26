@@ -368,7 +368,7 @@ void Editor::paintEffectControls(const Rect& b) {
                       [this, bar](const Mouse&) { dropEffect(bar.fx, bar.audio, bar.place); }, Cursor::Arrow);
         };
         hh.dbl = [this, id](const Mouse&) { if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id); };
-        hh.right = [this, id, bar, clip](const Mouse& m) {
+        hh.right = [this, id, bar, clip, name](const Mouse& m) {
             m_effectChosen = id;
             m_focus = "effect_controls";
             auto item = [](const char* label, const char* cmd, bool enabled, bool checked = false) {
@@ -383,13 +383,14 @@ void Editor::paintEffectControls(const Rect& b) {
             sep.separator = true;
             const std::string pick = menu({item("Enabled", "on", bar.fx != 0, bar.on), item("Edit…", "edit", bar.audio), item("Reset", "reset", bool(bar.reset)), sep,
                                            item("Move Up", "up", bar.fx != 0 && bar.place > 0), item("Move Down", "down", bar.fx != 0), sep,
-                                           item("Clear", "clear", bar.fx != 0)}, m.x, m.y);
+                                           item("Save Preset…", "preset", bar.fx != 0), item("Clear", "clear", bar.fx != 0)}, m.x, m.y);
             if (pick == "reset") bar.reset();
             else if (pick == "edit") openSoundWindow(clip, bar.fx);
             else if (pick == "on") editEffect(bar.fx, "enable", bar.on ? 0 : 1);
             else if (pick == "up") editEffect(bar.fx, "move", bar.place - 1);
             else if (pick == "down") editEffect(bar.fx, "move", bar.place + 1);
             else if (pick == "clear") editEffect(bar.fx, "remove", 0);
+            else if (pick == "preset") askEffectPreset(clip, bar.fx, name);
         };
         hit({b.x + 2, y, 20, 26}, "ec:open:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
             if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id);
@@ -435,6 +436,20 @@ void Editor::paintEffectControls(const Rect& b) {
     for (const auto& c : m_clips)
         if (c.id == clip) isVideo = m_tracks[c.track].video;
     char v[64];
+    // Where in the picture an effect works: the buttons that make a mask, and the masks it has.
+    const auto maskRows = [&](const Json* e, qd_id fx) {
+        if (only != "All Properties" && !(e && e->contains("masks"))) return;
+        if (seen(24)) {
+            paintMaskTools(fx, b.x + 36, y + 12);
+            m_c->fillRect({split, y, 1, 24}, T(kLine));
+        }
+        y += 24;
+        if (e && e->contains("masks")) {
+            const float from = y;
+            y = paintMaskList(*e, fx, b.x + 40, split - 14, y);
+            m_c->fillRect({split, from, 1, y - from}, T(kLine));
+        }
+    };
     if (isVideo && section("Video")) {
         const auto still = [this, clip](std::initializer_list<std::pair<const char*, std::array<double, 2>>> values) {
             for (const auto& [prop, v2] : values) {
@@ -531,6 +546,10 @@ void Editor::paintEffectControls(const Rect& b) {
                 qd_clip_set_blend(m_project, m_seq, clip, "normal");
                 still({{"opacity", {1, 0}}});
             }})) {
+        const Json* held = nullptr;
+        for (const auto& e : ci.at("effects").asArray())
+            if (e.at("type").asString() == "fx.opacity.mask") held = &e;
+        maskRows(held, held ? std::strtoull(held->at("id").asString().c_str(), nullptr, 10) : 0);
         const double op = mo.at("opacity").asNumber();
         const bool oa = animated("opacity");
         kfEffect = 0;
@@ -584,6 +603,7 @@ void Editor::paintEffectControls(const Rect& b) {
         for (const auto& fx : ci.at("effects").asArray()) {
             const qd_id fid = std::strtoull(fx.at("id").asString().c_str(), nullptr, 10);
             ++place;
+            if (fx.at("type").asString() == "fx.opacity.mask") continue;  // its masks stand under Opacity
             if (!header("fx" + fx.at("id").asString(), fx.at("name").asString(),
                         {[this, fid] { editEffect(fid, "reset", 0); }, fid, fx.at("enabled").asBool(true), false, place}))
                 continue;
@@ -593,6 +613,7 @@ void Editor::paintEffectControls(const Rect& b) {
                 const Json* second = nullptr;  // the other half of a place: "Center X" and "Center Y" are one row
                 char way = 'b';                // of a row without a setting: h a title, n a sentence, b the board's own row
             };
+            maskRows(&fx, fid);
             std::vector<RowRef> rows;
             {
                 const Json& params = fx.at("params");

@@ -5,6 +5,7 @@
 // away, or only where both agree), and the effect's result is shown as far as the choice goes. A mask is an outline -
 // an ellipse, a rectangle, a drawn path, the edge of an object - that may move over time, or a colour or a brightness
 // of the picture itself, which follows what it found without being tracked.
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -49,6 +50,7 @@ struct Mask {
 
     bool drawn() const { return kind != Kind::Hsl && kind != Kind::Luma; }
     void shiftKeyframes(Time by);
+    void moveKeyframes(const std::function<Time(Time)>& to);
     Json toJson() const;
     static Mask fromJson(const Json& j);
 };

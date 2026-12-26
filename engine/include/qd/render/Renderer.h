@@ -99,6 +99,7 @@ public:
         // matches the export's are copied from the source, not decoded and encoded again. Only for codecs
         // whose frames stand alone (ProRes, DNxHR) with the same profile, size, alpha, scan and colour tags.
         bool smartRender = true;
+        bool useProxies = false;  // the small copies instead of the originals: quick, and only as good as they are
     };
     struct ExportStats {
         int64_t frames = 0;

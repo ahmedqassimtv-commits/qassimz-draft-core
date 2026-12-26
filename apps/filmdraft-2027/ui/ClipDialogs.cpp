@@ -123,6 +123,10 @@ void Editor::createMulticam(const std::string& sequenceName) {
     // An angle is the clip the user cut: it is copied into the new sequence, so its own source, effects and speed
     // come with it. Nothing here reads the clip's kind, which is why a generated angle works as well as footage.
     std::vector<std::pair<qd_id, double>> angles;  // the clip, and its length
+    std::vector<std::string> cameras;
+    for (const qd_id id : m_selected)
+        for (const ClipView& c : m_clips)
+            if (c.id == id) cameras.push_back(m_cameraNames == 1 ? c.name : m_cameraNames == 2 ? (m_tracks[c.track].name.empty() ? m_tracks[c.track].label : m_tracks[c.track].name) : "Camera " + std::to_string(cameras.size() + 1));
     for (qd_id c : m_selected) {
         const Json st = clipState(c);
         if (!st.isObject()) return;
@@ -147,8 +151,10 @@ void Editor::createMulticam(const std::string& sequenceName) {
     while (videoTracks.size() < angles.size()) videoTracks.push_back(qd_track_add(m_project, made, QD_TRACK_VIDEO));
     for (std::size_t i = angles.size(); i < videoTracks.size(); ++i) qd_track_remove(m_project, made, videoTracks[i]);
     videoTracks.resize(angles.size());
-    for (std::size_t i = 0; i < angles.size(); ++i)
+    for (std::size_t i = 0; i < angles.size(); ++i) {
         qd_clip_add_copy(m_project, source, angles[i].first, made, videoTracks[i], 0.0, shortest);
+        if (i < cameras.size()) qd_track_rename(m_project, made, videoTracks[i], cameras[i].c_str());
+    }
     m_multicam.renderedAt = -1;
     edited();
 }
@@ -315,7 +321,8 @@ void Editor::openClipDialog(const std::string& kind) {
         if (m_selected.size() < 2) return;
         m_multicamSource = m_seq;
         d.w = 420;
-        d.h = 190;
+        d.h = 228;
+        d.choice["names"] = 0;
         const std::string seqName = timelineName();
         d.text["name"] = (seqName.empty() ? std::string("Sequence") : seqName) + " Multicam";
         typeWhenOpen("mc:name", d.text["name"]);
@@ -344,7 +351,7 @@ void Editor::openClipDialog(const std::string& kind) {
         d.w = 380;
         d.h = 330;
         // Everything the clipboard carries is pasted unless it is unticked: that is what Paste Attributes is for.
-        for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) d.flag[k] = true;
+        for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects", "times"}) d.flag[k] = true;
     } else if (kind == "remove-attrs") {
         if (sel.empty()) return;
         d.w = 380;
@@ -480,10 +487,12 @@ void Editor::paintClipDialog(const Rect& card) {
         dialogFrame(card, "Create Multi-Camera Source Sequence");
         text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
         textField("mc:name", {card.x + 74, card.y + 55, card.w - 90, 24}, d.text["name"]);
+        text("Camera Names", {card.x + 16, card.y + 95, 100, 14}, 12, C::textMuted);
+        choiceField("mc:names", {card.x + 124, card.y + 90, card.w - 140, 24}, {"Enumerate Cameras", "Use Clip Names", "Use Track Names"}, d.choice["names"]);
         text("Angles, one for each selected clip: " + std::to_string(m_selected.size()),
-             {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+             {card.x + 16, card.y + 128, card.w - 32, 14}, 11.5f, C::textFaint);
         text("They start together and end with the shortest, so none is ever black.",
-             {card.x + 16, card.y + 108, card.w - 32, 14}, 11.5f, C::textFaint);
+             {card.x + 16, card.y + 144, card.w - 32, 14}, 11.5f, C::textFaint);
     } else if (d.kind == "normalize-track") {
         dialogFrame(card, "Normalize Mix Track");
         text("Target loudness", {card.x + 16, card.y + 60, 120, 14}, 12, C::textMuted);
@@ -519,8 +528,8 @@ void Editor::paintClipDialog(const Rect& card) {
             {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
         for (int i = 0; i < 6; ++i)
             checkBox(std::string("pa:") + kPRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kPRows[i].first], kPRows[i].second);
-        text("Untick what should not be pasted onto the selected clips.", {card.x + 16, card.y + 250, card.w - 32, 14}, 11.5f,
-             C::textFaint);
+        m_c->fillRect({card.x + 16, card.y + 248, card.w - 32, 1}, T(C::barBorder));
+        checkBox("pa:times", card.x + 16, card.y + 262, d.flag["times"], "Scale Attribute Times");
     } else if (d.kind == "remove-attrs") {
         dialogFrame(card, "Remove Attributes");
         text("Attributes", {card.x + 16, card.y + 56, 200, 13}, 11, C::textFaint, 600);
@@ -624,6 +633,7 @@ bool Editor::acceptClipDialog() {
         }
     } else if (d.kind == "multicam") {
         const std::string name = d.text.at("name");
+        m_cameraNames = d.choice.at("names");
         m_dialog.reset();  // the new sequence opens under it, so the dialog goes first
         m_editId.clear();
         m_editText = nullptr;
@@ -669,6 +679,7 @@ bool Editor::acceptClipDialog() {
             ok = false;
             why = "Copy a clip in this sequence first.";
         } else {
+            if (d.flag.at("times")) what |= 64;
             ok = qd_clips_paste_attributes(m_project, m_seq, m_attrClip.clip, sel.data(), int(sel.size()), what) == 1;
             if (!ok) why = lastError();
         }

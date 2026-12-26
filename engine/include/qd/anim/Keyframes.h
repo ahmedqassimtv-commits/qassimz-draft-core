@@ -80,6 +80,11 @@ public:
         for (auto& k : m_keys) k.value = f(k.value);
     }
 
+    // Every keyframe where `to` puts its time. The order must stay.
+    template <typename F>
+    void moveKeyframes(F to) {
+        for (auto& k : m_keys) k.time = to(k.time);
+    }
     // Every keyframe later by `by` (earlier when negative).
     void shiftKeyframes(Time by) {
         for (auto& k : m_keys) k.time = k.time + by;

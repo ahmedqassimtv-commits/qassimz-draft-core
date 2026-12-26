@@ -57,7 +57,10 @@ bool isMedia(const fs::path& p) {
 struct Preset { const char* label; double target, most; int height, crf; };
 const Preset kPresets[] = {{"Match Source - Adaptive High Bitrate", 10, 12, 0, 18}, {"Match Source - Adaptive Medium Bitrate", 5, 6, 0, 22},
                            {"Match Source - Adaptive Low Bitrate", 2.5, 3, 0, 26},  {"High Quality 2160p 4K", 10, 12, 2160, 18},
-                           {"High Quality 1080p HD", 16, 20, 1080, 16},             {"High Quality 720p HD", 16, 20, 720, 16}};
+                           {"High Quality 1080p HD", 16, 20, 1080, 16},             {"High Quality 720p HD", 16, 20, 720, 16},                {"High Quality 480p SD", 4, 5, 480, 18},
+                           {"YouTube 2160p 4K Ultra HD", 40, 48, 2160, 18},          {"YouTube 1440p QHD", 16, 20, 1440, 18},
+                           {"YouTube 1080p Full HD", 8, 10, 1080, 19},               {"YouTube 720p HD", 5, 6, 720, 20},
+                           {"YouTube 480p SD", 2.5, 3, 480, 22}};
 const int kSampleRates[] = {48000, 44100, 32000}, kAudioKbps[] = {320, 256, 192, 160, 128, 96};
 const char* const kProfiles[] = {"high", "main", "baseline"};
 // Even sizes no larger than the sequence, with its proportions: what the renderer makes without inventing pixels.
@@ -457,9 +460,19 @@ std::vector<const Editor::ExportRow*> Editor::exportOffered() {
     return out;
 }
 
-constexpr const char* kPresetChoices[] = {"size", "rate", "encoding", "profile", "aformat", "abitrate", "arate", "channels"};
+constexpr const char* kPresetChoices[] = {"size", "rate", "encoding", "profile", "aformat", "abitrate", "arate", "channels", "fps", "level", "interp", "scaling", "coding", "captions"};
 constexpr const char* kPresetNumbers[] = {"target", "most", "distance"};
-constexpr const char* kPresetFlags[] = {"keys", "picture", "sound", "previews", "import", "follow:size", "follow:profile"};
+constexpr const char* kPresetFlags[] = {"keys", "picture", "sound", "previews", "import", "useproxies", "follow:size", "follow:profile", "follow:fps", "follow:level"};
+// Frames of their own, for a file that is not of the sequence's shape.
+struct Frame { const char* name; int w, h; };
+constexpr Frame kFrames[] = {{"4K UHD (3840 x 2160)", 3840, 2160}, {"QHD (2560 x 1440)", 2560, 1440}, {"Full HD (1920 x 1080)", 1920, 1080}, {"HD (1280 x 720)", 1280, 720}, {"SD (854 x 480)", 854, 480},
+                             {"Vertical HD (1080 x 1920)", 1080, 1920}, {"Portrait 4:5 (1080 x 1350)", 1080, 1350}, {"Square HD (1080 x 1080)", 1080, 1080}, {"Custom", 0, 0}};
+struct Rate { const char* name; int num, den; };
+constexpr Rate kFps[] = {{"23.976", 24000, 1001}, {"24", 24, 1}, {"25", 25, 1}, {"29.97", 30000, 1001}, {"30", 30, 1}, {"50", 50, 1}, {"59.94", 60000, 1001}, {"60", 60, 1}};
+constexpr const char* kLevels[] = {"3.0", "3.1", "3.2", "4.0", "4.1", "4.2", "5.0", "5.1", "5.2"};
+struct Coding { const char* name; const char* profile; };
+constexpr Coding kProRes[] = {{"Apple ProRes 422 HQ", "hq"}, {"Apple ProRes 422", "standard"}, {"Apple ProRes 422 LT", "lt"}, {"Apple ProRes 422 Proxy", "proxy"}, {"Apple ProRes 4444", "4444"}, {"Apple ProRes 4444 XQ", "4444xq"}};
+constexpr Coding kDnx[] = {{"DNxHR HQ", "dnxhr_hq"}, {"DNxHR HQX", "dnxhr_hqx"}, {"DNxHR SQ", "dnxhr_sq"}, {"DNxHR LB", "dnxhr_lb"}, {"DNxHR 444", "dnxhr_444"}};
 struct Service { const char* key; const char* page; };
 constexpr Service kServices[] = {{"to:behance", "https://www.behance.net/portfolio/editor"}, {"to:facebook", "https://www.facebook.com/"},
                                  {"to:vimeo", "https://vimeo.com/upload"}, {"to:x", "https://x.com/compose/post"}, {"to:youtube", "https://www.youtube.com/upload"}};
@@ -528,6 +541,96 @@ void Editor::applyExportPreset() {
     m_exportSize = {m_seqW, m_seqH};
 }
 
+// ---------------------------------------------------------------- the Preset Manager: all of them, found by name, with a star
+void Editor::openPresetManager() {
+    Dialog d;
+    d.kind = "preset-manager";
+    d.w = 560;
+    d.h = 470;
+    d.choice["chosen"] = m_exportChoice["preset"];
+    d.text["search"] = "";
+    m_presetScroll = 0;
+    m_dialog = d;
+    m_host.invalidate();
+}
+
+void Editor::paintPresetManager(const Rect& card) {
+    Dialog& d = *m_dialog;
+    dialogFrame(card, "Preset Manager");
+    textField("dlg:search", {card.x + 16, card.y + 52, card.w - 190, 24}, d.text["search"], "Search");
+    checkBox("dlg:stars", card.right() - 160, card.y + 58, d.flag["stars"], "Only favorites");
+    const int own = int(std::size(kPresets));
+    const auto lower = [](std::string v) {
+        std::ranges::transform(v, v.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return v;
+    };
+    struct Row { int at; std::string name, format, summary; };
+    std::vector<Row> rows;
+    for (int i = 0; i < own + int(exportPresets().size()); ++i) {
+        Row r{i, "", "H.264", ""};
+        char what[64];
+        if (i < own) {
+            r.name = kPresets[i].label;
+            std::snprintf(what, sizeof what, "%s, VBR %.4g / %.4g Mbps", kPresets[i].height ? (std::to_string(kPresets[i].height) + "p").c_str() : "Match Source", kPresets[i].target, kPresets[i].most);
+        } else {
+            const Json& p = exportPresets()[std::size_t(i - own)];
+            r.name = p.at("name").asString();
+            r.format = formatName(p.at("format").asString(), p.at("format").asString());
+            std::snprintf(what, sizeof what, "%.4g / %.4g Mbps", p.at("target").asNumber(), p.at("most").asNumber());
+        }
+        r.summary = what;
+        const std::string words = lower(d.text["search"]);
+        if (!words.empty() && lower(r.name + " " + r.format).find(words) == std::string::npos) continue;
+        if (d.flag["stars"] && !prefBool("Export presets", "star:" + r.name, false)) continue;
+        rows.push_back(std::move(r));
+    }
+    const Rect list{card.x + 16, card.y + 88, card.w - 32, card.h - 88 - 100};
+    m_c->fillRoundRect(list, 4, T(C::field));
+    m_presetScroll = std::clamp(m_presetScroll, 0.f, std::max(0.f, float(rows.size()) * 30 - list.h));
+    hit(list, "pm:list").wheel = [this](float n, unsigned) { m_presetScroll -= n * 60; };
+    m_c->pushClip(list);
+    const std::size_t first = m_nextHits.size();
+    const auto use = [this] {
+        m_exportChoice["preset"] = m_dialog->choice["chosen"];
+        applyExportPreset();
+        m_dialog.reset();
+        m_editId.clear();
+        m_editText = nullptr;
+    };
+    std::string summary;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const Row& r = rows[i];
+        const Rect line{list.x, list.y + float(i) * 30 - m_presetScroll, list.w, 30};
+        if (r.at == d.choice["chosen"]) summary = r.format + " · " + r.summary;
+        if (line.bottom() < list.y || line.y > list.bottom()) continue;
+        const std::string id = "pm:row:" + std::to_string(r.at), star = "pm:star:" + std::to_string(r.at);
+        if (r.at == d.choice["chosen"]) m_c->fillRect(line, T(C::controlRaised));
+        else hoverGround(id, line, 0, C::hoverFill);
+        text(r.name, {line.x + 40, line.y + 8, line.w * 0.56f, 15}, 12, C::textStrong);
+        text(r.format, {line.x + line.w * 0.68f, line.y + 8, line.w * 0.32f - 10, 15}, 12, C::textMuted);
+        auto& h = hit(line, id, Cursor::Hand);
+        h.down = [this, at = r.at](const Mouse&) { m_dialog->choice["chosen"] = at; };
+        h.dbl = [use, this, at = r.at](const Mouse&) { m_dialog->choice["chosen"] = at, use(); };
+        h.wheel = [this](float n, unsigned) { m_presetScroll -= n * 60; };
+        const std::string key = "star:" + r.name;
+        const bool on = prefBool("Export presets", key, false);
+        icon(on ? "star-filled" : "star", {line.x + 12, line.y + 7, 16, 16}, on ? C::accent : C::textFaint);
+        hit({line.x + 6, line.y + 3, 26, 24}, star, Cursor::Hand).down = [this, key, on](const Mouse&) {
+            m_prefs[prefKey("Export presets", key)] = !on;
+            savePrefs();
+        };
+    }
+    m_c->popClip();
+    clipHits(first, list);
+    if (rows.empty()) text("Nothing matches", {list.x, list.y + 40, list.w, 14}, 12, C::textOff, 400, 1);
+    text("Summary:", {card.x + 16, card.bottom() - 86, 80, 14}, 12, C::textMuted);
+    text(summary, {card.x + 26 + measure("Summary:", 12), card.bottom() - 86, card.w - 120, 14}, 12, C::text);
+    d.primary = use;
+    const float by = card.bottom() - 37, ow = buttonWidth("OK", 53, 700), cw = buttonWidth("Cancel", 59, 700);
+    dialogButton("dlg:cancel", {card.right() - 16 - cw, by, cw, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+    dialogButton("dlg:ok", {card.right() - 24 - cw - ow, by, ow, 24}, "OK", true, use);
+}
+
 void Editor::paintExportPage(const Rect& a) {
     // The page as an editor knows it: where it goes on the left, how it is written in the middle, what it looks like and
     // what comes of it on the right, and the one button that writes it under all three. Sizes: docs/UI_SIZES.md, Export.
@@ -560,7 +663,7 @@ void Editor::paintExportPage(const Rect& a) {
         const std::string c = menu({entry("Show all groups", "show"), entry("Turn all off", "off")}, x, my);
         for (auto& [key, on] : m_exportFlags) {
             if (c == "show" && key.starts_with("shut:dest:")) on = false;
-            if (c == "off" && (key == "media" || key == "thumb" || key.starts_with("to:"))) on = false;
+            if (c == "off" && (key == "media" || key == "thumb" || key == "shorts" || key == "stems" || key == "captions" || key.starts_with("to:"))) on = false;
         }
     });
     struct Dest { const char* label; const char* icon; const char* key; bool available; };
@@ -572,8 +675,8 @@ void Editor::paintExportPage(const Rect& a) {
                                                   {"Vimeo", "service-vimeo", "to:vimeo", true}, {"X", "service-x", "to:x", true},
                                                   {"YouTube", "service-youtube", "to:youtube", true}}},
                           {"CLOUD", "cloud", {{"FTP", "file-up", "ftp", false}}},
-                          {"ALSO WRITE", "also", {{"Thumbnail image", "image", "thumb", true}, {"Shorts · 9:16 version", "reframe", "shorts", false},
-                                                  {"Audio stems", "wave-audio", "stems", false}, {"Captions file", "captions", "captions", false},
+                          {"ALSO WRITE", "also", {{"Thumbnail image", "image", "thumb", true}, {"Shorts · 9:16 version", "reframe", "shorts", true},
+                                                  {"Audio stems", "wave-audio", "stems", true}, {"Captions file", "captions", "captions", true},
                                                   {"Share for review", "review", "review", false}}}};
     for (const char* on : {"media", "sound", "picture"})
         if (!m_exportFlags.count(on)) m_exportFlags[on] = true;
@@ -653,9 +756,14 @@ void Editor::paintExportPage(const Rect& a) {
     std::vector<std::string> presets;
     for (const auto& p : kPresets) presets.push_back(p.label);
     for (const Json& p : exportPresets()) presets.push_back(p.at("name").asString());
+    presets.push_back("More Presets…");
     if (!m_exportNumber.count("target") || m_exportSize != std::pair{m_seqW, m_seqH}) applyExportPreset();
     label("Preset");
-    choiceField("exp:preset", {fx, ry - 2, fw, 31}, presets, m_exportChoice["preset"], [this](int i) {
+    choiceField("exp:preset", {fx, ry - 2, fw, 31}, presets, m_exportChoice["preset"], [this, was = m_exportChoice["preset"], last = int(presets.size()) - 1](int i) {
+        if (i == last) {
+            m_exportChoice["preset"] = was;
+            return openPresetManager();
+        }
         m_exportChoice["preset"] = i;
         applyExportPreset();
     });
@@ -786,7 +894,7 @@ void Editor::paintExportPage(const Rect& a) {
     const bool byProfile = moving && (row->codec == "prores_ks" || row->codec == "dnxhd");
     const bool h264 = moving && row->codec == "h264";
     const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
-    m_exportChoice["size"] = std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1);
+    m_exportChoice["size"] = std::clamp(m_exportChoice["size"], 0, int(widths.size() + std::size(kFrames)) - 1);
     // What the file will take, whether or not its section is open.
     const double mbps = !moving ? 0 : byProfile ? 147.0 * m_seqW * m_seqH / (1920.0 * 1080.0) * m_fps / 24.0 : m_exportNumber["target"];
     if (section("VIDEO", "video", moving, moving ? &m_exportFlags["picture"] : nullptr, "This format has no moving picture.")) {
@@ -797,15 +905,33 @@ void Editor::paintExportPage(const Rect& a) {
         text("Match Source", match, 12.5f, C::textStrong, 400, 1);
         hit(match, "exp:match", Cursor::Hand).down = [this](const Mouse&) {
             m_exportFlags["follow:size"] = true;
-            m_exportFlags["follow:profile"] = true;
+            m_exportFlags["follow:profile"] = m_exportFlags["follow:fps"] = m_exportFlags["follow:level"] = true;
         };
         ry += 48;
         std::vector<std::string> sizes;
         for (const int w : widths) sizes.push_back(std::to_string(w) + " x " + std::to_string(std::lround(double(w) * m_seqH / m_seqW)));
+        for (const Frame& f : kFrames) sizes.push_back(f.name);
         matchedRow("Frame Size", "exp:size", sizes, "size");
+        if (m_exportChoice["size"] == int(sizes.size()) - 1) {
+            for (const auto& [key, rest] : {std::pair{"w", m_seqW}, std::pair{"h", m_seqH}})
+                if (m_exportText[key].empty()) m_exportText[key] = std::to_string(rest);
+            label("Width, Height");
+            const float half = (fw - 34) / 2;
+            const bool chained = !m_exportFlags["loose"];
+            const auto other = [this, chained](const char* from, const char* to, double k) {
+                return [this, chained, from, to, k] { if (chained) m_exportText[to] = std::to_string(std::max(16L, std::lround(std::atof(m_exportText[from].c_str()) * k / 2) * 2)); };
+            };
+            const double shape = double(m_seqW) / std::max(1, m_seqH);
+            numericField("exp:w", {fx, ry - 2, half, 31}, m_exportText["w"], 2, 16, 16384, other("w", "h", 1 / shape));
+            iconButton("exp:chain", "link", {fx + half + 4, ry + 1, 26, 26}, 16, chained ? C::accent : C::textMuted, [this] { m_exportFlags["loose"] = !m_exportFlags["loose"]; });
+            numericField("exp:h", {fx + half + 34, ry - 2, half, 31}, m_exportText["h"], 2, 16, 16384, other("h", "w", shape));
+            ry += 48;
+        }
         char fr[64];
         std::snprintf(fr, sizeof fr, "%.5g", m_fps);
-        fixedRow("Frame Rate", fr, "The file keeps the sequence's rate.", true);
+        std::vector<std::string> rates{fr};
+        for (const Rate& one : kFps) rates.push_back(one.name);
+        matchedRow("Frame Rate", "exp:fps", rates, "fps");
         fixedRow("Field Order", "Progressive", "Every file is written in whole frames.", true);
         fixedRow("Aspect", "Square Pixels (1.0)", "Every file is written with square pixels.", true);
         // The rest waits behind one button, so the section opens on what is changed most.
@@ -819,18 +945,24 @@ void Editor::paintExportPage(const Rect& a) {
         hit(rest, "exp:rest", Cursor::Hand).down = [&all](const Mouse&) { all = !all; };
         ry += 46;
         if (all) {
-            bool maxDepth = false;
-            checkBox("exp:depth", lx, ry, maxDepth, "Render at Maximum Depth", false);
-            auto& deep = hit({lx, ry - 3, 180, 20}, "exp:depth", Cursor::Arrow);
-            deep.tip = "Render at Maximum Depth";
-            deep.tipWhy = "This format is written with 8 bits a channel.";
-            ry += 40;
-            fixedRow("Interpolation", "Frame Sampling", "Set for each clip in its Speed and Duration window.", false);
+            if (row->codec == "hevc" || row->codec == "av1") {
+                checkBox("exp:depth", lx, ry, m_exportFlags["depth"], "Render at Maximum Depth", true);
+                ry += 40;
+            }
+            choiceRow("Interpolation", "exp:interp", {"Frame Sampling", "Frame Blending", "Optical Flow"}, "interp");
             heading("Encoding Settings");
             choiceRow("Performance", "exp:encoding", {"Hardware Encoding", "Software Encoding"}, "encoding");
             if (h264) {
                 matchedRow("Profile", "exp:profile", {"High", "Main", "Baseline"}, "profile");
-                fixedRow("Level", "Automatic", "Set by the size and the bitrate.", true);
+                std::vector<std::string> levels{"Automatic"};
+                for (const char* one : kLevels) levels.push_back(one);
+                matchedRow("Level", "exp:level", levels, "level");
+            }
+            if (byProfile) {
+                std::vector<std::string> codings;
+                if (row->codec == "prores_ks") for (const Coding& one : kProRes) codings.push_back(one.name);
+                else for (const Coding& one : kDnx) codings.push_back(one.name);
+                choiceRow("Video Codec", "exp:coding", codings, "coding");
             }
             fixedRow("Color Space", "Rec. 709", "Files are written in Rec. 709.", false);
             heading("Bitrate Settings");
@@ -893,20 +1025,100 @@ void Editor::paintExportPage(const Rect& a) {
         fixedRow("Multiplexer", box, "The format sets it.", false);
     }
     divider();
-    bool unused = false;
-    (void)section("CAPTIONS", "captions", false, &unused, "Captions are written into the picture; a file of their own is not in this program yet.");
+    if (section("CAPTIONS", "captions", moving, nullptr, "This format has no moving picture."))
+        choiceRow("Export", "exp:captions", {"Burn Captions Into Video", "Create Sidecar File", "None"}, "captions");
     divider();
-    (void)section("EFFECTS", "effects", false, &unused, "Effects for the export alone are not in this program yet.");
+    if (section("EFFECTS", "effects", moving, nullptr, "This format has no moving picture.")) {
+        const auto part = [&](const char* name, const char* key) {
+            const std::string flag = std::string("fx:") + key;
+            m_c->fillRect({lx, ry - 6, sw - (lx - sx) - 16, 1}, T(C::barBorder));
+            checkBox(std::string("exp:fx:") + key, lx, ry + 6, m_exportFlags[flag], name, true);
+            ry += 36;
+            return m_exportFlags[flag];
+        };
+        const auto slide = [&](const char* name, const std::string& key, double rest, double lo, double hi, const char* unit, int places = 0) {
+            if (!m_exportNumber.count(key)) m_exportNumber[key] = rest;
+            char shown[32];
+            std::snprintf(shown, sizeof shown, "%.*f%s", places, m_exportNumber[key], unit);
+            text(name, {lx, ry + 5, fx - lx - 6, 14}, 12, C::text);
+            const double step = places ? 10 : 1;
+            sliderRow("exp:" + key, {fx, ry + 3, fw + 2, 20}, "", m_exportNumber[key], lo, hi, shown, [this, key, step](double v) { m_exportNumber[key] = std::round(v * step) / step; }, nullptr, true, fx, fw - 54);
+            ry += 36;
+        };
+        const auto words = [&](const char* name, const std::string& key, const char* empty) {
+            text(name, {lx, ry + 6, fx - lx - 4, 14}, 12, C::text);
+            textField("exp:" + key, {fx, ry - 2, fw, 31}, m_exportText[key], empty);
+            ry += 44;
+        };
+        const auto file = [&](const char* name, const std::string& key, std::vector<FileType> kinds) {
+            text(name, {lx, ry + 6, fx - lx - 4, 14}, 12, C::text);
+            const std::string now = m_exportText[key].empty() ? "Choose…" : u8s(u8p(m_exportText[key]).filename());
+            dialogButton("exp:" + key, {fx, ry, std::min(fw, measure(now, 12) + 34), 26}, now, false, [this, key, kinds = std::move(kinds)] {
+                if (const auto got = m_host.openFiles("Choose a File", kinds, false); !got.empty()) m_exportText[key] = got.front();
+            });
+            ry += 44;
+        };
+        const auto place = [&](const std::string& key, int rest) {
+            if (!m_exportChoice.count(key + ":place")) m_exportChoice[key + ":place"] = rest;
+            choiceRow("Position", ("exp:" + key + ":place").c_str(), {"Top Left", "Top Center", "Top Right", "Center Left", "Center", "Center Right", "Bottom Left", "Bottom Center", "Bottom Right"}, (key + ":place").c_str());
+            slide("Offset X", key + ":x", 0, -1000, 1000, " px");
+            slide("Offset Y", key + ":y", 0, -1000, 1000, " px");
+        };
+        if (part("Lumetri Look / LUT", "look")) {
+            file("Applied", "look", {{"Looks", "*.cube;*.look;*.3dl"}});
+            slide("Amount", "look:amount", 100, 0, 100, " %");
+        }
+        if (part("SDR Conform", "sdr")) {
+            slide("Brightness", "sdr:brightness", 100, 0, 400, " %");
+            slide("Contrast", "sdr:contrast", 100, 0, 200, " %");
+            slide("Soft Knee", "sdr:knee", 50, 0, 100, " %");
+        }
+        if (part("Image Overlay", "image")) {
+            file("Applied", "image", {{"Pictures", "*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.psd;*.webp"}});
+            place("image", 8);
+            slide("Size", "image:size", 15, 1, 100, " %");
+            slide("Opacity", "image:opacity", 100, 0, 100, " %");
+        }
+        if (part("Name Overlay", "text")) {
+            words("Text", "text", "");
+            place("text", 6);
+            slide("Size", "text:size", 5, 1, 30, " %");
+            slide("Opacity", "text:opacity", 100, 0, 100, " %");
+        }
+        if (part("Timecode Overlay", "timecode")) {
+            place("timecode", 7);
+            slide("Size", "timecode:size", 15, 1, 100, " %");
+            slide("Opacity", "timecode:opacity", 60, 0, 100, " %");
+        }
+        if (part("Time Tuner", "tuner")) {
+            const auto [in, out] = exportSpan();
+            slide("Target Duration", "tuner:seconds", out - in, (out - in) * 0.5, (out - in) * 2, " s", 1);
+        }
+        if (part("Video Limiter", "limiter")) {
+            slide("Clip Level", "limiter:most", 100, 60, 110, " %");
+            slide("Clip Level Low", "limiter:least", 0, 0, 40, " %");
+        }
+        if (part("Loudness Normalization", "loudness")) {
+            choiceRow("Loudness Standard", "exp:loudness", {"ATSC A/85 (-24 LKFS)", "EBU R128 (-23 LUFS)", "Streaming (-14 LUFS)", "Custom"}, "loudness");
+            if (m_exportChoice["loudness"] == 3) slide("Target Loudness", "loudness:target", -16, -40, -5, " LUFS", 1);
+            slide("Max True Peak Level", "loudness:peak", -2, -10, 0, " dBTP", 1);
+        }
+    }
     divider();
-    (void)section("METADATA", "metadata", false, &unused, "Choosing what is written about the file is not in this program yet.");
+    if (section("METADATA", "metadata", moving || hasSound, nullptr, "A picture of its own carries none.")) {
+        for (const auto& [name, key] : {std::pair{"Title", "meta:title"}, std::pair{"Author", "meta:artist"}, std::pair{"Copyright", "meta:copyright"}, std::pair{"Description", "meta:comment"}, std::pair{"Keywords", "meta:keywords"}}) {
+            label(name);
+            textField(std::string("exp:") + key, {fx, ry - 2, fw, 31}, m_exportText[key]);
+            ry += 44;
+        }
+    }
     divider();
     if (section("GENERAL", "general", true, nullptr)) {
         checkBox("exp:import", lx, ry, m_exportFlags["import"], "Import into Project", true);
         ry += 40;
         checkBox("exp:previews", lx, ry, m_exportFlags["previews"], "Use Previews", true);
         ry += 40;
-        bool proxies = false;
-        checkBox("exp:useproxies", lx, ry, proxies, "Use Proxies", false);
+        checkBox("exp:useproxies", lx, ry, m_exportFlags["useproxies"], "Use Proxies", true);
         ry += 40;
     }
     divider();
@@ -950,7 +1162,7 @@ void Editor::paintExportPage(const Rect& a) {
     m_c->fillRoundRect({bar.x + 4, bar.y + 17, bar.w - 8, 6}, 3, T(C::sliderTrack));
     const float k = m_duration > 0 ? float(std::clamp(m_position / m_duration, 0.0, 1.0)) : 0;
     const auto along = [&](double at) { return bar.x + float(m_duration > 0 ? std::clamp(at / m_duration, 0.0, 1.0) : 0) * bar.w; };
-    const auto [rangeIn, rangeOut] = exportRange();
+    const auto [rangeIn, rangeOut] = exportSpan();
     if (rangeIn > 0 || rangeOut < m_duration) m_c->fillRoundRect({along(rangeIn), bar.y + 17, along(rangeOut) - along(rangeIn), 6}, 3, T(C::accent));
     {  // the playhead's head: square above, a point on the ruler
         const float hx = std::round(bar.x + bar.w * k);
@@ -971,9 +1183,13 @@ void Editor::paintExportPage(const Rect& a) {
         h.tip = end ? "Source Out" : "Source In";
         h.down = [this, bar, end](const Mouse&) {
             startDrag([this, bar](const Mouse& mm) { seek(std::clamp((mm.x - bar.x) / bar.w, 0.f, 1.f) * m_duration); },
-                      [this, end](const Mouse&) {
-                          markIn(true, end);
-                          m_exportChoice["range"] = 1;
+                      [this, end](const Mouse&) {  // a range of the file alone: the marks of the sequence stay
+                          const auto now = exportSpan();
+                          m_exportNumber["from"] = now.first, m_exportNumber["to"] = now.second;
+                          const double frame = 1 / std::max(1.0, m_fps);
+                          if (end) m_exportNumber["to"] = std::max(m_position, now.first + frame);
+                          else m_exportNumber["from"] = std::min(m_position, now.second - frame);
+                          m_exportChoice["range"] = 2;
                       }, Cursor::SizeWE);
         };
     }
@@ -982,9 +1198,9 @@ void Editor::paintExportPage(const Rect& a) {
     const bool words = pv.w >= 640;
     const float listW = std::min(191.f, (pv.w - 40 - keys - (words ? 96.f : 0.f)) / 2);
     if (words) text("Range", {pv.x + 26, ky + 6, 42, 14}, 12, C::textMuted);
-    choiceField("exp:range", {pv.x + 26 + (words ? 42.f : 0.f), ky - 2, listW, 31}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
+    choiceField("exp:range", {pv.x + 26 + (words ? 42.f : 0.f), ky - 2, listW, 31}, {"Entire source", "Source In/Out", "Custom"}, m_exportChoice["range"]);
     if (words) text("Scaling", {pv.right() - 26 - listW - 52, ky + 6, 48, 14}, 12, C::textMuted, 400, 2);
-    choiceField("exp:scaling", {pv.right() - 26 - listW, ky - 2, listW, 31}, {"Scale to fit"}, m_exportChoice["scaling"]);
+    choiceField("exp:scaling", {pv.right() - 26 - listW, ky - 2, listW, 31}, {"Scale to fit", "Scale to fill", "Stretch to fill"}, m_exportChoice["scaling"]);
     {
         const bool playing = m_pb && qd_playback_is_playing(m_pb);
         const std::tuple<const char*, const char*, std::function<void()>> keysOf[] = {
@@ -1002,7 +1218,7 @@ void Editor::paintExportPage(const Rect& a) {
     }
     const float sy = foot - sumH;
     m_c->fillRect({pv.x, sy, pv.w, 2}, gutter());
-    const double range = m_exportChoice["range"] == 1 ? rangeOut - rangeIn : m_duration;
+    const double range = rangeOut - rangeIn;
     std::string outs;
     for (const auto& d : dests)
         if (d.available && m_exportFlags[d.key]) outs += (outs.empty() ? "" : " · ") + std::string(d.label);
@@ -1040,9 +1256,9 @@ void Editor::paintExportPage(const Rect& a) {
         text("Output", {half, oy, 120, 16}, 13, C::textStrong);
         oy += 31;
         if (row && m_exportFlags["media"]) {
-            const int w = moving ? widths[std::size_t(m_exportChoice["size"])] : m_seqW;
-            std::vector<std::string> video{formatName(row->id, row->label), std::to_string(w) + "x" + std::to_string(std::lround(double(w) * m_seqH / std::max(1, m_seqW))) + " (1.0)"};
-            if (row->group != "still") video.push_back(fps);
+            const auto [w, h] = moving ? exportFrame() : std::pair{m_seqW, m_seqH};
+            std::vector<std::string> video{formatName(row->id, row->label), std::to_string(w) + "x" + std::to_string(h) + " (1.0)"};
+            if (row->group != "still") video.push_back(moving && m_exportChoice["fps"] > 0 ? std::string(kFps[std::size_t(m_exportChoice["fps"] - 1)].name) + " fps" : std::string(fps));
             if (moving) {
                 video.push_back("Progressive");
                 video.push_back(m_exportChoice["encoding"] == 0 ? "Hardware Encoding" : "Software Encoding");
@@ -1124,6 +1340,139 @@ std::pair<double, double> Editor::exportRange() const {
     return out > in ? std::pair{in, out} : std::pair{0.0, m_duration};
 }
 
+// The stretch of the sequence the file is of: all of it, what the marks hold, or what was pulled on the page.
+std::pair<double, double> Editor::exportSpan() const {
+    const auto at = m_exportChoice.find("range");
+    const int kind = at == m_exportChoice.end() ? 0 : at->second;
+    if (kind == 1) return exportRange();
+    const auto a = m_exportNumber.find("from"), z = m_exportNumber.find("to");
+    if (kind == 2 && a != m_exportNumber.end() && z != m_exportNumber.end())
+        if (const double in = std::clamp(a->second, 0.0, m_duration), out = std::clamp(z->second, 0.0, m_duration); out > in) return {in, out};
+    return {0.0, m_duration};
+}
+
+std::pair<int, int> Editor::exportFrame() {
+    const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
+    const int at = std::max(0, m_exportChoice["size"]);
+    if (at < int(widths.size())) return {widths[std::size_t(at)], int(std::lround(double(widths[std::size_t(at)]) * m_seqH / std::max(1, m_seqW)))};
+    const Frame& f = kFrames[std::min(std::size(kFrames) - 1, std::size_t(at) - widths.size())];
+    if (f.w) return {f.w, f.h};
+    const auto even = [](const std::string& v, int rest) { return v.empty() ? rest : std::clamp(int(std::lround(std::atof(v.c_str()) / 2)) * 2, 16, 16384); };
+    return {even(m_exportText["w"], m_seqW), even(m_exportText["h"], m_seqH)};
+}
+
+// What the page puts on for this file alone, as qd_export_options.extras takes it; "" for nothing.
+std::string Editor::exportExtras(const std::string& group) {
+    Json x = Json::object();
+    if (group == "video") {
+        const int at = m_exportChoice["size"], own = int(exportWidths(m_seqW, m_seqH).size());
+        if (at >= own) {
+            const auto [w, h] = exportFrame();
+            x["width"] = w, x["height"] = h;
+            x["scaling"] = m_exportChoice["scaling"] == 1 ? "fill" : m_exportChoice["scaling"] == 2 ? "stretch" : "fit";
+        }
+        if (const int fps = m_exportChoice["fps"]; fps > 0 && fps <= int(std::size(kFps))) {
+            Json rate = Json::array();
+            rate.push(kFps[fps - 1].num), rate.push(kFps[fps - 1].den);
+            x["fps"] = std::move(rate);
+            x["interpolation"] = m_exportChoice["interp"];
+        }
+        if (const int level = m_exportChoice["level"]; level > 0 && level <= int(std::size(kLevels))) x["level"] = int(std::lround(std::atof(kLevels[level - 1]) * 10));
+        if (m_exportFlags["depth"]) x["depth"] = 10;
+        if (m_exportFlags["useproxies"]) x["useProxies"] = true;
+        if (m_exportChoice["captions"] != 0) x["noCaptions"] = true;
+        const auto numbers = [this](Json& to, const std::string& key, std::initializer_list<const char*> names) {
+            for (const char* n : names)
+                if (const auto it = m_exportNumber.find(key + ":" + n); it != m_exportNumber.end()) to[n] = it->second;
+        };
+        for (const char* key : {"look", "sdr", "image", "text", "timecode", "tuner", "limiter", "loudness"}) {
+            if (!m_exportFlags[std::string("fx:") + key]) continue;
+            Json one = Json::object();
+            const std::string k = key;
+            numbers(one, k, {"amount", "brightness", "contrast", "knee", "size", "opacity", "x", "y", "seconds", "least", "most", "peak"});
+            if (k == "look" || k == "image") one["path"] = m_exportText[k];
+            if (k == "text") one["text"] = m_exportText[k];
+            if (m_exportChoice.count(k + ":place")) one["place"] = m_exportChoice[k + ":place"];
+            if (k == "loudness") {
+                constexpr double kTargets[] = {-24, -23, -14};
+                const int which = std::clamp(m_exportChoice["loudness"], 0, 3);
+                one["target"] = which < 3 ? kTargets[which] : m_exportNumber["loudness:target"];
+            }
+            x[k] = std::move(one);
+        }
+    }
+    Json meta = Json::object();
+    for (const char* key : {"title", "artist", "copyright", "comment", "keywords"})
+        if (const std::string& v = m_exportText[std::string("meta:") + key]; !v.empty()) meta[key] = v;
+    if (meta.size() > 0) x["metadata"] = std::move(meta);
+    return x.size() > 0 ? x.dump(0) : std::string();
+}
+
+bool Editor::captionTrack(const TrackView& t) { return t.video && (t.name.starts_with("Subtitle") || t.name.starts_with("Caption")); }
+
+void Editor::writeCaptionsFile(const std::string& path) {
+    const auto [in, out] = exportSpan();
+    const bool own = std::ranges::any_of(m_tracks, captionTrack);
+    const auto stamp = [](double s) {
+        const long long ms = std::llround(std::max(0.0, s) * 1000);
+        char b[40];
+        std::snprintf(b, sizeof b, "%02lld:%02lld:%02lld,%03lld", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
+        return std::string(b);
+    };
+    std::string all;
+    int n = 0;
+    for (const TextLayer& t : textLayers()) {
+        const auto c = std::ranges::find(m_clips, t.clip, &ClipView::id);
+        if (c == m_clips.end() || (own && !captionTrack(m_tracks[c->track])) || t.text.empty()) continue;
+        const double a = std::max(t.start, in), z = std::min(t.start + t.duration, out);
+        if (z <= a) continue;
+        all += std::to_string(++n) + "\r\n" + stamp(a - in) + " --> " + stamp(z - in) + "\r\n" + t.text + "\r\n\r\n";
+    }
+    if (!n) return say(shownText("There are no captions to write"));
+    if (writeOwned(path, all, "the captions file")) logEvent("Captions written", u8s(u8p(path).filename()));
+}
+
+// One more file made behind the edit, with its own extras.
+void Editor::queueAlso(const std::string& path, const char* format, const Json& extras) {
+    const std::string more = extras.dump(0);
+    const auto [in, out] = exportSpan();
+    qd_export_options o{};
+    o.path = path.c_str();
+    o.name = "";
+    o.format = format;
+    o.profile = "";
+    o.crf = 18;
+    o.hardware = 1;
+    o.from = in;
+    o.to = out;
+    o.start_number = 1;
+    o.digits = 4;
+    o.audio_codec = "";
+    o.video_profile = "";
+    o.extras = more.c_str();
+    const qd_id job = qd_export_queue_add(m_project, m_seq, &o);
+    if (!job || qd_export_queue_start(m_project) != 1) return (void)m_host.ask("Export", "The export failed:\n" + std::string(qd_last_error()), 1);
+    m_queueOpen.insert(job);
+    logEvent("Added to the export queue", u8s(u8p(path).filename()));
+}
+
+void Editor::queueStems(const std::string& dir, const std::string& base) {
+    for (std::size_t i = 0; i < m_tracks.size(); ++i) {
+        const TrackView& t = m_tracks[i];
+        if (t.video || std::ranges::none_of(m_clips, [i](const ClipView& c) { return c.track == i; })) continue;
+        Json x = Json::object();
+        x["onlyTrack"] = Json(t.id);
+        queueAlso(u8s(u8p(dir) / (base + " - " + t.label + ".wav")), "wav", x);
+    }
+}
+
+void Editor::queueShorts(const std::string& dir, const std::string& base) {
+    Json x = Json::object();
+    x["width"] = 1080, x["height"] = 1920;
+    x["reframe"] = true;
+    queueAlso(u8s(u8p(dir) / (base + " - 9x16.mp4")), "h264-mp4", x);
+}
+
 // The services that are switched on: the file is shown in its folder and each one's own upload page opens, so it is dropped
 // there by the person who is signed in.
 bool Editor::sendToServices(const std::string& path) {
@@ -1164,7 +1513,13 @@ void Editor::exportFromPage(bool queued) {
         if (qd_frame_export_image(m_project, m_seq, m_position, png.c_str(), 8) != 1)
             m_host.ask("Export", "The thumbnail was not written:\n" + std::string(qd_last_error()), 1);
     }
-    if (!m_exportFlags["media"]) return;
+    if (m_exportFlags["captions"] || (m_exportFlags["media"] && f.group == "video" && m_exportChoice["captions"] == 1)) writeCaptionsFile(u8s(dir / (base + ".srt")));
+    if (m_exportFlags["stems"]) queueStems(u8s(dir), base);
+    if (m_exportFlags["shorts"]) queueShorts(u8s(dir), base);
+    if (!m_exportFlags["media"]) {
+        m_host.invalidate();
+        return;
+    }
     // An image sequence writes a folder of frames; every other format writes one file.
     const bool sequence = f.group == "sequence";
     const std::string path = sequence ? u8s(dir) : u8s(dir / (base + "." + f.extension));
@@ -1195,16 +1550,18 @@ void Editor::exportFromPage(bool queued) {
     }
     const int audioBitrate = 1000 * kAudioKbps[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, int(std::size(kAudioKbps)) - 1))];
     // The rest of what the page shows, as the engine takes it.
-    struct Rest { int rate = 0; double target = 0, most = 0; int silent = 0, keys = 0, width = 0, sampleRate = 0, channels = 0, previews = 0; std::string profile; } rest;
+    struct Rest { int rate = 0; double target = 0, most = 0; int silent = 0, keys = 0, width = 0, sampleRate = 0, channels = 0, previews = 0; std::string profile, coding, extras; } rest;
     if (f.group == "video") {
         const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
-        rest.width = widths[std::size_t(std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1))];
+        if (const int at = std::max(0, m_exportChoice["size"]); at < int(widths.size())) rest.width = widths[std::size_t(at)];
         if (f.codec != "prores_ks" && f.codec != "dnxhd") {
             rest.rate = m_exportChoice["rate"] == 0 ? 1 : 2;
             rest.target = m_exportNumber["target"];
             rest.most = std::max(rest.target, m_exportNumber["most"]);
             if (m_exportFlags["keys"]) rest.keys = int(m_exportNumber["distance"]);
         }
+        else if (f.codec == "prores_ks") rest.coding = kProRes[std::size_t(std::clamp(m_exportChoice["coding"], 0, int(std::size(kProRes)) - 1))].profile;
+        else rest.coding = kDnx[std::size_t(std::clamp(m_exportChoice["coding"], 0, int(std::size(kDnx)) - 1))].profile;
         if (f.codec == "h264") rest.profile = kProfiles[std::size_t(std::clamp(m_exportChoice["profile"], 0, 2))];
         rest.previews = m_exportFlags["previews"] ? 1 : 0;
         rest.silent = !m_exportFlags.count("sound") || m_exportFlags["sound"] ? 0 : 1;
@@ -1212,8 +1569,9 @@ void Editor::exportFromPage(bool queued) {
     if (audioCodec != "libopus") rest.sampleRate = kSampleRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))];
     rest.channels = m_exportChoice["channels"] == 1 ? 1 : 2;
     const bool addToProject = m_exportFlags["import"] && !sequence;
-    const auto [rangeIn, rangeOut] = exportRange();
-    const bool inOut = m_exportChoice["range"] == 1 && (rangeIn > 0 || rangeOut < m_duration);
+    rest.extras = exportExtras(f.group);
+    const auto [rangeIn, rangeOut] = exportSpan();
+    const bool inOut = rangeIn > 0 || rangeOut < m_duration;
     const double from = inOut ? rangeIn : 0.0;
     const double to = inOut ? rangeOut : 0.0;
     // Points into the strings it was made from, which stay where they are for as long as it is used.
@@ -1223,7 +1581,8 @@ void Editor::exportFromPage(bool queued) {
         o.path = path.c_str();
         o.name = name.c_str();
         o.format = id.c_str();
-        o.profile = "";
+        o.profile = rest.coding.c_str();
+        o.extras = rest.extras.c_str();
         o.crf = crf;
         o.hardware = hardware;
         o.allow_gpl = 0;
@@ -1267,6 +1626,7 @@ void Editor::exportFromPage(bool queued) {
     m_exporting = true;
     m_exportProgress = 0;
     beginWork("Exporting", u8s(u8p(path).filename()));
+    if (f.group != "audio" && f.group != "still") m_work.frames = std::llround((rangeOut - rangeIn) * m_fps);
     if (m_exportThread.joinable()) m_exportThread.join();
     m_exportThread = std::thread([this, options, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate, rest, addToProject] {
         struct Ctx { Editor* e; };

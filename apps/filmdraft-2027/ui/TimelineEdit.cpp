@@ -551,6 +551,19 @@ void Editor::markSync() {
     }
 }
 
+void Editor::bringIntoSync(qd_id clip, bool slip) {
+    const auto it = m_outOfSync.find(clip);
+    const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+    if (it == m_outOfSync.end() || c == m_clips.end()) return;
+    const double late = it->second;
+    qd_set_linked_selection(m_project, 0);  // the other one stays where it is
+    // Moved, it lies where it belongs; slipped, it stays there and shows what belongs there.
+    const int ok = slip ? qd_clip_slip(m_project, m_seq, clip, late) : qd_clip_move(m_project, m_seq, clip, c->start - late, 0);
+    qd_set_linked_selection(m_project, m_linked);
+    if (ok != 1) m_host.ask(slip ? "Slip into Sync" : "Move into Sync", qd_last_error(), 1);
+    edited();
+}
+
 Editor::Covered Editor::coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const {
     Covered out;
     const double seenFrom = m_scrollSec, seenTo = m_scrollSec + double(m_tlArea.w) / m_pxPerSec;

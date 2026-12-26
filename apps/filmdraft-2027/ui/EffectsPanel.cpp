@@ -83,10 +83,22 @@ void Editor::paintEffects(const Rect& b) {
     std::map<std::string, std::map<std::string, std::vector<Item>>> tree;  // folder -> category -> items
     const bool wantGpu = m_fxFilter & 1u, wantYuv = m_fxFilter & 4u, wantFav = m_fxFilter & 8u;
     auto favourite = [this](const std::string& type) { return prefBool("Effects", "favourite:" + type, false); };
+    // Bins of a person's own, each with the effects they put in it.
+    const std::string binsKey = prefKey("Effects", "Custom bins");
+    Json bins = Json::object();
+    if (m_prefs.contains(binsKey))
+        if (auto j = Json::parse(m_prefs.at(binsKey).asString()); j && j.value().isObject()) bins = j.value();
+    const auto keepBins = [this, binsKey](const Json& all) {
+        m_prefs[binsKey] = all.dump(0);
+        savePrefs();
+    };
     auto add = [&](const std::string& folder, const std::string& cat, Item it) {
         if ((!matches(it.name, m_fxSearch) && !(m_arabic && matches(arabicShown(it.name), m_fxSearch))) || (wantGpu && !it.gpu) || wantYuv || (wantFav && !favourite(it.type))) return;
+        for (const auto& [bin, types] : bins.asObject())
+            if (std::ranges::any_of(types.asArray(), [&](const Json& t) { return t.asString() == it.type; })) tree["bin:" + bin][""].push_back(it);
         tree[folder][cat].push_back(std::move(it));
     };
+    for (const EffectPreset& p : effectPresets()) add("Presets", "", Item{"preset:" + p.file, p.name, p.sound ? "audio" : "video", false});
     if (catalog.at("video").isArray())
         for (const auto& e : catalog.at("video").asArray()) {
             const std::string kind = e.at("kind").isString() ? e.at("kind").asString() : "";
@@ -101,7 +113,30 @@ void Editor::paintEffects(const Rect& b) {
             const bool cross = e.at("type").asString().rfind("atrans.", 0) == 0;
             add(cross ? "Audio Transitions" : "Audio Effects", e.at("category").asString(), Item{e.at("type").asString(), e.at("name").asString(), cross ? "transition" : "audio", false});
         }
-    m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41});
+    const auto newBin = [this, bins, keepBins](const std::string& type) {
+        askText("New Custom Bin", "Custom Bin " + std::to_string(bins.size() + 1), [bins, keepBins, type](const std::string& name) {
+            if (name.empty()) return;
+            Json all = bins, list = bins.contains(name) ? bins.at(name) : Json::array();
+            if (!type.empty()) list.push(type);
+            all[name] = std::move(list);
+            keepBins(all);
+        });
+    };
+    const float foot = b.bottom() - 28;
+    m_c->fillRect({b.x, foot, b.w, 1}, T(C::barBorder));
+    iconButton("fx:bin", "folder-plus", {b.right() - 60, foot + 3, S::control, 22}, 15, C::text, [newBin] { newBin(""); });
+    m_nextHits.back().tip = shownText("New Custom Bin");
+    const bool canGo = bins.contains(m_fxBin);
+    iconButton("fx:bin:gone", "trash", {b.right() - 30, foot + 3, S::control, 22}, 15, canGo ? C::text : C::textOff, canGo ? std::function<void()>([this, bins, keepBins] {
+        Json all = Json::object();
+        for (const auto& [name, list] : bins.asObject())
+            if (name != m_fxBin) all[name] = list;
+        m_fxBin.clear();
+        keepBins(all);
+    }) : nullptr);
+    m_nextHits.back().tip = shownText("Delete Custom Bin");
+    const std::size_t firstRow = m_nextHits.size();
+    m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41 - 28});
     float y = b.y + 49 - m_fxScroll;
     const bool searching = !m_fxSearch.empty() || m_fxFilter;
     auto row = [&](float indent, const std::string& key, const std::string& label, bool folder, std::size_t) {
@@ -177,6 +212,7 @@ void Editor::paintEffects(const Rect& b) {
                       Cursor::Arrow);
         };
         h.dbl = [this, item](const Mouse&) {
+            if (item.type.starts_with("preset:")) return (void)applyEffectPreset(item.type.substr(7), {m_selected.begin(), m_selected.end()});
             for (qd_id c : m_selected) {
                 qd_id track = 0;
                 for (const auto& cv : m_clips)
@@ -184,7 +220,7 @@ void Editor::paintEffects(const Rect& b) {
                 applyEffect(item.type, item.kind, c, track);
             }
         };
-        h.right = [this, item, favourite](const Mouse& m) {
+        h.right = [this, item, favourite, bins, keepBins, newBin](const Mouse& m) {
             MenuItem fav;
             fav.label = favourite(item.type) ? "Remove from Favourites" : "Add to Favourites";
             fav.command = "fav";
@@ -197,7 +233,40 @@ void Editor::paintEffects(const Rect& b) {
                 first.checked = defaultTransition(sound) == item.type;
                 items.insert(items.begin(), first);
             }
+            if (item.type.starts_with("preset:")) {
+                for (const auto& [label, what] : {std::pair{"Import Presets…", "import"}, std::pair{"Export Presets…", "export"}, std::pair{"Delete", "delete"}}) {
+                    MenuItem one;
+                    one.label = label;
+                    one.command = std::string("preset:") + what;
+                    items.push_back(one);
+                }
+            }
+            MenuItem into;
+            into.label = "Add to Custom Bin";
+            into.submenu = true;
+            for (const auto& [bin, types] : bins.asObject()) {
+                MenuItem one;
+                one.label = bin;
+                one.command = "bin:" + bin;
+                one.checked = std::ranges::any_of(types.asArray(), [&](const Json& t) { return t.asString() == item.type; });
+                into.items.push_back(one);
+            }
+            MenuItem fresh;
+            fresh.label = "New Custom Bin…";
+            fresh.command = "bin+";
+            into.items.push_back(fresh);
+            items.push_back(into);
             const std::string c = menu(items, m.x, m.y);
+            if (c == "bin+") newBin(item.type);
+            if (c.starts_with("preset:")) presetFile(c.substr(7), item.type.substr(7));
+            if (c.starts_with("bin:")) {
+                Json all = bins, list = Json::array();
+                bool had = false;
+                for (const Json& t : bins.at(c.substr(4)).asArray()) t.asString() == item.type ? (void)(had = true) : (void)list.push(t);
+                if (!had) list.push(item.type);
+                all[c.substr(4)] = std::move(list);
+                keepBins(all);
+            }
             if (c == "default") {
                 m_prefs[prefKey("Timeline", sound ? "Default audio transition" : "Default video transition")] = item.type;
                 savePrefs();
@@ -226,8 +295,20 @@ void Editor::paintEffects(const Rect& b) {
             for (const auto& it : list) effect(28, it);
         }
     }
+    for (const auto& [bin, types] : bins.asObject()) {
+        const auto f = tree.find("bin:" + bin);
+        if (searching && f == tree.end()) continue;
+        if (bin == m_fxBin) m_c->fillRect({b.x, y - 2, b.w, 22}, T(C::control));
+        const std::size_t at = m_nextHits.size();
+        const bool open = row(0, "bin:" + bin, bin, true, 0);
+        for (std::size_t i = at; i < m_nextHits.size(); ++i)
+            if (m_nextHits[i].id == "fx:row:bin:" + bin) m_nextHits[i].down = [this, bin, down = m_nextHits[i].down](const Mouse& m) { m_fxBin = bin, down(m); };
+        if (open && f != tree.end())
+            for (const auto& it : f->second.at("")) effect(14, it);
+    }
     m_c->popClip();
-    const float content = y + m_fxScroll - (b.y + 49);
+    clipHits(firstRow, {b.x, b.y + 41, b.w, b.h - 41 - 28});
+    const float content = y + m_fxScroll - (b.y + 49) + 28;
     hit({b.x, b.y + 41, b.w, b.h - 41}, "fx:scroll").wheel = [this, content, b](float notches, unsigned) {
         m_fxScroll = std::clamp(m_fxScroll - notches * 44, 0.f, std::max(0.f, content - (b.h - 49)));
     };
@@ -335,6 +416,12 @@ void Editor::paintCarriedEffect(float w, float h) {
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
     if (!m_project || !clip) return;
     int ok = 0;
+    if (type.starts_with("preset:")) {
+        std::vector<qd_id> to{clip};
+        if (m_selected.count(clip)) to.assign(m_selected.begin(), m_selected.end());
+        (void)applyEffectPreset(type.substr(7), to);
+        return;
+    }
     if (kind == "audio") {
         const qd_id fx = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str());
         if ((ok = fx != 0)) m_effectChosen = "afx" + std::to_string(fx);

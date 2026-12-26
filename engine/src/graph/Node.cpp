@@ -10,6 +10,7 @@ void registerBuiltinNodes(NodeRegistry& reg);  // BuiltinNodes.cpp
 void registerVideoEffects(NodeRegistry& reg);  // effects/VideoEffects.cpp
 void registerVideoEffectsBatch2(NodeRegistry& reg);  // effects/VideoEffectsBatch2.cpp
 void registerTransitions(NodeRegistry& reg);   // effects/Transitions.cpp
+void registerGraphicShapes(NodeRegistry& reg);  // effects/GraphicShapes.cpp
 void registerSceneTransitions(NodeRegistry& reg);  // effects/SceneTransitions.cpp
 void registerPictureEffects(NodeRegistry& reg);  // effects/PictureEffects.cpp
 void registerContractEffects(NodeRegistry& reg);  // effects/ContractEffects.cpp
@@ -134,6 +135,8 @@ namespace {
 Vec2 grown(const RenderContext& ctx, int w, int h) { return {float(w - ctx.outWidth()) / 2, float(h - ctx.outHeight()) / 2}; }
 }  // namespace
 
+bool plays(const Node& fx) { return fx.enabled() && (fx.typeName() != kOpacityMask || mask::any(fx.masks())); }
+
 ImagePtr runMasked(Node& fx, const RenderContext& ctx, const ConstImagePtr& in) {
     ConstImagePtr one[1] = {in};
     if (!in || !mask::any(fx.masks())) return fx.process(ctx, one);
@@ -141,6 +144,7 @@ ImagePtr runMasked(Node& fx, const RenderContext& ctx, const ConstImagePtr& in) 
     same.maxGrow = 0;  // before and after are laid over each other
     const ImagePtr out = fx.process(same, one);
     if (!out || out->width() != in->width() || out->height() != in->height()) return out;
+    if (fx.typeName() == kOpacityMask) return mask::apply(fx.masks(), ctx.time, ctx.quality, *out, *in, grown(ctx, in->width(), in->height()));
     return mask::apply(fx.masks(), ctx.time, ctx.quality, *in, *out, grown(ctx, in->width(), in->height()));
 }
 
@@ -153,6 +157,7 @@ gpu::TexturePtr runMaskedGpu(gpu::Device& dev, Node& fx, const RenderContext& ct
     same.maxGrow = 0;
     auto out = fx.processGpu(dev, same, given);
     if (!out || out->width() != in.width() || out->height() != in.height()) return out;
+    if (fx.typeName() == kOpacityMask) return mask::apply(dev, fx.masks(), ctx.time, ctx.quality, *out, in, grown(ctx, in.width(), in.height()));
     return mask::apply(dev, fx.masks(), ctx.time, ctx.quality, in, *out, grown(ctx, in.width(), in.height()));
 }
 
@@ -167,6 +172,7 @@ NodeRegistry::NodeRegistry() {
     registerVideoEffectsBatch2(*this);
     registerTransitions(*this);
     registerSceneTransitions(*this);
+    registerGraphicShapes(*this);
     registerPictureEffects(*this);
     registerContractEffects(*this);
     registerTextColorEffects(*this);

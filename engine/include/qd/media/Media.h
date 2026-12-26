@@ -1,6 +1,7 @@
 #pragma once
 // Draft Core engine (EffectDraft Suite) - media I/O interfaces. Backends: FFmpeg (default). Other backends
 // (e.g. platform hardware decoders, RAW camera SDKs) implement the same interfaces.
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -171,6 +172,8 @@ struct EncodeSettings {
     int64_t audioBitrate = 192'000;
     int audioSampleRate = 0;  // the file's own rate and channels; 0 = the sound as it comes (audioFormat)
     int audioChannels = 0;
+    std::map<std::string, std::string> metadata;  // written into the file: title, artist, copyright, comment ...
+    int level = 0;  // H.264 and HEVC, times ten (41 = 4.1); 0 = as the size and the rate need
     int gop = 0;  // keyframe interval in frames; 0 = 2 seconds. Proxies use short GOPs for fast seeking.
     // Codec profile. ProRes ("prores_ks"): proxy | lt | standard | hq (default) | 4444 | 4444xq.
     // DNxHR ("dnxhd"): dnxhr_lb | dnxhr_sq | dnxhr_hq (default) | dnxhr_hqx | dnxhr_444.

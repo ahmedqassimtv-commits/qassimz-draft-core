@@ -179,6 +179,12 @@ bool Editor::acceptInterpret(const Dialog& d) {
 bool Editor::itemCommand(const std::string& cmd) {
     if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) {
         cmd == "Clear" ? clearProjectChoice() : renameProjectChoice();
+    } else if (cmd == "Duplicate" && projectChosen() && m_pickedSequence) {
+        if (const qd_id copy = qd_sequence_duplicate(m_project, m_pickedSequence, nullptr)) {
+            refresh();
+            m_pickedSequence = copy;
+        } else m_host.ask(cmd, qd_last_error(), 1);
+        m_host.invalidate();
     } else if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
         // The engine draws a clip from its full picture and fits it to the frame at 100 %, so nothing is lost either way.
         for (const ClipView& c : m_clips)
@@ -296,7 +302,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
         return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment"; });
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return m_project && m_seq != 0;
     if (cmd == "Toggle Audio During Scrubbing") return true;
-    if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) return idle;
+    if ((cmd == "Clear" || cmd == "Rename…" || (cmd == "Duplicate" && m_pickedSequence)) && projectChosen()) return idle;
     if (cmd == "Global FX Mute") return m_project && m_seq != 0;
     if (cmd == "Multi-Camera Record On/Off") return m_project && m_multicam.on;
     if (cmd.rfind("Cut to Camera ", 0) == 0) return idle && m_multicam.on && std::size_t(std::atoi(cmd.c_str() + 14)) <= cameraAngles().size();

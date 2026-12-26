@@ -241,6 +241,13 @@ void Mask::shiftKeyframes(Time by) {
     opacity.shiftKeyframes(by);
 }
 
+void Mask::moveKeyframes(const std::function<Time(Time)>& to) {
+    shape.moveKeyframes(to);
+    feather.moveKeyframes(to);
+    expansion.moveKeyframes(to);
+    opacity.moveKeyframes(to);
+}
+
 Json Mask::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);

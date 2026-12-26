@@ -92,14 +92,15 @@ void Editor::readColour(bool force) {
     const bool needSuggested = clip != 0 && m_cm.suggested.empty() && !m_drag && !playing();
     if (!force && key == m_colourReadKey && !needSuggested) return;
     m_colourReadKey = key;
-    if (clip != m_cm.clip) m_cm.effect = m_cm.mask = 0, m_cm.suggested.clear(), m_cm.clip = clip;
+    if (clip != m_cm.clip) m_cm.any = false, m_cm.effect = m_cm.mask = 0, m_cm.suggested.clear(), m_cm.clip = clip;
     m_cm.info = readClip(clip);
     if (!m_cm.info.isObject()) return;
     bool there = false;
     qd_id last = 0;
     for (const auto& e : m_cm.info.at("effects").asArray())
         if (e.at("type").asString() == kMode) last = idOf(e.at("id")), there = there || last == m_cm.effect;
-    if (!there) m_cm.effect = last, m_cm.mask = 0;
+        else there = there || (m_cm.any && idOf(e.at("id")) == m_cm.effect);
+    if (!there) m_cm.effect = last, m_cm.mask = 0, m_cm.any = false;
     if (m_cm.mask && !colourMask()) m_cm.mask = 0;
     if (m_cm.suggested.empty() && !m_drag && !playing()) {
         std::array<double, 6> h{};
@@ -168,6 +169,7 @@ void Editor::colourChanged() {
     if (m_pb) qd_playback_refresh(m_pb);
     m_scopeKey = -1;
     m_cm.hudKey.clear();
+    if (m_cm.any) reloadClip();
     m_dirty = true;
     m_host.invalidate();
 }

@@ -189,7 +189,70 @@ std::string fallbackFor(char32_t c, int weight, bool italic) {
     return cache[key] = fonts_os::fallback(c, std::clamp(weight, 100, 900), italic);
 }
 
+char32_t capital(char32_t c) {
+    if ((c >= U'a' && c <= U'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) || (c >= 0x430 && c <= 0x44F)) return c - 32;
+    if (c >= 0x450 && c <= 0x45F) return c - 80;
+    if (c >= 0x100 && c <= 0x17F && c != 0x131 && c != 0x138 && c != 0x149 && c != 0x17F) {
+        const bool evenFirst = c < 0x139 || (c > 0x149 && c < 0x179);
+        return evenFirst ? c & ~char32_t(1) : ((c & 1) ? c : c - 1);
+    }
+    return c;
+}
+constexpr float kSmallCapital = 0.76f, kThicker = 0.035f;
+
+// Letters under one another: each in the middle of its column, the columns from the right to the left.
+Result<Layout> stackedLocked(const TextStyle& st, const std::string& fontPath) {
+    auto fr = lib().font(fontPath);
+    if (!fr) return fr.error();
+    const int scale = int(std::lround(st.size * 64));
+    hb_font_set_scale(fr.value()->hb, scale, scale);
+    hb_font_extents_t ext{};
+    hb_font_get_h_extents(fr.value()->hb, &ext);
+    const float ascender = ext.ascender / 64.0f, step = (ext.ascender - ext.descender) / 64.0f + st.tracking, across = st.size * st.lineSpacing;
+    Layout L;
+    L.fontPath = fontPath;
+    L.fonts.push_back(fontPath);
+    int column = 0, row = 0, most = 0, order = 0;
+    for (char32_t c : utf8To32(st.text)) {
+        if (c == U'\r') continue;
+        ++order;
+        if (c == U'\n') {
+            ++column, row = 0;
+            continue;
+        }
+        if (st.caps != TextStyle::Caps::AsTyped) c = capital(c);
+        int font = 0;
+        if (FT_Get_Char_Index(fr.value()->ft, FT_ULong(c)) == 0) {
+            const std::string other = fallbackFor(c, st.weight, st.italic);
+            if (auto f = other.empty() ? lib().font(fontPath) : lib().font(other); f && !other.empty()) {
+                const auto at = std::find(L.fonts.begin(), L.fonts.end(), other);
+                font = int(at - L.fonts.begin());
+                if (at == L.fonts.end()) L.fonts.push_back(other);
+                hb_font_set_scale(f.value()->hb, scale, scale);
+            }
+        }
+        hb_font_t* hb = lib().font(L.fonts[size_t(font)]).value()->hb;
+        hb_codepoint_t glyph = 0;
+        (void)hb_font_get_nominal_glyph(hb, hb_codepoint_t(c), &glyph);
+        PlacedGlyph g;
+        g.glyph = glyph;
+        g.x = -float(column) * across - hb_font_get_glyph_h_advance(hb, glyph) / 128.0f;
+        g.y = ascender + float(row) * step;
+        g.order = order - 1;
+        g.font = font;
+        L.glyphs.push_back(g);
+        most = std::max(most, ++row);
+    }
+    L.lines = column + 1;
+    L.clusters = order;
+    L.width = float(column + 1) * across;
+    L.height = float(most) * step;
+    for (auto& g : L.glyphs) g.x += L.width - across / 2;
+    return L;
+}
+
 Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
+    if (st.vertical) return stackedLocked(st, fontPath);
     auto fr = lib().font(fontPath);
     if (!fr) return fr.error();
     hb_font_t* font = fr.value()->hb;
@@ -232,8 +295,16 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
     int orderBase = 0;
     size_t textBase = 0;  // where the paragraph starts in the text, line breaks counted
     for (size_t pi = 0; pi < paras.size(); ++pi) {
-        const std::u32string& p = paras[pi];
+        std::u32string& p = paras[pi];
         const size_t n = p.size();
+        std::vector<float> small(n, 1.0f);
+        if (st.caps != TextStyle::Caps::AsTyped)
+            for (size_t k = 0; k < n; ++k)
+                if (const char32_t big = capital(p[k]); big != p[k]) {
+                    p[k] = big;
+                    if (st.caps == TextStyle::Caps::Small) small[k] = kSmallCapital;
+                }
+        const float thicker = st.bolder ? st.size * kThicker : 0;
         const std::vector<hb_feature_t> features = featuresFor(st.features, textBase, n);
         textBase += n + 1;
         FriBidiParType base = st.direction == Direction::RTL ? FRIBIDI_PAR_RTL
@@ -265,7 +336,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         // Character widths (for wrapping), from shaping each level run of the paragraph.
         std::vector<float> cw(n, 0.0f);
         for (const Run& r : levelRuns(lv, fontOf, 0, n))
-            for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) cw[g.cluster] += g.advance;
+            for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) cw[g.cluster] += g.advance * small[g.cluster] + thicker;
         auto trackAfter = [&](size_t i) {
             if (st.tracking == 0 || i + 1 >= n) return 0.0f;
             return (joinsArabic(p[i]) && joinsArabic(p[i + 1])) ? 0.0f : st.tracking;  // don't break Arabic joins
@@ -305,15 +376,16 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
                 for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) {
                     PlacedGlyph pg;
                     pg.glyph = g.glyph;
-                    pg.x = x + g.dx;
-                    pg.y = -g.dy;
+                    pg.scale = small[g.cluster];
+                    pg.x = x + g.dx * pg.scale;
+                    pg.y = -g.dy * pg.scale;
                     pg.cluster = g.cluster;
                     pg.paragraph = int(pi);
                     pg.order = orderBase + int(g.cluster);
                     pg.rtl = r.level & 1;
                     pg.font = r.font;
                     line.g.push_back(pg);
-                    x += g.advance + trackAfter(g.cluster);
+                    x += g.advance * pg.scale + thicker + trackAfter(g.cluster);
                 }
             }
             line.width = x;
@@ -335,6 +407,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         if (a == Align::End) a = l.rtl ? Align::Left : Align::Right;
         const float off = a == Align::Left ? 0 : a == Align::Right ? blockW - l.width : (blockW - l.width) * 0.5f;
         const float baseline = ascender + lineH * float(li);
+        L.rules.push_back({off, baseline, l.width});
         for (auto& g : l.g) {
             g.x += off;
             g.y += baseline;
@@ -394,7 +467,17 @@ void over(float* d, Color c, float cov) {
 
 } // namespace
 
-Result<Layout> layout(const TextStyle& st) {
+// Raised and lowered letters are smaller ones, and the plate, the lines and the shadow stay the size they were given.
+TextStyle settled(TextStyle st) {
+    if (st.script == TextStyle::Script::Normal) return st;
+    st.baseline += st.script == TextStyle::Script::Super ? st.size * 0.33f : -st.size * 0.17f;
+    st.size *= 0.583f;
+    st.script = TextStyle::Script::Normal;
+    return st;
+}
+
+Result<Layout> layout(const TextStyle& asked) {
+    const TextStyle st = settled(asked);
     const std::string path = resolveFont(st.family, st.weight, st.italic);
     if (path.empty()) return makeError("no font found for '" + st.family + "'");
     std::lock_guard lock(g_mutex);
@@ -413,25 +496,29 @@ float shadowReach(const TextStyle& st) {
 }
 
 Block blockOf(const TextStyle& st, const Layout& L) {
-    const int pad = int(std::ceil(std::max(0.0f, st.strokeWidth) + st.size * 0.5f + shadowReach(st)));
+    const int pad = int(std::ceil(std::max(std::max(0.0f, st.strokeWidth) + std::max(0.0f, st.stroke2Width) + st.size * 0.5f + shadowReach(st) + std::abs(st.baseline), st.behind.a > 0 ? st.behindRoom + 2 : 0.0f)));
     return {std::max(1, int(std::ceil(L.width)) + 2 * pad), std::max(1, int(std::ceil(L.height)) + 2 * pad), pad};
 }
 
 } // namespace
 
-Result<Block> measure(const TextStyle& st) {
+Result<Block> measure(const TextStyle& asked) {
+    const TextStyle st = settled(asked);
     auto l = layout(st);
     if (!l) return l.error();
     return blockOf(st, l.value());
 }
 
-Result<Image> render(const TextStyle& st, Vec2* origin, const Part* part) {
+Result<Image> render(const TextStyle& asked, Vec2* origin, const Part* part) {
+    const TextStyle st = settled(asked);
     const std::string path = resolveFont(st.family, st.weight, st.italic);
     if (path.empty()) return makeError("no font found for '" + st.family + "'");
     std::lock_guard lock(g_mutex);
     auto lr = layoutLocked(st, path);
     if (!lr) return lr.error();
     const Layout& L = lr.value();
+    // A font with no italic of its own is leaned over.
+    const bool upright = st.italic && fonts_os::match(st.family, std::clamp(st.weight, 100, 900), false) == path;
     std::vector<FT_Face> faces;
     for (const auto& fp : L.fonts) {
         FT_Face f = lib().font(fp).value()->ft;
@@ -454,16 +541,24 @@ Result<Image> render(const TextStyle& st, Vec2* origin, const Part* part) {
     if (origin) *origin = Vec2(left, top);
     Mask fill(size_t(W) * H, 0.0f), stroke;
     if (sw > 0) stroke.assign(size_t(W) * H, 0.0f);
+    const float sw2 = std::max(0.0f, st.stroke2Width);
+    Mask around;
+    if (sw2 > 0) around.assign(size_t(W) * H, 0.0f);
+    using At = TextStyle::StrokeAt;
 
-    FT_Stroker stroker = nullptr;
+    FT_Stroker stroker = nullptr, wide = nullptr;
     if (sw > 0) {
         FT_Stroker_New(lib().ft, &stroker);
-        FT_Stroker_Set(stroker, FT_Fixed(std::lround(sw * 64)), FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
+        FT_Stroker_Set(stroker, FT_Fixed(std::lround((st.strokeAt == At::Center ? sw / 2 : sw) * 64)), FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
+    }
+    if (sw2 > 0) {
+        FT_Stroker_New(lib().ft, &wide);
+        FT_Stroker_Set(wide, FT_Fixed(std::lround(((st.strokeAt == At::Outer ? sw : st.strokeAt == At::Center ? sw / 2 : 0) + sw2) * 64)), FT_STROKER_LINECAP_ROUND, FT_STROKER_LINEJOIN_ROUND, 0);
     }
     const float limit = std::clamp(st.reveal, 0.0f, 1.0f) * float(L.clusters);
     for (const PlacedGlyph& g : L.glyphs) {
         if (float(g.order) >= limit - 1e-4f) continue;
-        const float px = left + g.x, py = top + g.y;
+        const float px = left + g.x, py = top + g.y - st.baseline;
         // A line far above or below the part asked for: no need to draw its letters to find that out.
         if (part && (py < -4.0f * st.size - sw || py > float(H) + 4.0f * st.size + sw)) continue;
         FT_Face face = faces[size_t(g.font)];
@@ -472,7 +567,20 @@ Result<Image> render(const TextStyle& st, Vec2* origin, const Part* part) {
         if (FT_Get_Glyph(face->glyph, &glyph) != 0) continue;
         const float fx = std::floor(px), fy = std::floor(py);
         FT_Vector delta{FT_Pos(std::lround((px - fx) * 64)), FT_Pos(-std::lround((py - fy) * 64))};
-        FT_Glyph_Transform(glyph, nullptr, &delta);
+        if (glyph->format == FT_GLYPH_FORMAT_OUTLINE && st.bolder) (void)FT_Outline_Embolden(&reinterpret_cast<FT_OutlineGlyph>(glyph)->outline, FT_Pos(std::lround(st.size * kThicker * 64)));
+        const bool lean = st.italic && upright;
+        FT_Matrix shape{FT_Fixed(std::lround(g.scale * 65536)), FT_Fixed(lean ? std::lround(g.scale * 0.21f * 65536) : 0), 0, FT_Fixed(std::lround(g.scale * 65536))};
+        FT_Glyph_Transform(glyph, g.scale != 1 || lean ? &shape : nullptr, &delta);
+        if (wide) {
+            FT_Glyph sg = nullptr;
+            if (FT_Glyph_Copy(glyph, &sg) == 0) {
+                if (FT_Glyph_Stroke(&sg, wide, 1) == 0 && FT_Glyph_To_Bitmap(&sg, FT_RENDER_MODE_NORMAL, nullptr, 1) == 0) {
+                    auto* bg = reinterpret_cast<FT_BitmapGlyph>(sg);
+                    blitBitmap(around, W, H, bg->bitmap, int(fx) + bg->left, int(fy) - bg->top);
+                }
+                FT_Done_Glyph(sg);
+            }
+        }
         if (stroker) {
             FT_Glyph sg = nullptr;
             if (FT_Glyph_Copy(glyph, &sg) == 0) {
@@ -490,12 +598,42 @@ Result<Image> render(const TextStyle& st, Vec2* origin, const Part* part) {
         FT_Done_Glyph(glyph);
     }
     if (stroker) FT_Stroker_Done(stroker);
-    if (sw > 0)  // stroke ring + glyph body = the outlined shape (stroke sits outside the fill)
+    if (wide) FT_Stroker_Done(wide);
+    if (st.underline || st.strike) {
+        const float thick = std::max(1.0f, st.size * 0.055f);
+        const auto rule = [&](float x0, float x1, float y) {
+            const float a = left + x0, b = left + x1, t = top + y - st.baseline - thick / 2, u = t + thick;
+            for (int yy = std::max(0, int(std::floor(t))); yy < std::min(H, int(std::ceil(u))); ++yy) {
+                const float cover = std::min(u, float(yy + 1)) - std::max(t, float(yy));
+                for (int xx = std::max(0, int(std::floor(a))); xx < std::min(W, int(std::ceil(b))); ++xx) fill[size_t(yy) * W + xx] = std::max(fill[size_t(yy) * W + xx], std::clamp(cover, 0.0f, 1.0f));
+            }
+        };
+        for (const Layout::Rule& l : L.rules) {
+            const float end = l.x + l.width * std::clamp(st.reveal, 0.0f, 1.0f);
+            if (st.underline) rule(l.x, end, l.baseline + st.size * 0.12f);
+            if (st.strike) rule(l.x, end, l.baseline - st.size * 0.28f);
+        }
+    }
+    if (sw > 0 && st.strokeAt == At::Outer)  // stroke ring + glyph body = the outlined shape (stroke sits outside the fill)
         for (size_t i = 0; i < stroke.size(); ++i) stroke[i] = std::max(stroke[i], fill[i]);
+    if (sw > 0 && st.strokeAt == At::Inner)
+        for (size_t i = 0; i < stroke.size(); ++i) stroke[i] = std::min(stroke[i], fill[i]);
+    if (sw2 > 0)
+        for (size_t i = 0; i < around.size(); ++i) around[i] = std::max(around[i], fill[i]);
 
     Image img(W, H);
+    if (st.behind.a > 0) {  // the plate: as large as the words and the room round them, its corners round
+        const float x0 = left - st.behindRoom, y0 = top - st.behindRoom, x1 = left + L.width + st.behindRoom, y1 = top + L.height + st.behindRoom;
+        const float radius = std::clamp(st.behindRadius, 0.0f, std::min(x1 - x0, y1 - y0) / 2), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hw = (x1 - x0) / 2 - radius, hh = (y1 - y0) / 2 - radius;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const float dx = std::abs(float(x) + 0.5f - cx) - hw, dy = std::abs(float(y) + 0.5f - cy) - hh;
+                const float far = std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - radius;
+                over(img.data() + (size_t(y) * W + x) * 4, st.behind, std::clamp(0.5f - far, 0.0f, 1.0f));
+            }
+    }
     if (hasShadow) {
-        const Mask& src = sw > 0 ? stroke : fill;
+        const Mask& src = sw2 > 0 ? around : sw > 0 && st.strokeAt == At::Outer ? stroke : fill;
         Mask sh(src.size(), 0.0f);
         const int ox = int(std::lround(st.shadowOffset.x)), oy = int(std::lround(st.shadowOffset.y));
         for (int y = 0; y < H; ++y)
@@ -509,9 +647,20 @@ Result<Image> render(const TextStyle& st, Vec2* origin, const Part* part) {
         for (size_t i = 0; i < sh.size(); ++i) over(img.data() + i * 4, st.shadow, sh[i]);
     }
     float* d = img.data();
+    // Where along its way a coloured fill is at a pixel: from 0 at one edge of the words to 1 at the other.
+    const float turn = st.paintAngle * 3.14159265f / 180, ux = std::cos(turn), uy = std::sin(turn), midX = left + L.width / 2, midY = top + L.height / 2;
+    const float half = st.paint == TextStyle::Paint::Radial ? std::max(1.0f, std::max(L.width, L.height) / 2) : std::max(1.0f, (std::abs(ux) * L.width + std::abs(uy) * L.height) / 2);
+    const auto colourAt = [&](size_t i) {
+        if (st.paint == TextStyle::Paint::Solid) return st.fill;
+        const float x = float(i % size_t(W)) + 0.5f - midX, y = float(i / size_t(W)) + 0.5f - midY;
+        const float k = std::clamp(st.paint == TextStyle::Paint::Radial ? std::hypot(x, y) / half : (x * ux + y * uy) / half * 0.5f + 0.5f, 0.0f, 1.0f);
+        return Color(st.fill.r + (st.fill2.r - st.fill.r) * k, st.fill.g + (st.fill2.g - st.fill.g) * k, st.fill.b + (st.fill2.b - st.fill.b) * k, st.fill.a + (st.fill2.a - st.fill.a) * k);
+    };
     for (size_t i = 0; i < fill.size(); ++i, d += 4) {
-        if (sw > 0) over(d, st.stroke, stroke[i]);
-        over(d, st.fill, fill[i]);
+        if (sw2 > 0) over(d, st.stroke2, around[i]);
+        if (sw > 0 && st.strokeAt == At::Outer) over(d, st.stroke, stroke[i]);
+        if (fill[i] > 0) over(d, colourAt(i), fill[i]);
+        if (sw > 0 && st.strokeAt != At::Outer) over(d, st.stroke, stroke[i]);
     }
     return img;
 }

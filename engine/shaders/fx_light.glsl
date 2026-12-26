@@ -125,6 +125,17 @@ vec4 lights(int mode, vec2 u, float t) {
         vec3 x = coded(p * (g > 0.00001f ? k * strength / g : strength));
         return inked(decoded(vec3((x.x - 0.5f) * size + 0.5f, (x.y - 0.5f) * size + 0.5f, (x.z - 0.5f) * size + 0.5f)), c.w);
     }
+    if (mode == 16) return vec4(0.0f, 0.0f, 0.0f, 0.0f);  // Opacity Mask: clear, and the masks lay the picture back over it
+    if (mode == 15) {  // Video Limiter: no part of the picture under the least or over the most
+        vec3 x = coded(p);
+        float lo = strength, hi = max(size, strength + 0.01f), y = dot(x, vec3(0.2126f, 0.7152f, 0.0722f)), t = clamp(y, lo, hi);
+        x = vec3(x.x - y, x.y - y, x.z - y);
+        // The light goes to where it may be, and the colour is drawn in until every part of it is inside too.
+        float up = max(max(x.x, x.y), x.z), down = min(min(x.x, x.y), x.z), k = 1.0f;
+        if (t + up > hi) k = min(k, (hi - t) / max(up, 0.0001f));
+        if (t + down < lo) k = min(k, (t - lo) / max(-down, 0.0001f));
+        return inked(decoded(vec3(t + x.x * k, t + x.y * k, t + x.z * k)), c.w);
+    }
     if (mode == 13) {  // Color Key
         vec3 x = coded(p), a = coded(tone);
         float d = sqrt(dot(x - a, x - a)), k = smooth1(size, size + max(strength, 0.004f), d);

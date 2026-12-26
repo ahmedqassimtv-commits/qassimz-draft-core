@@ -442,6 +442,15 @@ if(QD_BUILD_APPS OR QD_BUILD_TESTS)
   add_subdirectory(apps/filmdraft-2027)
   # FotoDraft 2027, the same way: the interface everywhere, the program on Windows.
   add_subdirectory(apps/fotodraft-2027)
+  # The engine holds the digest of the worker it was built with. A build of one program alone has to put that worker
+  # beside it too, or the program finds an older one, does not trust it, and reads files without it.
+  if(TARGET qd_worker_package)
+    foreach(_program FilmDraftPro2027 FotoDraft2027)
+      if(TARGET ${_program})
+        add_dependencies(${_program} qd_worker_package)
+      endif()
+    endforeach()
+  endif()
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)

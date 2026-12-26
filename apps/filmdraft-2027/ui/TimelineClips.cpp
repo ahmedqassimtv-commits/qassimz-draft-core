@@ -247,7 +247,7 @@ std::string Editor::hintText() const {
     if (m_hover != "tl:clips")
         return m_tool == "select" ? "Click to choose, or drag over empty space to choose several. Shift, Alt and Ctrl do more."
              : m_tool == "blade"  ? "Click a clip to cut it. Shift cuts every track."
-             : m_tool == "pen"    ? "The pen is for the lines on clips."
+             : m_tool == "pen"    ? "The pen draws on the picture in Program, and points on the lines of clips."
              : m_tool == "hand"   ? "Drag the timeline to move along it."
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";

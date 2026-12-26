@@ -30,6 +30,15 @@ std::string u8s(const fs::path& p) {
     const auto s = p.u8string();
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
+bool mediaFile(const fs::path& p) {
+    std::string e = u8s(p.extension());
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+    static const char* exts[] = {".mp4", ".mov", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mts", ".wav", ".mp3", ".aac", ".m4a",
+                                 ".flac", ".aif", ".aiff", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".exr", ".webp"};
+    return std::any_of(std::begin(exts), std::end(exts), [&](const char* x) { return e == x; });
+}
+}  // namespace
+
 Color markerColor(const std::string& c) {
     if (c == "red") return rgb(0xDF3422);
     if (c == "purple") return rgb(0x9A7FD6);
@@ -40,14 +49,6 @@ Color markerColor(const std::string& c) {
     if (c == "cyan") return rgb(0x2EC4B0);
     return rgb(0x099D59);
 }
-bool mediaFile(const fs::path& p) {
-    std::string e = u8s(p.extension());
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
-    static const char* exts[] = {".mp4", ".mov", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mts", ".wav", ".mp3", ".aac", ".m4a",
-                                 ".flac", ".aif", ".aiff", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".exr", ".webp"};
-    return std::any_of(std::begin(exts), std::end(exts), [&](const char* x) { return e == x; });
-}
-}  // namespace
 
 void Editor::searchField(const std::string& id, const Rect& r, std::string_view placeholder) {
     fieldBox(id, r, false, true);
@@ -310,6 +311,30 @@ void Editor::paintMediaBrowser(const Rect& b) {
         hit({b.x + 8, y - 5, lw - 16, 24}, id).down = [this, d](const Mouse&) { m_browseDir = d; m_browseScroll = 0; };
         y += 25;
     }
+    const auto favourites = browseFavourites();
+    if (!favourites.empty()) {
+        y += 8;
+        text("Favorites", {b.x + 20, y, lw - 30, 14}, 12, C::text);
+        y += 25;
+    }
+    for (const auto& d : favourites) {
+        const std::string id = "mb:fav:" + d;
+        const Rect r{b.x + 8, y - 5, lw - 16, 24};
+        if (m_browseDir == d) m_c->fillRoundRect(r, 3, T(C::control));
+        else hoverGround(id, r, 3, C::hoverFill);
+        icon("star-filled", {b.x + 34, y - 1, 14, 14}, C::accent);
+        ownText(u8s(u8p(d).filename()).empty() ? d : u8s(u8p(d).filename()), {b.x + 54, y, lw - 66, 14}, 12, m_browseDir == d ? C::textStrong : C::text);
+        auto& h = hit(r, id, Cursor::Hand);
+        h.tip = d;
+        h.down = [this, d](const Mouse&) { m_browseDir = d; m_browseScroll = 0; };
+        h.right = [this, d](const Mouse& m) {
+            MenuItem gone;
+            gone.label = "Remove from Favorites";
+            gone.command = "gone";
+            if (menu({gone}, m.x, m.y) == "gone") turnFavourite(d);
+        };
+        y += 25;
+    }
     // Top: where we are (click a part to go there), the way up.
     const Rect top{b.x + lw + 1, b.y, b.w - lw - 1, 41};
     m_c->fillRect({top.x, top.bottom() - 1, top.w, 1}, T(C::barBorder));
@@ -362,7 +387,18 @@ void Editor::paintMediaBrowser(const Rect& b) {
         m_c->fillRoundRect(r, 4, T(lit(id, C::control, rgb(0x161616))));
         icon("folder", {r.x + r.w / 2 - 16, r.y + r.h / 2 - 16, 32, 32}, C::textMuted);
         text(u8s(d.path().filename()), {r.x, r.bottom() + 4, r.w, 13}, 11, C::text);
-        hit({r.x, r.y, r.w, r.h + 18}, id).dbl = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };
+        auto& dh = hit({r.x, r.y, r.w, r.h + 18}, id);
+        dh.dbl = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };
+        dh.right = [this, target, had = std::ranges::find(favourites, target) != favourites.end()](const Mouse& m) {
+            MenuItem fav, rev;
+            fav.label = had ? "Remove from Favorites" : "Add to Favorites";
+            fav.command = "fav";
+            rev.label = "Reveal in Explorer";
+            rev.command = "reveal";
+            const std::string c = menu({fav, rev}, m.x, m.y);
+            if (c == "fav") turnFavourite(target);
+            else if (c == "reveal") m_host.reveal(target);
+        };
     }
     for (const auto& f : files) {
         const Rect r = cell(i++);
@@ -400,8 +436,14 @@ void Editor::paintMediaBrowser(const Rect& b) {
             MenuItem rev;
             rev.label = "Reveal in Explorer";
             rev.command = "reveal";
-            const std::string c = menu({imp, rev}, m.x, m.y);
-            if (c == "import") {
+            MenuItem run;
+            run.label = "Import as Image Sequence";
+            run.command = "numbered";
+            run.enabled = numberedFrom(path).size() > 1;
+            run.reason = "there are no other images that follow this one by number";
+            const std::string c = menu({imp, run, rev}, m.x, m.y);
+            if (c == "numbered") importNumbered(path);
+            else if (c == "import") {
                 if (!m_project && !newProject()) return;
                 importFiles({path});
             } else if (c == "reveal") m_host.reveal(path);

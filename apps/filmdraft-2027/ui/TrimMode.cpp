@@ -44,8 +44,29 @@ bool Editor::findTrimEdit() {
     return m_trim.out != 0;
 }
 
+// The seconds before the edit and after it, again and again, while it is trimmed.
+void Editor::loopTrim(bool on) {
+    if (!m_pb || m_trim.loops == on) return;
+    m_trim.loops = on;
+    if (on) {
+        const double before = std::max(0.5, std::atof(prefString("Playback", "Preroll", "2").c_str())), after = std::max(0.5, std::atof(prefString("Playback", "Postroll", "2").c_str()));
+        const double from = std::max(0.0, m_trim.edit - before), to = std::min(m_duration, m_trim.edit + after);
+        qd_playback_set_range(m_pb, from, to);
+        qd_playback_set_loop(m_pb, 1);
+        seek(from);
+        qd_playback_play(m_pb, 1.0);
+    } else {
+        qd_playback_pause(m_pb);
+        qd_playback_set_range(m_pb, m_in, m_out);
+        qd_playback_set_loop(m_pb, shows("Loop", false) ? 1 : 0);
+        seek(m_trim.edit);
+    }
+    m_host.invalidate();
+}
+
 void Editor::toggleTrimMode() {
     if (m_trim.active) {
+        loopTrim(false);
         m_trim.active = false;
         m_host.invalidate();
         return;
@@ -77,7 +98,8 @@ void Editor::trimBy(int frames, int side) {
     }
     if (!ok) return;  // the engine refused (no media beyond the clip's end): the edit stays
     edited();
-    seek(m_trim.edit);
+    if (m_trim.loops) m_trim.loops = false, loopTrim(true);  // the edit is elsewhere now, and so is the stretch round it
+    else seek(m_trim.edit);
 }
 
 void Editor::paintTrimMode(const Rect& b) {
@@ -111,9 +133,16 @@ void Editor::paintTrimMode(const Rect& b) {
         if (h > r.h) { h = r.h; w = float(h * aspect); }
         m_c->drawImage(px.data(), pw, ph, pw * 4, {r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h});
     };
+    if (m_trim.loops && playing()) {  // the edit as it plays, over the two pictures
+        takePicture(true);
+        const Rect whole = lookRect(LookProgram, {left.x, left.y, right.right() - left.x, left.h}, m_seqW, m_seqH);
+        m_c->fillRect({left.x, left.y, right.right() - left.x, left.h}, C::black);
+        drawPicture(true, whole);
+    } else {
     if (m_dirty) m_trim.outAt = m_trim.inAt = -1;  // the sequence changed: the pictures again
     picture(left, std::max(0.0, m_trim.edit - frame), m_trim.outPx, m_trim.outW, m_trim.outH, m_trim.outAt);
     picture(right, m_trim.edit, m_trim.inPx, m_trim.inW, m_trim.inH, m_trim.inAt);
+    }
     const Color teal = rgb(0x2EC4B0);
     text("Outgoing", {left.x + 20, pic.y + 9, 120, 13}, 11, C::accent);
     text("Incoming", {right.x + 10, pic.y + 9, 120, 13}, 11, teal);
@@ -148,7 +177,7 @@ void Editor::paintTrimMode(const Rect& b) {
         int frames;
     };
     const Btn btns[] = {{"\xE2\x88\x92" "5", -5}, {"\xE2\x88\x92" "1", -1}, {"+1", 1}, {"+5", 5}};
-    float bx = b.x + b.w / 2 - 170;
+    float bx = b.x + b.w / 2 - 206;
     for (const auto& bt : btns) {
         const Rect r{bx, by, 40, 22};
         m_c->fillRoundRect(r, 4, T(lit(std::string("trim:") + bt.label, C::controlRaised, C::control)));
@@ -156,6 +185,18 @@ void Editor::paintTrimMode(const Rect& b) {
         const int f = bt.frames;
         hit(r, std::string("trim:") + bt.label).down = [this, f](const Mouse&) { trimBy(f, m_trim.side); };
         bx += 48;
+    }
+    // between them, as beside the picture: the usual transition on this edit, and the edit played round and round
+    {
+        const Rect mix{bx, by, 30, 22}, turn{bx + 36, by, 30, 22};
+        iconButton("trim:transition", "transition", mix, 14, C::text, [this] {
+            if (putTransition(m_trim.in, defaultTransition(false)) == 1) edited();
+            else say(std::string(qd_last_error()));
+        });
+        m_nextHits.back().tip = shownText("Apply Default Transitions to Selection");
+        iconButton("trim:loop", m_trim.loops ? "pause" : "play-around", turn, 14, C::text, [this] { loopTrim(!m_trim.loops); }, m_trim.loops, C::controlRaised);
+        m_nextHits.back().tip = shownText(m_trim.loops ? "Stop" : "Play the edit in a loop");
+        bx += 72;
     }
     bx += 10;
     for (int i = 0; i < 2; ++i) {

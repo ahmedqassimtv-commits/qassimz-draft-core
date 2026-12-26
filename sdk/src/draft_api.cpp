@@ -825,6 +825,35 @@ qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path,
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
 }
 
+const char* qd_clip_generator_json(qd_project* p, qd_id seq, qd_id clip) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return "";
+    std::shared_lock pl(p->project->lock);
+    const ClipPtr c = s->findClip(clip).second;
+    if (!c || !c->generator) return fail("the clip is not a graphic"), "";
+    g_scratch = c->generator->toJson().dump(0);
+    return g_scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+int qd_clip_set_generator(qd_project* p, qd_id seq, qd_id clip, const char* graph_json) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    if (c->kind != Clip::Kind::Generator) return fail("the clip is not a graphic");
+    const auto j = Json::parse(graph_json ? graph_json : "");
+    if (!j) return fail(j);
+    if (const auto g = NodeGraph::fromJson(j.value()); !g) return fail(g);
+    auto r = p->editor->modifyClip(*s, clip, "Graphic", [graph = j.value()](Clip& cl) {
+        if (auto g = NodeGraph::fromJson(graph)) cl.generator = std::make_shared<NodeGraph>(std::move(g.value()));
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* graph_json, double start,
                             double duration, const char* name) {
     auto s = seqOf(p, seq);
@@ -1231,8 +1260,119 @@ int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, 
     }
     auto r = p->editor->modifyClip(*s, clip, "Transition", [=](Clip& c) {
         auto& at = at_end ? c.transitionOut : c.transitionIn;
-        if (t.empty() || duration <= 0) at.reset();
-        else at = Transition{t, secs(duration), at_end ? Time{} : secs(std::clamp(before, 0.0, duration))};
+        if (t.empty() || duration <= 0) return at.reset();
+        if (!at || at->type != t) at = Transition{.type = t};  // the same one keeps its settings
+        at->duration = secs(duration);
+        at->before = at_end ? Time{} : secs(std::clamp(before, 0.0, duration));
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_transition_json(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type) {
+    try {
+    Transition how;
+    how.type = type ? type : "";
+    if (seq) {
+        auto s = seqOf(p, seq);
+        if (!s) return "";
+        std::shared_lock pl(p->project->lock);
+        const Clip* c = s->findClip(clip).second.get();
+        const auto& at = c && at_end ? c->transitionOut : c ? c->transitionIn : std::optional<Transition>();
+        if (!at) return "";
+        how = *at;
+    }
+    Json j = Json::object();
+    j["type"] = how.type;
+    j["from"] = how.from;
+    j["to"] = how.to;
+    j["easeOut"] = how.easeOut;
+    j["easeIn"] = how.easeIn;
+    j["reverse"] = how.reverse;
+    Json list = Json::array();
+    if (const NodePtr n = NodeRegistry::instance().create(how.type)) {
+        if (how.settings.isObject()) {
+            Json own = Json::object();
+            own["params"] = how.settings;
+            n->paramsFromJson(own);
+        }
+        std::vector<std::pair<std::string, const Param*>> order;
+        for (const auto& [key, prm] : n->params())
+            if (key != "progress") order.emplace_back(key, &prm);
+        std::ranges::stable_sort(order, {}, [](const auto& e) { return e.second->order; });
+        for (const auto& [key, prm] : order) {
+            Json one = Json::object();
+            one["key"] = key;
+            one["label"] = prm->label;
+            one["type"] = prm->type == Param::Type::Vec2 ? "vec2" : prm->type == Param::Type::Color ? "color" : prm->type == Param::Type::Choice ? "choice"
+                        : prm->type == Param::Type::Bool ? "bool" : prm->type == Param::Type::String ? "string" : "float";
+            one["min"] = prm->minValue;
+            one["max"] = prm->maxValue;
+            one["unit"] = prm->unit;
+            one["coded"] = prm->coded;
+            Json choices = Json::array();
+            for (const auto& c : prm->choices) choices.push(c);
+            one["choices"] = std::move(choices);
+            Json v = Json::array();
+            if (prm->type == Param::Type::Vec2) {
+                const Vec2 a = prm->v2.staticValue();
+                v.push(a.x), v.push(a.y);
+            } else if (prm->type == Param::Type::Color) {
+                const Color a = prm->c.staticValue();
+                v.push(a.r), v.push(a.g), v.push(a.b), v.push(a.a);
+            } else {
+                v.push(prm->f.staticValue());
+            }
+            one["value"] = std::move(v);
+            list.push(std::move(one));
+        }
+    }
+    j["params"] = std::move(list);
+    g_scratch = j.dump(0);
+    return g_scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+int qd_transition_set(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* changes_json) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    const auto& now = at_end ? c->transitionOut : c->transitionIn;
+    if (!now) return fail("there is no transition there");
+    const auto changes = Json::parse(changes_json ? changes_json : "");
+    if (!changes || !changes.value().isObject()) return fail("the changes are an object");
+    const NodePtr n = NodeRegistry::instance().create(now->type);
+    Json settings = now->settings.isObject() ? now->settings : Json::object();
+    if (const Json& values = changes.value().at("values"); values.isObject()) {
+        if (!n) return fail("this transition has no settings");
+        if (now->settings.isObject()) {
+            Json own = Json::object();
+            own["params"] = now->settings;
+            n->paramsFromJson(own);
+        }
+        for (const auto& [key, v] : values.asObject()) {
+            const Param* prm = n->findParam(key);
+            if (!prm || key == "progress") return fail("the transition has no setting '" + key + "'");
+            std::vector<double> q;
+            if (v.isArray()) for (const Json& x : v.asArray()) q.push_back(x.asNumber());
+            else q.push_back(v.asNumber());
+            const std::size_t wanted = prm->type == Param::Type::Vec2 ? 2 : prm->type == Param::Type::Color ? 4 : 1;
+            if (prm->type == Param::Type::String || q.size() != wanted || !std::ranges::all_of(q, [](double x) { return std::isfinite(x); })) return fail("a wrong value for '" + key + "'");
+            Param& own = n->param(key);
+            if (wanted == 2) own.v2 = Vec2{float(q[0]), float(q[1])};
+            else if (wanted == 4) own.c = Color{float(q[0]), float(q[1]), float(q[2]), float(q[3])};
+            else own.f = float(q[0]);
+            settings[key] = n->toJson().at("params").at(key);
+        }
+    }
+    Transition next = *now;
+    next.lookFromJson(changes.value());
+    next.settings = settings;
+    auto r = p->editor->modifyClip(*s, clip, "Transition Settings", [=](Clip& cl) {
+        auto& at = at_end ? cl.transitionOut : cl.transitionIn;
+        if (at) at = next;
     });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
@@ -2847,6 +2987,8 @@ static ExportJobRequest jobRequest(qd_id seq, const qd_export_options& o) {
     req.audioSampleRate = o.audio_sample_rate;
     req.audioChannels = o.audio_channels;
     req.noAudio = o.no_audio != 0;
+    if (o.extras && *o.extras)
+        if (auto x = Json::parse(o.extras); x && x.value().isObject()) req.extras = x.value();
     return req;
 }
 namespace {
@@ -2989,16 +3131,40 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
         std::strncpy(encoderOut, name.c_str(), static_cast<size_t>(encoderOutSize) - 1);
         encoderOut[encoderOutSize - 1] = 0;
     };
+    const ExportJobRequest asked = jobRequest(seq, *o);
     Renderer::ExportOptions eo;
     eo.rangeStart = secs(o->from);
     if (o->to > o->from) eo.rangeEnd = secs(o->to);
+    // With something put on for the file alone, it is made from a copy of the project.
+    ProjectPtr dressed;
+    std::unique_ptr<Renderer> own;
+    Renderer* renderer = p->renderer.get();
+    if (asked.extras.isObject() && asked.extras.size() > 0) {
+        Json now;
+        {
+            std::shared_lock pl(p->project->lock);
+            now = p->project->toJson();
+        }
+        auto copy = Project::fromJson(now);
+        if (!copy) return fail(copy);
+        dressed = copy.value();
+        dressed->renderCache = p->project->renderCache;
+        bool whole = false;
+        const auto made = dressForExport(*dressed, asked, &whole);
+        if (!made) return fail(made);
+        s = dressed->findSequence(made.value());
+        if (whole) eo.rangeStart = Time{}, eo.rangeEnd.reset();
+        eo.useProxies = asked.extras.at("useProxies").asBool(false);
+        own = std::make_unique<Renderer>(*dressed);
+        renderer = own.get();
+    }
     if (progress) eo.onProgress = [=](double v) { progress(v, user); };
     p->cancelExport = false;
     eo.cancel = &p->cancelExport;
     const ExportedFile file(o->path);
     eo.width = std::max(0, o->width);
     eo.encode.profile = o->profile && *o->profile ? o->profile : f->profile;
-    if (auto r = applyPageSettings(jobRequest(seq, *o), *f, eo.encode); !r) return fail(r);
+    if (auto r = applyPageSettings(asked, *f, eo.encode); !r) return fail(r);
     eo.usePreviews = o->use_previews != 0;
     const std::string audioCodec = o->audio_codec ? o->audio_codec : "";
     if (!audioCodec.empty() && audioCodec != f->audioCodec) {
@@ -3016,7 +3182,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
         eo.encode.audioCodec = audioCodec.empty() ? f->codec : audioCodec;
         eo.encode.container = f->container;
         if (o->crf > 0) eo.encode.crf = o->crf;
-        auto r = p->renderer->exportSequence(*s, o->path, eo);
+        auto r = renderer->exportSequence(*s, o->path, eo);
         report(f->codec);
         if (!r && p->cancelExport) file.removeUnfinished();
         return r ? 1 : fail(r);
@@ -3029,7 +3195,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
         settings.startNumber = o->start_number > 0 ? o->start_number : 1;
         settings.digits = o->digits > 0 ? o->digits : 4;
         settings.bitDepth = o->bit_depth == 16 ? 16 : 8;
-        auto r = p->renderer->exportImageSequence(*s, settings, eo);
+        auto r = renderer->exportImageSequence(*s, settings, eo);
         report("");
         return r ? 1 : fail(r);
     }
@@ -3041,7 +3207,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
         if (path.size() < ext.size() || path.compare(path.size() - ext.size(), ext.size(), ext) != 0)
             return fail("a " + f->label + " export writes " + ext + ": '" + path + "' does not end in it");
         const Time at = eo.rangeStart;
-        auto img = p->renderer->renderFrame(*s, at, {});
+        auto img = renderer->renderFrame(*s, at, {});
         if (!img) return fail(img);
         ImageWriteOptions wo;
         wo.bitDepth = o->bit_depth == 16 ? 16 : 8;
@@ -3062,7 +3228,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.encode.useExternalEncoder = f->externalEncoder;
     if (o->crf > 0) eo.encode.crf = o->crf;
     eo.onEncoder = [&](const std::string& name) { report(name); };
-    auto r = p->renderer->exportSequence(*s, o->path, eo);
+    auto r = renderer->exportSequence(*s, o->path, eo);
     if (!r && p->cancelExport) file.removeUnfinished();
     return r ? 1 : fail(r);
 }
@@ -3862,6 +4028,7 @@ Json effectsCatalog() {
     Json out = Json::object();
     Json video = Json::array();
     for (const auto& e : NodeRegistry::instance().entries()) {
+        if (e.type == kOpacityMask) continue;  // it is a clip's opacity, not an effect to choose
         Json j = Json::object();
         j["type"] = e.type; j["name"] = e.displayName; j["category"] = e.category; j["kind"] = e.kind;
         j["replaces"] = e.adobeMatch;
@@ -4131,6 +4298,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                                                        : "generator";
         if (c->adjustsAs) j["adjustsAs"] = true;
         j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
+        j["intro"] = c->intro; j["outro"] = c->outro;
         j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
         j["frameInterpolation"] = c->frameInterpolation == FrameInterpolation::Blending ? 1 : c->frameInterpolation == FrameInterpolation::OpticalFlow ? 2 : 0;
         if (c->frameHold) {
@@ -4691,6 +4859,65 @@ int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int va
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_responsive(qd_project* p, qd_id seq, qd_id clip, double intro, double outro) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->modifyClip(*s, clip, "Responsive Design", [intro, outro](Clip& c) { c.intro = std::max(0.0, intro), c.outro = std::max(0.0, outro); });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_psd_layers(const char* path, const char* dir) {
+    try {
+    static thread_local std::string out;
+    out.clear();
+    if (!path || !dir) return "";
+    auto doc = psd::load(path);
+    if (!doc) { fail(doc.error().message); return ""; }
+    const psd::Document& d = doc.value();
+    Json all = Json::array();
+    int n = 0;
+    for (const psd::Layer& l : d.layers) {
+        if (l.group != psd::Layer::Group::None || l.isGroupMarker || l.pixels.empty()) continue;
+        Image page(d.width, d.height);
+        page.fill(Color(0, 0, 0, 0));
+        for (int y = std::max(0, -l.top); y < l.pixels.height() && y + l.top < d.height; ++y)
+            for (int x = std::max(0, -l.left); x < l.pixels.width() && x + l.left < d.width; ++x) {
+                Color c = l.pixels.pixel(x, y);
+                float k = l.fill;
+                if (l.mask.present && l.mask.enabled) {
+                    const int mx = x + l.left - l.mask.left, my = y + l.top - l.mask.top;
+                    const bool in = mx >= 0 && my >= 0 && mx < l.mask.width && my < l.mask.height;
+                    k *= float(in ? l.mask.grey[std::size_t(my) * std::size_t(l.mask.width) + std::size_t(mx)] : l.mask.outside) / 255.f;
+                }
+                page.setPixel(x + l.left, y + l.top, Color(c.r * k, c.g * k, c.b * k, c.a * k));
+            }
+        char number[16];
+        std::snprintf(number, sizeof number, "%02d ", ++n);
+        std::string name = l.name.empty() ? "Layer" : l.name, safe = name;
+        for (char& c : safe)
+            if (std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos || static_cast<unsigned char>(c) < 32) c = '_';
+        const auto file = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(dir))) / std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>((number + safe + ".png").c_str())));
+        const auto u8 = file.u8string();
+        const std::string to(reinterpret_cast<const char*>(u8.data()), u8.size());
+        if (auto w = writeImage(page, to); !w) { fail(w.error().message); return ""; }
+        Json one = Json::object();
+        one["name"] = name, one["file"] = to, one["opacity"] = double(l.opacity), one["blend"] = blendModeName(l.blend), one["visible"] = l.visible;
+        all.push(std::move(one));
+    }
+    Json j = Json::object();
+    j["width"] = d.width, j["height"] = d.height;
+    j["layers"] = std::move(all);
+    out = j.dump(0);
+    return out.c_str();
+    } catch (const std::exception& e) { fail(e.what()); return ""; } catch (...) { fail("unhandled exception"); return ""; }
+}
+
+void qd_set_native_size(qd_project* p, int on) {
+    if (p) p->editor->setNativeSize(on != 0);
+}
+
 void qd_set_ripple_markers(qd_project* p, int on) {
     if (p) p->editor->setRippleMarkers(on != 0);
 }
@@ -4817,6 +5044,15 @@ int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested, double at, qd_id vt, qd
     const Editor::EditSource src{{}, Time{}, Time{}, nested};
     return writeIds(insert ? p->editor->insertEdit(*s, src, secs(at), vt, atr) : p->editor->overwriteEdit(*s, src, secs(at), vt, atr), ids, max);
     } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
+}
+
+qd_id qd_sequence_duplicate(qd_project* p, qd_id seq, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->duplicateSequence(*s, name ? name : "");
+    return r ? r.value()->id : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
 int qd_sequence_rename(qd_project* p, qd_id seq, const char* name) {
@@ -4999,6 +5235,50 @@ int qd_clips_paste_attributes(qd_project* p, qd_id seq, qd_id from, const qd_id*
     auto s = seqOf(p, seq);
     if (!s) return 0;
     auto r = p->editor->pasteAttributes(*s, from, idList(to, n), what);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_clip_look_json(qd_project* p, qd_id seq, qd_id clip, qd_id effect, unsigned what) {
+    try {
+    static thread_local std::string out;
+    out.clear();
+    auto s = seqOf(p, seq);
+    if (!s) return "";
+    std::shared_lock pl(p->project->lock);
+    const auto c = s->findClip(clip).second;
+    if (!c) { fail("clip not found"); return ""; }
+    Json j = c->toJson();
+    Json one = Json::object();  // a clip of no media: its length, and what is asked for
+    for (const char* key : {"name", "start", "duration"}) one[key] = j.at(key);
+    one["kind"] = "generator";
+    const auto idOf = [](const Json& e) { return e.at("id").isString() ? std::strtoull(e.at("id").asString().c_str(), nullptr, 10) : e.at("id").asU64(0); };
+    const auto some = [&](const char* key, unsigned bit) {
+        Json list = Json::array();
+        if (j.at(key).isArray())
+            for (const Json& e : j.at(key).asArray())
+                if (effect ? idOf(e) == effect : (what & bit) != 0) list.push(e);
+        one[key] = std::move(list);
+    };
+    some("effects", Editor::AttrEffects);
+    some("audioEffects", Editor::AttrAudioEffects);
+    if (!effect) {
+        if (what & (Editor::AttrMotion | Editor::AttrOpacity)) one["motion"] = j.at("motion");
+        if ((what & Editor::AttrTimeRemap) && j.contains("timeRemap")) one["timeRemap"] = j.at("timeRemap");
+        if (what & Editor::AttrVolume) one["volumeDb"] = j.at("volumeDb"), one["pan"] = j.at("pan");
+    }
+    out = one.dump(0);
+    return out.c_str();
+    } catch (const std::exception& e) { fail(e.what()); return ""; } catch (...) { fail("unhandled exception"); return ""; }
+}
+
+int qd_clips_apply_look(qd_project* p, qd_id seq, const char* json, const qd_id* to, int n, unsigned what) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !json) return 0;
+    auto j = Json::parse(json);
+    if (!j) return fail(j);
+    auto r = p->editor->applyLook(*s, j.value(), idList(to, n), what);
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }

@@ -319,6 +319,10 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Transcription/Caption line length",
     "Transcription/Language",
     "General/Show",
+    "General/Double-click",
+    "Media/Indeterminate media timebase",
+    "General/+ Ctrl",
+    "General/+ Alt",
     "General/When opening a project",
     "Audio/Automatch time",
     "Audio/Large volume adjustment",
@@ -373,23 +377,20 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Appearance/Right-to-left panel layout",
     "Appearance/Use Vazirmatn for Arabic text",
     "General/Render audio when rendering video",
-    "Memory/Optimise rendering for"};
+    "Memory/Optimise rendering for",
+    "Media/Default media scaling"};
 
 // Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
 const std::map<std::string, const char*, std::less<>> kWhyNot{
     {"Appearance/Brightness", "The theme and Accessible colour contrast decide it."},  // these three are not on the page
     {"Appearance/Interactive controls", "The theme and Accessible colour contrast decide it."},
     {"Appearance/Focus indicators", "The theme and Accessible colour contrast decide it."},
-    {"General/Double-click", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
-    {"General/+ Ctrl", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
-    {"General/+ Alt", "A bin opens in its place in the list. There are no windows or tabs of single bins yet."},
     {"General/Display colour management settings", "The colour settings of a sequence are always shown in Sequence Settings."},
     {"Audio/5.1 mixdown type", "The engine mixes in stereo, so there is no 5.1 sound to fold down."},
     {"Audio/Mute input during timeline recording", "The microphone is never played back while it records, so there is nothing to mute."},
     {"Audio/Maintain pitch while shuttling", "At other speeds than its own the sound goes up and down with the speed."},
     {"Audio/Audio editor", "Sound is edited here, in Essential Sound and the mixer. No other program is started."},
     {"Auto Save/Save backup project to cloud", "Projects are kept on this computer. There is no cloud folder to save to yet."},
-    {"Media/Indeterminate media timebase", "Every kind of file the program reads says its own rate."},
     {"Media/Timecode", "The Source monitor counts from the file's first frame."},
     {"Media/Frame count", "Frames are counted from 0."},
     {"Media/Write XMP ID to files on import", "The program never writes into the files you import."},
@@ -606,6 +607,7 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     }
     else if (label == "Paragraph direction") o = {"Automatic", "Right-to-left", "Left-to-right"};
     else if (label == "Indeterminate media timebase") o = {"23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"};
+    else if (label == "Default media scaling") o = {"Set to frame size", "None"};
     else if (label == "Timecode") o = {"Use media source", "Generate from 00:00:00:00"};
     else if (label == "Frame count") o = {"Start at 0", "Start at 1", "Timecode conversion"};
     else if (label == "Optimise rendering for") o = {"Performance", "Memory"};
@@ -936,7 +938,7 @@ const std::map<std::string, std::vector<PrefRow>, std::less<>>& prefPages() {
           {R::Box, "Text"}, {R::Line, "Text engine"}, {R::Line, "Default font"}, {R::Line, "Default size", "px"}, {R::Line, "Paragraph direction"},
           {R::Tick, "Install fonts used in templates automatically"}, {R::Tick, "Show safe margins when a text layer is selected"}, {R::End, ""}}},
         {"Media",
-         {{R::Line, "Indeterminate media timebase"}, {R::Line, "Timecode"}, {R::Line, "Frame count"}, {R::Tick, "Write XMP ID to files on import"},
+         {{R::Line, "Default media scaling"}, {R::Line, "Indeterminate media timebase"}, {R::Line, "Timecode"}, {R::Line, "Frame count"}, {R::Tick, "Write XMP ID to files on import"},
           {R::Tick, "Enable clip and XMP metadata linking"}, {R::Tick, "Include captions on import"}, {R::Tick, "Allow duration to change on refresh"},
           {R::Tick, "Enable accelerated Intel H.264 decoding"}}},
         {"Media Cache",
