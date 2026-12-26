@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <numbers>
 #include <string>
@@ -106,6 +107,53 @@ void Editor::beginTransform() {
     m_box = k;
     redraw();
 }
+std::optional<Editor::Box> Editor::controlsBox() const {
+    if (!m_opt.controls || m_tool != "move" || m_box || m_crop || m_typing || m_drag.on || !m_info.contains("bounds")) return std::nullopt;
+    const Json* a = activeLayer();
+    if (!a || a->at("kind").asString() == "adjustment" || a->at("locked").asBool() || !a->at("visible").asBool()) return std::nullopt;
+    const Json& b = m_info.at("bounds");
+    Box k;
+    k.ox = b.asArray()[0].asNumber();
+    k.oy = b.asArray()[1].asNumber();
+    k.w = b.asArray()[2].asNumber();
+    k.h = b.asArray()[3].asNumber();
+    if (k.w < 1 || k.h < 1) return std::nullopt;
+    k.cx = k.ox + k.w / 2;
+    k.cy = k.oy + k.h / 2;
+    return k;
+}
+
+void Editor::resetTool(bool all) {
+    finishTool(true);
+    const decltype(m_opt) fresh = m_optAsItComes;
+    if (all) { m_opt = fresh; if (m_tool != "crop") { redraw(); return; } }
+    const std::string& t = m_tool;
+    if (t == "move") { m_opt.autoSelect = fresh.autoSelect; m_opt.groups = fresh.groups; m_opt.controls = fresh.controls; }
+    else if (selects(t) || t == "polygonLasso" || t == "wand") { m_opt.mode = fresh.mode; m_opt.feather = fresh.feather; m_opt.antialias = fresh.antialias; m_opt.tolerance = fresh.tolerance; m_opt.contiguous = fresh.contiguous; m_opt.allLayers = fresh.allLayers; m_opt.style = fresh.style; m_opt.across = fresh.across; m_opt.down = fresh.down; }
+    else if (paints(t)) { m_opt.size = fresh.size; m_opt.hardness = fresh.hardness; m_opt.opacity = fresh.opacity; m_opt.flow = fresh.flow; m_opt.strength = fresh.strength; m_opt.pressure = fresh.pressure; }
+    else if (t == "type") { m_opt.family = fresh.family; m_opt.textSize = fresh.textSize; m_opt.weight = fresh.weight; m_opt.align = fresh.align; }
+    else if (draws(t)) { m_opt.filled = fresh.filled; m_opt.strokeWidth = fresh.strokeWidth; m_opt.radius = fresh.radius; }
+    else if (t == "crop") { m_opt.ratio = fresh.ratio; m_opt.deleteCropped = fresh.deleteCropped; }
+    redraw();
+}
+
+double Editor::cropRatio() const {
+    if (m_opt.ratio == "original") return m_info.at("width").asNumber(1) / m_info.at("height").asNumber(1);
+    const std::size_t colon = m_opt.ratio.find(':');
+    if (colon == std::string::npos) return 0;
+    const double w = std::atof(m_opt.ratio.c_str()), h = std::atof(m_opt.ratio.c_str() + colon + 1);
+    return w > 0 && h > 0 ? w / h : 0;
+}
+void Editor::fitCrop() {
+    const double k = cropRatio();
+    if (!m_crop || k <= 0) return;
+    auto [x, y, w, h] = *m_crop;
+    const double cx = x + w / 2, cy = y + h / 2;
+    if (w / h > k) w = h * k; else h = w / k;  // as large as fits in the frame there was
+    m_crop = {{cx - w / 2, cy - h / 2, w, h}};
+    redraw();
+}
+
 void Editor::sendTransform() {
     if (!m_box) return;
     const Box& k = *m_box;
@@ -186,6 +234,12 @@ void Editor::viewDown(const Mouse& m) {
         return;
     }
     const std::string mode = (m.mods & ModShift) && (m.mods & ModAlt) ? "intersect" : m.mods & ModShift ? "add" : m.mods & ModAlt ? "subtract" : m_opt.mode;
+    if (const auto k = controlsBox(); k && tool == "move") {  // its handles are taken hold of at once
+        m_box = k;
+        const int h = handleAt(m.x, m.y);
+        m_box.reset();
+        if (h < 8) beginTransform();
+    }
     const bool polygon = tool == "polygonLasso" && !m_polygon.empty();
     m_drag = {};
     m_drag.on = true;
@@ -224,7 +278,9 @@ void Editor::viewDown(const Mouse& m) {
     if (tool == "eyedropper") { pick(x, y, (m.mods & ModAlt) && m_tool == "eyedropper"); return; }
     if (tool == "move") {
         if (m_opt.autoSelect || m_tool != "move") {
-            const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y));
+            std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y));
+            if (m_opt.groups)  // the outermost group it is in
+                for (bool up = id != 0; up;) { up = false; for (const LayerRow& r : m_rows) if (r.id == id && r.parent) { id = r.parent; up = true; break; } }
             if (id && id != static_cast<std::uint32_t>(m_info.at("active").asNumber())) run("layer.select", object({{"id", Json(static_cast<double>(id))}, {"add", Json((m.mods & ModShift) != 0)}}));
         }
         return;  // the layer moves once the pointer does
@@ -256,6 +312,8 @@ void Editor::viewDown(const Mouse& m) {
             say("Copying from here. Paint where it should go.");
             return;
         }
+        if (tool == "brush" && turnedOn("general.brushLayer") && !m_info.at("onMask").asBool())
+            if (const Json* a = activeLayer(); a && a->at("kind").asString() != "pixel") run("layer.new");
         if (tool == "stamp" && !m_cloneFrom) { m_drag.on = false; say("Alt+click where to copy from first"); return; }
         if (tool == "stamp" && !m_cloneOffset) m_cloneOffset = {{(*m_cloneFrom)[0] - x, (*m_cloneFrom)[1] - y}};
         const bool local = tool != "brush" && tool != "eraser" && tool != "stamp";
@@ -360,12 +418,38 @@ void Editor::viewDrag(const Mouse& m) {
             if (h <= 2) { const double b = ry + rh; ry = std::min(ry + dy, b - 1); rh = b - ry; }
             if (h >= 4 && h <= 6) rh = std::max(1.0, rh + dy);
         }
-        m_crop = {{rx, ry, std::max(1.0, rw), std::max(1.0, rh)}};
+        rw = std::max(1.0, rw);
+        rh = std::max(1.0, rh);
+        if (const double k = cropRatio(); k > 0 && h != 8) {
+            // The side that was pulled leads, and the one across from it stays where it was.
+            const bool tall = h == 1 || h == 5, side = h == 3 || h == 7, free = h == 9;
+            const double w0 = rw, h0 = rh;
+            if (tall || (!side && rw / rh < k)) rw = rh * k; else rh = rw / k;
+            if (free) { if (x < m_drag.x0) rx = m_drag.x0 - rw; if (y < m_drag.y0) ry = m_drag.y0 - rh; }
+            else if (tall) rx -= (rw - w0) / 2;
+            else if (side) ry -= (rh - h0) / 2;
+            else { if (h == 0 || h == 6) rx -= rw - w0; if (h <= 2) ry -= rh - h0; }
+        }
+        m_crop = {{rx, ry, rw, rh}};
     } else {
         if (even && (tool == "marquee" || tool == "ellipseMarquee" || tool == "rectangle" || tool == "ellipse")) {
             const double s = std::max(std::fabs(x - m_drag.x0), std::fabs(y - m_drag.y0));
             x = m_drag.x0 + (x < m_drag.x0 ? -s : s);
             y = m_drag.y0 + (y < m_drag.y0 ? -s : s);
+        } else if ((tool == "marquee" || tool == "ellipseMarquee") && m_opt.style != "normal") {
+            if (m_opt.style == "size") {  // it has its size already: the pointer carries it
+                m_drag.x0 = x;
+                m_drag.y0 = y;
+                x += m_opt.across;
+                y += m_opt.down;
+            } else {
+                // From a whole pixel to a whole pixel, so that one to one is a square and not one row short of it.
+                m_drag.x0 = std::round(m_drag.x0);
+                m_drag.y0 = std::round(m_drag.y0);
+                const double k = m_opt.across / std::max(0.001f, m_opt.down), w = std::round(std::max(std::fabs(x - m_drag.x0), std::fabs(y - m_drag.y0) * k)), high = std::max(1.0, std::round(w / k));
+                x = m_drag.x0 + (x < m_drag.x0 ? -w : w);
+                y = m_drag.y0 + (y < m_drag.y0 ? -high : high);
+            }
         } else if (even && (tool == "line" || tool == "gradient")) {
             const double t = std::round(std::atan2(y - m_drag.y0, x - m_drag.x0) / (std::numbers::pi / 4)) * std::numbers::pi / 4, r = std::hypot(x - m_drag.x0, y - m_drag.y0);
             x = m_drag.x0 + r * std::cos(t);

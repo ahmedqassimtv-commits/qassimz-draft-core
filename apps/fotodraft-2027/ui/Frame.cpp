@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,7 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
     t.ellipsis = true;
+    t.evenDigits = mono && Fonts::evenDigits(s);
     Rect box = r;
     // Arabic starts at the right of its box; in a list that starts at the left the box is made as wide as the words.
     if (align == 0 && std::ranges::any_of(s, [](char ch) { return static_cast<unsigned char>(ch) >= 0xD8 && static_cast<unsigned char>(ch) <= 0xDB; }))
@@ -37,12 +39,13 @@ float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     TextStyle t;
     t.family = mono ? Fonts::numbers() : Fonts::ui();
     t.size = size;
-    t.weight = weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
+    t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
+    t.evenDigits = mono && Fonts::evenDigits(s);
     return std::ceil(m_c->measureText(s, t)) + 1;
 }
 void Editor::icon(std::string_view name, const Rect& r, Color c) { m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, c); }
 Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
-    m_nextHits.push_back({r, std::move(id), cursor, {}, {}, {}, {}, {}});
+    m_nextHits.push_back({r, std::move(id), cursor, {}, {}, {}, {}, {}, {}});
     return m_nextHits.back();
 }
 void Editor::panel(const Rect& r) { m_c->fillRoundRect(r, S::panelRadius, C::panel); }
@@ -246,19 +249,19 @@ void Editor::paint(Canvas& c, float w, float h) {
     m_flow.begin(Flow::Clock::time_point(std::chrono::duration_cast<Flow::Clock::duration>(std::chrono::duration<double, std::milli>(m_clock))));
     c.clear(m_theme == "light" ? C::gutterLight : C::gutter);  // the relationship to the panels is what holds, so it is not mapped
     const float g = S::panelGutter;
-    const bool alone = m_screen == 2 && !m_docs.empty();  // the picture and nothing else; F or Esc comes back
+    const bool home = atHome(), alone = m_screen == 2 && !m_docs.empty() && !home;  // the picture and nothing else; F or Esc comes back
     float x = g, y = g, right = w - g;
     if (!alone) {
         drawTop({g, g, w - 2 * g, S::top});
         y += S::top + g;
-        if (m_optionsOn) { drawOptions({g, y, w - 2 * g, S::options}); y += S::options + g; }
+        if (m_optionsOn && !home && !m_docs.empty()) { drawOptions({g, y, w - 2 * g, S::options}); y += S::options + g; }
     }
     const float bottom = h - g - y;
-    if (m_panels && m_toolsOn && !alone) {
+    if (m_panels && m_toolsOn && !alone && !home) {
         drawTools({x, y, S::tools(), bottom});
         x += S::tools() + g;
     }
-    if (m_panels && m_dockOn && !alone) {
+    if (m_panels && m_dockOn && !alone && !home) {
         if (std::ranges::any_of(m_groups, &Group::open)) {
             // The picture keeps room to work in, however wide the dock was pulled in a larger window.
             const float dock = std::min(m_dockW, std::max(S::dock, right - x - S::strip - g - 420));
@@ -271,10 +274,14 @@ void Editor::paint(Canvas& c, float w, float h) {
     if (alone) {
         placeView({0, 0, w, h});
         drawView(m_view);
+    } else if (home) {
+        m_view = {};
+        drawHome({x, y, right - x, bottom});
     } else drawDocument({x, y, right - x, bottom});
     drawTabDrag();
     drawStyle();
     drawForm();
+    drawSheet();
     drawToast();
     drawPopups();
     drawTip();
@@ -288,8 +295,9 @@ void Editor::drawTop(const Rect& r) {
     m_c->fillRoundRect(r, S::panelRadius, C::bar);
     m_c->drawImageFile(m_paths.logo, {r.x + 8, r.y + 8, 24, 24});
     text("FotoDraft", {r.x + 40, r.y, 66, r.h}, 13, C::textStrong, 650);
+    const bool home = atHome();
     float x = r.x + 114;
-    iconButton("home", "home", {x, r.y + 6, 28, 28}, "Home", [this] { finishTool(true); say(m_docs.empty() ? "Open a picture or start a new one" : "Close the open pictures to see the start screen"); });
+    iconButton("home", "home", {x, r.y + 6, 28, 28}, "Home", [this] { act("app.home"); }, home);
     x += 36;
     for (std::size_t i = 0; i < m_spec.menus.size(); ++i) {
         const float tw = measure(m_spec.menus[i].title, 13), bw = tw + 16;
@@ -313,11 +321,13 @@ void Editor::drawTop(const Rect& r) {
     // From the right: share, the workspace, whether it is saved, search. Each only when it has room of its own.
     float right = r.right() - 6;
     const auto room = [&](float width) { return right - width >= x + 12; };
-    if (room(76)) {
+    // Sharing, the arrangement of the panels and what is saved belong to a picture: the opening screen has none of them.
+    const bool working = !home && !m_docs.empty();
+    if (working && room(76)) {
         button("share", "Share", {right - 76, r.y + 6, 76, 28}, {}, true, "import", "Sharing needs the EffectDraft account, which is not connected to this program yet");
         right -= 76 + 12;
     }
-    if (room(112)) {
+    if (working && room(112)) {
         const Rect b{right - 108, r.y + 6, 108, 28};
         lit(b, kSmall.radius, "space");
         icon("panel", {b.x + 6, b.y + 6, 16, 16}, C::text);
@@ -325,15 +335,13 @@ void Editor::drawTop(const Rect& r) {
         icon("chevron-down", {b.right() - 16, b.y + 8, 12, 12}, C::textMuted);
         hit(b, "space").down = [this, b](const Mouse&) {
             std::vector<Row> rows;
-            for (const char* n : {"Essentials", "Painting", "Photography"}) { Row k; k.label = n; k.ui = std::string("space.") + n; rows.push_back(k); }
-            openMenu(rows, b.x, b.bottom() + 4, [this](const Row& k) {
-                workspace(k.label);  // also puts back what was dragged elsewhere
-                redraw();
-            });
+            for (const Menu& m : m_spec.menus)  // the same rows as Window > Workspace
+                for (const Row& k : m.items) if (k.label == "Workspace") rows = k.items;
+            openMenu(rows, b.x, b.bottom() + 4);
         };
         right -= 108 + 12;
     }
-    if (!m_docs.empty() && room(72)) {
+    if (working && room(72)) {
         const bool dirty = m_info.at("dirty").asBool();
         const std::string s = dirty ? "Edited" : "Saved";
         const float tw = measure(s, 12);
@@ -398,6 +406,20 @@ void Editor::drawOptions(const Rect& r) {
         checkbox(std::string("opt:") + id, name, x, r.y, r.h, v, [this, p] { *p = !*p; redraw(); });
         x += w + 12;
     };
+    const auto pickOne = [&](const std::string& id, const char* name, float w, std::vector<std::pair<std::string, std::string>> choices, const std::string& now, std::function<void(const std::string&)> pick) {
+        const float lw = *name ? measure(name, 12) + 7 : 0;
+        if (!fits(lw + w)) { x = end; return; }
+        if (*name) (void)label(name);
+        std::string shown = now;
+        for (const auto& [k, n] : choices) if (k == now) shown = n;
+        const Rect b{x, y, w, h};
+        dropdown("opt:" + id, shown, b, [this, b, choices, now, pick] {
+            std::vector<Row> rows;
+            for (const auto& [k, n] : choices) { Row q; q.label = n; q.ui = k; q.check = k == now ? "on" : ""; rows.push_back(q); }
+            openMenu(rows, b.x, b.bottom() + 4, [this, pick](const Row& q) { pick(q.ui); redraw(); });
+        });
+        x += w + 10;
+    };
     const auto btn = [&](const std::string& id, const char* name, std::function<void()> go, bool primary = false, std::string_view off = {}) {
         const float w = measure(name, 12, 500) + 24;
         if (!fits(w)) { x = end; return; }
@@ -412,8 +434,20 @@ void Editor::drawOptions(const Rect& r) {
 
     const Tool* t = m_spec.tool(m_tool);
     if (!t) return;
+    // The tool's own sign: what it does can be put back as it comes from here.
+    const Rect sign{x, y, 38, h};
+    lit(sign, kSmall.radius, "opt:tool");
     icon(t->icon, {x + 5, r.y + 10, 16, 16}, C::textStrong);
-    x += 30;
+    icon("chevron-down", {x + 25, r.y + 14, 8, 8}, C::textMuted);
+    Hit& own = hit(sign, "opt:tool");
+    own.tip = "Reset this tool, or all of them";
+    own.down = [this, sign](const Mouse&) {
+        Row one, all;
+        one.label = "Reset Tool"; one.ui = "tool.reset";
+        all.label = "Reset All Tools"; all.ui = "tool.resetAll";
+        openMenu({one, all}, sign.x, sign.bottom() + 4);
+    };
+    x += 46;
     const std::string title = m_box ? "Free Transform" : t->label;
     const float tw = measure(title, 12, 600);
     text(title, {x, r.y, tw + 2, r.h}, 12, C::textStrong, 600);
@@ -452,19 +486,59 @@ void Editor::drawOptions(const Rect& r) {
         } else {
             num("feather", "Feather", 62, m_opt.feather, 0, 1000, "px");
             chk("antialias", "Anti-alias", m_opt.antialias);
+            if (id == "marquee" || id == "ellipseMarquee") {
+                rule();
+                pickOne("style", "Style", 104, {{"normal", "Normal"}, {"ratio", "Fixed ratio"}, {"size", "Fixed size"}}, m_opt.style, [this](const std::string& k) { if (k == "size" && m_opt.style != "size") { m_opt.across = 64; m_opt.down = 64; } if (k == "ratio" && m_opt.style != "ratio") { m_opt.across = 1; m_opt.down = 1; } m_opt.style = k; });
+                if (m_opt.style != "normal") {
+                    const bool size = m_opt.style == "size";
+                    num("across", "Width", 62, m_opt.across, size ? 1 : 0.01, 30000, size ? "px" : "");
+                    ic("swap", "swap", "Swap width and height", [this] { std::swap(m_opt.across, m_opt.down); });
+                    num("down", "Height", 62, m_opt.down, size ? 1 : 0.01, 30000, size ? "px" : "");
+                }
+            }
         }
         rule();
         btn("subject", "Select Subject", {}, false, "Not in this version yet");
         btn("refine", "Select and Mask\u2026", {}, false, "Not in this version yet");
     } else if (id == "move") {
         chk("auto", "Auto-select", m_opt.autoSelect);
+        pickOne("what", "", 78, {{"layer", "Layer"}, {"group", "Group"}}, m_opt.groups ? "group" : "layer", [this](const std::string& k) { m_opt.groups = k == "group"; });
+        rule();
+        chk("controls", "Show Transform Controls", m_opt.controls);
         rule();
         for (const auto& [to, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"left", "obj-l", "Align left edges"}, {"center", "obj-c", "Align horizontal centers"}, {"right", "obj-r", "Align right edges"}, {"top", "obj-t", "Align top edges"}, {"middle", "obj-m", "Align vertical centers"}, {"bottom", "obj-b", "Align bottom edges"}})
             ic(std::string("align.") + to, name, tip, [this, k = std::string(to)] { if (photo()) run("layer.align", object({{"to", Json(k)}})); });
+        if (fits(28)) {
+            const float mx = x;
+            ic("align.more", "more", "Distribute", [this, mx, y, h] {
+                for (const Menu& m : m_spec.menus) for (const Row& k : m.items) if (k.label == "Distribute") { openMenu(k.items, mx, y + h + 4); return; }
+            });
+        }
         x += 6;
         rule();
         btn("transform", "Free Transform", [this] { act("edit.transform"); });
     } else if (brush || local) {
+        if (fits(44)) {  // the tip as it is, and the ones people reach for
+            const Rect b{x, y, 40, h};
+            lit(b, kSmall.radius, "opt:tip");
+            const float d = std::clamp(m_opt.size / 6, 4.0f, 16.0f);
+            for (int i = 0; i < 4; ++i) { const float k = 1 - (1 - m_opt.hardness / 100) * 0.22f * static_cast<float>(i); Color c = m_painter.tone(C::text); c.rgba = (c.rgba & ~0xFFu) | (i ? 0x50u : 0x70u); const Painter::Plain plain(m_painter); m_c->fillRoundRect({b.x + 12 - d * k / 2, b.y + h / 2 - d * k / 2, d * k, d * k}, d * k / 2, c); }
+            icon("chevron-down", {b.x + 26, b.y + 9, 8, 8}, C::textMuted);
+            Hit& tip = hit(b, "opt:tip");
+            tip.tip = "Brush presets";
+            tip.down = [this, b](const Mouse&) {
+                std::vector<Row> rows;
+                for (const auto& [n, size, hard] : std::initializer_list<std::tuple<const char*, int, int>>{{"Soft Round", 0, 0}, {"Hard Round", 0, 100}, {"", 0, 0}, {"Soft 13", 13, 0}, {"Soft 30", 30, 0}, {"Soft 100", 100, 0}, {"Soft 300", 300, 0}, {"", 0, 0}, {"Hard 5", 5, 100}, {"Hard 13", 13, 100}, {"Hard 30", 30, 100}, {"Hard 100", 100, 100}}) {
+                    Row k;
+                    if (!*n) k.separator = true;
+                    k.label = n;
+                    k.args = object({{"size", Json(size)}, {"hard", Json(hard)}});
+                    rows.push_back(k);
+                }
+                openMenu(rows, b.x, b.bottom() + 4, [this](const Row& k) { if (const double s = k.args.at("size").asNumber(); s > 0) m_opt.size = static_cast<float>(s); m_opt.hardness = static_cast<float>(k.args.at("hard").asNumber()); redraw(); });
+            };
+            x += 46;
+        }
         num("size", "Size", 66, m_opt.size, 1, 5000, "px");
         if (brush) num("hard", "Hardness", 56, m_opt.hardness, 0, 100, "%");
         if (local) num("strength", "Strength", 56, m_opt.strength, 1, 100, "%");
@@ -490,6 +564,10 @@ void Editor::drawOptions(const Rect& r) {
         num("tolerance", "Tolerance", 46, m_opt.tolerance, 0, 255, "");
         chk("contiguous", "Contiguous", m_opt.contiguous);
     } else if (id == "crop") {
+        pickOne("ratio", "", 128, {{"free", "Any ratio"}, {"original", "Original ratio"}, {"1:1", "1 : 1 (Square)"}, {"4:5", "4 : 5"}, {"5:7", "5 : 7"}, {"2:3", "2 : 3"}, {"3:4", "3 : 4"}, {"9:16", "9 : 16"}, {"5:4", "5 : 4"}, {"7:5", "7 : 5"}, {"3:2", "3 : 2"}, {"4:3", "4 : 3"}, {"16:9", "16 : 9"}}, m_opt.ratio, [this](const std::string& k) { m_opt.ratio = k; fitCrop(); });
+        if (m_opt.ratio.find(':') != std::string::npos) ic("turn", "swap", "Turn the ratio round", [this] { const auto i = m_opt.ratio.find(':'); m_opt.ratio = m_opt.ratio.substr(i + 1) + ":" + m_opt.ratio.substr(0, i); fitCrop(); });
+        if (m_opt.ratio != "free") btn("clear", "Clear", [this] { m_opt.ratio = "free"; });
+        rule();
         chk("delete", "Delete cropped pixels", m_opt.deleteCropped);
         rule();
         if (m_crop) {
@@ -501,6 +579,12 @@ void Editor::drawOptions(const Rect& r) {
         num("stroke", "Stroke", 62, m_opt.strokeWidth, 0, 1000, "px");
         if (id == "rectangle") num("radius", "Radius", 62, m_opt.radius, 0, 2000, "px");
     } else if (id == "type") {
+        if (fits(150)) {
+            const Rect b{x, y, 144, h};
+            dropdown("opt:family", m_opt.family, b, [this, b] { fontMenu(b.x, b.bottom() + 4, [this](const std::string& f) { m_opt.family = f; if (m_typing && m_typing->made) run("text.set", object({{"family", Json(f)}, {"live", Json(true)}})); }); });
+            x += 152;
+        }
+        pickOne("weight", "", 92, {{"300", "Light"}, {"400", "Regular"}, {"500", "Medium"}, {"600", "Semibold"}, {"700", "Bold"}, {"900", "Black"}}, std::to_string(m_opt.weight), [this](const std::string& k) { m_opt.weight = std::atoi(k.c_str()); if (m_typing && m_typing->made) run("text.set", object({{"weight", Json(m_opt.weight)}, {"live", Json(true)}})); });
         num("text", "Size", 70, m_opt.textSize, 1, 5000, "px");
         for (const auto& [al, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}})
             ic(std::string("text.") + al, name, tip, [this, k = std::string(al)] { m_opt.align = k; if (m_typing && m_typing->made) run("text.set", object({{"align", Json(k)}, {"live", Json(true)}})); }, m_opt.align == al);
@@ -523,7 +607,7 @@ void Editor::drawTools(const Rect& r) {
     // The tools and the colours in the height there is: DraftUI's step from one to the next, closer in a short window.
     int groups = 0, rules = 0;
     for (const auto& g : m_spec.tools) (g.empty() ? rules : groups)++;
-    const float foot = 92, step = std::clamp((r.h - 12 - foot - static_cast<float>(rules) * 9) / static_cast<float>(groups), 20.0f, S::control + S::controlGap), size = std::min(S::control, step - 1);
+    const float foot = 92, step = std::clamp((r.h - 12 - 18 - foot - static_cast<float>(rules) * 9) / static_cast<float>(groups), 20.0f, S::control + S::controlGap), size = std::min(S::control, step - 1);
     const float shape = std::min(S::toolIcon, size - 2);
     float y = r.y + 6;
     for (std::size_t g = 0; g < m_spec.tools.size(); ++g) {
@@ -545,6 +629,7 @@ void Editor::drawTools(const Rect& r) {
             for (const Tool& k : m_spec.tools[g]) { Row q; q.label = k.label; q.key = k.key; q.ui = k.id; q.later = k.later; q.check = k.id == m_tool ? "on" : ""; rows.push_back(q); }
             openMenu(rows, r.right() + S::panelGutter, b.y - MenuStyle::pad, [this](const Row& q) { setTool(q.ui); });
         };
+        if (group.size() > 1) h.hover = more;
         h.down = [this, k = t->id, on, many = group.size() > 1, more](const Mouse& m) {
             if (many && (m.button == 1 || on)) more();  // the chosen tool, clicked again, shows the others of its group
             else setTool(k);
@@ -553,6 +638,15 @@ void Editor::drawTools(const Rect& r) {
     }
     // The two colours, and the small marks beside them.
     const float cx = r.x + r.w / 2, cy = r.bottom() - 78;
+    iconButton("tools:more", "more", {cx - 12, r.bottom() - foot - 14, 24, 20}, "Edit Toolbar", [this, r, foot] {
+        std::vector<Row> rows;
+        for (const Tool& k : m_spec.extra) { Row q; q.label = k.label; q.key = k.key; q.ui = k.id; q.later = k.later; q.check = k.id == m_tool ? "on" : ""; rows.push_back(q); }
+        if (!rows.empty()) { Row line; line.separator = true; rows.push_back(line); }
+        Row edit;
+        edit.label = "Edit Toolbar\u2026";
+        rows.push_back(edit);
+        openMenu(rows, r.right() + S::panelGutter, r.bottom() - foot - 14, [this](const Row& q) { if (q.ui.empty()) act("app.toolbar"); else setTool(q.ui); });
+    }, false, {}, 14);
     iconButton("colours:default", "fgbg", {r.x + 5, cy - 6, 16, 16}, "Black and white  (D)", [this] { m_back = "#FFFFFF"; setColour("#000000"); }, false, {}, 11);
     iconButton("colours:swap", "swap", {r.right() - 21, cy - 6, 16, 16}, "Swap the colours  (X)", [this] { std::swap(m_front, m_back); setColour(m_front); }, false, {}, 11);
     const Rect back{cx - 3, cy + 24, 18, 18}, front{cx - 15, cy + 13, 18, 18};
@@ -659,9 +753,10 @@ void Editor::drawGrids() {
     if (m_pixelGrid && d.zoom * m_c->scale().factor() >= 6) lines(1, faint(0x50), 0);
     if (m_grid) {
         // A line every 100 pixels and three between, doubled while they are too close together to see through.
-        double every = 100;
+        double every = settingNumber("grid.every");
+        const auto parts = static_cast<int>(settingNumber("grid.parts"));
         while (every * d.zoom < 32) every *= 2;
-        if (every * d.zoom >= 64) lines(every / 4, faint(0x50), 4);
+        if (parts > 1 && every * d.zoom / parts >= 8) lines(every / parts, faint(0x50), parts);
         lines(every, faint(0xB0), 0);
     }
     if (m_edges && m_info.contains("bounds")) {
@@ -704,6 +799,18 @@ void Editor::drawOver() {
         p.push_back({m_mouse.x, m_mouse.y});
         two(p);
     }
+    if (auto k = controlsBox()) {  // asked for in the options, before anything is transformed
+        m_box = k;
+        const auto q = boxOnScreen();
+        m_box.reset();
+        m_c->polyline({P(q[0]), P(q[1]), P(q[2]), P(q[3]), P(q[0])}, 1, accentLine);
+        for (std::size_t i = 0; i < 8; ++i) {
+            const auto &a = q[i / 2], &b = q[(i / 2 + 1) % 4];
+            const float x = i % 2 ? (a[0] + b[0]) / 2 : a[0], y = i % 2 ? (a[1] + b[1]) / 2 : a[1];
+            m_c->fillRoundRect({x - 4, y - 4, 8, 8}, 1.5f, accent);
+            m_c->fillRoundRect({x - 3, y - 3, 6, 6}, 1, C::white);
+        }
+    }
     if (m_box || m_crop) {
         const auto q = boxOnScreen();
         if (m_crop) {
@@ -742,8 +849,11 @@ void Editor::drawOver() {
     const std::string t = toolNow(m_mouse.mods);
     if (m_inside && (m_hot == "view" || (m_held && m_held->id == "view")) && (t == "brush" || t == "eraser" || t == "stamp" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge")) {
         const float r = std::max(1.0f, static_cast<float>(m_opt.size / 2 * m_docs[m_at].zoom));
-        if (r >= 3) two(round(m_mouse.x, m_mouse.y, r, r));
-        else { two({{m_mouse.x - 6, m_mouse.y}, {m_mouse.x + 6, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 6}, {m_mouse.x, m_mouse.y + 6}}); }
+        const std::string how = setting("cursors.brush");
+        if (how == "tip" && r >= 3) {
+            two(round(m_mouse.x, m_mouse.y, r, r));
+            if (turnedOn("cursors.cross") && r > 8) { two({{m_mouse.x - 4, m_mouse.y}, {m_mouse.x + 4, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 4}, {m_mouse.x, m_mouse.y + 4}}); }
+        } else { two({{m_mouse.x - 6, m_mouse.y}, {m_mouse.x + 6, m_mouse.y}}); two({{m_mouse.x, m_mouse.y - 6}, {m_mouse.x, m_mouse.y + 6}}); }
         if (t == "stamp" && m_cloneFrom) {
             const auto [px, py] = toDoc(m_mouse.x, m_mouse.y);
             const auto s = m_cloneOffset ? toScreen(px + (*m_cloneOffset)[0], py + (*m_cloneOffset)[1]) : toScreen((*m_cloneFrom)[0], (*m_cloneFrom)[1]);
@@ -815,6 +925,7 @@ void Editor::drawStatus(const Rect& r) {
     number("zoom", "", {r.x + 8, r.y + 3, 64, 20}, goal().zoom * f * 100, 0.2, 6400, 10, "%", [this, f](double v, bool live) { if (!live) zoomTo(v / 100 / f, m_view.w / 2, m_view.h / 2); }, goal().zoom * f >= 1 ? 1 : 2);
     const double w = m_info.at("width").asNumber(), h = m_info.at("height").asNumber();
     text(trimmed(w, 0) + " px \u00D7 " + trimmed(h, 0) + " px  \u00B7  RGB/8", {r.x + 84, r.y, 240, r.h}, 11.5f, C::textMuted);
+    if (const auto j = std::ranges::find(m_jobs, false, &Job::silent); j != m_jobs.end()) text("Saving " + j->name + "\u2026", {r.x + 330, r.y, 260, r.h}, 11.5f, C::text);
     if (m_inside && m_hot == "view" && r.w > 520) {
         const auto [x, y] = toDoc(m_mouse.x, m_mouse.y);
         text("X " + trimmed(std::floor(x), 0) + "   Y " + trimmed(std::floor(y), 0), {r.right() - 170, r.y, 158, r.h}, 11, C::textMuted, 400, 2, true);
@@ -826,25 +937,36 @@ void Editor::drawRulers(const Rect& r) {
     m_c->fillRect({r.x, r.y, r.w, s}, C::bar);
     m_c->fillRect({r.x, r.y, s, r.h}, C::bar);
     const Doc& d = m_docs[m_at];
+    // One of the unit in pixels of the picture; a percent is of each side by itself.
+    const std::string unit = setting("units.rulers");
+    const double ppi = m_info.at("ppi").asNumber(72), one = unit == "in" ? ppi : unit == "cm" ? ppi / 2.54 : unit == "mm" ? ppi / 25.4 : unit == "pt" ? ppi / 72 : unit == "pc" ? ppi / 6 : 1;
+    const double oneX = unit == "%" ? m_info.at("width").asNumber(1) / 100 : one, oneY = unit == "%" ? m_info.at("height").asNumber(1) / 100 : one;
+    const auto stepFor = [&](double by) {
     double step = 1;
-    for (const double k : {1., 2., 5., 10., 20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000., 50000.}) { step = k; if (k * d.zoom >= 66) break; }
-    const auto name = [](double v) { return std::fabs(v) >= 10000 ? trimmed(v / 1000, 1) + "k" : trimmed(v, 0); };
+    for (const double k : {0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1., 2., 5., 10., 20., 50., 100., 200., 500., 1000., 2000., 5000., 10000., 20000., 50000.}) { step = k; if (k * by * d.zoom >= 66 && (k >= 1 || by > 1)) break; }
+    return step;
+    };
+    const double stepX = stepFor(oneX), stepY = stepFor(oneY);
+    const auto name = [](double v) { return std::fabs(v) >= 10000 ? trimmed(v / 1000, 1) + "k" : trimmed(v, 2); };
     const Color tick = C::rulerMinor;
     m_c->pushClip({r.x + s, r.y, r.w - s, s});
-    for (double v = std::floor(-d.x / d.zoom / step) * step; m_view.x + d.x + v * d.zoom < r.right(); v += step / 5) {
-        const float x = static_cast<float>(m_view.x + d.x + v * d.zoom);
-        const bool big = std::fabs(v / step - std::round(v / step)) < 0.01;
+    // Counted in fifths, so that a tenth added a hundred times is still where it should be.
+    for (double n = std::floor(-d.x / d.zoom / oneX / stepX) * 5; m_view.x + d.x + n * stepX / 5 * oneX * d.zoom < r.right(); ++n) {
+        const double v = n * stepX / 5;
+        const float x = static_cast<float>(m_view.x + d.x + v * oneX * d.zoom);
+        const bool big = std::fmod(n, 5) == 0;
         m_c->fillRect({x, big ? r.y : r.y + s - 5, 1, big ? s : 5}, big ? C::rulerMajor : tick);
-        if (big) text(name(std::round(v)), {x + 4, r.y, 60, s - 3}, 9.5f, C::textMuted, 400, 0, true);
+        if (big) text(name(v), {x + 4, r.y, 60, s - 3}, 9.5f, C::textMuted, 400, 0, true);
     }
     m_c->popClip();
     m_c->pushClip({r.x, r.y + s, s, r.h - s});
-    for (double v = std::floor(-d.y / d.zoom / step) * step; m_view.y + d.y + v * d.zoom < r.bottom(); v += step / 5) {
-        const float y = static_cast<float>(m_view.y + d.y + v * d.zoom);
-        const bool big = std::fabs(v / step - std::round(v / step)) < 0.01;
+    for (double n = std::floor(-d.y / d.zoom / oneY / stepY) * 5; m_view.y + d.y + n * stepY / 5 * oneY * d.zoom < r.bottom(); ++n) {
+        const double v = n * stepY / 5;
+        const float y = static_cast<float>(m_view.y + d.y + v * oneY * d.zoom);
+        const bool big = std::fmod(n, 5) == 0;
         m_c->fillRect({big ? r.x : r.x + s - 5, y, big ? s : 5, 1}, big ? C::rulerMajor : tick);
         if (big) {  // one digit under another, as upright rulers are read
-            const std::string t = name(std::round(v));
+            const std::string t = name(v);
             for (std::size_t i = 0; i < t.size(); ++i) text(t.substr(i, 1), {r.x + 2, y + 2 + static_cast<float>(i) * 9, s - 6, 10}, 9, C::textMuted, 400, 1, true);
         }
     }
@@ -865,22 +987,6 @@ void Editor::drawStart(const Rect& r) {
     y += 80;
     button("start:new", "New\u2026", {x, y, 110, 34}, [this] { act("file.new"); }, true, "plus");
     button("start:open", "Open\u2026", {x + 122, y, 110, 34}, [this] { act("file.open"); }, false, "folder");
-    y += 62;
-    text("Recent", {x, y, w, 20}, 13, C::textStrong, 600);
-    y += 28;
-    if (m_recent.empty()) text("What you open and save shows up here.", {x, y, w, 20}, 12, C::textFaint);
-    for (std::size_t i = 0; i < m_recent.size() && y + 32 < r.bottom() - 12; ++i, y += 34) {
-        const std::string& p = m_recent[i];
-        const std::string id = "recent:" + std::to_string(i);
-        const Rect b{x - 8, y, w + 16, 30};
-        lit(b, kMedium.radius, id);
-        icon("image", {x, y + 7, 16, 16}, C::textMuted);
-        const std::string name = p.substr(p.find_last_of("/\\") + 1);
-        const float nw = std::min(measure(name, 12.5f), w * 0.5f);
-        text(name, {x + 26, y, nw + 2, 30}, 12.5f, C::text);
-        text(p, {x + 26 + nw + 14, y, w - nw - 44, 30}, 11, C::textFaint);
-        hit(b, id).down = [this, p](const Mouse&) { open(p); };
-    }
 }
 
 void Editor::drawStrip(const Rect& r) {
@@ -913,6 +1019,12 @@ void Editor::openMenu(std::vector<Row> rows, float x, float y, std::function<voi
         for (std::size_t i = 0; i < m_docs.size(); ++i) { Row k; k.label = m_docs[i].name; k.ui = "view.document"; k.args = object({{"index", Json(static_cast<double>(i))}}); k.check = i == m_at ? "on" : ""; open.push_back(std::move(k)); }
         if (!open.empty()) { Row line; line.separator = true; open.insert(open.begin(), std::move(line)); }
         rows.insert(rows.erase(it), open.begin(), open.end());
+    }
+    if (const auto it = std::ranges::find(rows, "workspace.reset", &Row::ui); it != rows.end()) {
+        std::vector<Row> own;
+        for (const Space& k : m_spaces) { Row q; q.label = k.name; q.ui = "workspace"; q.args = object({{"name", Json(k.name)}}); q.check = "space." + k.name; own.push_back(std::move(q)); }
+        if (!own.empty()) { Row line; line.separator = true; own.insert(own.begin(), std::move(line)); }
+        rows.insert(it - 1, own.begin(), own.end());  // before the line that is over Reset
     }
     Popup p;
     if (!taken) p.born = m_clock;
@@ -951,9 +1063,21 @@ void Editor::drawPopup(std::size_t at) {
     if (!m_ghost) {  // one that is leaving goes as it was, whatever its last row changed
         p.items.clear();
         p.why.clear();
+        // A long list (the fonts) shows what the window holds of it; the wheel moves it.
+        if (const auto most = static_cast<std::size_t>(std::max(6.0f, (m_h - 40) / (MenuStyle::tightRow + 1))); p.all.empty() && p.rows.size() > most) p.all = p.rows;
+        if (!p.all.empty()) {
+            const auto most = std::min(p.all.size(), static_cast<std::size_t>(std::max(6.0f, std::min(m_h - 40, 560.0f) / (MenuStyle::tightRow + 1))));
+            p.first = std::min(p.first, p.all.size() - most);
+            p.rows.assign(p.all.begin() + static_cast<std::ptrdiff_t>(p.first), p.all.begin() + static_cast<std::ptrdiff_t>(p.first + most));
+        }
         for (Row& k : p.rows) {
             if (k.dynamic == "recent" && k.items.empty())
-                for (const std::string& f : m_recent) { Row q; q.label = f.substr(f.find_last_of("/\\") + 1); q.ui = "file.recent"; q.args = object({{"path", Json(f)}}); k.items.push_back(q); }
+                for (const Recent& f : m_recent) {
+                    if (k.items.size() >= 20) break;
+                    Row q; q.label = f.path.substr(f.path.find_last_of("/\\") + 1); q.ui = "file.recent"; q.args = object({{"path", Json(f.path)}});
+                    k.items.push_back(q);
+                }
+            if (k.dynamic == "recent" && !k.items.empty() && k.items.back().ui != "recent.clear") { Row line, q; line.separator = true; q.label = "Clear This List"; q.ui = "recent.clear"; k.items.push_back(line); k.items.push_back(q); }
             p.why.push_back(k.separator || !k.items.empty() ? "" : k.dynamic == "recent" ? "Nothing was opened yet" : p.pick ? k.later : whyNot(k));
             MenuItem it;
             it.label = k.label;
@@ -963,7 +1087,7 @@ void Editor::drawPopup(std::size_t at) {
             it.reason = p.why.back();
             it.submenu = !k.items.empty();
             it.checked = k.check == "on" || (k.check == "extras" && m_extras) || (k.check == "rulers" && m_rulers) || (k.check == "edges" && m_edges) || (k.check == "ants" && m_antsOn) || (k.check == "grid" && m_grid) || (k.check == "pixelGrid" && m_pixelGrid) ||
-                         (k.check == "options" && m_optionsOn) || (k.check == "tools" && m_toolsOn) || (k.check == "taskbar" && m_barOn) || k.check == "screen." + std::to_string(m_screen) || k.check == "space." + m_workspace || k.check == "theme." + m_theme || k.check == "accent." + m_accent ||
+                         (k.check == "options" && m_optionsOn) || (k.check == "tools" && m_toolsOn) || (k.check == "taskbar" && m_barOn) || k.check == "screen." + std::to_string(m_screen) || k.check == "space." + m_workspace || (k.check == "lock" && turnedOn("workspace.lock")) || k.check == "theme." + m_theme || k.check == "accent." + m_accent ||
                          (k.check.rfind("panel.", 0) == 0 && shown(std::string_view(k.check).substr(6)));
             p.items.push_back(std::move(it));
         }

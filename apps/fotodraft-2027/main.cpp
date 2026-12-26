@@ -34,6 +34,7 @@
 
 #include "Editor.h"
 #include "Opening.h"
+#include "draftui/Assets.h"
 #include "draftui/Canvas.h"
 
 namespace {
@@ -204,6 +205,17 @@ public:
         return out;
     }
     void quit() override { PostMessageW(m_window, WM_CLOSE, 0, 0); }
+    int number() override { return static_cast<int>(GetCurrentProcessId()); }
+    bool running(int id) override {
+        const HANDLE p = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(id));
+        if (!p) return false;
+        // A number is given again after its program ended: only this same program counts.
+        wchar_t theirs[MAX_PATH * 2] = {}, mine[MAX_PATH * 2] = {};
+        DWORD a = static_cast<DWORD>(std::size(theirs)), b = static_cast<DWORD>(std::size(mine));
+        const bool alive = WaitForSingleObject(p, 0) == WAIT_TIMEOUT && QueryFullProcessImageNameW(p, 0, theirs, &a) && QueryFullProcessImageNameW(GetCurrentProcess(), 0, mine, &b) && _wcsicmp(theirs, mine) == 0;
+        CloseHandle(p);
+        return alive;
+    }
     void setFullScreen(bool on) override {
         if (!m_window || !m_shot.empty() || on == m_full) return;
         m_full = on;
@@ -306,6 +318,9 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
+    // A copy that was handed out carries all it reads sealed in one file; one that does not open is refused.
+    if (const auto pack = dir / L"fotodraft.edpak"; std::filesystem::exists(pack))
+        if (auto r = draftui::assets::mount(pack, dir); !r) { sayError(L"The program's interface file is damaged or was changed. Get FotoDraft again. " + wide(r.error().message)); return false; }
     m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring()),
                utf8((dir / L"fotodraft" / L"mark.svg").wstring()), utf8((dir / L"fotodraft" / L"effectdraft-wordmark.svg").wstring()), {}, utf8((dir / L"tokens" / L"md_tokens.json").wstring())};
     m_shot = seam(L"FOTODRAFT_SHOT");

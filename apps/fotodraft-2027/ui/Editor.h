@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -63,6 +64,8 @@ public:
     virtual void setClipboard(const Pixels& p) = 0;
     virtual std::optional<Pixels> clipboard() = 0;
     virtual void quit() = 0;
+    virtual bool running(int) { return false; }  // whether the program with this number is alive
+    virtual int number() { return 0; }           // this one's
     virtual void setFullScreen(bool) {}  // the window over the whole monitor, without its frame
 };
 
@@ -122,12 +125,16 @@ public:
     void trace(bool on) { m_trace = on; }  // script() names each step on stderr before it runs
     const qd::Json& info() const { return m_info; }
     std::string lastMessage() const { return m_toast; }
+    bool offers(const std::string& id) const { return std::ranges::find(m_hits, id, &Hit::id) != m_hits.end(); }  // a control of this name is on the window
+    const std::string& tool() const { return m_tool; }
+    std::array<float, 2> onScreen(double x, double y) const { return toScreen(x, y); }  // a point of the picture, in the window
     double zoom() const { return m_docs.empty() ? 0 : m_docs[m_at].zoom; }
     std::array<double, 2> corner() const { return m_docs.empty() ? std::array<double, 2>{} : std::array<double, 2>{m_docs[m_at].x, m_docs[m_at].y}; }
     std::string arrangement() const;  // "color,swatches|properties*..." for tests: tabs, * the front one, () a closed group
     bool moving() const { return m_glide.has_value() || !m_leaving.empty() || m_formLeaving.has_value() || m_again; }
 
 private:
+    struct Group { std::vector<std::string> tabs; std::string front; bool open = true; float share = 0; };  // share: 0 = as it comes
     struct Hit {
         Rect r;
         std::string id;
@@ -135,6 +142,7 @@ private:
         std::string tip;
         std::function<void(const Mouse&)> down, drag, up;
         std::function<void(float)> wheel;
+        std::function<void()> hover;  // when the pointer rests on it
     };
     struct Free { void operator()(qd_photo* p) const { qd_photo_free(p); } };
     struct Doc {
@@ -142,6 +150,28 @@ private:
         std::string name, path;
         double zoom = 1, x = 0, y = 0;  // screen design pixels, from the view's corner
         bool fitted = true;
+        std::uint64_t key = 0;       // tells documents apart while they are saved beside the work
+        std::string kept;            // what the last recovery copy held: the history step and how many there were
+    };
+    struct Recent { std::string path, picture; std::int64_t when = 0; int width = 0, height = 0; };
+    struct Lost { std::string file, name, path; std::int64_t when = 0; };  // work a program that ended left behind
+    struct Job { std::future<std::pair<bool, std::string>> done; std::uint64_t doc = 0; int step = 0; std::string path, name; bool copy = false, silent = false; };
+    struct Space { std::string name; std::vector<Group> groups; float dock = 0; std::optional<std::map<std::string, std::string>> keys; std::optional<std::vector<std::vector<std::string>>> bar; };
+    struct Preset { std::string name; double width = 0, height = 0; std::string unit; double ppi = 72; };
+    // A large dialog with pages: a new document, the preferences, the shortcuts, the tool strip, a workspace's name.
+    struct Sheet {
+        enum class Kind : std::uint8_t { New, Preferences, Keys, Tools, Workspace } kind{};
+        std::string page, message;
+        double born = 0;
+        float scroll = 0;
+        std::map<std::string, std::string> values;
+        std::map<std::string, double> numbers;
+        std::string chosen;       // Keys: the row that waits for its keys
+        std::map<std::string, std::string> keys;
+        std::vector<std::vector<std::string>> bar;
+        std::vector<std::string> extra;
+        std::string dragged;      // Tools: what is held, and where it would go
+        std::array<int, 2> to{-1, -1};  // group, place; a place of -1 is a group of its own before that one; {-2} the extras
     };
     struct LayerRow {
         std::uint32_t id = 0, parent = 0;
@@ -178,6 +208,8 @@ private:
         std::vector<Row> rows;
         float x = 0, y = 0;
         int hover = -1, bar = -1;  // bar: which menu of the bar
+        std::vector<Row> all;      // when there are more than the window holds: rows is the part from `first` on
+        std::size_t first = 0;
         std::function<void(const Row&)> pick;
         Rect r;
         std::vector<draftui::MenuItem> items;  // the rows as DraftUI draws them
@@ -194,7 +226,6 @@ private:
     };
     struct Spot { double zoom = 1, x = 0, y = 0; };
     struct Glide { Spot from, to; double born = 0; double ms = 0; };
-    struct Group { std::vector<std::string> tabs; std::string front; bool open = true; float share = 0; };  // share: 0 = as it comes
     struct TabDrag { std::string id; float x = 0, y = 0; };
     struct Drop { int group = -1, index = -1; bool before = false; };
     struct Box {  // free transform
@@ -244,6 +275,39 @@ private:
     void drawStatus(const Rect& r);
     void drawRulers(const Rect& r);
     void drawStart(const Rect& r);
+    // ---- the home screen and the large dialogs (Home.cpp, Sheets.cpp)
+    bool atHome() const;
+    void drawHome(const Rect& r);
+    void drawRecent(const Rect& r);
+    void lookForRecent();     // which of them are still there
+    void keepPicture(Recent& r);
+    std::string folder(const char* name) const;  // beside the settings; "" when nothing is kept
+    void openSheet(Sheet s);
+    void closeSheet(bool ok);
+    void drawSheet();
+    void drawNewSheet(const Rect& r);
+    void drawPreferences(const Rect& r);
+    void drawKeysSheet(const Rect& r);
+    void drawToolsSheet(const Rect& r);
+    void drawSpaceSheet(const Rect& r);
+    void newSheet();
+    void takePreset(const Preset& p);
+    bool sheetKey(int vk, unsigned mods);
+    void nav(const std::string& id, std::string_view label, std::string_view iconName, const Rect& r, bool on, std::function<void()> go);
+    void sheetTitle(const Rect& r, const std::string& title);
+    // ---- what the person set (Sheets.cpp)
+    std::string setting(const std::string& key) const;  // as it is, or as it comes
+    bool turnedOn(const std::string& key) const { return setting(key) == "1"; }
+    double settingNumber(const std::string& key) const;
+    void set(const std::string& key, const std::string& value);
+    void customise();         // the menus' keys and the tool strip as the person made them
+    void saveSpace(const std::string& name, bool keys, bool bar);
+    // ---- saving beside the work (Jobs.cpp)
+    bool write(const std::string& path, bool copy, bool silent = false);
+    void finishJobs(bool wait);
+    void keepSafe();          // recovery copies of what was not saved
+    void forgetSafe(std::uint64_t doc);
+    void lookForLost();
     void drawStrip(const Rect& r);
     void drawDock(const Rect& r);
     Rect tabHeader(const Rect& r, std::size_t group);
@@ -257,10 +321,13 @@ private:
     void show(const std::string& panel, bool orHide = false);
     void remind();  // the arrangement changed: keep() soon
     void recall();
+    static std::vector<Group> groupsFrom(const qd::Json& dock);
+    static qd::Json groupsJson(const std::vector<Group>& list, float width);
     void keep();
     void drawColour(const Rect& r);
     void drawSwatches(const Rect& r);
     void drawProperties(const Rect& r);
+    void drawDocumentProperties(const Rect& r);
     void drawAdjustments(const Rect& r);
     void drawHistory(const Rect& r);
     void drawLayers(const Rect& r);
@@ -315,6 +382,7 @@ private:
     const qd::Json* activeLayer() const;
     void setLayer(const char* key, qd::Json value, bool live = false);
     void setColour(const std::string& hex, bool back = false);
+    void fontMenu(float x, float y, std::function<void(const std::string&)> pick);
     void setHsb(double h, double s, double b);
     void finishField(bool keep);
     void openForm(Form f);
@@ -323,7 +391,6 @@ private:
     void sharpenForm();
     void filterForm(const std::string& type);  // from the engine's own description of it
     void previewCommand(const std::string& command, const std::function<qd::Json(const Form&)>& args, Form f);
-    void newForm();
     void fillForm();
     void strokeForm();
     void trimForm();
@@ -332,7 +399,6 @@ private:
     void defringeForm();
     void sizeForm(bool canvas);
     void selectionForm(const std::string& how);
-    void keysForm();
     void openStyle(std::string effect);
     void closeStyle(bool ok);
     void styleSet(const std::string& key, qd::Json value);
@@ -351,6 +417,10 @@ private:
     void viewUp(const Mouse& m);
     void finishTool(bool keep);  // closes a crop, transform or text being made
     void beginTransform();
+    std::optional<Box> controlsBox() const;  // round the layer, while Show Transform Controls is on
+    void resetTool(bool all);
+    void fitCrop();                          // the crop's frame in the proportion that was chosen
+    double cropRatio() const;                // width over height; 0: any
     void sendTransform();
     void typeText(const std::string& t, bool done);
     Cursor viewCursor(const Mouse& m) const;
@@ -392,7 +462,25 @@ private:
     std::uint64_t m_serial = 0;
     struct Thumb { std::uint64_t serial = 0; Pixels px; };
     std::map<std::pair<std::uint32_t, bool>, Thumb> m_thumbs;
-    std::vector<std::string> m_recent;
+    std::vector<Recent> m_recent;
+    std::vector<Lost> m_lost;
+    std::map<std::string, bool> m_missing;  // recent files that are not there any more
+    bool m_home = false, m_homeList = false, m_homeTips = true;  // over open documents; a list and not pictures; the row of sizes
+    std::string m_homeFind, m_homeSort = "last";
+    float m_homeScroll = 0, m_homeEnd = 0;  // where its last row ended
+    std::optional<Sheet> m_sheet, m_sheetLeaving;
+    double m_sheetLeft = 0;
+    std::map<std::string, std::string> m_settings, m_keys;  // what differs from how it comes
+    std::vector<std::vector<std::string>> m_bar;            // the strip's groups; empty: as it comes, an empty group: a divider
+    std::vector<Space> m_spaces;
+    std::vector<Preset> m_presets, m_lastSizes;
+    Spec m_asItComes;
+    std::vector<Job> m_jobs;
+    std::uint64_t m_nextDoc = 0;
+    double m_safeAt = 0;
+    std::map<int, double> m_lent;  // a tool's letter that is held: since when
+    std::string m_lentFrom;
+    std::optional<Rect> m_hovered;  // the tool whose group a resting pointer opened
     std::string m_lastFilter;
     qd::Json m_lastFilterArgs;
 
@@ -416,6 +504,7 @@ private:
     Drop m_drop;
     Rect m_dropMark;
     int m_keepIn = 0;
+    std::string m_layerKind = "all";  // which kinds the list shows
     float m_layerScroll = 0, m_propScroll = 0, m_historyScroll = 0;
 
     std::string m_tool = "move";
@@ -428,9 +517,13 @@ private:
         bool pressure = true;
         float feather = 0, tolerance = 32, radius = 0, strokeWidth = 0, textSize = 72;
         bool antialias = true, contiguous = true, allLayers = true, autoSelect = true, radial = false, filled = true, deleteCropped = false;
+        bool groups = false, controls = false;   // Move: whole groups; the box round the layer before it is asked for
+        std::string style = "normal", ratio = "free";  // Marquee: normal | ratio | size; Crop: free | original | "4:5"
+        float across = 1, down = 1;
         std::string mode = "new", family = "Vazirmatn", align = "start";
         int weight = 400;
     } m_opt;
+    decltype(m_opt) m_optAsItComes;
 
     struct {
         std::string tool;

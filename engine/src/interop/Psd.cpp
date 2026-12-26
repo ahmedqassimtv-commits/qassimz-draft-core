@@ -356,6 +356,10 @@ Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to
             const uint8_t name = r.u8();
             r.skip(name + (name % 2 == 0 ? 1u : 0u));
             const size_t size = r.u32(), next = r.pos() + size + size % 2;
+            if (id == 1005 && size >= 16) {  // pixels an inch as 16.16, whatever unit it is shown in
+                const float ppi = static_cast<float>(r.u32()) / 65536.0f;
+                if (ppi >= 1 && ppi <= 30000) doc.ppi = ppi;
+            }
             if (id == 1037 && size >= 4) doc.lightAngle = std::clamp(r.i32(), -360, 360);
             if (id == 1049 && size >= 4) doc.lightAltitude = std::clamp(r.i32(), 0, 90);
             if (next > end) break;
@@ -747,7 +751,14 @@ Result<void> save(const std::string& path, const Document& doc, size_t packedInM
     for (int i = 0; i < 6; ++i) o.u8(0);
     o.u16(4); o.u32(uint32_t(doc.height)); o.u32(uint32_t(doc.width)); o.u16(8); o.u16(3);
     o.u32(0);  // colour mode data
-    o.u32(0);  // image resources
+    if (doc.ppi != 72 && doc.ppi >= 1 && doc.ppi <= 30000) {  // image resources: the resolution, when it says something
+        const auto fixed = static_cast<uint32_t>(std::lround(static_cast<double>(doc.ppi) * 65536));
+        o.u32(28);
+        o.str("8BIM"); o.u16(1005); o.u16(0); o.u32(16);
+        for (int i = 0; i < 2; ++i) { o.u32(fixed); o.u16(1); o.u16(1); }
+    } else {
+        o.u32(0);
+    }
 
     // Layer and mask information.
     const size_t lmi = o.mark();

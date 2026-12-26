@@ -122,6 +122,31 @@ int qd_photo_mark_saved(qd_photo* doc) {
     return 1;
 }
 
+qd_photo* qd_photo_snapshot(qd_photo* doc) {
+    if (!doc) { failed(kNoDocument); return nullptr; }
+    return guarded([&]() -> qd_photo* {
+        auto copy = std::make_unique<qd_photo>(Document(doc->doc.state(), "Copy"));
+        setPlatformText(copy->doc);
+        return copy.release();
+    }, nullptr);
+}
+int qd_photo_mark_saved_at(qd_photo* doc, int index) {
+    if (!doc) return failed(kNoDocument);
+    if (index >= 0) doc->doc.markSavedAt(static_cast<size_t>(index));
+    return 1;
+}
+int qd_photo_history_limit(qd_photo* doc, int steps) {
+    if (!doc) return failed(kNoDocument);
+    doc->doc.setHistoryLimit(static_cast<size_t>(std::max(1, steps)));
+    return 1;
+}
+int qd_photo_start_resolution(qd_photo* doc, float ppi) {
+    if (!doc) return failed(kNoDocument);
+    doc->doc.setResolution(ppi);
+    doc->doc.restart();
+    return 1;
+}
+
 int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, int x, int y, int width, int height) {
     if (!doc) return failed(kNoDocument);
     if (!rgba || width < 1 || height < 1 || width > 300000 || height > 300000) return failed("there is no picture to add");

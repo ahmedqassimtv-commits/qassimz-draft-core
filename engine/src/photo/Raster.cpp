@@ -115,6 +115,8 @@ uint8_t* Raster::own(int tx, int ty) {
         slot = std::make_shared<Tile>(std::vector<uint8_t>(static_cast<size_t>(kTile) * kTile * m_channels, m_channels == 1 ? m_outside : uint8_t{0}));
     } else if (slot.use_count() > 1 || slot->small.load(std::memory_order_acquire)) {
         slot = std::make_shared<Tile>(slot->pixels);
+    } else {
+        std::atomic_thread_fence(std::memory_order_acquire);  // the last other holder may have been a save on another thread
     }
     return slot->pixels.data();
 }

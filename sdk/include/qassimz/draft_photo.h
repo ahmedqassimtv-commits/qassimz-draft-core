@@ -65,6 +65,15 @@ QD_API const char* qd_photo_effects_json(void);  /* the layer effects there are,
 /* Sizes, layers (top first), what is selected, the history. */
 QD_API const char* qd_photo_json(qd_photo* doc);
 QD_API int qd_photo_mark_saved(qd_photo* doc);
+/* A copy of the document as it is now, without its history, that another thread may save while this one is worked on.
+ * It shares the pixels, so it costs next to nothing. When the save worked, tell the document which history step it was
+ * (historyIndex of qd_photo_json at the time). Free the copy with qd_photo_free. */
+QD_API qd_photo* qd_photo_snapshot(qd_photo* doc);
+QD_API int qd_photo_mark_saved_at(qd_photo* doc, int history_index);
+/* How many steps are kept: 50 unless this says another number, 1 to 1000. */
+QD_API int qd_photo_history_limit(qd_photo* doc, int steps);
+/* Pixels an inch, without a history step: for a document that was just made. */
+QD_API int qd_photo_start_resolution(qd_photo* doc, float ppi);
 
 /* A new layer with these straight RGBA pixels (width * 4 bytes a row). One history step. */
 QD_API int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, int x, int y, int width, int height);

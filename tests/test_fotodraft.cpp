@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../apps/fotodraft-2027/ui/Editor.h"
+#include "draftui/Assets.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -202,6 +203,7 @@ struct Stage {
         return 999;
     }
     std::string run(const char* json) { const std::string s = steps(e, json); if (!s.empty()) std::fprintf(stderr, "%s\n", s.c_str()); return s; }
+    void quiet() { for (int i = 0; i < 80; ++i) e.tick(); }  // long enough for the settings to be written
     void click(float x, float y) { const foto::Mouse m{x, y}; e.mouseMove(m, false); e.mouseDown(m); e.mouseUp(m); }
 };
 }  // namespace
@@ -362,7 +364,7 @@ FTEST(fotodraft_double_clicks_layer_drags_and_the_pen) {
     // Two rows down: under the second, over the background.
     FCHECK(s.run(("[[\"pull\",\"layer:" + std::to_string(top) + "\",0,50]]").c_str()).empty() && idOf(1) == top && idOf(0) == second);
     // A double click on the name writes a new one.
-    FCHECK(s.run(R"([["double",1235,651],["type","Sky"],["key","Tab"]])").empty() && layer(0).at("name").asString() == "Sky");
+    FCHECK(s.run(R"([["double",1235,683],["type","Sky"],["key","Tab"]])").empty() && layer(0).at("name").asString() == "Sky");
     // The pen: half the pressure, half the width. On layers of their own, whose bounds say how wide the stroke came out.
     const auto stroke = [&](float pressure) {
         FCHECK(s.run(R"([["do","layer.new"],["tool","brush"]])").empty());
@@ -559,4 +561,261 @@ FTEST(fotodraft_every_filter_in_the_menu_opens_and_works) {
             FCHECK(steps(e, R"([["do","history.go",{"index":0}]])").empty());
         });
     FCHECK(found.size() == asks.size());
+}
+
+namespace {
+// A folder of its own for one test, empty at the start of it and gone at the end.
+struct Folder {
+    std::filesystem::path at;
+    explicit Folder(const char* name) : at(std::filesystem::temp_directory_path() / name) { wipe(); std::filesystem::create_directories(at); }
+    ~Folder() { wipe(); }
+    Folder(const Folder&) = delete;
+    Folder& operator=(const Folder&) = delete;
+    void wipe() const { std::error_code e; std::filesystem::remove_all(at, e); }
+    std::string file(const char* name) const { return (at / name).generic_string(); }
+};
+const std::string kPhotos = std::string(QD_SOURCE_DIR) + "/design/effectdraft-suite-2027/assets/photos/";
+}  // namespace
+
+FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
+    const Folder f("fotodraft-home");
+    {
+        Stage s(f.file("settings.json"));
+        if (!s.ok) return;
+        s.frame();
+        // The menus, the search and what to start from; no options, tools, panels, workspace or sharing.
+        FCHECK(s.e.offers("start:new") && s.e.offers("start:open") && s.e.offers("size:0") && s.e.offers("bar:0") && s.e.offers("search"));
+        FCHECK(!s.e.offers("opt:tool") && !s.e.offers("tool:brush") && !s.e.offers("tab.layers") && !s.e.offers("space") && !s.e.offers("share"));
+        FCHECK(!s.e.offers("recent:0"));
+        // A size starts a picture in what it is printed at, and the work is around it.
+        FCHECK(s.run(R"([["press","size:4"]])").empty() && number(s.e, "width") == 2480 && number(s.e, "ppi") == 300);
+        s.frame();
+        FCHECK(s.e.offers("opt:tool") && s.e.offers("tool:brush") && s.e.offers("tab.layers") && s.e.offers("space") && !s.e.offers("start:new"));
+        FCHECK(s.e.open(kPhotos + "river.jpg") && s.e.open(kPhotos + "night.jpg"));
+        // The house shows it over what is open, and goes back.
+        s.e.act("app.home");
+        s.frame();
+        FCHECK(s.e.offers("recent:0") && s.e.offers("recent:1") && !s.e.offers("recent:2") && !s.e.offers("opt:tool"));
+        s.e.act("app.home");
+        s.frame();
+        FCHECK(!s.e.offers("recent:0") && s.e.offers("opt:tool"));
+        s.e.act("app.home");
+        s.frame();
+        FCHECK(s.run(R"([["press","home:list"],["press","home:tips"],["wait",400]])").empty());
+        FCHECK(!s.e.offers("size:0"));
+        s.quiet();
+    }
+    Stage s(f.file("settings.json"));  // and the next time: the same list, as it was left
+    s.frame();
+    FCHECK(s.e.offers("recent:1") && !s.e.offers("size:0"));
+    FCHECK(s.run(R"([["press","recent:1"]])").empty() && number(s.e, "width") == 1280);
+    s.e.act("recent.clear");
+    s.e.act("app.home");
+    s.frame();
+    FCHECK(!s.e.offers("recent:0"));
+}
+
+FTEST(fotodraft_new_document_has_shelves_units_and_sizes_of_ones_own) {
+    const Folder f("fotodraft-new");
+    {
+        Stage s(f.file("settings.json"));
+        if (!s.ok) return;
+        FCHECK(s.run(R"([["act","file.new"],["press","shelf:Print"],["press","preset:0"],["press","new.lies"],["press","sheet.ok"]])").empty());
+        FCHECK(number(s.e, "width") == 3508 && number(s.e, "height") == 2480 && number(s.e, "ppi") == 300);
+        // What was made last is offered first.
+        FCHECK(s.run(R"([["act","file.new"],["press","shelf:Recent"],["press","preset:0"],["press","sheet.ok"]])").empty() && number(s.e, "width") == 3508);
+        FCHECK(s.run(R"([["act","file.new"],["press","sheet.cancel"]])").empty());
+        s.quiet();
+    }
+    Stage s(f.file("settings.json"));
+    FCHECK(s.run(R"([["act","file.new"],["press","shelf:Recent"],["press","preset:0"],["press","sheet.ok"]])").empty() && number(s.e, "width") == 3508);
+}
+
+FTEST(fotodraft_keys_tools_and_workspaces_are_ones_own) {
+    const Folder f("fotodraft-own");
+    {
+        Stage s(f.file("settings.json"));
+        if (!s.ok) return;
+        FCHECK(s.run(R"([["new",300,200,"#FFFFFF"],["act","help.keys"],["press","keys.page:Menus"],["press","keys:File > New…"],["key","Ctrl+Alt+Shift+Y"],["press","sheet.ok"]])").empty());
+        const foto::Shortcut mine = foto::shortcut("Ctrl+Alt+Shift+Y");
+        FCHECK(s.e.key(mine.key, mine.mods));
+        s.frame();
+        FCHECK(s.e.offers("sheet.ok") && s.run(R"([["press","sheet.cancel"]])").empty());
+        // Let go of, a change is no change.
+        FCHECK(s.run(R"([["act","help.keys"],["press","keys.page:Menus"],["press","keys:File > Open…"],["key","Ctrl+Alt+Shift+U"],["press","sheet.cancel"]])").empty());
+        const foto::Shortcut never = foto::shortcut("Ctrl+Alt+Shift+U");
+        FCHECK(!s.e.key(never.key, never.mods));
+        // The strip with nothing taken off has every tool; emptied, only the way back is there.
+        s.frame();
+        FCHECK(s.e.offers("tool:brush") && s.run(R"([["act","app.toolbar"],["press","bar.clear"],["press","sheet.ok"]])").empty());
+        s.frame();
+        FCHECK(!s.e.offers("tool:brush"));
+        s.e.act("workspace.new");
+        s.frame();
+        FCHECK(s.run(R"([["press","space.name"],["type","Retouch"],["press","space.bar"],["press","sheet.ok"]])").empty());
+        FCHECK(s.run(R"([["act","app.toolbar"],["press","bar.reset"],["press","sheet.ok"]])").empty());
+        s.frame();
+        FCHECK(s.e.offers("tool:brush"));
+        FCHECK(s.run(R"([["act","app.preferences",{"page":"Tools"}],["press","pref:tools.wheelZoom"],["press","sheet.ok"],["wait",400]])").empty());
+        const double before = s.e.zoom();
+        s.e.wheel(500, 400, 1, 0);
+        s.rest();
+        FCHECK(s.e.zoom() > before);
+        s.quiet();
+    }
+    Stage s(f.file("settings.json"));
+    FCHECK(s.run(R"([["new",300,200,"#FFFFFF"]])").empty());
+    const foto::Shortcut mine = foto::shortcut("Ctrl+Alt+Shift+Y");
+    FCHECK(s.e.key(mine.key, mine.mods));
+    s.frame();
+    FCHECK(s.e.offers("sheet.ok") && s.run(R"([["press","sheet.cancel"]])").empty());
+    s.e.act("workspace", *Json::parse(R"({"name":"Retouch"})"));
+    s.frame();
+    FCHECK(!s.e.offers("tool:brush"));
+    // Locked, a panel's tab cannot be pulled out of its place.
+    s.e.act("workspace", *Json::parse(R"({"name":"Essentials"})"));
+    s.e.act("workspace.lock");
+    s.frame();
+    const std::string was = s.e.arrangement();
+    FCHECK(s.run(R"([["pull","tab.layers",-500,-200]])").empty() && s.e.arrangement() == was);
+}
+
+FTEST(fotodraft_saves_beside_the_work_and_finds_what_was_lost) {
+    const Folder f("fotodraft-save");
+    const std::string at = f.file("settings.json"), file = f.file("one.ftd");
+    {
+        TestHost host;
+        foto::Editor e(host, paths(at));
+        std::string error;
+        FCHECK(e.load(error) && steps(e, R"([["new",400,300,"#FFFFFF"],["do","shape.new",{"shape":"rectangle","x":50,"y":40,"w":80,"h":60}]])").empty());
+        FCHECK(e.info().at("dirty").asBool());
+        // Kept aside after ten minutes of work, while what is on the window is still not saved.
+        for (int i = 0; i < 11 * 60 * 20; ++i) e.tick(50);
+        FCHECK(e.info().at("dirty").asBool());
+        FCHECK(std::filesystem::exists(f.at / "recovery") && !std::filesystem::is_empty(f.at / "recovery"));
+    }
+    std::string copy;
+    for (const auto& k : std::filesystem::directory_iterator(f.at / "recovery")) if (k.path().extension() == ".ftd") copy = k.path().generic_string();
+    qd_photo* back = copy.empty() ? nullptr : qd_photo_open(copy.c_str());
+    FCHECK(back);
+    if (back) {
+        auto j = Json::parse(qd_photo_json(back));
+        FCHECK(j.ok() && j->at("width").asNumber() == 400 && j->at("layers").size() == 2);
+        qd_photo_free(back);
+    }
+    Stage s(at);  // the program ended without a word: Home offers it
+    if (!s.ok) return;
+    s.frame();
+    FCHECK(s.e.offers("lost:0.open") && s.run(R"([["press","lost:0.open"]])").empty() && number(s.e, "width") == 400 && s.e.info().at("dirty").asBool());
+}
+
+FTEST(fotodraft_a_copy_saves_while_the_picture_goes_on) {
+    const Folder f("fotodraft-snapshot");
+    qd_photo* d = qd_photo_new(320, 240, "#336699");
+    FCHECK(d && qd_photo_start_resolution(d, 300));
+    const auto info = [&] { auto j = Json::parse(qd_photo_json(d)); return j ? *j : Json(); };
+    FCHECK(info().at("ppi").asNumber() == 300 && !info().at("dirty").asBool());
+    FCHECK(qd_photo_do(d, "layer.new", "{}"));
+    qd_photo* still = qd_photo_snapshot(d);
+    const int step = static_cast<int>(info().at("historyIndex").asNumber());
+    FCHECK(still && qd_photo_do(d, "layer.new", "{}"));
+    const std::string file = f.file("still.ftd"), psd = f.file("still.psd");
+    FCHECK(qd_photo_save(still, file.c_str(), 92) && qd_photo_save(still, psd.c_str(), 92));
+    // What was saved is the step it was taken at: going back to it is going back to what is on disk.
+    FCHECK(qd_photo_mark_saved_at(d, step) && info().at("dirty").asBool());
+    FCHECK(qd_photo_do(d, "history.undo", "{}") && !info().at("dirty").asBool());
+    for (const std::string& k : {file, psd}) {
+        qd_photo* r = qd_photo_open(k.c_str());
+        FCHECK(r);
+        if (!r) continue;
+        auto j = Json::parse(qd_photo_json(r));
+        FCHECK(j.ok() && j->at("ppi").asNumber() == 300 && j->at("layers").size() == 2);
+        qd_photo_free(r);
+    }
+    // As many steps back as were asked for.
+    FCHECK(qd_photo_history_limit(d, 5));
+    for (int i = 0; i < 9; ++i) FCHECK(qd_photo_do(d, "layer.new", "{}"));
+    int back = 0;
+    while (qd_photo_do(d, "history.undo", "{}")) ++back;
+    FCHECK(back == 5);
+    qd_photo_free(still);
+    qd_photo_free(d);
+}
+
+FTEST(fotodraft_options_of_a_tool_are_the_ones_people_know) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"],["press","tool:marquee"]])").empty());
+    const auto bounds = [&] { const Json& b = s.e.info().at("selection"); return b.isObject() ? b.at("bounds") : b; };
+    // A size of its own: wherever it is pressed, that is how large it is.
+    const auto pickRow = [&](const char* control, int row) {
+        FCHECK(s.run((std::string(R"([["press",")") + control + R"("]])").c_str()).empty());
+        s.frame();
+        FCHECK(s.run((R"([["press","menu:0:)" + std::to_string(row) + R"("]])").c_str()).empty());
+        s.frame();
+    };
+    FCHECK(!s.e.offers("opt:across"));
+    pickRow("opt:style", 2);
+    FCHECK(s.e.offers("opt:across") && s.e.offers("opt:down"));
+    FCHECK(s.run(R"([["drag",400,300,500,420]])").empty());
+    FCHECK(bounds().isArray() && bounds().asArray()[2].asNumber() == 64 && bounds().asArray()[3].asNumber() == 64);
+    pickRow("opt:style", 1);  // one to one
+    FCHECK(s.run(R"([["drag",300,300,500,330]])").empty() && bounds().asArray()[2].asNumber() == bounds().asArray()[3].asNumber() && bounds().asArray()[2].asNumber() > 100);
+    // Put back as it comes, from the tool's own sign.
+    pickRow("opt:tool", 0);
+    FCHECK(!s.e.offers("opt:across"));
+    // The crop keeps the proportion that was chosen.
+    FCHECK(s.run(R"([["act","select.none"],["press","tool:crop"]])").empty());
+    pickRow("opt:ratio", 2);
+    FCHECK(s.run(R"([["key","Enter"]])").empty() && number(s.e, "width") == 700 && number(s.e, "height") == 700);
+    // With the controls shown a handle is taken hold of without asking for a transform first.
+    FCHECK(s.run(R"([["do","shape.new",{"shape":"rectangle","x":200,"y":200,"w":200,"h":100}],["press","tool:move"],["press","opt:controls"]])").empty());
+    s.frame();
+    const auto a = s.e.onScreen(400, 300), z = s.e.onScreen(500, 350);
+    const foto::Mouse from{a[0], a[1]}, to{z[0], z[1]};
+    s.e.mouseMove(from, false);
+    s.e.mouseDown(from);
+    s.e.mouseMove(to, true);
+    s.e.mouseUp(to);
+    FCHECK(s.run(R"([["key","Enter"]])").empty());
+    const Json& b = s.e.info().at("bounds");
+    FCHECK(std::fabs(b.asArray()[2].asNumber() - 300) <= 2 && std::fabs(b.asArray()[3].asNumber() - 150) <= 2);
+    // A tool's letter held down lends the tool: let go, the one before it is back. Tapped, it stays.
+    FCHECK(s.e.tool() == "move" && s.e.key('H', 0) && s.e.tool() == "hand");
+    for (int i = 0; i < 30; ++i) s.e.tick();
+    s.e.keyUp('H');
+    FCHECK(s.e.tool() == "move" && s.e.key('H', 0));
+    s.e.keyUp('H');
+    FCHECK(s.e.tool() == "hand");
+    // The list shows one kind of layer, or all of them.
+    s.frame();
+    const std::string row = "layer:" + std::to_string(static_cast<int>(s.e.info().at("active").asNumber()));
+    FCHECK(s.e.offers(row) && s.run(R"([["press","kind:adjustment"]])").empty());
+    s.frame();
+    FCHECK(!s.e.offers(row) && s.run(R"([["press","kind:off"]])").empty());
+    s.frame();
+    FCHECK(s.e.offers(row));
+}
+
+FTEST(fotodraft_reads_all_it_draws_from_one_sealed_file) {
+    const Folder f("fotodraft-sealed");
+    std::vector<std::pair<std::string, std::filesystem::path>> files;
+    for (const auto& [name, from] : {std::pair<std::string, std::string>{"fonts", QD_DRAFTUI_FONTS}, {"icons", kApp + "icons"}})
+        for (const auto& k : std::filesystem::directory_iterator(from)) if (k.is_regular_file()) files.emplace_back(name + "/" + k.path().filename().string(), k.path());
+    files.emplace_back("interface.json", kApp + "interface.json");
+    files.emplace_back("md_tokens.json", std::string(QD_SOURCE_DIR) + "/draftui/tokens/md_tokens.json");
+    std::ranges::sort(files);
+    const std::filesystem::path pack = f.at / "fotodraft.edpak", root = f.at / "program";
+    FCHECK(draftui::writeResourcePack(pack, files, draftui::builtInPackKey()).ok() && draftui::assets::mount(pack, root).ok());
+    const std::string r = root.generic_string();
+    TestHost host;
+    std::string error;
+    {
+        foto::Editor e(host, {r + "/fonts", r + "/icons", r + "/interface.json", "", "", "", "", r + "/md_tokens.json"});
+        FCHECK(e.load(error) && error.empty());
+    }
+    // The families are read out of it too: the house font is only ever there.
+    const auto families = draftui::fontFamiliesIn(r + "/fonts");
+    FCHECK(families == draftui::fontFamiliesIn(QD_DRAFTUI_FONTS) && !families.empty());
+    draftui::assets::unmount();
 }

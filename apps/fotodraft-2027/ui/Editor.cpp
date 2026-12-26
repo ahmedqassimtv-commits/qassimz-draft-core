@@ -84,17 +84,21 @@ Editor::~Editor() = default;
 bool Editor::load(std::string& error) {
     auto s = Spec::load(m_paths.spec);
     if (!s) { error = s.error().message; return false; }
-    m_spec = std::move(*s);
-    for (std::size_t g = 0; g < m_spec.tools.size(); ++g)
-        if (!m_spec.tools[g].empty()) m_groupTool[static_cast<int>(g)] = m_spec.tools[g][0].id;
+    m_asItComes = std::move(*s);
+    customise();
     m_info = Json::object();
+    draftui::Fonts::offer(draftui::fontFamiliesIn(m_paths.fonts));  // Thmanyah where the program carries it, as in every EffectDraft program
+    draftui::Fonts::reset();
     if (auto t = draftui::ThemeTokens::load(m_paths.tokens)) {
         S::take(*t);
         m_tokens = std::move(*t);
     }
     workspace("Essentials");
     recall();
-    setTheme(m_theme, m_accent);
+    customise();
+    setTheme(setting("interface.theme"), setting("interface.accent"));
+    lookForRecent();
+    lookForLost();
     m_keepIn = 0;
     return true;
 }
@@ -103,6 +107,8 @@ void Editor::setTheme(const std::string& theme, const std::string& accent) {
     // Without the tokens file the interface is DraftUI's own dark one, which is what the colours are written in.
     if (m_tokens && m_tokens->hasTheme(theme) && theme != "amber") m_theme = theme;
     if (accent == "blue" || accent == "amber") m_accent = accent;
+    m_settings["interface.theme"] = m_theme;
+    m_settings["interface.accent"] = m_accent;
     m_painter.colours(m_tokens ? m_tokens->boardColors(m_theme, m_accent) : std::function<Color(Color)>());
     remind();
     redraw();
@@ -114,6 +120,9 @@ void Editor::addDoc(qd_photo* p, std::string name, std::string path) {
     d.photo.reset(p);
     d.name = std::move(name);
     d.path = std::move(path);
+    d.key = ++m_nextDoc;
+    qd_photo_history_limit(d.photo.get(), static_cast<int>(settingNumber("performance.history")));
+    m_home = false;
     land();
     m_docs.push_back(std::move(d));
     m_at = m_docs.size() - 1;
@@ -176,6 +185,7 @@ bool Editor::place(const std::string& path, std::uint32_t onto, std::optional<st
     m_box->cx = cx + (m_box->cx - cx) * size;
     m_box->cy = cy + (m_box->cy - cy) * size;
     sendTransform();
+    if (turnedOn("general.skipTransform")) finishTool(true);
     return true;
 }
 
@@ -202,13 +212,6 @@ void Editor::drop(const std::vector<std::string>& paths, float x, float y) {
     redraw();
 }
 
-void Editor::remember(const std::string& path) {
-    std::erase(m_recent, path);
-    m_recent.insert(m_recent.begin(), path);
-    if (m_recent.size() > 10) m_recent.resize(10);
-    remind();
-}
-
 bool Editor::save(bool as, bool copy) {
     Doc* d = doc();
     if (!d) return false;
@@ -218,15 +221,13 @@ bool Editor::save(bool as, bool copy) {
     // A picture opened from a .jpg or .png has layers now, so Save asks where instead of flattening the original.
     if (as || copy || path.empty() || !(ends(".ftd") || ends(".psd"))) path = m_host.saveFile(stemOf(d->name), "ftd");
     if (path.empty()) return false;
-    if (!qd_photo_save(d->photo.get(), path.c_str(), 92)) return fails();
+    if (!write(path, copy)) return false;
+    d = doc();
     if (!copy) {
         d->path = path;
         d->name = nameOf(path);
-        qd_photo_mark_saved(d->photo.get());
     }
     remember(path);
-    auto notes = Json::parse(qd_photo_notes_json(d->photo.get()));
-    say(notes && notes->isArray() && notes->size() ? notes->asArray()[0].asString() : "Saved " + nameOf(path));
     refresh();
     return true;
 }
@@ -236,12 +237,18 @@ bool Editor::closeDoc(std::size_t i) {
     finishTool(true);
     land();
     m_at = i;
+    if (std::ranges::any_of(m_jobs, [&](const Job& j) { return j.doc == m_docs[i].key; })) finishJobs(true);  // what is being saved is not asked about
     refresh();
     if (m_info.at("dirty").asBool()) {
         const int a = m_host.ask("Save the changes to \"" + m_docs[i].name + "\" before closing?", {"Save", "Don't save", "Cancel"});
-        if (a == 0 && !save(false, false)) return false;
+        if (a == 0) {
+            if (!save(false, false)) return false;
+            finishJobs(true);
+            if (m_info.at("dirty").asBool()) return false;  // it could not be written, and the program said why
+        }
         if (a != 0 && a != 1) return false;
     }
+    forgetSafe(m_docs[i].key);
     m_docs.erase(m_docs.begin() + static_cast<std::ptrdiff_t>(i));
     m_at = m_docs.empty() ? 0 : std::min(i, m_docs.size() - 1);
     m_polygon.clear();
@@ -314,6 +321,7 @@ void Editor::setScreen(int mode) {
 bool Editor::canClose() {
     while (!m_docs.empty())
         if (!closeDoc(m_docs.size() - 1)) return false;
+    finishJobs(true);
     if (m_keepIn > 0) keep();
     return true;
 }
@@ -437,7 +445,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     const auto is = [&](const char* s) { return ui == s; };
     const auto arg = [&](const char* k) { return args.isObject() && args.contains(k) ? args.at(k).asString() : std::string(); };
     if (ui.rfind("view.", 0) != 0 && ui.rfind("panel.", 0) != 0) finishTool(true);
-    if (is("file.new")) newForm();
+    if (is("file.new")) newSheet();
     else if (is("file.open")) open(m_host.openFile());
     else if (is("file.recent")) open(arg("path"));
     else if (is("file.close")) closeDoc(m_at);
@@ -456,7 +464,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("file.export")) {
         Doc* d = doc();
         const std::string path = d ? m_host.saveFile(stemOf(d->name), arg("ext")) : std::string();
-        if (!path.empty()) { if (qd_photo_save(d->photo.get(), path.c_str(), 92)) say("Exported " + nameOf(path)); else fails(); }
+        if (!path.empty()) write(path, true);
     } else if (is("file.place")) {
         const std::string path = m_host.openFile();
         if (!path.empty()) place(path, 0);
@@ -565,10 +573,27 @@ void Editor::act(const std::string& ui, const Json& args) {
         const auto i = static_cast<std::size_t>(args.at("index").asNumber());
         if (i < m_docs.size() && i != m_at) { finishTool(true); land(); m_at = i; refresh(); }
     } else if (is("workspace")) workspace(arg("name"));
+    else if (is("tool.reset") || is("tool.resetAll")) resetTool(is("tool.resetAll"));
     else if (is("workspace.reset")) workspace(m_workspace);
     else if (is("app.theme")) setTheme(args.contains("theme") ? arg("theme") : m_theme, args.contains("accent") ? arg("accent") : m_accent);
     else if (is("search")) { for (const Hit& h : m_hits) if (h.id == "search") { const auto down = h.down; down(m_mouse); break; } }
-    else if (is("help.keys")) keysForm();
+    else if (is("help.keys")) { Sheet k; k.kind = Sheet::Kind::Keys; k.keys = m_keys; openSheet(std::move(k)); }
+    else if (is("app.preferences")) { Sheet k; k.kind = Sheet::Kind::Preferences; k.page = args.contains("page") ? arg("page") : "General"; openSheet(std::move(k)); }
+    else if (is("app.toolbar")) {
+        Sheet k;
+        k.kind = Sheet::Kind::Tools;
+        for (const auto& g : m_spec.tools) { std::vector<std::string> ids; for (const Tool& t : g) ids.push_back(t.id); if (ids.empty()) ids.emplace_back("-"); k.bar.push_back(std::move(ids)); }
+        for (const Tool& t : m_spec.extra) k.extra.push_back(t.id);
+        openSheet(std::move(k));
+    } else if (is("app.home")) { finishTool(true); m_home = !m_docs.empty() && !m_home; lookForRecent(); }
+    else if (is("recent.forget")) { std::erase_if(m_recent, [&](const Recent& k) { return k.path == arg("path"); }); remind(); }
+    else if (is("recent.clear")) { m_recent.clear(); remind(); }
+    else if (is("workspace.new")) { Sheet k; k.kind = Sheet::Kind::Workspace; openSheet(std::move(k)); }
+    else if (is("workspace.delete")) {
+        const std::string name = m_workspace;
+        if (std::erase_if(m_spaces, [&](const Space& k) { return k.name == name; })) { workspace("Essentials"); say("The workspace \"" + name + "\" was deleted"); }
+        else say("\"" + name + "\" comes with the program: only a workspace of your own can be deleted");
+    } else if (is("workspace.lock")) set("workspace.lock", turnedOn("workspace.lock") ? "0" : "1");
     else if (is("help.about")) { m_about.emplace(openingLook(m_paths)); m_aboutBorn = m_clock; }
     else if (ui.rfind("panel.", 0) == 0) {
         show(ui.substr(6), true);
@@ -655,14 +680,23 @@ void Editor::mouseUp(const Mouse& now) {
     redraw();
 }
 void Editor::wheel(float x, float y, float turns, unsigned mods) {
-    if (!m_popups.empty()) return;
+    if (!m_popups.empty()) {
+        Popup& p = m_popups.back();
+        if (p.all.size() > p.rows.size() && inside(p.r, x, y)) {
+            const auto last = static_cast<double>(p.all.size() - p.rows.size());
+            p.first = static_cast<std::size_t>(std::clamp(static_cast<double>(p.first) - std::round(turns * 3), 0.0, last));
+            p.hover = -1;
+            redraw();
+        }
+        return;
+    }
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
         if (!inside(it->r, x, y)) continue;
-        if (it->id == "form" || it->id == "style") return;  // a dialog's own wheel; the picture beside it can still be moved
+        if (it->id == "form" || it->id == "style" || it->id == "sheet") return;  // a dialog's own wheel; the picture beside it can still be moved
         if (it->id == "view" && doc()) {
             // A wheel turns in whole steps and is smoothed; a touchpad sends its own small ones and is followed as it is.
-            const bool steps = turns == std::round(turns);
-            if (mods & (ModCtrl | ModAlt)) zoomTo(goal().zoom * std::pow(1.2, turns), x - m_view.x, y - m_view.y, steps);
+            const bool steps = turns == std::round(turns) && turnedOn("tools.animatedZoom");
+            if ((mods & (ModCtrl | ModAlt)) || (turnedOn("tools.wheelZoom") && !(mods & ModShift))) zoomTo(goal().zoom * std::pow(1.2, turns), x - m_view.x, y - m_view.y, steps);
             else {
                 Spot to = goal();
                 (mods & ModShift ? to.x : to.y) += turns * 60;
@@ -736,7 +770,7 @@ bool Editor::key(int vk, unsigned mods) {
         switch (vk) {
         case kEsc: finishField(false); return true;
         case kEnter:
-        case kTab: finishField(true); return true;
+        case kTab: finishField(true); if (vk == kEnter && m_sheet && m_sheet->kind != Sheet::Kind::Keys) closeSheet(true); return true;
         case kBack: if (!drop() && f.caret) { const std::size_t p = before(f.text, f.caret); f.text.erase(p, f.caret - p); f.caret = p; } live(); return true;
         case kDelete: if (!drop() && f.caret < f.text.size()) f.text.erase(f.caret, after(f.text, f.caret) - f.caret); live(); return true;
         case kLeft: f.caret = f.all ? 0 : before(f.text, f.caret); f.all = false; redraw(); return true;
@@ -762,6 +796,7 @@ bool Editor::key(int vk, unsigned mods) {
         if (vk == kEsc || vk == kEnter) closeStyle(vk == kEnter);
         return true;
     }
+    if (m_sheet) return sheetKey(vk, mods);
     if (m_form) {
         if (vk == kEsc) closeForm(false);
         else if (vk == kEnter) closeForm(true);
@@ -822,6 +857,12 @@ bool Editor::key(int vk, unsigned mods) {
         redraw();
         return true;
     }
+    if (m_lent.contains(vk)) return true;  // held down: Windows sends it again and again
+    const std::string before = m_tool;
+    const auto lend = [&] { if (turnedOn("tools.spring") && m_tool != before) { m_lent[vk] = m_clock; m_lentFrom = before; } };
+    for (const Tool& t : m_spec.extra)
+        if (t.key.size() == 1 && t.key[0] == vk && t.later.empty()) { setTool(t.id); lend(); return true; }
+    const bool cycles = turnedOn("tools.shift") ? (mods & ModShift) != 0 : true;
     for (std::size_t g = 0; g < m_spec.tools.size(); ++g) {
         const auto& group = m_spec.tools[g];
         std::vector<const Tool*> same;
@@ -833,14 +874,20 @@ bool Editor::key(int vk, unsigned mods) {
         std::size_t i = 0;
         for (std::size_t k = 0; k < same.size(); ++k)
             if (same[k]->id == shownNow) i = k;
-        if (same[i]->id == m_tool && same.size() > 1) i = (i + 1) % same.size();
+        if (cycles && same[i]->id == m_tool && same.size() > 1) i = (i + 1) % same.size();
         setTool(same[i]->id);
+        lend();
         return true;
     }
     return false;
 }
 void Editor::keyUp(int vk) {
     if (vk == 32) { m_space = false; redraw(); }
+    if (const auto it = m_lent.find(vk); it != m_lent.end()) {
+        const bool held = m_clock - it->second > 280;  // longer than a letter is pressed to choose
+        m_lent.erase(it);
+        if (held && !m_lentFrom.empty()) setTool(std::exchange(m_lentFrom, {}));
+    }
 }
 
 void Editor::character(std::uint32_t c) {
@@ -868,6 +915,9 @@ void Editor::tick(double ms) {
     if (m_formLeaving && m_clock - m_formLeft > motion::closeMs) { m_formLeaving.reset(); redraw(); }
     if (!m_toastLeaving.empty() && m_clock - m_toastGone > motion::closeMs) { m_toastLeaving.clear(); redraw(); }
     if (m_keepIn > 0 && --m_keepIn == 0) keep();
+    if (m_sheetLeaving && m_clock - m_sheetLeft > motion::closeMs) { m_sheetLeaving.reset(); redraw(); }
+    if (!m_jobs.empty()) { finishJobs(false); redraw(); }
+    if (const double every = settingNumber("file.recovery") * 60000; every > 0 && m_clock - m_safeAt > every && !m_drag.on && !m_box && !m_form && !m_style) { m_safeAt = m_clock; keepSafe(); }
     if (m_about && m_motion && m_ticks % 2 == 0) redraw();
     if (std::exchange(m_again, false)) redraw();
     if (m_toastLeft > 0 && --m_toastLeft == 0) {
@@ -875,6 +925,15 @@ void Editor::tick(double ms) {
         m_toast.clear();
         redraw();
     }
+    // A tool's group beside it when the pointer rests there, gone when the pointer leaves both.
+    if (turnedOn("tools.hover") && m_popups.empty() && !m_held && m_hot.starts_with("tool:") && m_tipWait == 24) {
+        for (const Hit& h : m_hits) if (h.id == m_hot && h.hover) { const auto show = h.hover; show(); m_hovered = h.r; break; }
+    } else if (m_hovered && !m_popups.empty() && m_inside) {
+        const Rect& p = m_popups.front().r;
+        const float l = std::min(m_hovered->x, p.x), t = std::min(m_hovered->y, p.y);
+        if (p.w > 0 && !inside({l - 4, t - 4, std::max(m_hovered->right(), p.right()) - l + 8, std::max(m_hovered->bottom(), p.bottom()) - t + 8}, m_mouse.x, m_mouse.y)) closeMenus();
+    }
+    if (m_popups.empty()) m_hovered.reset();
     if (!m_hot.empty() && m_tipFor != m_hot && !m_held && m_popups.empty() && ++m_tipWait >= (m_clock - m_tipSeen < 500 ? 4 : 36)) {
         // The first hint waits until the pointer rests; from one control to the next they follow at once.
         m_tipBorn = m_clock - m_tipSeen < 500 ? -1e9 : m_clock;
@@ -997,6 +1056,7 @@ std::string Editor::script(const Json& steps) {
         if (!ok) return "step " + std::to_string(n) + " (" + what + " " + text(1) + "): " + (m_toast.empty() ? std::string("did not work") : m_toast);
         if (m_toast.empty()) m_toast = was;
         tick();
+        if (what != "wait") finishJobs(true);
         if (m_motion && what != "wait") settle();
         frame();
     }

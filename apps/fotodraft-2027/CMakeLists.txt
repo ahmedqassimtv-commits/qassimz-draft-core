@@ -2,7 +2,7 @@
 # only (sdk/include/qassimz/draft_photo.h). The interface is a library, built and tested on every platform; the program
 # around it is Windows only. interface.json holds the menus, tools and shortcuts, and the web page reads the same file.
 add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Dialogs.cpp
-  ui/Dock.cpp ui/Motion.cpp ui/Style.cpp ../shared/Opening.cpp)
+  ui/Dock.cpp ui/Home.cpp ui/Jobs.cpp ui/Motion.cpp ui/Sheets.cpp ui/Style.cpp ../shared/Opening.cpp)
 target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${CMAKE_CURRENT_SOURCE_DIR}/../shared ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(fotodraft2027_ui PUBLIC draftui EffectDraftCore)
@@ -28,7 +28,7 @@ if(QD_UI_PICTURES AND NOT WIN32)
   add_executable(foto-ui-pictures EXCLUDE_FROM_ALL ${PROJECT_SOURCE_DIR}/tools/fotodraft/foto_pictures.cpp)
   target_link_libraries(foto-ui-pictures PRIVATE fotodraft2027_ui qd_core EffectDraftCore)
   target_include_directories(foto-ui-pictures PRIVATE ${PROJECT_SOURCE_DIR}/draftui/src)
-  target_compile_definitions(foto-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}" QD_DRAFTUI_FONTS="${DRAFTUI_FONTS_DIR}")
+  target_compile_definitions(foto-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}" QD_DRAFTUI_FONTS="${DRAFTUI_APP_FONTS_DIR}")
 endif()
 
 if(NOT (WIN32 AND MSVC AND QD_BUILD_APPS))
@@ -55,3 +55,10 @@ add_custom_command(TARGET FotoDraft2027 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/interface.json ${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png
     ${CMAKE_CURRENT_SOURCE_DIR}/assets/mark.svg ${CMAKE_CURRENT_SOURCE_DIR}/../shared/effectdraft-wordmark.svg
     $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft)
+# What it reads, sealed in one file, as FilmDraft's is. The house font may leave this computer only inside it, so a copy
+# to hand out takes fotodraft.edpak in place of the three folders (.github/workflows/fotodraft.yml does).
+add_custom_command(TARGET FotoDraft2027 POST_BUILD
+  COMMAND $<TARGET_FILE:qd-pack> $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft-sealed/fotodraft.edpak
+    fonts=$<TARGET_FILE_DIR:FotoDraft2027>/fonts fotodraft=$<TARGET_FILE_DIR:FotoDraft2027>/fotodraft tokens=$<TARGET_FILE_DIR:FotoDraft2027>/tokens
+  VERBATIM)
+add_dependencies(FotoDraft2027 qd-pack)

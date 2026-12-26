@@ -15,19 +15,19 @@
 |---|---|---|---|---|
 | الأدوات | 5 | 21 | 36 | 0 |
 | File | 5 | 10 | 9 | 1 |
-| Edit | 15 | 7 | 14 | 0 |
+| Edit | 17 | 7 | 13 | 0 |
 | Image | 19 | 10 | 13 | 0 |
 | Layer | 41 | 13 | 14 | 0 |
 | Type | 2 | 2 | 9 | 0 |
 | Select | 10 | 2 | 10 | 0 |
 | Filter | 8 | 9 | 19 | 1 |
 | View | 8 | 3 | 8 | 0 |
-| Plugins وWindow وHelp | 5 | 7 | 16 | 1 |
-| الجديد في الإصدار 28 | 0 | 2 | 13 | 1 |
-| من فهرس دروس Tooltorial | 0 | 3 | 42 | 0 |
+| Plugins وWindow وHelp | 6 | 7 | 15 | 1 |
+| الجديد في الإصدار 28 | 1 | 2 | 12 | 1 |
+| من فهرس دروس Tooltorial | 4 | 2 | 39 | 0 |
 | الذكاء | 0 | 0 | 2 | 2 |
 | الملفات | 0 | 4 | 4 | 0 |
-| **المجموع** | **118** | **93** | **209** | **6** |
+| **المجموع** | **126** | **92** | **203** | **6** |
 
 العدد عدد صفوف، والصف ممكن يضم أكتر من أمر: ما ينفعش يتقري كنسبة إنجاز.
 
@@ -41,7 +41,7 @@
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
-| Move | `tool:move` | جزئي | Show Transform Controls، واختيار المجموعة بدل الطبقة، وحدود الطبقة عند الوقوف عليها | 3 |
+| Move | `tool:move` | جزئي | حدود الطبقة عند الوقوف عليها | 3 |
 | Artboard | - | ناقص | - | 7 |
 | Rectangular Marquee | `tool:marquee` | جزئي | نسبة ثابتة ومقاس ثابت، ونقل حدود التحديد بالسحب | 4 |
 | Elliptical Marquee | `tool:ellipseMarquee` | جزئي | نفس اللي فوق | 4 |
@@ -110,7 +110,7 @@
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
-| New… | `New…` | جزئي | قوالب جاهزة، دقة، عمق ولون | 3 |
+| New… | `New…` | جزئي | عمق 16 و32 بت، ووضع لون غير RGB | 6 |
 | Open… | `Open…` | جزئي | بيوقف الواجهة، والصيغ الناقصة تحت | 1 |
 | Open Recent | `Open Recent` | شغال | - | - |
 | Browse in Bridge | - | مش عندنا | برنامج تاني عند Adobe، المقابل AssetDraft | - |
@@ -175,9 +175,10 @@
 | Purge | `Purge` | ناقص | - | 3 |
 | Presets | `Preset Manager…` | ناقص | - | 8 |
 | Color Settings / Assign Profile / Convert to Profile | `Color Settings…`<br>`Assign Profile…`<br>`Convert to Profile…` | ناقص | - | 2 |
-| Keyboard Shortcuts… | `Keyboard Shortcuts…` | جزئي | قايمة بس، من غير تعديل | 3 |
-| Menus / Toolbar customisation | `Menus…`<br>`Toolbar…` | ناقص | - | 3 |
-| Preferences | `Preferences…` | ناقص | - | 3 |
+| Keyboard Shortcuts… | `Keyboard Shortcuts…` | شغال | - | - |
+| Menus: إخفاء الأوامر وتلوينها | `Menus…` | ناقص | - | 3 |
+| Toolbar… | `Toolbar…` | شغال | - | - |
+| Preferences | `Preferences…` | جزئي | تسع صفحات بكل اللي عندنا ليه إعداد. اللي جاي مع مراحله: Color، وTransparency، وPlugins، وScratch، وType | 10 |
 
 ## Image
 
@@ -433,7 +434,7 @@
 | Color | `Color` | جزئي | سلايدرات RGB وHSL وCMYK، وآخر الألوان | 3 |
 | History | `History` | جزئي | لقطات، ومستند من خطوة | 5 |
 | Layers | `Layers` | جزئي | بحث وفلترة، ربط، ألوان الصفوف | 4 |
-| Properties | `Properties` | جزئي | بيانات المستند من غير طبقة (دقة ووضع ووحدات)، والزاوية والقلب في Transform، وKerning، وFeather وInvert للماسك، وأزرار طبقة الضبط (قص، قبل، رجوع، إخفاء) | 7 |
+| Properties | `Properties` | جزئي | Kerning، وFeather وInvert للماسك، وأزرار طبقة الضبط (قص، قبل، رجوع، إخفاء) | 7 |
 | Swatches | `Swatches` | جزئي | مجموعات، إضافة وحذف، .aco و.ase | 8 |
 | Hide panels (Tab، وShift+Tab للوحات بس) | `Hide or Show Panels`<br>`Hide or Show Panels on the Right` | شغال | - | - |
 | Channels | `Channels` | ناقص | التاب ظاهر ومعطّل | 4 |
@@ -452,7 +453,7 @@
 | Version History | - | مش عندنا | قايمة على تخزين Adobe. عندنا الاسترجاع المحلي في المرحلة 3 | - |
 | Contextual Task Bar | `Contextual Task Bar` | جزئي | الشريط موجود، وأزرار الذكاء معطّلة | 10 |
 | Workspace: Essentials, Painting, Photography, Reset | `Workspace > Essentials`<br>`Workspace > Painting`<br>`Workspace > Photography`<br>`Workspace > Reset Workspace` | شغال | - | - |
-| Workspace: New, Delete | `Workspace > New Workspace…`<br>`Workspace > Delete Workspace…` | ناقص | - | 3 |
+| Workspace: New, Delete, Lock | `Workspace > New Workspace…`<br>`Workspace > Delete This Workspace`<br>`Workspace > Lock Workspace` | شغال | - | - |
 | Arrange documents | `Arrange > Tile All Vertically`<br>`Arrange > Tile All Horizontally`<br>`Arrange > 2-up`<br>`Arrange > 4-up`<br>`Arrange > Consolidate All to Tabs`<br>`Arrange > Float in Window`<br>`Arrange > Match Zoom`<br>`Arrange > Match Location` | ناقص | مستند واحد في الشاشة | 3 |
 | Options / Tools / الملفات المفتوحة | `Options`<br>`Tools`<br>`Open Documents` | شغال | - | - |
 | Shortcuts help | `Keyboard Shortcuts…` | شغال | - | - |
@@ -465,7 +466,7 @@
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
 | الواجهة الجديدة: أركان مدوّرة، تباين أعلى، واختيار الثيم ولون التمييز | `Appearance > Dark`<br>`Appearance > Darkest`<br>`Appearance > Light`<br>`Appearance > Blue Accent`<br>`Appearance > Amber Accent` | جزئي | كله من DraftUI. ناقص صفحته في Preferences، وشريط عنوان النافذة في Windows | 3 |
-| مجموعة الأداة تفتح بالوقوف عليها، ومفتاح لإيقافها | - | ناقص | دلوقتي بالضغط | 3 |
+| مجموعة الأداة تفتح بالوقوف عليها، ومفتاح لإيقافها | - | شغال | من Preferences > Tools، ومقفولة لوحدها | - |
 | Quick Compare: يمين وشمال بخط يتسحب، فوق وتحت، أو تبديل بضغطة، والتكبير شغال جواه | - | ناقص | - | 3 |
 | منتقي الألوان: آخر الألوان تحت الحقل، مشتركة مع Swatches، وHSL، ولصق كود Hex | - | ناقص | كود Hex بيتكتب في لوحة Color، والباقي لسه | 3 |
 | قنوات Curves وألوان Hue/Saturation دواير ملوّنة بدل قايمة | - | ناقص | - | 6 |
@@ -497,18 +498,18 @@
 
 المصدر: [فهرس الكورس](https://tooltorial.net/photoshop/)، 475 درس في 24 شابتر، طلب المالك 26 ديسمبر 2026. الفهرس كله اتقارن بالجرد ده، واللي هنا هو اللي ما كانش مكتوب فوق أو كان مجمّع في صف واحد. رقم الدرس جنب كل صف عشان يتقري وقت بناء الجزء بتاعه.
 
-اتقرت بالكامل: الدروس 1 و11 و15 و22 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
+اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 11 لحد 15 و22 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
 
 **التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. خانات الأدوات كلها في مكانها بترتيب الدرس 11، واللي لسه مش معمول ظاهر ومعطّل.
 
 | Photoshop | عندنا | الحالة | الناقص أو السبب | المرحلة |
 |---|---|---|---|---|
-| Home Screen: الأخيرة وجديد وفتح (درس 3) | - | جزئي | موجودة لما مفيش ملف مفتوح. ناقص الرجوع ليها والملفات مفتوحة | 3 |
-| قوالب مقاسات المستند الجديد (ورق، شاشة، سوشيال، فيديو) (درس 5) | - | ناقص | - | 8 |
+| Home Screen: الأخيرة وجديد وفتح (درس 3) | - | شغال | - | - |
+| قوالب مقاسات المستند الجديد (ورق، شاشة، سوشيال، فيديو) (درس 5) | - | شغال | - | - |
 | نافذة مستند عايمة، وترتيب النوافذ، وMatch Zoom / Location (درس 9–10) | - | ناقص | - | 3 |
-| Edit Toolbar: ترتيب الشريط وتجميع الأدوات (درس 12) | - | ناقص | - | 3 |
+| Edit Toolbar: ترتيب الشريط وتجميع الأدوات (درس 12) | - | شغال | - | - |
 | تعديل القوايم: إخفاء وتلوين (درس 23) | - | ناقص | - | 3 |
-| Spring-loaded: ضغطة مطوّلة على حرف الأداة ترجّع اللي قبلها لما تسيب (درس 24) | - | ناقص | - | 3 |
+| Spring-loaded: ضغطة مطوّلة على حرف الأداة ترجّع اللي قبلها لما تسيب (درس 24) | - | شغال | - | - |
 | تكبير بحفظ التفاصيل (Preserve Details) (درس 30) | - | ناقص | - | 6 |
 | ستايلات جاهزة للنص والصورة: لوحة Styles بالحفظ والتطبيق (درس 56) | - | ناقص | - | 7 |
 | Refine Hair وتنقية اللون في Select and Mask (درس 74–75) | - | ناقص | - | 4 |

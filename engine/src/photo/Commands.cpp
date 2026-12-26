@@ -403,6 +403,7 @@ const std::vector<Command>& table() {
         {{"image.reveal", "Reveal All"}, [](D d, A) { return d.revealAll(); }},
         {{"image.turn", "Rotate Canvas"}, [](D d, A a) { return d.turnBy(a.num("degrees")); }},
         {{"image.size", "Image Size"}, [](D d, A a) { return d.resizeImage(a.i("w"), a.i("h")); }},
+        {{"image.resolution", "Resolution"}, [](D d, A a) -> Result<void> { d.setResolution(a.f("ppi", 72)); return {}; }},
         {{"image.canvas", "Canvas Size"}, [](D d, A a) { return d.resizeCanvas(a.i("w"), a.i("h"), std::clamp(a.f("anchorX", 0.5), 0.0f, 1.0f), std::clamp(a.f("anchorY", 0.5), 0.0f, 1.0f)); }},
         {{"image.rotate", "Rotate Canvas"}, [](D d, A a) { return d.turn(a.i("quarters", 1)); }},
         {{"image.flip", "Flip Canvas"}, [](D d, A a) { return d.flip(a.text("way") != "vertical"); }},
@@ -556,6 +557,7 @@ Json describe(const Document& doc) {
     const State& s = doc.state();
     Json out = Json::object();
     out["width"] = Json(s.width);
+    out["ppi"] = Json(s.ppi);
     out["height"] = Json(s.height);
     const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> Json {
         Json arr = Json::array();
@@ -667,6 +669,7 @@ Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& 
     out["format"] = Json("effectdraft-photo");
     out["version"] = Json(1);
     out["width"] = Json(state.width);
+    if (state.ppi != 72) out["ppi"] = Json(state.ppi);
     out["height"] = Json(state.height);
     out["layers"] = list(list, state.layers);
     return out;
@@ -679,6 +682,7 @@ Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<cons
     const Args top{j};
     s.width = top.i("width");
     s.height = top.i("height");
+    s.ppi = std::clamp(top.f("ppi", 72), 1.0f, 30000.0f);
     if (s.width < 1 || s.height < 1 || s.width > 300000 || s.height > 300000) return makeError("the document has no valid size");
     std::string bad;
     int count = 0;

@@ -43,6 +43,20 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # Thmanyah Sans, the one interface font of every program (owner, 24 and 26 Dec 2026). It is never in this repository
+      # and never loose in what is handed out: it is read from his channel's repository and leaves here sealed. Without
+      # it the program is built with Barlow, and this says so.
+      - name: The house font
+        shell: pwsh
+        run: |
+          $to = Join-Path $env:RUNNER_TEMP 'channel'
+          git clone -q --filter=blob:none --no-checkout https://github.com/ahmedqassimtv-commits/qassimchannel $to
+          if ($LASTEXITCODE -eq 0) { git -C $to sparse-checkout set --no-cone '/public/fonts/thmanyahsans/otf/' }
+          if ($LASTEXITCODE -eq 0) { git -C $to checkout -q d4140213d64698c3ef8a0cb5bff1ed5d19f86b9a }
+          $fonts = Join-Path $to 'public\fonts\thmanyahsans\otf'
+          if (Test-Path "$fonts\thmanyahsans-Regular.otf") { "QD_HOUSE_FONTS=$fonts" | Out-File $env:GITHUB_ENV -Append -Encoding utf8 }
+          else { Write-Host '::warning::Thmanyah Sans could not be read, so this build draws its interface in Barlow' }
+          exit 0
       - name: Configure
         run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
@@ -106,7 +120,9 @@ jobs:
           $b = 'build\windows-release'
           New-Item -ItemType Directory -Force FotoDraft2027 | Out-Null
           Copy-Item "$b\FotoDraft2027.exe", "$b\EffectDraftCore.dll" FotoDraft2027
-          Copy-Item "$b\fonts", "$b\fotodraft" FotoDraft2027 -Recurse
+          Copy-Item "$b\fotodraft-sealed\fotodraft.edpak" FotoDraft2027
+          New-Item -ItemType Directory -Force FotoDraft2027\licenses\fonts | Out-Null
+          Copy-Item "$b\fonts\*.txt" FotoDraft2027\licenses\fonts
           Copy-Item "$b\*.dll" FotoDraft2027 -ErrorAction SilentlyContinue
           Get-ChildItem "$b\vcpkg_installed\x64-windows-release\bin\*.dll" | Where-Object { -not (Test-Path "FotoDraft2027\$($_.Name)") } | Copy-Item -Destination FotoDraft2027
           # Started from where it was gathered, with nothing else on the path: what is missing here is missing for him.

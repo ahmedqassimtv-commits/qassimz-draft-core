@@ -13,5 +13,11 @@
   "amber": [["open", "{photo}"], ["act", "app.theme", {"theme": "darkest", "accent": "amber"}], ["do", "adjust.new", {"type": "curves"}], ["press", "tool:brush"], ["hover", 28, 338]],
   "job": [["new", 1000, 700, "#FFFFFF"], ["press", "foot:new-layer"], ["press", "tool:brush"], ["drag", 300, 300, 560, 420], ["press", "tool:marquee"], ["drag", 250, 250, 450, 400], ["press", "task:mask"], ["press", "tool:type"], ["click", 300, 450], ["type", "سلام"], ["press", "opt:done"], ["save", "{out}/job.ftd"], ["save", "{out}/job.psd"], ["open", "{out}/job.psd"]],
   "windowMenu": [["open", "{photo}"], ["press", "bar:9"]],
-  "grid": [["open", "{photo}"], ["act", "view.grid"], ["act", "view.edges"], ["act", "dialog.stroke"]]
+  "grid": [["open", "{photo}"], ["act", "view.grid"], ["act", "view.edges"], ["act", "dialog.stroke"]],
+  "home": [["open", "{photos}/river.jpg"], ["open", "{photos}/market.jpg"], ["open", "{photos}/night.jpg"], ["open", "{photos}/desert.jpg"], ["open", "{photos}/cafe.jpg"], ["open", "{photos}/village.jpg"], ["open", "{photos}/drone.jpg"], ["open", "{photo}"], ["act", "app.home"]],
+  "homeList": [["open", "{photos}/river.jpg"], ["open", "{photos}/market.jpg"], ["open", "{photos}/night.jpg"], ["open", "{photos}/desert.jpg"], ["open", "{photos}/cafe.jpg"], ["open", "{photos}/village.jpg"], ["open", "{photos}/drone.jpg"], ["open", "{photo}"], ["act", "app.home"], ["press", "home:tips"], ["press", "home:list"]],
+  "newDocument": [["act", "file.new"], ["press", "shelf:Print"], ["press", "preset:0"]],
+  "preferences": [["open", "{photo}"], ["act", "app.preferences", {"page": "Tools"}]],
+  "shortcuts": [["open", "{photo}"], ["act", "help.keys"], ["press", "keys.page:Menus"], ["press", "keys:File > New…"]],
+  "toolbar": [["open", "{photo}"], ["act", "app.toolbar"]]
 }

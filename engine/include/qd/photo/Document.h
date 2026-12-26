@@ -87,6 +87,7 @@ struct Layer {
 
 struct State {
     int width = 0, height = 0;
+    float ppi = 72;                   // pixels an inch of paper: it changes no pixel, only what the rulers and a printer say
     std::vector<Layer> layers;        // bottom to top
     std::vector<LayerId> selected;    // the last one is the active layer
     bool onMask = false;              // paint goes on the active layer's mask
@@ -226,8 +227,12 @@ public:
     std::vector<std::string> historyLabels() const;
     size_t savedIndex() const noexcept { return m_saved; }
     void markSaved() noexcept { m_saved = m_at; }
+    void markSavedAt(size_t index) noexcept { if (index < m_history.size()) m_saved = index; }  // a save that ran beside the work
+    void setHistoryLimit(size_t steps);  // 1 to 1000; the oldest go first
+    void setResolution(float ppi);
+    void restart();                      // the document as it is now is where its history begins
     bool dirty() const noexcept { return m_at != m_saved; }
-    static constexpr size_t kHistory = 100;
+    static constexpr size_t kHistory = 50;  // unless setHistoryLimit says another number
 
     // ---- pictures of it
     std::vector<uint8_t> flat(const Rect& r) const;  // straight RGBA over transparent
@@ -260,7 +265,7 @@ private:
 
     State m_now;
     std::vector<Entry> m_history;
-    size_t m_at = 0, m_saved = 0;
+    size_t m_at = 0, m_saved = 0, m_limit = kHistory;
     LayerId m_nextId = 1;
     std::shared_ptr<const Raster> m_lastSelection;
     TextPainter m_text;

@@ -1391,11 +1391,27 @@ void Document::commit(std::string label) {
     if (m_saved > m_at) m_saved = static_cast<size_t>(-1);  // the saved state was undone and is now gone
     m_history.resize(m_at + 1);
     m_history.push_back({std::move(label), m_now});
-    if (m_history.size() > kHistory) {
+    if (m_history.size() > m_limit + 1) {  // the steps, and what they began from
         m_history.erase(m_history.begin());
         m_saved = m_saved == 0 || m_saved == static_cast<size_t>(-1) ? static_cast<size_t>(-1) : m_saved - 1;
     }
     m_at = m_history.size() - 1;
+}
+void Document::setHistoryLimit(size_t steps) {
+    m_limit = std::clamp<size_t>(steps, 1, 1000);
+    while (m_history.size() > m_limit + 1 && m_at > 0) {
+        m_history.erase(m_history.begin());
+        m_saved = m_saved == 0 || m_saved == static_cast<size_t>(-1) ? static_cast<size_t>(-1) : m_saved - 1;
+        --m_at;
+    }
+}
+void Document::setResolution(float ppi) {
+    if (!std::isfinite(ppi)) return;
+    m_now.ppi = std::clamp(ppi, 1.0f, 30000.0f);
+}
+void Document::restart() {
+    m_history = {{m_history.front().label, m_now}};
+    m_at = m_saved = 0;
 }
 bool Document::goTo(size_t index) {
     if (index >= m_history.size()) return false;

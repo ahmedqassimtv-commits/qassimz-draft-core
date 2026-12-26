@@ -259,31 +259,6 @@ void Editor::filterForm(const std::string& type) {
     }, std::move(f));
 }
 
-void Editor::newForm() {
-    Form f;
-    f.title = "New document";
-    f.ok = "Create";
-    FormItem i;
-    i.kind = Item::Choice; i.key = "preset"; i.label = "Size"; i.text = "1920x1080";
-    i.choices = {{"1920x1080", "Screen 1920 \u00D7 1080"}, {"1080x1080", "Square post 1080 \u00D7 1080"}, {"1080x1350", "Portrait post 1080 \u00D7 1350"}, {"1080x1920", "Story 1080 \u00D7 1920"}, {"3840x2160", "4K 3840 \u00D7 2160"}, {"2480x3508", "A4 at 300 ppi"}, {"custom", "Custom"}};
-    f.items.push_back(i);
-    i = {}; i.key = "w"; i.label = "Width"; i.unit = "px"; i.min = 1; i.max = 30000; i.value = 1920; f.items.push_back(i);
-    i.key = "h"; i.label = "Height"; i.value = 1080; f.items.push_back(i);
-    i = {}; i.kind = Item::Choice; i.key = "back"; i.label = "Background"; i.text = "#FFFFFF"; i.choices = {{"#FFFFFF", "White"}, {"#000000", "Black"}, {"front", "Foreground colour"}, {"", "Transparent"}};
-    f.items.push_back(i);
-    f.changed = [](Form& k, const std::string& key) {
-        if (key == "preset") {
-            const std::string v = k.find("preset")->text;
-            if (const std::size_t x = v.find('x'); x != std::string::npos && v != "custom") { k.items[1].value = std::stoi(v.substr(0, x)); k.items[2].value = std::stoi(v.substr(x + 1)); }
-        } else if (key == "w" || key == "h") k.items[0].text = "custom";
-    };
-    f.done = [this](Form& k) {
-        const std::string b = k.find("back")->text;
-        return newDocument(static_cast<int>(k.number("w")), static_cast<int>(k.number("h")), b == "front" ? m_front : b, "");
-    };
-    openForm(std::move(f));
-}
-
 void Editor::sizeForm(bool canvas) {
     Form f;
     f.title = canvas ? "Canvas Size" : "Image Size";
@@ -395,28 +370,6 @@ void Editor::defringeForm() {
     FormItem i;
     i.key = "width"; i.label = "Width"; i.unit = "px"; i.min = 1; i.max = 200; i.value = 1; f.items.push_back(i);
     previewCommand("layer.defringe", [](const Form& k) { return object({{"width", Json(k.number("width"))}}); }, std::move(f));
-}
-
-void Editor::keysForm() {
-    Form f;
-    f.title = "Keyboard shortcuts";
-    m_propScroll = 0;
-    const auto line = [&](std::string name, std::string key) { FormItem i; i.kind = Item::Text; i.label = std::move(name); i.text = std::move(key); f.items.push_back(std::move(i)); };
-    line("Tools", "");
-    for (const auto& g : m_spec.tools)
-        for (const Tool& t : g)
-            if (!t.key.empty()) line(t.label, t.key);
-    for (const Menu& m : m_spec.menus) {
-        bool named = false;
-        const auto look = [&](const auto& self, const std::vector<Row>& rows) -> void {
-            for (const Row& r : rows) {
-                if (!r.key.empty()) { if (!std::exchange(named, true)) line(m.title, ""); line(r.label, r.key); }
-                self(self, r.items);
-            }
-        };
-        look(look, m.items);
-    }
-    openForm(std::move(f));
 }
 
 }  // namespace foto

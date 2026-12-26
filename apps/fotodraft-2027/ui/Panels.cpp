@@ -211,9 +211,51 @@ void Editor::curveBox(const std::string& id, const Rect& r, const std::vector<st
     h.up = [=](const Mouse&) { set(held->second, false); };
 }
 
+void Editor::fontMenu(float x, float y, std::function<void(const std::string&)> pick) {
+    std::vector<Row> rows;
+    if (auto f = Json::parse(qd_fonts_json()); f && f->isArray())
+        for (const Json& n : f->asArray()) { Row k; k.label = n.asString(); k.check = k.label == m_opt.family ? "on" : ""; rows.push_back(std::move(k)); }
+    openMenu(std::move(rows), x, y, [pick = std::move(pick)](const Row& k) { pick(k.label); });
+}
+
+// With no layer chosen: the picture itself, and what it is measured in.
+void Editor::drawDocumentProperties(const Rect& r) {
+    const float x = r.x + 12, w = r.w - 24, half = (w - 8) / 2;
+    float y = r.y + 10;
+    icon("image", {x, y + 3, 16, 16}, C::text);
+    text("Document", {x + 24, y, w - 24, 22}, 12.5f, C::textStrong, 500);
+    y += 32;
+    const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber(), ppi = m_info.at("ppi").asNumber(72);
+    text("Canvas", {x, y, w, 20}, 12, C::text, 600);
+    y += 25;
+    const auto to = [this](double nw, double nh) { run("image.canvas", object({{"w", Json(nw)}, {"h", Json(nh)}})); };
+    number("doc.w", "W", {x, y, half, 26}, W, 1, 30000, 1, "px", [to, H](double v, bool live) { if (!live) to(v, H); });
+    number("doc.h", "H", {x + half + 8, y, half, 26}, H, 1, 30000, 1, "px", [to, W](double v, bool live) { if (!live) to(W, v); });
+    y += 33;
+    number("doc.ppi", "Resolution", {x, y, w, 26}, ppi, 1, 2400, 1, "ppi", [this](double v, bool live) { if (!live) run("image.resolution", object({{"ppi", Json(v)}})); });
+    y += 32;
+    text(trimmed(W / ppi * 2.54, 1) + " \u00D7 " + trimmed(H / ppi * 2.54, 1) + " cm printed  \u00B7  RGB, 8 bits a channel", {x, y, w, 18}, 11.5f, C::textMuted);
+    y += 30;
+    text("Rulers & Grid", {x, y, w, 20}, 12, C::text, 600);
+    y += 25;
+    const std::string unit = setting("units.rulers");
+    const std::array<std::pair<const char*, const char*>, 7> units{{{"px", "Pixels"}, {"in", "Inches"}, {"cm", "Centimeters"}, {"mm", "Millimeters"}, {"pt", "Points"}, {"pc", "Picas"}, {"%", "Percent"}}};
+    std::string shown = unit;
+    for (const auto& [k, n] : units) if (unit == k) shown = n;
+    const Rect b{x, y, half, 26};
+    dropdown("doc.units", shown, b, [this, b, units] {
+        std::vector<Row> rows;
+        for (const auto& [k, n] : units) { Row q; q.label = n; q.ui = k; q.check = setting("units.rulers") == k ? "on" : ""; rows.push_back(q); }
+        openMenu(rows, b.x, b.bottom() + 4, [this](const Row& q) { set("units.rulers", q.ui); });
+    });
+    iconButton("doc.rulers", "rulers", {x + half + 8, y, 28, 26}, "Rulers  (Ctrl+R)", [this] { act("view.rulers"); }, m_rulers);
+    iconButton("doc.grid", "swatches", {x + half + 39, y, 28, 26}, "Grid  (Ctrl+')", [this] { act("view.grid"); }, m_grid);
+}
+
 void Editor::drawProperties(const Rect& r) {
     const Json* a = activeLayer();
-    if (!a) { text("Open a picture to see its properties.", {r.x + 12, r.y + 12, r.w - 24, 20}, 12, C::textFaint); return; }
+    if (!a && m_docs.empty()) { text("Open a picture to see its properties.", {r.x + 12, r.y + 12, r.w - 24, 20}, 12, C::textFaint); return; }
+    if (!a) { drawDocumentProperties(r); return; }
     const std::string kind = a->at("kind").asString();
     const auto id = static_cast<double>(a->at("id").asNumber());
     const float x = r.x + 12, w = r.w - 24, start = r.y + 10 - m_propScroll;
@@ -277,11 +319,8 @@ void Editor::drawProperties(const Rect& r) {
         const auto send = [this, id](const std::string& key, Json v, bool live) { Json j = object({{"id", Json(id)}}); j[key] = std::move(v); if (live) j["live"] = Json(true); run("text.set", j); };
         textField("text.words", {x, y, w, 28}, t.at("text").asString(), [this, send](const std::string& s, bool done) { if (m_typing) m_typing->text = s; send("text", Json(s), !done); });
         y += 36;
-        dropdown("text.family", t.at("family").asString(), {x, y, w, 26}, [this, x, y, w, send] {
-            std::vector<Row> rows;
-            if (auto f = Json::parse(qd_fonts_json()); f && f->isArray())
-                for (const Json& n : f->asArray()) { if (rows.size() >= 26) break; Row k; k.label = n.asString(); rows.push_back(k); }
-            openMenu(rows, x, y + 30, [this, send](const Row& k) { m_opt.family = k.label; send("family", Json(k.label), false); });
+        dropdown("text.family", t.at("family").asString(), {x, y, w, 26}, [this, x, y, send] {
+            fontMenu(x, y + 30, [this, send](const std::string& f) { m_opt.family = f; send("family", Json(f), false); });
         });
         y += 33;
         pair([&](const Rect& b) { number("text.size", "Size", b, t.at("size").asNumber(), 1, 5000, 1, "px", [this, send](double v, bool live) { m_opt.textSize = static_cast<float>(v); send("size", Json(v), live); }, 1); },
@@ -334,6 +373,11 @@ void Editor::drawProperties(const Rect& r) {
             const auto move = [&](const char* key, std::size_t axis) { return [this, key = std::string(key), was = n(axis)](double v, bool live) { if (!live && v != was) { Json j = Json::object(); j[key] = Json(v - was); run("layer.nudge", j); } }; };
             pair([&](const Rect& q) { number("prop.w", "W", q, n(2), 1, 300000, 1, "px", size(0)); }, [&](const Rect& q) { number("prop.h", "H", q, n(3), 1, 300000, 1, "px", size(1)); });
             pair([&](const Rect& q) { number("prop.x", "X", q, n(0), -300000, 300000, 1, "px", move("dx", 0)); }, [&](const Rect& q) { number("prop.y", "Y", q, n(1), -300000, 300000, 1, "px", move("dy", 1)); });
+            pair([&](const Rect& q) { number("prop.turn", "Turn by", q, 0, -360, 360, 1, "\u00B0", [this](double v, bool live) { if (!live && v != 0) run("layer.turn", object({{"degrees", Json(v)}})); }, 1); },
+                 [&](const Rect& q) {
+                     iconButton("prop.flipH", "flip-h", {q.x, q.y, 28, 26}, "Flip horizontal", [this] { run("layer.turn", object({{"scaleX", Json(-1)}})); });
+                     iconButton("prop.flipV", "flip-v", {q.x + 32, q.y, 28, 26}, "Flip vertical", [this] { run("layer.turn", object({{"scaleY", Json(-1)}})); });
+                 });
         }
     }
     if (a->contains("mask")) {
@@ -410,6 +454,18 @@ void Editor::drawLayers(const Rect& r) {
     const float x = r.x + 10, w = r.w - 20;
     float y = r.y + 8;
     const std::string locked = a && a->at("locked").asBool() ? "The layer is locked" : a ? "" : "Open a picture first";
+    // What the list shows: every kind, or one of them.
+    {
+        const std::array<std::array<const char*, 3>, 5> kinds{{{"pixel", "image", "Pixel layers"}, {"adjustment", "adjust", "Adjustment layers"}, {"text", "type", "Type layers"}, {"shape", "rect", "Shape layers"}, {"group", "group", "Groups"}}};
+        text(m_layerKind == "all" ? "Kind" : "Only", {x, y, 40, 26}, 12, m_layerKind == "all" ? C::textMuted : C::textStrong);
+        float kx = x + 40;
+        for (const auto& [k, name, tip] : kinds) {
+            iconButton(std::string("kind:") + k, name, {kx, y, 28, 26}, tip, [this, k = std::string(k)] { m_layerKind = m_layerKind == k ? "all" : k; m_layerScroll = 0; }, m_layerKind == k, {}, 15);
+            kx += 31;
+        }
+        if (m_layerKind != "all") iconButton("kind:off", "close", {x + w - 26, y, 26, 26}, "Show every layer", [this] { m_layerKind = "all"; }, false, {}, 12);
+        y += 32;
+    }
     const std::string blend = a ? blendName(a->at("blend").asString()) : "Normal";
     dropdown("blend", blend, {x, y, w - 116, 26}, [this, x, y, group = a && a->at("kind").asString() == "group", now = a ? a->at("blend").asString() : std::string()] {
         openMenu(blendRows(now, group), x, y + 30, [this](const Row& q) { setLayer("blend", Json(q.ui)); });
@@ -440,6 +496,7 @@ void Editor::drawLayers(const Rect& r) {
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
         const LayerRow& q = m_rows[i];
         const Json& l = *q.j;
+        if (m_layerKind != "all" && l.at("kind").asString() != m_layerKind) continue;
         const Rect b{list.x + 5, next, list.w - 17, rowH - 2};
         const bool styled = l.contains("effects"), folded = std::ranges::find(m_fxFolded, q.id) != m_fxFolded.end();
         const float under = styled && !folded ? kFx * static_cast<float>(l.at("effects").at("list").size() + 1) + 2 : 0;

@@ -54,15 +54,20 @@ int main(int argc, char** argv) {
     read << file.rdbuf();
     std::string text = read.str();
     put(text, "{photo}", root + "/design/effectdraft-suite-2027/assets/photos/felucca.jpg");
+    put(text, "{photos}", root + "/design/effectdraft-suite-2027/assets/photos");
     put(text, "{out}", out.parent_path().string());
     const auto json = qd::Json::parse(text);
     if (!json) return stop("the steps are not JSON");
     const qd::Json steps = argc > 6 ? json.value().at(argv[6]) : json.value();
     if (!steps.isArray()) return stop("there are no steps of that name");
 
+    // Settings of its own, thrown away after, so that the home screen has files to show.
+    const std::filesystem::path kept = std::filesystem::temp_directory_path() / ("foto-pictures-" + out.stem().string());
+    std::error_code e;
+    std::filesystem::remove_all(kept, e);
     Host host;
     foto::Editor editor(host, {fonts, app + "icons", app + "interface.json", app + "assets/logo.png", app + "assets/mark.svg",
-                               app + "../shared/effectdraft-wordmark.svg", {}, app + "../../draftui/tokens/md_tokens.json"});
+                               app + "../shared/effectdraft-wordmark.svg", (kept / "settings.json").string(), app + "../../draftui/tokens/md_tokens.json"});
     if (std::string why; !editor.load(why)) return stop(why);
     auto made = draftui::Canvas::create(width, height, draftui::Scale(scale));
     if (!made) return stop("no canvas of that size");

@@ -280,8 +280,8 @@
     "-",
     {"en": "Keyboard Shortcuts…", "ar": "اختصارات الكيبورد…", "ui": "help.keys", "key": "Ctrl+Alt+Shift+K"},
     {"en": "Menus…", "ar": "القوايم…", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Toolbar…", "ar": "شريط الأدوات…", "later": "Not yet", "laterAr": "لسه"},
-    {"en": "Preferences…", "ar": "التفضيلات…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+K"}
+    {"en": "Toolbar…", "ar": "شريط الأدوات…", "ui": "app.toolbar"},
+    {"en": "Preferences…", "ar": "التفضيلات…", "key": "Ctrl+K", "ui": "app.preferences"}
    ]
   },
   {
@@ -923,8 +923,9 @@
       {"en": "Photography", "ar": "التصوير", "ui": "workspace", "args": {"name": "Photography"}, "check": "space.Photography"},
       "-",
       {"en": "Reset Workspace", "ar": "رجّع الترتيب", "ui": "workspace.reset"},
-      {"en": "New Workspace…", "ar": "مساحة جديدة…", "later": "Not yet", "laterAr": "لسه"},
-      {"en": "Delete Workspace…", "ar": "حذف مساحة…", "later": "Not yet", "laterAr": "لسه"}
+      {"en": "New Workspace…", "ar": "مساحة جديدة…", "ui": "workspace.new"},
+      {"en": "Delete This Workspace", "ar": "حذف المساحة دي", "ui": "workspace.delete"},
+      {"en": "Lock Workspace", "ar": "قفل المساحة", "ui": "workspace.lock", "check": "lock"}
      ]
     },
     "-",

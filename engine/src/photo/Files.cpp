@@ -448,6 +448,7 @@ Result<Opened> openPsd(const std::string& path) {
     masks.resize(doc->layers.size());
     Opened out;
     out.state.width = doc->width;
+    out.state.ppi = doc->ppi;
     out.state.height = doc->height;
     if (doc->depth == 16) addNote(out.notes, "The file is 16-bit; it was opened as 8-bit.");
     std::vector<std::vector<Layer>> levels(1);  // the groups being read, innermost last
@@ -550,6 +551,7 @@ Result<Opened> openPsd(const std::string& path) {
 Result<std::vector<std::string>> savePsd(const Document& doc, const std::string& path) {
     psd::Document out;
     out.width = doc.width();
+    out.ppi = doc.state().ppi;
     out.height = doc.height();
     std::vector<std::string> notes;
     const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> void {

@@ -58,6 +58,7 @@ struct Layer {
 struct Document {
     int width = 0, height = 0;
     int depth = 8;
+    float ppi = 72;              // image resource 1005
     bool isPsb = false;
     int lightAngle = 120, lightAltitude = 30;  // the "global light" effects may follow
     std::vector<Layer> layers;   // bottom -> top
