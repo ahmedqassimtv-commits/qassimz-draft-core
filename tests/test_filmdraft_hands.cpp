@@ -4144,6 +4144,7 @@ FTEST(filmdraft_a_clip_is_taken_on_the_picture) {
         const auto v = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("motion").at(what);
         return v.isArray() ? v.asArray()[i].asNumber() : v.asNumber();
     };
+    (void)d.spot("pgm:hand");  // the first picture is made beside the interface
     draftui::Rect pic{};
     for (const auto& [name, r] : d.ed.hitPlacesForTests())
         if (name == "pgm:hand") pic = r;
