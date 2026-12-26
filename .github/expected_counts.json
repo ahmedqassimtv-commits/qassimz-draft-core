@@ -334,7 +334,7 @@
     "qd: test_external_encoder.cpp": {"linux": 49, "tsan": 49, "asan": 49, "windows": 49, "windows-gpu": 49},
     "qd: test_fades.cpp": {"linux": 12, "tsan": 12, "asan": 12, "windows": 12, "windows-gpu": 12},
     "qd: test_filmdraft2027_ui.cpp": {"linux": 2290, "asan": 2290, "tsan": 2290, "windows": 2345, "windows-gpu": 2345},
-    "qd: test_filmdraft_hands.cpp": {"linux": 482, "tsan": 482, "asan": 482, "windows": 4493, "windows-gpu": 4492},
+    "qd: test_filmdraft_hands.cpp": {"linux": 490, "tsan": 490, "asan": 490, "windows": 4777, "windows-gpu": 4776},
     "qd: test_filmdraft_shortcuts.cpp": {"linux": 509, "tsan": 509, "asan": 509, "windows": 509, "windows-gpu": 509},
     "qd: test_fotodraft.cpp": {"linux": 3045, "tsan": 3045, "asan": 3045, "windows": 3338, "windows-gpu": 3338},
     "qd: test_fuzz_regressions.cpp": {"asan": 17, "tsan": 17, "windows": 17, "linux": 17, "windows-gpu": 17},
