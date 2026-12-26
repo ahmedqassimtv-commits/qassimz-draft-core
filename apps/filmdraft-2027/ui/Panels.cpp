@@ -1146,7 +1146,7 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
 
 // The end of the list is known before any of it is drawn: held to it afterwards, it was drawn past it for as long as the
 // wheel went on, and came back.
-void Editor::stopProjectScroll(const Rect& area) { m_projectScroll = std::clamp(m_projectScroll, 0.f, std::max(0.f, m_projectLength - area.h)); }
+void Editor::stopProjectScroll(const Rect& area) { m_projectScroll = draftui::withinList(m_projectScroll, m_projectLength, area.h); }
 
 // Freeform View: each item where it was put; what was never put anywhere follows in rows, as in the grid.
 void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows) {

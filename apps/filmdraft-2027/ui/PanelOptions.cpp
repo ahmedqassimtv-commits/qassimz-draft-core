@@ -385,7 +385,7 @@ std::vector<MenuItem> Editor::projectPanelRows() {
 
 // The picture of a file under the pointer as it goes along its tile, and a line of where it is in the file.
 bool Editor::hoverScrub(const MediaView& m, const std::string& id, const Rect& tile) {
-    if (!hot(id) || m_roll.left != 0 || !m_mouseIn || !option("Hover Scrub") || !m.hasVideo || m.still || !m.online || m.duration <= 0) return false;
+    if (!hot(id) || m_roll.glide.moving() || !m_mouseIn || !option("Hover Scrub") || !m.hasVideo || m.still || !m.online || m.duration <= 0) return false;
     if (!m_stills) m_stills.reset(qd_stills_new(256));
     const float mx = m_mirrored ? m_w - m_mouse.x : m_mouse.x;
     if (mx < tile.x || mx > tile.right()) return false;

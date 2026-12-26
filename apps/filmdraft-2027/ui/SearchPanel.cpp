@@ -76,7 +76,7 @@ void Editor::paintSearch(const Rect& b) {
     const float room = b.bottom() - top;
     m_c->pushClip({b.x, top, b.w, room});
     hit({b.x, top, b.w, room}, "find:list").wheel = [this](float notches, unsigned) { m_findScroll -= notches * 48; };
-    m_findScroll = std::clamp(m_findScroll, 0.f, std::max(0.f, m_findLength - room));  // before it is drawn, or it is seen past its end
+    m_findScroll = draftui::withinList(m_findScroll, m_findLength, room);  // before it is drawn, or it is seen past its end
     float y = top + 6 - m_findScroll;
     int shown = 0;
     for (std::size_t g = 0; g < kGroups.size(); ++g) {

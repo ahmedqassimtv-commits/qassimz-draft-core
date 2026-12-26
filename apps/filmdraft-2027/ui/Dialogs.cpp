@@ -332,15 +332,9 @@ void Editor::openDialog(const std::string& kind) {
     m_host.invalidate();
 }
 
-// The window that was closed over another one, on its way out in front of it.
+// The window that was closed, on its way out: over what is behind it, or in front of the one that stays.
 void Editor::paintOverGoing() {
-    if (m_overAt.w <= 0) return;
-    const float gone = easeOut(progress(m_overGoes, motion::closeMs));
-    if (gone >= 1 || !m_dialog) return void(m_overAt = {});
-    m_c->pushMoved({.about = m_overAt, .scale = 1 - 0.02f * gone, .opacity = 1 - gone});
-    m_c->drawKept(m_overAt);
-    m_c->popMoved();
-    m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
+    if (m_leaves.paint(*m_c)) m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
 }
 
 void Editor::paintDialog(float w, float h) {
@@ -355,21 +349,7 @@ void Editor::paintDialog(float w, float h) {
         m_flow.forget("be:in");
     }
     if (m_work.beside) paintWorkBeside(w, h);
-    if (!m_dialog) {
-        if (m_dialogAt.w > 0 && m_dialogGoes != Flow::Clock::time_point{}) {  // the one that was just closed goes the way it came
-            const float gone = easeOut(progress(m_dialogGoes, motion::closeMs));
-            if (gone < 1) {
-                m_c->pushMoved({.about = m_dialogAt, .scale = 1 - 0.02f * gone, .opacity = 1 - gone});
-                m_c->drawKept(m_dialogAt);
-                m_c->popMoved();
-                m_flow.mark(Flow::Clock::now() + std::chrono::milliseconds(16));
-                return;
-            }
-        }
-        m_dialogAt = {};
-        m_dialogGoes = {};
-        return;
-    }
+    if (!m_dialog) return;
     const bool over = m_dialogUnder.has_value();
     if (m_dialogUnder) {  // the dialog this one was asked from stays in sight, and answers nothing until this one closes
         std::optional<Dialog> above = std::exchange(m_dialog, std::exchange(m_dialogUnder, std::nullopt));
@@ -398,14 +378,11 @@ void Editor::paintDialog(float w, float h) {
         m_dialog->h = std::round(m_dialog->w * 860 / 1520);
     }
     // In the middle, or where it was pulled to by its title; a hand's breadth of the title always stays in the window.
-    const float midX = (w - m_dialog->w) / 2, midY = (h - m_dialog->h) / 2;
-    m_dialog->dx = std::clamp(m_dialog->dx, 90 - m_dialog->w - midX, w - 90 - midX);
-    m_dialog->dy = std::clamp(m_dialog->dy, -midY, std::max(-midY, h - 41 - midY));
-    const Rect card{std::round(midX + m_dialog->dx), std::round(midY + m_dialog->dy), m_dialog->w, m_dialog->h};
-    hit({card.x, card.y, card.w, 40}, "dlg:move").down = [this](const Mouse& m) {
-        startDrag([this, x = m.x, y = m.y, dx = m_dialog->dx, dy = m_dialog->dy](const Mouse& mm) {
-            if (!m_dialog) return;  // in a mirrored layout the pointer and the window both count from the right
-            m_dialog->dx = dx + mm.x - x, m_dialog->dy = dy + mm.y - y;
+    const Rect card = m_dialog->place.stand(w, h, m_dialog->w, m_dialog->h);
+    hit(WindowPlace::title(card), "dlg:move").down = [this](const Mouse& m) {
+        startDrag([this, grip = m_dialog->place.grip(m.x, m.y)](const Mouse& mm) {
+            if (!m_dialog) return;
+            m_dialog->place = grip.to(mm.x, mm.y);
             m_host.invalidate();
         }, [](const Mouse&) {}, Cursor::Move);
     };

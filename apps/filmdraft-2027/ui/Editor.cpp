@@ -2419,24 +2419,25 @@ void Editor::wheel(float x, float y, float notches, unsigned mods) {
     }
     // What is under the pointer changes while the list goes by; it is the same list as long as the pointer stands still.
     const bool same = m_roll.id == id || std::hypot(m_roll.x - x, m_roll.y - y) < 12;
-    if (!same || m_roll.mods != mods || m_roll.surface != m_surface || m_roll.left * notches < 0) m_roll.left = 0;
-    if (m_roll.left == 0) m_lastTick = std::chrono::steady_clock::now();  // it sets out now, not when the program last looked at the clock
-    m_roll = {id, m_surface, m_roll.left + notches, mods, x, y};
-    rollOn(1.0 / 120);
+    if (!same || m_roll.mods != mods || m_roll.surface != m_surface) m_roll.glide.stop();
+    if (!m_roll.glide.moving()) m_lastTick = std::chrono::steady_clock::now();  // it sets out now, not when the program last looked at the clock
+    m_roll = {id, m_surface, m_roll.glide, mods, x, y};
+    if (const float now = m_roll.glide.turn(notches); now != 0) giveRoll(now);  // a touchpad: with the finger
+    else rollOn(1.0 / 120);
 }
 
 // The next stretch of what the wheel still has to give.
 void Editor::rollOn(double seconds) {
-    if (m_roll.left == 0) return;
-    float now = m_roll.left * float(1 - std::exp(-seconds / 0.06));
-    if (std::fabs(m_roll.left - now) < 0.01f) now = m_roll.left;
-    m_roll.left -= now;
+    if (m_roll.glide.moving()) giveRoll(m_roll.glide.step(seconds));
+}
+
+void Editor::giveRoll(float now) {
     const OnSurface on(*this, m_roll.surface);
     std::function<void(float, unsigned)> fn;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)  // the row it began on may have gone out of the list by now
         if (under(*it, m_roll.x, m_roll.y) && it->wheel) fn = it->wheel, m_roll.id = it->id;
     if (!fn) {
-        m_roll.left = 0;  // the list went away
+        m_roll.glide.stop();  // the list went away
         return;
     }
     fn(now, m_roll.mods);
@@ -2445,7 +2446,7 @@ void Editor::rollOn(double seconds) {
 
 bool Editor::inMotion() const {
     const auto none = Flow::Clock::time_point{};
-    return m_roll.left != 0 || m_view.on() || std::chrono::steady_clock::now() < m_motionUntil || m_restMoves != none || m_floatMoves != none ||
+    return m_roll.glide.moving() || m_view.on() || std::chrono::steady_clock::now() < m_motionUntil || m_restMoves != none || m_floatMoves != none ||
            std::ranges::any_of(m_groupMoves, [none](const auto& t) { return t != none; });
 }
 

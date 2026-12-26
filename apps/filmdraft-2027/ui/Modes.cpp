@@ -825,7 +825,7 @@ void Editor::paintExportPage(const Rect& a) {
     m_c->fillRect({sx, listTop, sw, 1}, T(C::barBorder));
     m_c->pushClip(list);
     const std::size_t firstHit = m_nextHits.size();
-    m_exportScroll = std::clamp(m_exportScroll, 0.f, std::max(0.f, m_exportLength - list.h));  // before it is drawn, or it is seen past its end
+    m_exportScroll = draftui::withinList(m_exportScroll, m_exportLength, list.h);  // before it is drawn, or it is seen past its end
     ry = listTop + 6 - m_exportScroll;
     const float startY = ry;
     // A section is one line: its name, and at the end a switch where the file can go without what is in it. Closed until
