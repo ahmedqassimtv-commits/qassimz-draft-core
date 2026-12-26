@@ -225,6 +225,7 @@ private:
     };
     struct Form {
         std::string title, ok = "OK";
+        std::string filter = {};  // of a filter: which one, so that its places are shown on the picture
         std::vector<FormItem> items;
         std::function<void(Form&, const std::string&)> changed;  // after a value moved; the item's key
         std::function<bool(Form&)> done;                         // false keeps it open
@@ -565,6 +566,10 @@ private:
     void warpForm();
     bool typeAct(const std::string& ui, const qd::Json& args);
     bool typeChecked(const Row& k) const;
+    // ---- the places of a filter on the picture (Pins.cpp)
+    static bool hasPins(const Form& f);
+    void drawPins();
+    void pinned(const std::string& key, double value);
     // ---- smart objects (Smart.cpp)
     static bool staysFilter(std::string_view command);
     qd::Json asSmart(const std::string& command, qd::Json args) const;

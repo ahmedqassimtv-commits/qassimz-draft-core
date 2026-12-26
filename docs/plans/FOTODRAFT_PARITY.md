@@ -397,7 +397,7 @@
 | Blur: Radial Blur, Smart Blur | `Blur > Radial Blur…`<br>`Blur > Smart Blur…` | شغال | - | - |
 | Blur: Lens Blur | `Blur > Lens Blur…` | جزئي | الناقص: Depth Map من الشفافية أو الماسك | 6 |
 | Blur: Shape Blur | `Blur > Shape Blur…` | جزئي | 9 أشكال جاهزة. الناقص: أشكال المستخدم | 6 |
-| Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | جزئي | بيشتغلوا من نافذة بأرقام. الناقص: الدبابيس والحلقات على الصورة نفسها، وأكتر من دبوس، والـ Bokeh والـ Noise | 6 |
+| Blur Gallery: Field, Iris, Tilt-Shift, Path, Spin | `Blur Gallery > Field Blur…`<br>`Blur Gallery > Iris Blur…`<br>`Blur Gallery > Tilt-Shift…`<br>`Blur Gallery > Path Blur…`<br>`Blur Gallery > Spin Blur…` | جزئي | الأماكن والحلقات والخطوط بتتمسك على الصورة. الناقص: أكتر من دبوس، وBokeh، والماسك المحفوظ | 6 |
 | Distort: Pinch, Polar Coordinates, Spherize, Twirl | `Distort > Pinch…`<br>`Distort > Polar Coordinates…`<br>`Distort > Spherize…`<br>`Distort > Twirl…` | شغال | - | - |
 | Distort: ZigZag | `Distort > ZigZag…` | شغال | - | - |
 | Distort: Ripple, Wave | `Distort > Ripple…`<br>`Distort > Wave…` | جزئي | شكل الموجة نفسها مش هو بتاع Photoshop | 6 |
@@ -412,7 +412,7 @@
 | Pixelate: Facet | `Pixelate > Facet` | جزئي | القاعدة اللي Photoshop بيجمّع بيها الألوان مش معروفة، والفرق في حواف الأشكال | 6 |
 | Render: Clouds, Difference Clouds, Fibers | `Render > Clouds`<br>`Render > Difference Clouds`<br>`Render > Fibers…` | جزئي | عشوائية، والشكل لسه مش متقارن | 6 |
 | Render: Flame, Picture Frame, Tree | `Render > Flame…`<br>`Render > Picture Frame…`<br>`Render > Tree…` | ناقص | - | 6 |
-| Render: Lens Flare, Lighting Effects | `Render > Lens Flare…`<br>`Render > Lighting Effects…` | جزئي | مكان النور بأرقام مش بالسحب، وLighting بنور واحد. الشكل بتاعنا | 6 |
+| Render: Lens Flare, Lighting Effects | `Render > Lens Flare…`<br>`Render > Lighting Effects…` | جزئي | النور بيتسحب على الصورة، وLighting بنور واحد. الشكل بتاعنا | 6 |
 | Sharpen > Unsharp Mask | `Sharpen > Unsharp Mask…` | جزئي | Threshold، وبيوقف الواجهة | 1 |
 | Sharpen > Smart Sharpen | `Sharpen > Smart Sharpen…` | جزئي | الأنواع التلاتة وShadows وHighlights شغالين. القوة مش متقارنة بـ Photoshop | 6 |
 | Sharpen: Sharpen, Sharpen Edges, Sharpen More | `Sharpen > Sharpen`<br>`Sharpen > Sharpen Edges`<br>`Sharpen > Sharpen More` | شغال | - | - |

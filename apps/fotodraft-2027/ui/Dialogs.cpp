@@ -55,6 +55,7 @@ void Editor::drawForm() {
     const float in = m_ghost ? 1.0f : since(m_form->born, motion::openMs);
     if (!m_ghost) m_painter.place(in, 0);
     hit({0, 0, m_w, m_h}, "form.behind").down = [](const Mouse&) {};
+    drawPins();
     const bool preview = m_form->changed != nullptr && m_form->cancelled != nullptr;
     if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000099));  // a preview keeps the picture as it is
     const float w = 360, pad = 20;
@@ -65,7 +66,7 @@ void Editor::drawForm() {
     const bool list = m_form->items.size() > 12 && !part && std::ranges::none_of(m_form->items, [](const FormItem& i) { return i.unit == "cell"; });  // the shortcuts: two columns of text
     if (list) h = std::min(m_h - 60, 620.0f);
     const float wide = list ? std::min(m_w - 60, 760.0f) : w;
-    if (m_form->x < 0) { m_form->x = preview && m_view.w > 0 ? std::max(12.0f, m_view.right() - wide - 24) : std::round((m_w - wide) / 2); m_form->y = preview && m_view.w > 0 ? m_view.y + 24 : std::round((m_h - h) / 2); }
+    if (m_form->x < 0) { m_form->x = preview && hasPins(*m_form) ? m_w - wide - 8 : preview && m_view.w > 0 ? std::max(12.0f, m_view.right() - wide - 24) : std::round((m_w - wide) / 2); m_form->y = preview && m_view.w > 0 ? m_view.y + 24 : std::round((m_h - h) / 2); }
     m_form->x = std::clamp(m_form->x, 6.0f, std::max(6.0f, m_w - wide - 6));
     m_form->y = std::clamp(m_form->y, 6.0f, std::max(6.0f, m_h - h - 6));
     const Rect r{m_form->x, m_form->y, wide, h};
@@ -282,6 +283,7 @@ void Editor::filterForm(const std::string& type) {
     if (m_smartAt >= 0) for (const char* k : {"front", "back", "seed"}) if (m_smartArgs.contains(k)) fixed[k] = m_smartArgs.at(k);
     Form f;
     f.title = t->at("label").asString();
+    f.filter = type;
     for (const Json& v : t->at("values").asArray()) {
         FormItem i;
         i.key = v.at("name").asString();

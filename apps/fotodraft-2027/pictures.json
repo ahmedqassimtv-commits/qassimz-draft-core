@@ -58,5 +58,9 @@
   "lensCorrection": [["open", "{photo}"], ["act", "view.grid"], ["act", "dialog.filter", {"type": "lensCorrection"}], ["pull", "form:distortion.s", 60, 0], ["pull", "form:vignette.s", -60, 0], ["pull", "form:vertical.s", 20, 0]],
   "shapeBlur": [["open", "{photos}/night.jpg"], ["act", "dialog.filter", {"type": "shapeBlur"}], ["press", "form:shape"], ["press", "menu:0:5"]],
   "smart": [["open", "{photo}"], ["act", "smart.ready"], ["do", "select.rectangle", {"x": 100, "y": 60, "w": 700, "h": 700}], ["do", "filter.run", {"type": "gaussian", "radius": 6}], ["do", "select.none"], ["do", "filter.gallery", {"effects": [{"type": "posterEdges"}]}], ["do", "image.adjust", {"type": "hue", "hue": 40}], ["act", "window.properties"]],
+  "pinsIris": [["open", "{photo}"], ["act", "dialog.filter", {"type": "iris"}], ["wait", 300], ["pull", "pin:middle", -120, 60], ["pull", "pin:across", 0, 90]],
+  "pinsTilt": [["open", "{photo}"], ["act", "dialog.filter", {"type": "tiltShift"}], ["wait", 300], ["pull", "pin:turn", 0, -40]],
+  "pinsField": [["open", "{photo}"], ["act", "dialog.filter", {"type": "field"}], ["wait", 300], ["pull", "pin:second", -40, 80]],
+  "pinsLight": [["open", "{photo}"], ["act", "dialog.filter", {"type": "lighting"}], ["wait", 300], ["pull", "pin:middle", -100, -40]],
   "plugins": [["act", "app.preferences", {"page": "Plug-ins"}]]
 }

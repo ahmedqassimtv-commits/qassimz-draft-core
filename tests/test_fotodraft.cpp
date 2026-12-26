@@ -796,6 +796,44 @@ FTEST(fotodraft_filter_gallery_lays_one_on_the_other) {
     FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:layer:0"],["press","gallery:delete"],["press","gallery:eye:0"],["press","gallery:ok"]])").empty() && steps_() == before + 2);
     FCHECK(s.run(R"([["act","filter.gallery"],["press","gallery:type:neonGlow"],["press","gallery:colour"],["press","gallery:folder:Artistic"],["press","gallery:folder:Sketch"],["press","gallery:type:halftonePattern"],["press","gallery:cancel"]])").empty() && steps_() == before + 2);
 }
+FTEST(fotodraft_a_filters_places_are_taken_on_the_picture) {
+    const Folder f("fotodraft-pins");
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    FCHECK(s.run(R"([["new",400,300,"#6496C8"],["do","edit.gradient",{"x0":0,"y0":0,"x1":400,"y1":300,"from":"#201040","to":"#F0D080"}]])").empty());
+    const auto pins = [&](const char* type, std::initializer_list<const char*> all) {
+        FCHECK(s.run((std::string("[[\"act\",\"dialog.filter\",{\"type\":\"") + type + "\"}]]").c_str()).empty());
+        s.frame();
+        for (const char* p : all) {
+            const auto was = e.where(p);
+            FCHECK(was.w > 0);
+            FCHECK(s.run((std::string("[[\"pull\",\"") + p + "\",24,18]]").c_str()).empty());
+            s.frame();
+            const auto now = e.where(p);
+            FCHECK(now.w > 0 && std::hypot(now.x - was.x, now.y - was.y) > 3);  // it went with the hand
+        }
+        FCHECK(e.key(13, 0) && e.info().at("history").size() > 2);
+        FCHECK(s.run(R"([["do","history.undo"]])").empty());
+    };
+    pins("lensFlare", {"pin:middle"});
+    pins("iris", {"pin:middle", "pin:across", "pin:down"});
+    pins("spin", {"pin:middle", "pin:across", "pin:down"});
+    pins("tiltShift", {"pin:middle", "pin:sharp", "pin:soft", "pin:turn"});
+    pins("field", {"pin:first", "pin:second"});
+    pins("path", {"pin:way"});
+    pins("lighting", {"pin:middle", "pin:side"});
+    // Where it is let go is where it is: the middle of the flare in the numbers of its window.
+    FCHECK(s.run(R"([["act","dialog.filter",{"type":"lensFlare"}]])").empty());
+    s.frame();
+    const auto to = e.onScreen(300, 150);
+    const auto r = e.where("pin:middle");
+    foto::Mouse m{r.x + r.w / 2, r.y + r.h / 2};
+    e.mouseMove(m, false); e.mouseDown(m); m.x = to[0]; m.y = to[1]; e.mouseMove(m, true); e.mouseUp(m);
+    s.frame();
+    const auto now = e.where("pin:middle");
+    FCHECK(std::fabs(now.x + now.w / 2 - to[0]) < 3 && std::fabs(now.y + now.h / 2 - to[1]) < 3 && e.key(27, 0));
+}
 FTEST(fotodraft_smart_objects_keep_their_filters_and_their_contents) {
     const Folder f("fotodraft-smart");
     Stage s(f.file("settings.json"));
