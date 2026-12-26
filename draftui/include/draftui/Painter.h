@@ -1,5 +1,5 @@
 #pragma once
-// FotoDraft 2027 - the canvas as the interface draws on it: every colour goes through the theme on its way, so a
+// DraftUI - the canvas as an interface draws on it: every colour goes through the theme on its way, so a
 // colour is written once, by DraftUI's name for it, and is right in all of them. Colours that belong to the picture
 // (a swatch, a hue, what lies over the photograph) are drawn plain.
 #include <cstdint>
@@ -12,13 +12,10 @@
 
 #include "draftui/Canvas.h"
 
-namespace foto {
+namespace draftui {
 
 class Painter {
 public:
-    using Canvas = draftui::Canvas;
-    using Rect = draftui::Rect;
-    using Color = draftui::Color;
     using Point = Canvas::Point;
 
     void on(Canvas& c) { m_c = &c; }
@@ -61,7 +58,7 @@ public:
     void polyline(const std::vector<Point>& p, float width, Color c) { m_c->polyline(p, width, at(c)); }
     void fillPolygon(const std::vector<Point>& p, Color c) { m_c->fillPolygon(p, at(c)); }
     void line(Point a, Point b, float width, Color c) { m_c->line(a, b, width, at(c)); }
-    void text(std::string_view s, const Rect& r, draftui::TextStyle style) {
+    void text(std::string_view s, const Rect& r, TextStyle style) {
         style.color = at(style.color);
         (void)m_c->text(s, r, style);
     }
@@ -70,8 +67,8 @@ public:
     void drawSvg(const std::string& path, const Rect& r, Color c) { (void)m_c->drawSvg(path, r, at(c)); }
     void pushClip(const Rect& r) { m_c->pushClip(r); }
     void popClip() { m_c->popClip(); }
-    float measureText(std::string_view s, const draftui::TextStyle& style) { return m_c->measureText(s, style); }
-    draftui::Scale scale() const { return m_c->scale(); }
+    float measureText(std::string_view s, const TextStyle& style) { return m_c->measureText(s, style); }
+    Scale scale() const { return m_c->scale(); }
 
 private:
     Color at(Color c) const { return m_plain ? c : tone(c); }
@@ -82,4 +79,4 @@ private:
     bool m_plain = false, m_moved = false;
 };
 
-}  // namespace foto
+}  // namespace draftui

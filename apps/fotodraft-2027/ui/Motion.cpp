@@ -26,13 +26,7 @@ float Editor::fresh(const std::string& place, const std::string& what, float ms)
     return since(it->second.second, ms);
 }
 
-void Editor::lit(const Rect& r, float radius, const std::string& id, bool can) {
-    const float g = can ? over(id) : 0;
-    if (g <= 0) return;
-    Color c = C::hoverFill;
-    c.rgba = (c.rgba & 0xFFFFFF00u) | static_cast<std::uint32_t>(std::lround(c.a() * g));
-    m_c->fillRoundRect(r, radius, c);
-}
+void Editor::lit(const Rect& r, float radius, const std::string& id, bool can) { m_widgets.ground(r, radius, {can ? over(id) : 0.0f, 0, can}); }
 
 Editor::Pressed::Pressed(Editor& e, const std::string& id, const Rect& r) {
     const float t = e.held(id);

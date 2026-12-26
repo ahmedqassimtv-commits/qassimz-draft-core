@@ -1,13 +1,16 @@
 // The start-up bar stands for work that is done: never full before the program is ready, never moved by time alone.
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "../apps/shared/StartProgress.h"
+#include "draftui/Opening.h"
+#include "draftui/StartProgress.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
@@ -94,4 +97,37 @@ TEST(start_progress_is_read_while_it_is_set) {
     stop = true;
     reader.join();
     CHECK(!back);
+}
+
+TEST(start_times_are_kept_from_one_start_to_the_next) {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "draftui-start-times", file = folder / "start-times.json";
+    std::filesystem::remove_all(folder);
+    CHECK(start::readTimes(file).empty());  // the first start on this computer
+    start::writeTimes(file, {{"core", 0.25}, {"project", 3}});
+    const auto back = start::readTimes(file);
+    CHECK(back.size() == 2 && near(back.at("core"), 0.25) && near(back.at("project"), 3));
+    std::ofstream(file) << "not { a file";
+    CHECK(start::readTimes(file).empty());
+    std::filesystem::remove_all(folder);
+}
+
+// The opening as a start window draws it: every program gives its colours and has it.
+TEST(start_opening_is_drawn_in_the_colours_of_the_program) {
+    opening::Look look;
+    look.name = "Test";
+    look.accent = look.light = look.deep = draftui::rgb(0x39C9D6);
+    look.back = draftui::rgb(0x090C0E);
+    look.heart = draftui::rgb(0x124C54);
+    look.mid = draftui::rgb(0x0B2025);
+    look.mark = {{{0, 0}, {240, 0}, {240, 240}, {0, 240}}};
+    auto c = draftui::Canvas::create(720, 440, draftui::Scale(1));
+    if (!c.ok()) return;  // no canvas on this platform
+    const start::Paint paint = opening::painted(look);
+    Progress p(kStages, {});
+    const auto t = Progress::Clock::time_point{} + 1h;
+    p.begin("plugins", "Loading plug-ins", t);
+    paint(*c.value(), p.now(t), 0.5, 1.0, true);
+    const auto lit = [&](int x) { const draftui::Color at = c.value()->pixel(x, 340); return (at.rgba >> 8 & 0xFF) > 0x80; };  // on the bar, by its blue
+    const bool drawn = c.value()->pixel(500, 200).rgba != 0;
+    CHECK(!drawn || (lit(100) && !lit(300)));  // half of it and no more
 }

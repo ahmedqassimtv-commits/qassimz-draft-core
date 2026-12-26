@@ -1,9 +1,10 @@
-// EffectDraft - the opening screen (Opening.h). Numbers are the design's: design/effectdraft-suite-2027/boards/Splash
+// DraftUI - the opening screen (Opening.h). Numbers are the design's: design/effectdraft-suite-2027/boards/Splash
 // and design/motiondraft-pro-2027/boards/Splash.
-#include "Opening.h"
+#include "draftui/Opening.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numbers>
 
 namespace opening {
@@ -82,7 +83,7 @@ void Opening::prepare(int w, int h, float f) {
     }
 }
 
-void Opening::paint(Canvas& c, float x, float y, double seconds, const std::string& status, float progress, bool still) {
+void Opening::paint(Canvas& c, float x, float y, double seconds, const std::string& status, float progress, bool still, double busy) {
     const float f = c.scale().factor();
     const int w = static_cast<int>(std::lround(kWidth * f)), h = static_cast<int>(std::lround(kHeight * f));
     prepare(w, h, f);
@@ -131,10 +132,23 @@ void Opening::paint(Canvas& c, float x, float y, double seconds, const std::stri
     if (progress >= 0) {
         c.fillRect({x + 36, y + 339, 340, 2}, rgba(0xFFFFFF1F));
         c.fillRect({x + 36, y + 339, 340 * std::clamp(progress, 0.02f, 1.0f), 2}, m_look.accent);
+        if (!still && busy > 1.5 && progress < 1) {
+            const float light = 60, from = static_cast<float>(std::fmod(seconds / 1.6, 1.0)) * (340 + light) - light, l = std::max(0.0f, from), z = std::min(340.0f, from + light);
+            if (z > l) c.fillRect({x + 36 + l, y + 339, z - l, 2}, rgba(0xFFFFFF40));
+        }
     }
     words("\u00A9 2026 EffectDraft. All rights reserved.", 36, 374, 340, 15, 10.5f, rgb(0x8A8A8A));
     words("Artwork: " + m_look.artwork, 36, 393, 340, 15, 10.5f, rgb(0x8A8A8A));
     (void)c.drawSvg(m_look.wordmarkSvg, {x + kWidth - 30 - 108, y + 392, 108, 16}, rgba(0xFFFFFFEB));
+}
+
+start::Paint painted(Look look) {
+    return [back = look.back, one = std::make_shared<Opening>(std::move(look))](Canvas& c, const start::Progress::Now& now, double shown, double seconds, bool still) {
+        c.begin();
+        c.clear(back);
+        one->paint(c, 0, 0, seconds, now.slow ? now.text + "  (this is taking longer than usual)" : now.text, static_cast<float>(shown), still, now.ready ? 0 : now.running);
+        (void)c.end();
+    };
 }
 
 }  // namespace opening
