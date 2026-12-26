@@ -209,6 +209,14 @@ void Editor::putHeld(const PictureHold& h, const char* key, double x, double y) 
     qd_clip_set_motion(m_project, m_seq, h.clip, key, x, y, keys.isArray() && keys.size() > 0 ? local : -1, 0);
 }
 
+// The held layer by so many pixels of the frame, whatever its graphic was turned or scaled by.
+void Editor::moveHeldLayer(const PictureHold& held, double right, double down) {
+    const Way way{held.way};
+    const double shown = m_picture.w / std::max(1.0, double(m_seqW));
+    const P was = pairOf(held.node, "position", {0, 0}), by = way.from(P{right * shown, down * shown}) - way.from(P{0, 0});
+    putHeld(held, "position", was[0] + by[0], was[1] + by[1]);
+}
+
 void Editor::heldChanged() {
     reloadClip();
     if (m_pb) qd_playback_refresh(m_pb);

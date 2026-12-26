@@ -89,6 +89,8 @@ std::vector<MenuItem> Editor::submenuRows(const std::string& label) {
         out = {rowOf("Remix Tool"), rowOf("Remix Properties…"), lineOf(), rowOf("Revert Remix")};
     } else if (label == "Modify") {
         out = {rowOf("Interpret Footage…"), rowOf("Audio Channels…")};
+    } else if (label == "Audio Options") {
+        out = {rowOf("Audio Gain…"), rowOf("Breakout to Mono"), rowOf("Extract Audio"), lineOf(), rowOf("Auto Ducking…")};
     } else if (label == "Project Settings") {
         out = {rowOf("General…", "more:project-settings"), rowOf("Color…", "more:project-colour"), rowOf("Scratch Disks…", "prefs:Media Cache"),
                rowOf("Ingest Settings…", "more:project-settings")};
@@ -317,7 +319,7 @@ void Editor::editSplit(bool insert, qd_id video, qd_id audio, double in, double 
     if (insert) {  // the room is made for all of it at once, and each part is brought to its own points
         const int n = qd_edit_insert(m_project, m_seq, path, m_src.base + from, m_src.base + to, m_position, video, audio, ids, 8);
         if (n < 0) return (void)m_host.ask("Insert", std::string("The clip was not placed:\n") + qd_last_error(), 1);
-        if (m_src.held) qd_clips_keep_within(m_project, m_seq, ids, n, m_src.base, m_src.base + m_src.duration);
+        tellClips(ids, n, m_src.held, m_src.base, m_src.base + m_src.duration, m_src.side);
         refresh();
         qd_set_linked_selection(m_project, 0);  // each part goes to its own points
         for (int i = 0; i < n; ++i)
@@ -334,7 +336,7 @@ void Editor::editSplit(bool insert, qd_id video, qd_id audio, double in, double 
             if (n < 0) return (void)m_host.ask("Overwrite", std::string("The clip was not placed:\n") + qd_last_error(), 1);
             made.insert(made.end(), ids, ids + n);
         }
-        if (m_src.held) qd_clips_keep_within(m_project, m_seq, made.data(), int(made.size()), m_src.base, m_src.base + m_src.duration);
+        tellClips(made.data(), int(made.size()), m_src.held, m_src.base, m_src.base + m_src.duration, m_src.side);
         if (made.size() > 1) qd_clips_link(m_project, m_seq, made.data(), int(made.size()));
     }
     m_position += to - from;

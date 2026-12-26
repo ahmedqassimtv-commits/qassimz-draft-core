@@ -322,6 +322,30 @@ void Editor::closeSequence(qd_id seq) {
 }
 
 // ---------------------------------------------------------------- subclips
+void Editor::tellClips(const qd_id* clips, int n, bool held, double from, double to, int side) {
+    if (n < 1) return;
+    if (held) qd_clips_keep_within(m_project, m_seq, clips, n, from, to);
+    for (int i = 0; side && i < n; ++i) qd_clip_set_channels(m_project, m_seq, clips[i], side);
+}
+
+// Clip > Audio Options > Extract Audio and Breakout to Mono: the sound of the chosen items as items of their own.
+void Editor::makeSoundItems(bool apart) {
+    std::vector<qd_id> from;
+    for (const int i : pickedMedia())
+        if (const MediaView& m = m_media[std::size_t(i)]; m.hasAudio && (!apart || (m.channels == 2 && !m.side))) from.push_back(m.id);
+    if (from.empty()) return;
+    std::vector<qd_id> made(from.size() * 2);
+    const int n = qd_sound_items(m_project, from.data(), int(from.size()), apart ? 1 : 0, made.data(), int(made.size()));
+    if (n < 1) return (void)m_host.ask(apart ? "Breakout to Mono" : "Extract Audio", lastError(), 1);
+    edited();
+    m_picked.assign(made.begin(), made.begin() + n);  // the new ones are chosen, and seen
+    m_pickedSequence = 0;
+    for (std::size_t i = 0; i < m_media.size(); ++i)
+        if (m_media[i].id == made[0]) m_selectedMedia = int(i), m_showItem = true;
+    m_focus = "project";
+    m_host.invalidate();
+}
+
 void Editor::makeSubclip() {
     std::string path, name;
     double in = -1, out = -1, fps = m_fps;
@@ -558,6 +582,7 @@ void Editor::automateToSequence(const Dialog& d) {
             why = lastError();
             break;
         }
+        tellClips(ids, k, m.sub && m.held, m.in, m.in + m.duration, m.side);
         for (int j = 0; j < k; ++j) made.insert(ids[j]);
         at += length;
     }
@@ -968,6 +993,7 @@ bool Editor::toolCommand(const std::string& cmd) {
         m_scenesOnTimeline = cmd[0] == 'S';
         openToolDialog("scenes");
     } else if (cmd == "Make Subclip…") makeSubclip();
+    else if (cmd == "Extract Audio" || cmd == "Breakout to Mono") makeSoundItems(cmd[0] == 'B');
     else if (cmd == "Edit Subclip…") {
         const MediaView& m = m_media[std::size_t(pickedMedia().front())];
         openSubclipDialog(m.id, m.path, m.name, m.in, m.in + m.duration, m.fps > 0 ? m.fps : m_fps);
@@ -1049,6 +1075,9 @@ std::optional<bool> Editor::toolEnabled(const std::string& cmd) const {
         return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && c.kind == "media" && !c.remapped; });
     const auto items = pickedMedia();
     if (cmd == "Analyze Content…") return idle && !items.empty() && m_media[std::size_t(items.front())].hasVideo && !m_media[std::size_t(items.front())].still && m_media[std::size_t(items.front())].online;
+    if (cmd == "Extract Audio") return idle && std::ranges::any_of(items, [this](int i) { return m_media[std::size_t(i)].online && m_media[std::size_t(i)].hasAudio; });
+    if (cmd == "Breakout to Mono")
+        return idle && std::ranges::any_of(items, [this](int i) { const MediaView& m = m_media[std::size_t(i)]; return m.online && m.hasAudio && m.channels == 2 && !m.side; });
     if (cmd == "Edit Subclip…") return idle && !items.empty() && m_media[std::size_t(items.front())].sub;
     if (cmd == "Make Subclip…")
         return idle && ((m_sourceActive && !m_src.path.empty() && !m_src.offline && (m_src.in >= 0 || m_src.out >= 0)) ||
@@ -1072,6 +1101,8 @@ std::string Editor::toolDisabledReason(const std::string& cmd) const {
     if (cmd == "Import from Media Browser") return "select a file in the Media Browser first";
     if (cmd == "Automate to Sequence…" && m_seq) return "import some media first";
     if (cmd == "Audio Channels…") return "select an audio clip first";
+    if (cmd == "Extract Audio") return "select a clip with sound in the Project panel first";
+    if (cmd == "Breakout to Mono") return "select a clip with stereo sound in the Project panel first";
     if (cmd == "Merge Clips…") return "select one video clip and the sound that belongs to it";
     if (cmd == "Scene Edit Detection…") return "select a video clip first";
     if (cmd == "Analyze Content…") return "select a video in the Project panel first";

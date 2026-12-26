@@ -184,6 +184,69 @@ ETEST(edit_ripple_trim_moves_later_clips_on_sync_locked_tracks) {
     ECHECK(tl.on(tl.v1, 1)->start == T(2) && tl.on(tl.v2, 0)->start == T(3) && tl.on(tl.v1, 0)->duration == T(2));  // undo rebuilds the clips
 }
 
+// A title and its sound lie across the cut that is trimmed, on tracks that only follow for sync.
+ETEST(edit_ripple_trim_moves_or_cuts_what_lies_across_it) {
+    if (media().empty()) return;
+    using Edge = Editor::Edge;
+    using How = Editor::RippleOverlap;
+    struct Piece {
+        Time start, in, length;
+        bool operator==(const Piece&) const = default;
+    };
+    struct Case {
+        How how;
+        Edge edge;
+        Time by;
+        std::vector<Piece> left;  // what is on V2 afterwards; nothing: the trim is refused
+    };
+    const Case cases[] = {
+        {How::Keep, Edge::Out, T(-1, 2), {}},
+        {How::Shift, Edge::Out, T(-1, 2), {{T(1, 2), T(0), T(3)}}},
+        {How::Shift, Edge::Out, T(1, 2), {{T(3, 2), T(0), T(3)}}},
+        {How::Shift, Edge::In, T(1, 2), {{T(1, 2), T(0), T(3)}}},
+        {How::Cut, Edge::Out, T(-1, 2), {{T(1), T(0), T(1, 2)}, {T(3, 2), T(1), T(2)}}},
+        {How::Cut, Edge::Out, T(1, 2), {{T(1), T(0), T(3, 2)}, {T(5, 2), T(1), T(2)}}},
+        {How::Cut, Edge::In, T(1, 2), {{T(1), T(0), T(1)}, {T(2), T(3, 2), T(3, 2)}}},
+        {How::Cut, Edge::In, T(-1, 2), {{T(1), T(0), T(1)}, {T(2), T(1, 2), T(5, 2)}}},
+    };
+    for (const Case& k : cases) {
+        TL tl;
+        auto a = tl.pair(T(0), T(0), T(2));
+        auto b = tl.pair(T(2), T(3), T(2));
+        ECHECK(tl.ed.addMediaClipLinked(*tl.seq, tl.v2->id, tl.a2->id, media(), T(1), T(0), T(3)).ok());
+        ECHECK(a.size() == 2 && b.size() == 2);
+        if (a.size() != 2 || b.size() != 2) return;
+        const std::string before = tl.dump();
+        tl.ed.setRippleOverlap(k.how);
+        const bool ok = tl.ed.rippleTrim(*tl.seq, k.edge == Edge::Out ? a[0]->id : b[0]->id, k.edge, k.by).ok();
+        ECHECK(ok == !k.left.empty());
+        if (!ok) {
+            ECHECK(tl.dump() == before);
+            continue;
+        }
+        for (const auto& track : {tl.v2, tl.a2}) {
+            std::vector<Piece> now;
+            for (const auto& c : track->clips) now.push_back({c->start, c->sourceIn, c->duration});
+            ECHECK(now == k.left);
+        }
+        if (tl.v2->clips.size() == 2 && tl.a2->clips.size() == 2) {  // each half stays with its own sound
+            ECHECK(tl.on(tl.v2, 0)->linkGroup == tl.on(tl.a2, 0)->linkGroup && tl.on(tl.v2, 1)->linkGroup == tl.on(tl.a2, 1)->linkGroup);
+            ECHECK(tl.on(tl.v2, 1)->linkGroup != 0 && tl.on(tl.v2, 0)->linkGroup != tl.on(tl.v2, 1)->linkGroup);
+        }
+        ECHECK(tl.ed.undo() && tl.v2->clips.size() == 1 && tl.on(tl.v2, 0)->start == T(1) && tl.on(tl.v2, 0)->duration == T(3));
+    }
+    // A whole move that would run into the clip before it is refused, and nothing is changed.
+    TL tl;
+    auto a = tl.pair(T(0), T(0), T(2));
+    tl.pair(T(2), T(3), T(2));
+    ECHECK(tl.ed.addMediaClip(*tl.seq, tl.v2->id, media(), T(0), T(0), T(1)).ok());
+    ECHECK(tl.ed.addMediaClip(*tl.seq, tl.v2->id, media(), T(1), T(0), T(3)).ok());
+    const std::string before = tl.dump();
+    tl.ed.setRippleOverlap(How::Shift);
+    ECHECK(a.size() == 2 && !tl.ed.rippleTrim(*tl.seq, a[0]->id, Edge::Out, T(-1, 2)).ok());
+    ECHECK(tl.dump() == before);
+}
+
 ETEST(edit_roll_slip_slide_keep_everything_else_in_place) {
     if (media().empty()) return;
     TL tl;
@@ -268,6 +331,26 @@ ETEST(edit_insert_overwrite_lift_extract) {
     // Every step undoes back to the single 4 s pair.
     for (int i = 0; i < 4; ++i) ECHECK(tl.ed.undo());
     ECHECK(tl.v1->clips.size() == 1 && tl.a1->clips.size() == 1 && tl.on(tl.v1, 0)->duration == T(4));
+}
+
+// What is taken out of the sequence takes its markers with it, whatever Ripple Sequence Markers says.
+ETEST(edit_extract_takes_the_markers_of_its_range) {
+    if (media().empty()) return;
+    for (const bool ripple : {false, true}) {
+        TL tl;
+        tl.pair(T(0), T(0), T(6));
+        for (const Time at : {T(1), T(2), T(5, 2), T(3), T(5)}) {
+            Marker m;
+            m.time = at;
+            ECHECK(tl.ed.addMarker(*tl.seq, 0, m).ok());
+        }
+        tl.ed.setRippleMarkers(ripple);
+        ECHECK(tl.ed.extractRange(*tl.seq, T(2), T(3), {tl.v1->id, tl.a1->id}).ok());
+        std::vector<Time> left;
+        for (const Marker& m : tl.seq->markers) left.push_back(m.time);
+        ECHECK((left == (ripple ? std::vector<Time>{T(1), T(2), T(4)} : std::vector<Time>{T(1), T(3), T(5)})));
+        ECHECK(tl.ed.undo() && tl.seq->markers.size() == 5);
+    }
 }
 
 ETEST(edit_ripple_markers_follow_the_clips_when_they_are_asked_to) {
@@ -370,6 +453,33 @@ ETEST(edit_subclips_and_media_made_offline) {
     ECHECK(tl.ed.undo() && tl.project->media.probe(path).ok());
     ECHECK(tl.ed.redo() && !tl.project->media.probe(path).ok());
     ECHECK(tl.ed.relinkMedia(path, path).ok() && tl.project->media.probe(path).ok());
+}
+
+// The sound of a film as an item of its own, whole or each side apart, in one step; no file is written.
+ETEST(edit_sound_items_are_parts_of_the_same_file) {
+    if (media().empty()) return;
+    TL tl;
+    ECHECK(tl.ed.importMedia({media()}).ok());
+    auto& items = tl.project->panel.items;
+    const ObjectId film = items.front().id;
+    const std::string path = items.front().path;
+    const auto one = tl.ed.soundItems({film}, false);
+    ECHECK(one.ok() && one.value().size() == 1 && items.size() == 2);
+    if (!one) return;
+    const MediaItem* taken = tl.project->panel.findItem(one.value()[0]);
+    ECHECK(taken && taken->soundOnly && taken->channels == 0 && taken->path == path && taken->in == T(0) && taken->out > T(7));
+    ECHECK(tl.project->panel.findPath(path) && tl.project->panel.findPath(path)->id == film);  // the film is the film
+    const auto two = tl.ed.soundItems({film}, true);
+    ECHECK(two.ok() && two.value().size() == 2 && items.size() == 4);
+    if (!two) return;
+    ECHECK(tl.project->panel.findItem(two.value()[0])->channels == 1 && tl.project->panel.findItem(two.value()[1])->channels == 2);
+    ECHECK(!tl.ed.soundItems({two.value()[0]}, true).ok());  // one side has no sides
+    ECHECK(!tl.ed.soundItems({}, true).ok() && !tl.ed.soundItems({999}, false).ok() && items.size() == 4);
+    const auto read = Project::fromJson(tl.project->toJson());
+    ECHECK(read.ok());
+    const MediaItem* back = read ? read.value()->panel.findItem(two.value()[1]) : nullptr;
+    ECHECK(back && back->soundOnly && back->channels == 2);
+    ECHECK(tl.ed.undo() && items.size() == 2 && tl.ed.undo() && items.size() == 1);
 }
 
 // Remove Pauses: the pauses are told from the room by the sound itself, and all of them go in one step.

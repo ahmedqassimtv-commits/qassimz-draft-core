@@ -722,7 +722,13 @@ void Editor::paintAudioMixer(const Rect& b) {
             n.right = [this, id, submix, now = s.at("name").asString()](const Mouse& m) {
                 std::vector<MenuItem> items{item("Add Submix", "new")};
                 if (submix) items.push_back(item("Delete Submix", "remove"));
+                MenuItem outs = item("Track Output Channel Assignments…", "outs");
+                outs.enabled = canAssignOuts(id);
+                if (!outs.enabled) outs.reason = "it plays into a submix, which has the output channels";
+                items.push_back(line());
+                items.push_back(std::move(outs));
                 const std::string pick = menu(items, m.x, m.y);
+                if (pick == "outs") return askTrackOuts(id);
                 if (pick == "new") qd_submix_add(m_project, m_seq, nullptr);
                 else if (pick == "remove") qd_submix_remove(m_project, m_seq, id);
                 else return;

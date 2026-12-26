@@ -10,6 +10,7 @@
 //                └─ Clips: media audio, volume (dB, animated), pan
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -281,6 +282,14 @@ public:
     float volumeAt(Time t) const { return levelAt(volumeDb, heldVolumeDb, t); }
     float panAt(Time t) const { return levelAt(pan, heldPan, t); }
     ObjectId output = 0;      // the submix it plays into; 0: the mix
+    // Track Output Channel Assignments: the channels of the mix that its left and its right are heard on, a bit for each
+    // (kLeft, kRight; none: not heard). Only what goes into the mix itself is sent by them; a submix gets the sound as it is.
+    struct Outs {
+        static constexpr std::uint8_t kLeft = 1, kRight = 2, kBoth = kLeft | kRight;
+        std::uint8_t left = kLeft, right = kRight;
+        bool operator==(const Outs&) const = default;
+    };
+    Outs outs;
     std::vector<Send> sends;
     bool solo = false;
     int label = 0;  // the track's colour, 1..16; 0 = none

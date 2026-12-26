@@ -45,6 +45,10 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
         {"Apply Video Transition", "Ctrl+D"}, {"Apply Audio Transition", "Ctrl+Shift+D"},
         {"Apply Default Transitions to Selection", "Shift+D"}, {"Lift", ";"}, {"Extract", "'"}, {"Zoom In", "="}, {"Zoom Out", "-"},
         {"Zoom to Sequence", "\\"}, {"Snap in Timeline", "S"}, {"Make Subsequence", "Shift+U"}, {"New Text Layer", "Ctrl+T"},
+        {"Rectangle", "Ctrl+Alt+R"}, {"Ellipse", "Ctrl+Alt+E"}, {"Bring to Front", "Ctrl+Shift+]"}, {"Bring Forward", "Ctrl+]"},
+        {"Send Backward", "Ctrl+["}, {"Send to Back", "Ctrl+Shift+["}, {"Select Next Layer", "Ctrl+Alt+]"}, {"Select Previous Layer", "Ctrl+Alt+["},
+        {"Add New Caption Track", "Ctrl+Alt+A"}, {"Add Caption", "Ctrl+Alt+C"}, {"Go to Next Caption", "Ctrl+Alt+Down"},
+        {"Go to Previous Caption", "Ctrl+Alt+Up"}, {"Get Properties for Selection…", "Ctrl+Shift+H"}, {"Hover Scrub", "Shift+H"},
         {"Next Gap in Sequence", "Shift+;"}, {"Previous Gap in Sequence", "Ctrl+Shift+;"},
         // Markers
         {"Mark In", "I"}, {"Mark Out", "O"}, {"Mark Clip", "X"}, {"Mark Selection", "/"}, {"Go to In", "Shift+I"}, {"Go to Out", "Shift+O"},
@@ -512,7 +516,7 @@ bool Editor::runShortcut(const std::string& cmd) {
         const double at = m_position, start = v.front().start;
         const bool done = eachOnce(v, [&](const ClipView& c) {
             const double end = c.start + c.duration;
-            if (ripple) return qd_clip_ripple_trim(m_project, m_seq, c.id, previous ? 0 : 1, previous ? at - c.start : at - end) == 1;
+            if (ripple) return rippleClip(c.id, previous ? 0 : 1, previous ? at - c.start : at - end) == 1;
             return (previous ? qd_clip_trim(m_project, m_seq, c.id, at, end - at) : qd_clip_trim(m_project, m_seq, c.id, c.start, at - c.start)) == 1;
         });
         if (!done) refused(cmd.c_str());
@@ -740,6 +744,29 @@ bool Editor::runShortcut(const std::string& cmd) {
         if (!m_selected.empty()) edited();
         return true;
     }
+    if (cmd == "Go to Next Caption" || cmd == "Go to Previous Caption") {
+        const bool next = cmd == "Go to Next Caption";
+        std::optional<double> best;
+        for (const auto& c : m_clips)
+            if (c.track < m_tracks.size() && captionTrack(m_tracks[c.track]) && !m_tracks[c.track].muted)
+                if ((next ? c.start > m_position + 1e-6 : c.start < m_position - 1e-6) && (!best || (next ? c.start < *best : c.start > *best))) best = c.start;
+        if (best) seek(*best);
+        else logEvent(cmd, "there is no caption that way");
+        return true;
+    }
+    // Rows of a submenu run under a name of their own.
+    static const std::map<std::string, std::string, std::less<>> kRows{
+        {"Rectangle", "newlayer:Rectangle"}, {"Ellipse", "newlayer:Ellipse"}, {"Add Caption", "layer:caption"},
+        {"Bring to Front", "more:arrange:Bring to Front"}, {"Bring Forward", "more:arrange:Bring Forward"}, {"Send Backward", "more:arrange:Send Backward"},
+        {"Send to Back", "more:arrange:Send to Back"}, {"Select Next Layer", "more:select:up"}, {"Select Previous Layer", "more:select:down"},
+        {"Get Properties for Selection…", "more:properties:selection"}, {"Add New Caption Track", "trk+caption"}, {"Hover Scrub", "opt:Hover Scrub"}};
+    if (const auto row = kRows.find(cmd); row != kRows.end()) {
+        const std::string& run = row->second;
+        const bool can = run == "trk+caption" ? m_seq != 0 && !m_exporting : run.starts_with("opt:") || enabled(run);
+        if (can) command(run);
+        else logEvent(cmd, disabledReason(run));
+        return true;
+    }
     // the rest are the menus' commands (Save, Mark In, Insert...); one that cannot run now says why in Events
     if (enabled(cmd)) command(cmd);
     else if (const std::string why = disabledReason(cmd); !why.empty()) logEvent(cmd, why);
@@ -750,6 +777,7 @@ bool Editor::runShortcut(const std::string& cmd) {
 bool Editor::shortcutKey(int vk, unsigned mods) {
     const std::string k = keyName(vk);
     if (k.empty()) return false;
+    if (panelKey(combo(k, mods))) return true;
     const std::string cmd = commandOfKey(combo(k, mods));
     if (cmd.empty()) return false;
     if (m_home && !(mods & ModCtrl)) return false;  // Home takes only the application's Ctrl keys

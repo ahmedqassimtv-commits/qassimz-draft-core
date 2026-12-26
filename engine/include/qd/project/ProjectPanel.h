@@ -37,6 +37,9 @@ struct MediaItem {
     // any number of subclips. out 0 = the whole file.
     Time in, out;
     bool held = false;  // Restrict Trims to Subclip: a clip made of it is trimmed no further than its ends
+    // The sound alone of that part (Extract Audio, Breakout to Mono), and which side of it, as Clip::Channels counts them.
+    bool soundOnly = false;
+    int channels = 0;
     // Where it lies in the freeform view, in tiles from the top left corner; below 0 = not placed yet.
     float x = -1, y = -1;
     bool isSubclip() const { return out > Time{}; }

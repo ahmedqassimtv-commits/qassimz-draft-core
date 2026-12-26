@@ -196,6 +196,9 @@ public:
     static constexpr const char* kFromStart = "At playback end, return to beginning when restarting playback";
     static constexpr const char* kTransmit = "Show the picture on other monitors";
     static constexpr const char* kPlayRendered = "Play after rendering previews";
+    static constexpr const char* kRippleShifts = "Shift clips that overlap the trim point during ripple trimming";
+    static constexpr const char* kRippleCuts = "Ripple trim adds edits to keep both sides of the trim in sync";
+    static constexpr const char* kLoopAtPlayhead = "Playhead position determines Trim Monitor loop playback";
     static constexpr const char* kFocusEdits = "Set focus on the Timeline when performing Insert or Overwrite edits";
     static constexpr const char* kRestoreTabs = "Restore open sequences when opening projects";
     void openAtStart();  // Preferences > General > Show: Home, or the project worked on last
@@ -337,6 +340,13 @@ public:
     bool sandboxBusyForTests() const { return m_sandboxBusy; }
     void pickMediaForTests(int item, unsigned mods) { pickMedia(item, mods); }
     std::size_t pickedCountForTests() const { return m_picked.size(); }
+    std::string pickedNameForTests() const {  // the item of the Project panel that is chosen last
+        if (const auto s = std::ranges::find(m_sequences, m_pickedSequence, &SequenceView::id); m_pickedSequence && s != m_sequences.end()) return s->name;
+        return m_selectedMedia >= 0 ? m_media[std::size_t(m_selectedMedia)].name : std::string();
+    }
+    float tileZoomForTests() const { return m_tileZoom; }
+    void focusForTests(const std::string& panel) { m_focus = panel; }
+    void keyForTests(const std::string& command, const std::string& key) { m_keys.insert(m_keys.begin(), {command, key}); }
     std::pair<int, int> rowsForTests() {  // the Project panel's rows: files, and sequences
         int files = 0, sequences = 0;
         for (const auto& r : projectRows()) files += r.item >= 0, sequences += r.sequence;
@@ -472,6 +482,7 @@ public:
     bool openPanelById(const std::string& id);
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
     void trimForTests(int frames, int side) { trimBy(frames, side); }
+    std::pair<double, double> trimLoopForTests() const { return trimLoopRange(); }
     const auto& referenceForTests() const { return m_ref; }
     const auto& markersForTests() const { return m_markers; }
     bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
@@ -491,6 +502,7 @@ public:
         return false;
     }
     void sourceSeekForTests(double t) { sourceSeek(t); }
+    double sourcePositionForTests() const { return m_src.position; }
     void setInOutForTests(double in, double out) { m_in = in; m_out = out; }
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }
@@ -810,6 +822,9 @@ private:
         std::string videoCodec, audioCodec;
         bool held = false;     // Restrict Trims to Subclip
         bool sub = false;      // a subclip: `duration` seconds of the file from `in`
+        bool soundOnly = false;  // the sound alone of it (Extract Audio, Breakout to Mono)
+        int side = 0;            // and which side, as qd_clip_set_channels counts them
+        int channels = 0;        // of the file's sound
         double in = 0;
         double assumedFps = 0, fileFps = 0;  // Interpret Footage: the rate it is read at (0: its own), and its own
         bool ignoreAlpha = false, invertAlpha = false;
@@ -856,6 +871,7 @@ private:
         double split[4] = {-1, -1, -1, -1};  // the picture's own in and out, the sound's own in and out (Mark Split); -1: none
         double base = 0;  // where in the file it begins: a subclip's start
         bool held = false;  // and clips made of it stay in it
+        int side = 0;       // one side of its sound (Breakout to Mono)
         qd_project* project = nullptr;
         qd_id seq = 0;
         qd_playback* pb = nullptr;
@@ -1318,6 +1334,7 @@ private:
     std::optional<PictureHold> pictureHold() const;
     void putHeld(const PictureHold& h, const char* key, double x, double y);
     void heldChanged();
+    void moveHeldLayer(const PictureHold& held, double right, double down);
     std::array<double, 2> snapHeld(const std::array<std::array<double, 2>, 4>& corner, std::array<double, 2> by, unsigned mods);
     void pressPicture(const Mouse& m);
     void pullPictureSide(int which, const Mouse& m);
@@ -1586,6 +1603,7 @@ private:
         bool active = false, roll = false, loops = false;
         qd_id out = 0, in = 0;      // the outgoing and incoming clips
         double edit = 0;            // the edit's time
+        double loopAt = 0;          // where the playhead was when the loop began
         int shiftOut = 0, shiftIn = 0, side = 0, dragBase = 0;
         std::vector<std::uint8_t> outPx, inPx;
         int outW = 0, outH = 0, inW = 0, inH = 0;
@@ -1593,6 +1611,8 @@ private:
     };
     TrimState m_trim;
     void loopTrim(bool on);
+    std::pair<double, double> trimLoopRange() const;
+    int rippleClip(qd_id clip, int edge, double delta);
     bool findTrimEdit();
     void toggleTrimMode();
     void trimBy(int frames, int side);
@@ -1618,6 +1638,10 @@ private:
     std::string commandOfKey(const std::string& keyCombo) const;
     bool runShortcut(const std::string& cmd);
     bool shortcutKey(int vk, unsigned mods);
+    // PanelKeys.cpp: what a key does while a panel has the focus
+    bool panelKey(const std::string& key);
+    bool nudgeLayer(int right, int down);
+    bool stepProjectItem(const std::string& way, bool more);
     void openShortcuts();
     bool shortcutsDialogKey(int vk, unsigned mods);
     void paintShortcuts(const Rect& card);
@@ -1733,6 +1757,10 @@ private:
     void doIn(const std::string& panel, const std::function<void()>& what);
     void paintBinPanel(const std::string& panel, const Rect& b);
     static bool isOptionDialog(std::string_view kind);
+    bool canAssignOuts(qd_id strip) const;  // it plays into the mix itself; what plays into a submix is sent on by that
+    void askTrackOuts(qd_id strip);
+    void flipTrack(std::size_t track, const char* what);  // a switch of its header; with Shift, of every track of its kind
+    void paintTrackOuts(const Rect& card);
     void paintOptionDialog(const Rect& card);
     int m_channel = 0, m_channelIs = 0;  // the program's picture: 0 as it is, 1..3 one channel, 4 its brightness
     unsigned long long m_channelOf = 0;
@@ -1871,7 +1899,14 @@ private:
     float m_attrScroll = 0;
     void copyAttributes();    // Edit > Copy: the selected clip's attributes into the clipboard
     int m_cameraNames = 0;  // how its cameras are named: counted, by clip, by track
-    void createMulticam(const std::string& name);  // Sequence > Create Multi-Camera: one video track per selected clip
+    struct Take {  // a selected picture and the sound that is linked to it: one angle
+        qd_id picture = 0, sound = 0;
+        std::size_t track = 0;
+        double start = 0, duration = 0;
+        std::string name;
+    };
+    std::vector<Take> multicamTakes() const;
+    void createMulticam(const std::string& sequenceName, int by, bool everySound);  // by: as in qd_clips_synchronize
     std::string timelineName() const;              // the open sequence's name
     qd_id m_multicamSource = 0;                    // the sequence the multicam dialog was opened from
     double measureTrackLufs(qd_id track, bool& ok);  // one audio track's own mix, other tracks muted for it
@@ -2344,6 +2379,7 @@ private:
     // monitor are made on a thread of their own, and put in place by tick(). What it showed before is taken down the same way.
     struct SourceOpening {
         SourceMonitor made;
+        std::optional<double> at;  // where it is to stand when it is open; asked for while it opened
         std::string error;
         std::atomic<bool> done{false};
         std::thread thread;
@@ -2442,12 +2478,16 @@ private:
     bool isPicked(int item) const;
     std::vector<std::string> pickedFiles() const;
     std::vector<qd_id> m_picked;
+    qd_id m_pickFrom = 0;  // where Shift with the arrows began
     void findNext(const std::string& words, bool timeline);
     std::string m_foundWords;
     qd_id m_foundLast = 0;
     bool m_showItem = false;  // the next paint of the Project panel scrolls to the selected item
     void openSequence(qd_id seq);
     void makeSubclip();
+    void makeSoundItems(bool apart);
+    // What an item says of the clips made of it: that they stay in the part `from`..`to`, and which side is heard.
+    void tellClips(const qd_id* clips, int n, bool held, double from, double to, int side);
     void openSubclipDialog(qd_id item, const std::string& path, const std::string& name, double in, double out, double fps);
     // Work on a thread of its own, with its progress and Cancel. `work` answers "" or what went wrong.
     void runWork(const std::string& title, const std::string& what, std::function<std::string(const std::function<void(double)>&)> work,

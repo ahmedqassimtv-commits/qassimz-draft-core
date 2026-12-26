@@ -144,7 +144,7 @@ struct MatchedFrame {
     std::string path;
     Time sourceTime;
 };
-std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t);
+std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t, const std::vector<ObjectId>& tracks = {});
 // Reverse Match Frame: where the sequence shows this source frame (clip id and timeline time), earliest first.
 std::vector<std::pair<ObjectId, Time>> reverseMatchFrame(const Sequence& seq, const std::string& path, Time sourceTime);
 
@@ -369,6 +369,12 @@ public:
     void setNativeSize(bool on) { m_nativeSize = on; }
     void setRippleMarkers(bool on) { m_rippleMarkers = on; }
     bool rippleMarkers() const { return m_rippleMarkers; }
+    // What a ripple trim does to a clip that lies across the trim on a track that only follows for sync: Keep leaves it
+    // whole (a trim that would pull it out of sync is refused, one that makes room cuts it there); Shift moves it whole
+    // with what comes after; Cut gives it an edit at the trim and trims it there by as much, so both sides stay in sync.
+    enum class RippleOverlap { Keep, Shift, Cut };
+    void setRippleOverlap(RippleOverlap how) { m_rippleOverlap = how; }
+    RippleOverlap rippleOverlap() const { return m_rippleOverlap; }
     // Linked selection (Premiere's toggle, on by default): linked clips move, trim, split and delete together.
     void setLinkedSelection(bool on) { m_linkedSelection = on; }
     bool linkedSelection() const { return m_linkedSelection; }
@@ -501,6 +507,9 @@ public:
     // Its ends and its name. `whole`: it is the whole file again.
     Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
     Result<void> holdSubclip(ObjectId id, bool on);  // Restrict Trims to Subclip
+    // New items with the sound alone of these, one each (Extract Audio), or two for a stereo sound, one side each
+    // (Breakout to Mono). No file is written: they are parts of the same files.
+    Result<std::vector<ObjectId>> soundItems(const std::vector<ObjectId>& items, bool apart);
     // Make Offline, and back: the clips stay with everything done to them and show "Media Offline".
     Result<void> setMediaOffline(const std::vector<std::string>& paths, bool offline);
     // Interpret Footage. Clips keep their place and length and begin on the same frame of the file; subclips keep their
@@ -537,6 +546,7 @@ private:
     UndoStack m_history;
     bool m_linkedSelection = true;
     bool m_rippleMarkers = false;
+    RippleOverlap m_rippleOverlap = RippleOverlap::Keep;
     bool m_nativeSize = false;
     void sizeNew(const Sequence& seq, Clip& clip);
 };

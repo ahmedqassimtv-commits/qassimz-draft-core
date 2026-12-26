@@ -97,6 +97,7 @@ void Editor::sequenceFromItem(const MediaView& m) {
     const bool video = m.hasVideo, audio = m.hasAudio;
     const double in = m.in, length = m.sub || m.still ? m.duration : 0;
     const bool held = m.sub && m.held;
+    const int side = m.side;
     const qd_id before = m_seq;
     createSequence(name, w, h, num, den);
     if (m_seq == before) return;
@@ -108,7 +109,7 @@ void Editor::sequenceFromItem(const MediaView& m) {
     qd_id made[8];
     const int n = qd_clip_add_media_linked(m_project, m_seq, video ? v : 0, audio ? a : 0, path.c_str(), 0, in, length, made, 8);
     if (n < 1) m_host.ask("New Sequence From Clip", std::string(qd_last_error()), 1);
-    else if (held) qd_clips_keep_within(m_project, m_seq, made, n, in, in + length);
+    else tellClips(made, n, held, in, in + length, side);
     edited();
 }
 
