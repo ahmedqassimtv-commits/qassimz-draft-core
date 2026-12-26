@@ -92,6 +92,7 @@ int qd_photo_brushes_write(const char* path, const char* json) {
 }
 struct qd_photo_raw {
     RawSource from;
+    RawFixed fixed;  // with its places mended
 };
 const char* qd_photo_raw_values_json(void) {
     return guarded([&]() -> const char* {
@@ -103,6 +104,9 @@ const char* qd_photo_raw_values_json(void) {
         Json j = Json::object();
         j["whole"] = list(rawValues());
         j["mask"] = list(rawLocalValues());
+        Json looks = Json::array();
+        for (const RawProfile& p : rawLooks()) { Json o = Json::object(); o["group"] = Json(std::string(p.group)); o["name"] = Json(std::string(p.name)); looks.push(std::move(o)); }
+        j["looks"] = std::move(looks);
         return keep(j.dump(0));
     }, "{}");
 }
@@ -111,7 +115,7 @@ qd_photo_raw* qd_photo_raw_open(qd_photo* doc) {
     return guarded([&]() -> qd_photo_raw* {
         auto from = doc->doc.rawSource();
         if (!from) { failed(from.error().message); return nullptr; }
-        return new qd_photo_raw{std::move(*from)};
+        return new qd_photo_raw{std::move(*from), {}};
     }, static_cast<qd_photo_raw*>(nullptr));
 }
 void qd_photo_raw_close(qd_photo_raw* raw) { delete raw; }
@@ -216,7 +220,8 @@ int qd_photo_raw_draw(qd_photo_raw* raw, const char* settings, double x, double 
     if (!raw || !rgba || w < 1 || h < 1 || w > 16384 || h > 16384 || !(scale > 0) || !std::isfinite(x + y + scale)) return failed("not a picture");
     return guarded([&] {
         RawSeen seen;
-        const std::vector<uint8_t> px = develop(rawFromJson(parsed(settings)), raw->from, {x, y, scale, w, h}, counts ? &seen : nullptr, show);
+        const Raw r = rawFromJson(parsed(settings));
+        const std::vector<uint8_t> px = develop(r, raw->fixed.of(r, raw->from), {x, y, scale, w, h}, counts ? &seen : nullptr, show);
         if (px.empty()) return failed("there is nothing to develop");
         std::ranges::copy(px, rgba);
         if (counts) for (size_t c = 0; c < 3; ++c) std::ranges::copy(seen.count[c], counts + c * 256);
@@ -238,8 +243,21 @@ const char* qd_photo_raw_ask(qd_photo_raw* raw, const char* what, const char* se
             return v;
         };
         if (ask == "auto") rawAuto(raw->from, r);
-        else if (ask == "upright") { const std::string how = a.at("how").asString(); rawUpright(raw->from, how == "auto" ? Upright::Auto : how == "level" ? Upright::Level : how == "vertical" ? Upright::Vertical : how == "full" ? Upright::Full : Upright::Off, r); }
-        else if (ask == "neutral") { const auto [temp, tint] = rawNeutral(colour(Raw{})); r.set("temp", temp); r.set("tint", tint); }
+        else if (ask == "upright") { const std::string how = a.at("how").asString(); rawUpright(raw->from, how == "auto" ? Upright::Auto : how == "level" ? Upright::Level : how == "vertical" ? Upright::Vertical : how == "full" ? Upright::Full : how == "guided" ? Upright::Guided : Upright::Off, r); }
+        else if (ask == "under" || ask == "over") {  // points of the result in the picture as it was, and back
+            const RawMap map(r, raw->from.area());
+            Json out = Json::array();
+            const auto& p = a.at("points").asArray();
+            for (size_t i = 0; i + 1 < p.size(); i += 2) { double px = p[i].asNumber(), py = p[i + 1].asNumber(); if (ask == "over") map.over(px, py); else if (map.moves()) (void)map.under(px, py); out.push(Json(px)); out.push(Json(py)); }
+            return keep(out.dump(0));
+        } else if (ask == "place") {  // where a mended place takes from
+            const auto i = static_cast<size_t>(std::max(0.0, a.at("index").asNumber()));
+            if (i >= r.fixes.size()) { failed("there is no such place"); return ""; }
+            Raw before = r;
+            before.fixes.resize(i);
+            const auto by = rawPlace(r.fixes[i], raw->fixed.of(before, raw->from));
+            return keep(Json(Json::Array{Json(by[0]), Json(by[1])}).dump(0));
+        } else if (ask == "neutral") { const auto [temp, tint] = rawNeutral(colour(Raw{})); r.set("temp", temp); r.set("tint", tint); }
         else if (ask == "colour") {
             const auto v = colour(r);
             const float hi = std::max({v[0], v[1], v[2]}), lo = std::min({v[0], v[1], v[2]}), d = hi - lo, l = (hi + lo) / 2;

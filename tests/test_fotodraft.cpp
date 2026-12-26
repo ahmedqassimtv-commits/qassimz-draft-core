@@ -750,13 +750,37 @@ FTEST(fotodraft_camera_raw_develops_and_makes_one_step) {
         FCHECK(s.run(R"([["act","filter.raw"],["pull","raw:exposure.s",40,0],["pull","raw:contrast.s",30,0],["key","Ctrl+Z"],["key","Ctrl+Shift+Z"],["key","Ctrl+Z"],["press","raw:panel:light"],["press","raw:panel:color"],["press","raw:panel:grading"],["pull","raww:shadow",-20,8],["press","raw:grey"],["press","raw:page:crop"],["press","raw:up:auto"],["press","raw:page:masks"],["press","raw:mask.new"],["press","menu:0:5"],["drag",400,300,600,320],["pull","rawm:exposure.s",40,0]])").empty());
         FCHECK(s.run(R"([["press","raw:page:presets"],["press","raw:preset.new"]])").empty() && e.key(13, 0));
         FCHECK(s.run(R"([["press","raw:presets:Grain"],["key","Q"],["key","Q"],["key","Q"],["key","Q"],["key","P"],["key","P"],["press","raw:ok"]])").empty());
-        FCHECK(steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Camera Raw Filter");
+        FCHECK(steps_() == before + 1 && e.info().at("history").asArray().back().asString() == "Raw Develop");
         FCHECK(s.run(R"([["act","filter.last"]])").empty() && steps_() == before + 2);
         // Nothing was changed: there is no step.
         FCHECK(s.run(R"([["act","filter.raw"],["press","raw:ok"]])").empty() && steps_() == before + 2);
     }
     Stage again((folder / "settings.json").string());  // a preset of one's own is there the next time
     FCHECK(again.run(R"([["new",60,40,"#646464"],["act","filter.raw"],["press","raw:page:presets"],["press","raw:presets:User Presets"],["press","raw:own:0"],["press","raw:own:0.x"],["key","Escape"]])").empty());
+}
+FTEST(fotodraft_raw_mends_masks_in_parts_and_has_profiles) {
+    const Folder f("fotodraft-raw-more");
+    Stage s(f.file("settings.json"));
+    if (!s.ok) return;
+    foto::Editor& e = s.e;
+    // A place is painted over, looked for again, made another kind and taken off.
+    FCHECK(s.run(R"([["new",400,300,"#808080"],["act","filter.raw"],["press","raw:page:remove"],["press","raw:fixkind:clone"]])").empty());
+    const draftui::Rect v = e.where("raw:view");
+    const auto drag = [&](double ax, double ay, double bx, double by) { return s.run(("[[\"drag\"," + std::to_string(v.x + v.w * ax) + "," + std::to_string(v.y + v.h * ay) + "," + std::to_string(v.x + v.w * bx) + "," + std::to_string(v.y + v.h * by) + "]]").c_str()).empty(); };
+    FCHECK(!e.offers("raw:fix.delete") && drag(0.4, 0.4, 0.45, 0.42) && e.offers("raw:fix.delete") && e.offers("raw:fix.none"));
+    FCHECK(s.run(R"([["pull","raw:fixs.size",30,0],["press","raw:fix.again"],["press","raw:fixkind:heal"],["press","raw:dust"],["pull","raw:fixs.dust",20,0],["press","raw:dust"]])").empty());
+    FCHECK(e.key(46, 0) && (s.frame(), true) && !e.offers("raw:fix.none"));  // Delete takes it off
+    FCHECK(drag(0.6, 0.6, 0.6, 0.6) && s.run(R"([["press","raw:page:eye"]])").empty() && drag(0.3, 0.3, 0.3, 0.3));
+    // A mask of three parts: each has its own shape, and one is taken off again.
+    FCHECK(s.run(R"([["press","raw:page:masks"],["press","raw:mask.new"],["press","menu:0:6"]])").empty() && drag(0.5, 0.5, 0.7, 0.7));
+    FCHECK(s.run(R"([["press","raw:part.subtract"],["press","menu:0:1"]])").empty() && drag(0.5, 0.6, 0.5, 0.4) && s.run(R"([["press","raw:part.intersect"],["press","menu:0:4"]])").empty());
+    FCHECK(e.offers("raw:part:0") && e.offers("raw:part:2") && s.run(R"([["press","raw:part:1.invert"],["press","raw:part:2.x"]])").empty() && !e.offers("raw:part:2") && e.offers("raw:part:1"));
+    // Profiles, with how much of one; the lines that should stand; a version to go back to.
+    FCHECK(s.run(R"([["press","raw:page:edit"],["press","raw:profiles"],["press","raw:look:Artistic:Ember"],["pull","raw:looks.amount",30,0],["press","raw:look:Artistic:Ember.star"],["press","raw:page:versions"],["press","raw:version.new"]])").empty() && e.key(13, 0));
+    s.frame();
+    FCHECK(s.run(R"([["press","raw:page:presets"],["press","raw:presets:Color"],["press","raw:ready:5"],["pull","raw:presets.amount",-30,0],["press","raw:page:crop"],["press","raw:up:guided"]])").empty());
+    FCHECK(drag(0.2, 0.2, 0.18, 0.8) && drag(0.8, 0.2, 0.83, 0.8) && s.run(R"([["press","raw:fit"],["press","raw:guides.none"],["press","raw:page:versions"],["press","raw:version:0"],["press","raw:ok"]])").empty());
+    FCHECK(e.info().at("history").asArray().back().asString() == "Raw Develop" && s.run(R"([["act","filter.raw"],["press","raw:page:versions"],["press","raw:version:0"],["key","Escape"]])").empty());
 }
 FTEST(fotodraft_plugins_stand_in_the_filter_menu) {
     const std::filesystem::path folder = std::filesystem::temp_directory_path() / "fotodraft-plugin-test";

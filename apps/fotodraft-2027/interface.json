@@ -745,7 +745,7 @@
     "-",
     {"en": "Filter Gallery…", "ar": "معرض الفلاتر…", "later": "Not yet", "laterAr": "لسه"},
     {"en": "Adaptive Wide Angle…", "ar": "زاوية واسعة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+Shift+A"},
-    {"en": "Camera Raw Filter…", "ar": "فلتر Camera Raw…", "ui": "filter.raw", "needs": "pixels", "key": "Ctrl+Shift+A"},
+    {"en": "Raw Develop…", "ar": "تحميض Raw…", "ui": "filter.raw", "needs": "pixels", "key": "Ctrl+Shift+A"},
     {"en": "Lens Correction…", "ar": "تصحيح العدسة…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+R"},
     {"en": "Liquify…", "ar": "تسييل…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Shift+X"},
     {"en": "Vanishing Point…", "ar": "نقطة التلاشي…", "later": "Not yet", "laterAr": "لسه", "key": "Ctrl+Alt+V"},

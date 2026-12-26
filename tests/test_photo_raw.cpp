@@ -1,4 +1,4 @@
-// Camera Raw: what each slider does to pixels that are known, that a small picture of the result is the result made small,
+// The Raw window: what each slider does to pixels that are known, that a small picture of the result is the result made small,
 // and that settings out of a file cannot do harm.
 #include <algorithm>
 #include <array>
@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <set>
 #include <string>
@@ -203,6 +205,113 @@ WTEST(photo_raw_auto_and_upright) {
     rawUpright(RawSource(bars, {0, 0, w, h}), Upright::Off, u);
     WCHECK(u.plain());
 }
+WTEST(photo_raw_places_are_mended_before_anything_else) {
+    constexpr int w = 240, h = 160;
+    // A soft slope with a dark spot on it, and a place that looks otherwise.
+    const auto slope = [](int x, int y) { const int v = 110 + x / 4 + (x * 7 + y * 13) % 5; return std::array{v, v - 10, v - 20}; };
+    const Px clean = painted(slope, w, h), dirty = painted([&](int x, int y) { return std::hypot(x - 120, y - 80) < 7 ? std::array{20, 15, 10} : slope(x, y); }, w, h);
+    const RawSource from(dirty, {0, 0, w, h});
+    const auto of = [&](const char* kind, const char* more = "") {
+        const Raw r = settings((std::string(R"({"fixes":[{"kind":")") + kind + R"(","points":[120,80],"size":22,"feather":0.2)" + more + "}]}").c_str());
+        RawFixed fixed;
+        return develop(r, fixed.of(r, from), {0, 0, 1, w, h});
+    };
+    const auto near_ = [&](const Px& p) { int m = 0; for (int y = 70; y < 90; ++y) for (int x = 110; x < 130; ++x) for (size_t c = 0; c < 3; ++c) { const size_t i = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4 + c; m = std::max(m, std::abs(p[i] - clean[i])); } return m; };
+    for (const char* kind : {"remove", "heal"}) { const Px p = of(kind); std::printf("  %s: %d of 255 from the picture without the spot\n", kind, near_(p)); WCHECK(near_(p) <= 14); bool rest = true; for (int x = 0; x < 100; ++x) rest = rest && p[(80u * w + static_cast<size_t>(x)) * 4] == dirty[(80u * w + static_cast<size_t>(x)) * 4]; WCHECK(rest); }
+    // A clone is what lies where it was told, and half of it at half the strength.
+    const Px copy = of("clone", R"(,"by":[60,0])"), half = of("clone", R"(,"by":[60,0],"opacity":0.5)");
+    const auto at = [&](const Px& p, int x) { return static_cast<int>(p[(80u * w + static_cast<size_t>(x)) * 4]); };
+    WCHECK(at(copy, 120) == at(dirty, 180) && std::abs(at(half, 120) - (at(dirty, 180) + at(dirty, 120)) / 2) <= 1);
+    // An eye that shines red is dark again, and what is not red is left.
+    const Px eye = painted([](int x, int y) { return std::hypot(x - 40, y - 30) < 8 ? std::array{210, 50, 50} : std::array{190, 160, 140}; });
+    const Raw r = settings(R"({"fixes":[{"kind":"eye","points":[40,30],"size":30,"feather":0}]})");
+    RawFixed fixed;
+    const Px seen = develop(r, fixed.of(r, RawSource(eye, {0, 0, W, H})), {0, 0, 1, W, H});
+    WCHECK(px(seen, 40, 30, 0) < 60 && px(seen, 51, 30, 0) == 190);
+    // Told one more, it starts from what it had; told less, from the start; none: the very picture.
+    Raw two = r;
+    two.fixes.push_back(two.fixes[0]);
+    const RawSource again(eye, {0, 0, W, H});
+    (void)fixed.of(two, again);
+    WCHECK(&fixed.of(Raw{}, again) == &again);
+    WCHECK(!r.plain() && rawToJson(rawFromJson(rawToJson(r))).dump(0) == rawToJson(r).dump(0));
+}
+WTEST(photo_raw_a_mask_is_made_of_parts) {
+    const Px grey = flat(100, 100, 100);
+    const auto lit = [&](const char* how, int x, bool invert = false) {
+        const std::string j = std::string(R"({"masks":[{"kind":"radial","invert":)") + (invert ? "true" : "false") + R"(,"from":[30,32],"to":[50,60],"feather":0.05,"values":{"exposure":2},"parts":[{"how":")" + how + R"(","kind":"radial","from":[55,32],"to":[75,60],"feather":0.05}]}]})";
+        return px(made(grey, j.c_str()), x, 32, 1) > 140;
+    };
+    // x 20 is in the first only, 42 in both, 65 in the second only, 90 in none.
+    WCHECK(lit("add", 20) && lit("add", 42) && lit("add", 65) && !lit("add", 90));
+    WCHECK(lit("subtract", 20) && !lit("subtract", 42) && !lit("subtract", 65));
+    WCHECK(!lit("intersect", 20) && lit("intersect", 42) && !lit("intersect", 65));
+    WCHECK(!lit("add", 20, true) && lit("add", 90, true));
+    const Raw r = settings(R"({"masks":[{"kind":"light","values":{"exposure":1},"parts":[{"how":"subtract","kind":"brush","strokes":[{"points":[1,2]}]}]}]})");
+    WCHECK(r.masks[0].parts.size() == 1 && r.masks[0].parts[0].how == "subtract" && rawToJson(rawFromJson(rawToJson(r))).dump(0) == rawToJson(r).dump(0));
+}
+WTEST(photo_raw_looks_and_tables_of_colours) {
+    WCHECK(rawLooks().size() >= 20);
+    const Px busy = painted([](int x, int y) { return std::array{(x * 5 + y * 3) % 256, (x * 2 + y * 7) % 200 + 20, (x * y) % 230}; });
+    for (const RawProfile& p : rawLooks()) {
+        Raw r;
+        r.look = {std::string(p.name), "", 1};
+        const Px one = made(busy, r);
+        WCHECK(apart(one, busy) > 8);
+        r.look.amount = 0;
+        WCHECK(r.plain() && made(busy, r) == busy);
+        if (p.group == "B&W" && p.name != "Silver") { const Px g = [&] { Raw q; q.look = {std::string(p.name), "", 1}; return made(busy, q); }(); WCHECK(std::abs(px(g, 20, 20, 0) - px(g, 20, 20, 2)) <= 2); }
+    }
+    // Twice as strong is twice as far, where there is room for it.
+    Raw r;
+    r.look = {"Clean", "", 1};
+    const Px mid = flat(90, 120, 150), one = made(mid, r);
+    r.look.amount = 2;
+    const Px two = made(mid, r);
+    for (int c = 0; c < 3; ++c) WCHECK(std::abs((px(two, 5, 5, c) - px(mid, 5, 5, c)) - 2 * (px(one, 5, 5, c) - px(mid, 5, 5, c))) <= 2);
+    // A table from a file, and one that is not there.
+    const std::filesystem::path at = std::filesystem::temp_directory_path() / "raw-table-test.cube";
+    { std::ofstream out(at); out << "LUT_3D_SIZE 2\n"; for (int b = 0; b < 2; ++b) for (int g = 0; g < 2; ++g) for (int q = 0; q < 2; ++q) out << b << " " << g << " " << q << "\n"; }  // red for blue
+    const auto name = at.u8string();
+    Raw t;
+    t.tables.push_back({"swap", std::string(name.begin(), name.end()), 1});
+    const Px swapped = made(flat(200, 100, 40), t);
+    WCHECK(std::abs(px(swapped, 3, 3, 0) - 40) <= 1 && std::abs(px(swapped, 3, 3, 1) - 100) <= 1 && std::abs(px(swapped, 3, 3, 2) - 200) <= 1);
+    t.tables[0].file += ".gone";
+    WCHECK(made(busy, t) == busy);
+    std::filesystem::remove(at);
+}
+WTEST(photo_raw_lines_that_are_drawn_stand_up_and_corners_are_filled) {
+    constexpr int w = 400, h = 300;
+    const Rect all{0, 0, w, h};
+    Raw r = settings(R"({"values":{"vertical":30,"horizontal":-20,"rotate":4,"scale":120,"aspect":15,"distortion":25,"offsetX":6,"offsetY":-4}})");
+    const RawMap map(r, all);
+    double worst = 0;
+    for (int y = 20; y < h; y += 40) for (int x = 20; x < w; x += 40) { double a = x, b = y; if (!map.under(a, b)) continue; map.over(a, b); worst = std::max(worst, std::hypot(a - x, b - y)); }
+    WCHECK(worst < 0.05);
+    // Two lines that lean towards each other: afterwards both stand. Two that lie as well: those lie.
+    const RawSource from(painted([](int x, int y) { return std::array{x % 255, y % 255, 90}; }, w, h), all);
+    for (const char* lines : {R"({"guides":[[100,40,70,260],[300,40,330,260]]})", R"({"guides":[[100,40,70,260],[300,40,330,260],[60,60,340,80],[60,240,340,225]]})"}) {
+        Raw g = settings(lines);
+        rawUpright(from, Upright::Guided, g);
+        const RawMap m(g, all);
+        for (const auto& l : g.guides) { double x0 = l[0], y0 = l[1], x1 = l[2], y1 = l[3]; const bool up = std::fabs(x1 - x0) < std::fabs(y1 - y0); m.over(x0, y0); m.over(x1, y1); const double lean = std::fabs(up ? std::atan2(x1 - x0, y1 - y0) : std::atan2(y1 - y0, x1 - x0)) * 180 / 3.14159265; WCHECK(std::min(lean, 180 - lean) < 0.6); }
+        WCHECK(g.number("vertical") != 0);
+    }
+    r = settings(R"({"values":{"vertical":45,"rotate":5}})");
+    const auto clear = [&](const Raw& q) { const Px p = develop(q, from, {0, 0, 1, w, h}); int n = 0; for (size_t i = 3; i < p.size(); i += 4) n += p[i] < 250; return n; };
+    WCHECK(clear(r) > 1000);
+    r.fit = true;
+    WCHECK(clear(r) == 0);
+}
+WTEST(photo_raw_shows_what_is_sharpened_and_where_dust_is) {
+    const Px edge = painted([](int x, int y) { const bool spot = std::hypot(x - 20, y - 20) < 1.6; const int v = spot ? 100 : x < 60 ? 130 : 200; return std::array{v, v, v}; });
+    const Raw r = settings(R"({"values":{"sharpen":40,"sharpenMask":60}})");
+    const RawSource from(edge, {0, 0, W, H});
+    const Px sharp = develop(r, from, {0, 0, 1, W, H}, nullptr, kRawEdges), dust = develop(Raw{}, from, {0, 0, 1, W, H}, nullptr, kRawDust - 50);
+    WCHECK(px(sharp, 60, 45, 0) > 200 && px(sharp, 85, 45, 0) < 10);
+    WCHECK(px(dust, 20, 20, 0) > 200 && px(dust, 40, 40, 0) < 10);
+}
 WTEST(photo_raw_on_a_layer_and_through_the_library) {
     qd_photo* d = qd_photo_new(64, 48, "#646464");
     WCHECK(d != nullptr);
@@ -230,7 +339,7 @@ WTEST(photo_raw_on_a_layer_and_through_the_library) {
         WCHECK(qd_photo_draw(d, &v, seen.data()));
         WCHECK(std::abs(seen[(20 * 64 + 20) * 4 + 1] - out[(20 * 64 + 20) * 4 + 1]) <= 1);
         auto now = Json::parse(qd_photo_json(d));
-        WCHECK(now.ok() && now->at("history").asArray().back().asString() == "Camera Raw Filter");
+        WCHECK(now.ok() && now->at("history").asArray().back().asString() == "Raw Develop");
         WCHECK(!qd_photo_do(d, "filter.raw", R"({"raw":{}})"));  // nothing asked for is no step
     }
     qd_photo_free(d);

@@ -563,7 +563,7 @@ private:
     void warpForm();
     bool typeAct(const std::string& ui, const qd::Json& args);
     bool typeChecked(const Row& k) const;
-    // ---- the Camera Raw window (Raw.cpp)
+    // ---- the Raw window (Raw.cpp, RawMore.cpp)
     struct RawGone { void operator()(qd_photo_raw* p) const; };
     struct RawShot { std::string key, marked; Pixels px; std::vector<std::uint8_t> flags; int stamp = 0; };  // a picture that was made, and what for
     struct RawWork {
@@ -590,8 +590,35 @@ private:
         float pressX = 0, pressY = 0;
         double pullFrom = 0, pullX = 0, pullY = 0;
         qd::Json start;
+        int part = -1, fix = -1, tries = 0;      // the part of the mask, the mended place that is chosen
+        std::string fixKind = "remove";
+        double fixSize = 40, fixFeather = 0.3, fixOpacity = 1, eyeSize = 40, dustFaint = 50, presetAmount = 1;
+        std::vector<double> line;                // a place while it is painted
+        bool dust = false;
+        int only = 0;                            // while Alt is held on a slider: 1 what is pure white, 2 pure black, 3 what is sharpened
+        qd::Json presetFrom, presetTo;           // the settings before the last preset, and with it
+        std::map<std::string, RawShot> tiles;    // the picture in every profile
+        std::vector<std::string> shut;
     };
     void openRaw();
+    std::vector<double> rawWhere(const char* way, const std::vector<double>& points) const;
+    qd::Json* rawFix();
+    bool rawFixDown(const Mouse& m);
+    void rawFixDrag(const Mouse& m);
+    void rawFixUp();
+    void rawFindPlace(qd::Json& now);
+    void rawFixDraw();
+    float rawFixes(float x, float y, float w);
+    void rawFixGone();
+    float rawProfiles(float x, float y, float w);
+    float rawTables(float x, float y, float w);
+    void rawStrength(double amount, bool live);
+    void rawPresetsOut();
+    void rawPresetsIn();
+    float rawVersions(float x, float y, float w);
+    void rawGuided();
+    void rawGuideDraw();
+    qd::Json* rawShape();  // of the mask that is chosen, or of its part
     void closeRaw(bool keep);
     void recallRaw();
     void keepRaw();
@@ -855,7 +882,8 @@ private:
     PluginWork m_plugin;
     qd::Json m_plugins = qd::Json::array();
     std::future<std::string> m_pluginSearch;
-    qd::Json m_rawTable, m_rawKept, m_rawLast, m_rawCopied;
+    qd::Json m_rawTable, m_rawKept, m_rawLast, m_rawCopied, m_rawLiked = qd::Json::array();
+    std::map<std::uint64_t, qd::Json> m_rawVersions;  // by document
     std::map<int, Pixels> m_rawWheels;
     std::optional<Field> m_field;
     std::optional<opening::Opening> m_about;  // open while it holds one

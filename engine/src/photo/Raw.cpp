@@ -243,10 +243,19 @@ std::span<const RawValue> rawLocalValues() { return locals(); }
 double Raw::number(std::string_view id) const { return read(numbers, table(), id); }
 void Raw::set(std::string_view id, double v) { keep(numbers, table(), id, v); }
 bool Raw::plain() const {
-    return numbers.empty() && !grey && spots.empty() && std::ranges::all_of(curves, [](const Curve& c) { return c.size() < 2 || std::ranges::all_of(c, [](const auto& p) { return p.first == p.second; }); }) &&
+    return numbers.empty() && !grey && spots.empty() && fixes.empty() && (look.name.empty() || look.amount <= 0) && std::ranges::all_of(tables, [](const RawLook& k) { return k.amount <= 0; }) && std::ranges::all_of(curves, [](const Curve& c) { return c.size() < 2 || std::ranges::all_of(c, [](const auto& p) { return p.first == p.second; }); }) &&
            std::ranges::all_of(masks, [](const RawMask& m) { return !m.on || m.values.empty() || m.amount <= 0; });
 }
 
+namespace {
+Json fixToJson(const RawFix& f) {
+    Json o = Json::object(), p = Json::array();
+    for (const RawPoint& q : f.points) { p.push(Json(q.x)); p.push(Json(q.y)); }
+    o["kind"] = Json(f.kind); o["points"] = std::move(p); o["size"] = Json(f.size); o["feather"] = Json(f.feather); o["opacity"] = Json(f.opacity);
+    if (!f.found) o["by"] = Json(Json::Array{Json(f.byX), Json(f.byY)});
+    return o;
+}
+}  // namespace
 Json rawToJson(const Raw& raw) {
     Json j = Json::object();
     const auto numbers = [](const RawNumbers& n) { Json o = Json::object(); for (const auto& [k, v] : n) o[k] = Json(v); return o; };
@@ -263,7 +272,7 @@ Json rawToJson(const Raw& raw) {
     }
     if (!raw.masks.empty()) {
         Json l = Json::array();
-        for (const RawMask& m : raw.masks) {
+        const auto put = [&](const auto& self, const RawMask& m, bool part) -> Json {
             Json o = Json::object();
             o["name"] = Json(m.name); o["kind"] = Json(m.kind); o["on"] = Json(m.on); o["invert"] = Json(m.invert); o["amount"] = Json(m.amount);
             o["from"] = Json(Json::Array{Json(m.from.x), Json(m.from.y)}); o["to"] = Json(Json::Array{Json(m.to.x), Json(m.to.y)});
@@ -274,11 +283,23 @@ Json rawToJson(const Raw& raw) {
                 for (const RawStroke& s : m.strokes) { Json k = Json::object(), p = Json::array(); for (const RawPoint& q : s.points) { p.push(Json(q.x)); p.push(Json(q.y)); } k["points"] = std::move(p); k["size"] = Json(s.size); k["feather"] = Json(s.feather); k["flow"] = Json(s.flow); k["erase"] = Json(s.erase); all.push(std::move(k)); }
                 o["strokes"] = std::move(all);
             }
-            o["values"] = numbers(m.values);
-            l.push(std::move(o));
-        }
+            if (part) o["how"] = Json(m.how); else o["values"] = numbers(m.values);
+            if (!m.parts.empty()) { Json all = Json::array(); for (const RawMask& q : m.parts) all.push(self(self, q, true)); o["parts"] = std::move(all); }
+            return o;
+        };
+        for (const RawMask& m : raw.masks) l.push(put(put, m, false));
         j["masks"] = std::move(l);
     }
+    if (!raw.fixes.empty()) {
+        Json l = Json::array();
+        for (const RawFix& f : raw.fixes) l.push(fixToJson(f));
+        j["fixes"] = std::move(l);
+    }
+    const auto table = [](const RawLook& k) { Json o = Json::object(); o["name"] = Json(k.name); if (!k.file.empty()) o["file"] = Json(k.file); o["amount"] = Json(k.amount); return o; };
+    if (!raw.look.name.empty()) j["look"] = table(raw.look);
+    if (!raw.tables.empty()) { Json l = Json::array(); for (const RawLook& k : raw.tables) l.push(table(k)); j["tables"] = std::move(l); }
+    if (!raw.guides.empty()) { Json l = Json::array(); for (const auto& g : raw.guides) l.push(Json(Json::Array{Json(g[0]), Json(g[1]), Json(g[2]), Json(g[3])})); j["guides"] = std::move(l); }
+    if (raw.fit) j["fit"] = Json(true);
     return j;
 }
 Raw rawFromJson(const Json& j) {
@@ -305,8 +326,7 @@ Raw rawFromJson(const Json& j) {
         q.hsl = three(s.at("hsl")); q.hue = num(s, "hue", 0, -1, 1); q.saturation = num(s, "saturation", 0, -1, 1); q.luminance = num(s, "luminance", 0, -1, 1); q.variance = num(s, "variance", 0, -1, 1); q.range = num(s, "range", 0.5, 0, 1);
         raw.spots.push_back(q);
     }
-    for (const Json& o : j.at("masks").asArray()) {
-        if (raw.masks.size() >= 32) break;
+    const auto mask = [&](const auto& self, const Json& o, bool part) -> RawMask {
         RawMask m;
         m.name = o.at("name").asString().substr(0, 200);
         if (const std::string k = o.at("kind").asString(); among(k, {"linear", "radial", "brush", "light", "colour"})) m.kind = k;
@@ -321,9 +341,27 @@ Raw rawFromJson(const Json& j) {
             s.size = num(k, "size", 100, 1, 10000); s.feather = num(k, "feather", 0.5, 0, 1); s.flow = num(k, "flow", 1, 0, 1); s.erase = k.at("erase").asBool();
             m.strokes.push_back(std::move(s));
         }
+        if (part) { if (const std::string h = o.at("how").asString(); among(h, {"add", "subtract", "intersect"})) m.how = h; return m; }
         for (const auto& [k, v] : o.at("values").asObject()) if (v.isNumber()) keep(m.values, locals(), k, v.asNumber());
-        raw.masks.push_back(std::move(m));
+        for (const Json& q : o.at("parts").asArray()) if (m.parts.size() < 16) m.parts.push_back(self(self, q, true));
+        return m;
+    };
+    for (const Json& o : j.at("masks").asArray()) if (raw.masks.size() < 32) raw.masks.push_back(mask(mask, o, false));
+    for (const Json& o : j.at("fixes").asArray()) {
+        if (raw.fixes.size() >= 500) break;
+        RawFix f;
+        if (const std::string k = o.at("kind").asString(); among(k, {"remove", "heal", "clone", "eye"})) f.kind = k;
+        const auto& p = o.at("points").asArray();
+        for (size_t i = 0; i + 1 < p.size() && i < 20000; i += 2) f.points.push_back({static_cast<float>(std::clamp(p[i].asNumber(), -1e6, 1e6)), static_cast<float>(std::clamp(p[i + 1].asNumber(), -1e6, 1e6))});
+        f.size = num(o, "size", 40, 1, 4000); f.feather = num(o, "feather", 0.3, 0, 1); f.opacity = num(o, "opacity", 1, 0, 1);
+        if (const auto& by = o.at("by").asArray(); by.size() == 2) { f.found = false; f.byX = static_cast<int>(std::clamp(by[0].asNumber(), -1e6, 1e6)); f.byY = static_cast<int>(std::clamp(by[1].asNumber(), -1e6, 1e6)); }
+        if (!f.points.empty()) raw.fixes.push_back(std::move(f));
     }
+    const auto table = [&](const Json& o) { return RawLook{o.at("name").asString().substr(0, 200), o.at("file").asString().substr(0, 4096), num(o, "amount", 1, 0, 2)}; };
+    if (j.at("look").isObject()) raw.look = table(j.at("look"));
+    for (const Json& o : j.at("tables").asArray()) if (raw.tables.size() < 3) raw.tables.push_back(table(o));
+    for (const Json& o : j.at("guides").asArray()) if (const auto& a = o.asArray(); a.size() == 4 && raw.guides.size() < 4) { std::array<float, 4> g{}; for (size_t i = 0; i < 4; ++i) g[i] = static_cast<float>(std::clamp(a[i].asNumber(), -1e6, 1e6)); raw.guides.push_back(g); }
+    raw.fit = j.at("fit").asBool();
     return raw;
 }
 
@@ -428,23 +466,12 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
     std::vector<uint8_t> out(count * 4);
 
     // ---- where every pixel comes from
-    const double vert = n("vertical") / 100 * 0.55, hori = n("horizontal") / 100 * 0.55, turn = -n("rotate") * std::numbers::pi / 180, size = 100 / std::max(1.0f, n("scale")), wide = std::exp2(-n("aspect") / 100 * 0.5), bulge = n("distortion") / 100 * 0.3;
-    const bool moves = vert != 0 || hori != 0 || turn != 0 || size != 1 || wide != 1 || bulge != 0 || n("offsetX") != 0 || n("offsetY") != 0;
-    const double cs = std::cos(turn), sn = std::sin(turn), offX = n("offsetX") / 100 * whole.w / half, offY = -n("offsetY") / 100 * whole.h / half;
+    const RawMap map(raw, whole);
     Plane r(count), g(count), b(count), alpha(count);
     rows(h, [&](int y) {
         for (int x = 0; x < w; ++x) {
             double sx = f.x + (x + 0.5) * step, sy = f.y + (y + 0.5) * step;
-            if (moves) {
-                double u = ((sx - midX) / half - offX) * size * wide, v = ((sy - midY) / half - offY) * size / wide;
-                const double tu = u * cs - v * sn, tv = u * sn + v * cs, z = 1 + vert * tv + hori * tu;
-                if (z < 0.05) continue;
-                u = tu / z;
-                v = tv / z;
-                const double k = 1 + bulge * (u * u + v * v);
-                sx = midX + u * k * half;
-                sy = midY + v * k * half;
-            }
+            if (map.moves() && !map.under(sx, sy)) continue;
             const auto p = from.at(sx, sy, step);
             const size_t i = static_cast<size_t>(y) * w + x;
             alpha[i] = p[3];
@@ -458,10 +485,8 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
     Plane lum(count);
     rows(h, [&](int y) { for (size_t i = static_cast<size_t>(y) * w, e = i + static_cast<size_t>(w); i < e; ++i) lum[i] = luma(r[i], g[i], b[i]); });
     std::vector<Plane> held(masks.size());
-    for (size_t k = 0; k < masks.size(); ++k) {
-        const RawMask& m = *masks[k];
-        Plane& to = held[k];
-        to.assign(count, 0);
+    const auto reaches = [&](const RawMask& m) {
+        Plane to(count, 0);
         if (m.kind == "brush") {
             for (const RawStroke& s : m.strokes) {
                 const float rad = std::max(0.5f, s.size / 2 * scale), hard = rad * (1 - s.feather * 0.95f);
@@ -509,8 +534,18 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
                 }
             });
         }
-        if (m.invert) for (float& v : to) v = 1 - v;
-        if (&m - raw.masks.data() == show - 1) {}  // drawn at the end
+        return to;
+    };
+    for (size_t k = 0; k < masks.size(); ++k) {
+        Plane to = reaches(*masks[k]);
+        for (const RawMask& q : masks[k]->parts) {
+            if (!q.on) continue;
+            Plane part = reaches(q);
+            const int how = q.how == "subtract" ? 1 : q.how == "intersect" ? 2 : 0;
+            for (size_t i = 0; i < count; ++i) { const float v = q.invert ? 1 - part[i] : part[i]; to[i] = how == 1 ? to[i] * (1 - v) : how == 2 ? to[i] * v : to[i] + v - to[i] * v; }
+        }
+        if (masks[k]->invert) for (float& v : to) v = 1 - v;
+        held[k] = std::move(to);
     }
     // What the picture as a whole and each mask ask for, as shares of one.
     Local all;
@@ -645,6 +680,15 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
     const float lens = c("lens"), lensMid = c("lensMiddle");
     const float vig = c("vignette"), vigMid = c("vignetteMiddle"), vigRound = c("vignetteRound"), vigSoft = std::max(0.02f, c("vignetteFeather")), vigLights = c("vignetteLights");
     const float grain = c("grain"), grainSize = 0.8f + c("grainSize") * 3.2f, grainRough = c("grainRough");
+    const std::shared_ptr<const Cube> profile = raw.look.amount > 0 && !raw.look.name.empty() ? rawTable(raw.look) : nullptr;
+    std::vector<std::pair<std::shared_ptr<const Cube>, float>> tables;
+    for (const RawLook& k : raw.tables) if (k.amount > 0) if (auto t = rawTable(k)) tables.emplace_back(std::move(t), k.amount);
+    const auto laid = [](const Cube& t, float amount, float& R, float& G, float& B) {
+        float x = std::clamp(R, 0.0f, 1.0f), y = std::clamp(G, 0.0f, 1.0f), z = std::clamp(B, 0.0f, 1.0f);
+        const float a = x, e = y, u = z;
+        t.apply(x, y, z);
+        R = std::clamp(a + (x - a) * amount, 0.0f, 1.0f); G = std::clamp(e + (y - e) * amount, 0.0f, 1.0f); B = std::clamp(u + (z - u) * amount, 0.0f, 1.0f);
+    };
     const bool plainLook = !uses(&Local::exposure) && !uses(&Local::temp) && !uses(&Local::tint) && lens == 0;
 
     const auto pixel = [&](int x, int y, size_t i, float& R, float& G, float& B) {
@@ -778,11 +822,15 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
                 R += wheels[t].tint[0] * a + l; G += wheels[t].tint[1] * a + l; B += wheels[t].tint[2] * a + l;
             }
         }
+        if (profile) laid(*profile, raw.look.amount, R, G, B);
+        for (const auto& [t, amount] : tables) laid(*t, amount, R, G, B);
     };
     rows(h, [&](int y) { for (int x = 0; x < w; ++x) { const size_t i = static_cast<size_t>(y) * w + x; if (alpha[i] > 0) pixel(x, y, i, r[i], g[i], b[i]); } });
 
     // ---- sharper
-    const bool sharpens = n("sharpen") > 0 || std::ranges::any_of(each, [](const Local& l) { return l.sharpen != 0; });
+    Plane whiter;  // what is shown instead of the picture
+    if (show == kRawEdges) whiter.assign(count, 1);
+    const bool sharpens = n("sharpen") > 0 || show == kRawEdges || std::ranges::any_of(each, [](const Local& l) { return l.sharpen != 0; });
     if (sharpens) {
         rows(h, [&](int y) { for (size_t i = static_cast<size_t>(y) * w, e = i + static_cast<size_t>(w); i < e; ++i) lum[i] = luma(r[i], g[i], b[i]); });
         const Plane s = soft(lum, w, h, std::max(0.35f, n("sharpenRadius") * px));
@@ -794,14 +842,16 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
                 const size_t i = static_cast<size_t>(y) * w + x;
                 float k = much;
                 for (size_t q = 0; q < masks.size(); ++q) k += each[q].sharpen * held[q][i] * 1.7f;
-                if (k == 0) continue;
+                if (k == 0 && whiter.empty()) continue;
                 float d = lum[i] - s[i];
                 // Little detail: the halo is held down; much: all of it goes in, noise too.
                 const float most = 0.05f + detail * 0.25f;
                 d = most * std::tanh(d / most);
                 if (mask > 0) {
                     const size_t up = static_cast<size_t>(std::max(0, y - 1)) * w + x, dn = static_cast<size_t>(std::min(h - 1, y + 1)) * w + x, lf = i - (x > 0), rt = i + (x + 1 < w);
-                    k *= smooth(mask * 0.03f, mask * 0.14f + 0.005f, std::hypot(edge[rt] - edge[lf], edge[dn] - edge[up]));
+                    const float here = smooth(mask * 0.03f, mask * 0.14f + 0.005f, std::hypot(edge[rt] - edge[lf], edge[dn] - edge[up]));
+                    k *= here;
+                    if (!whiter.empty()) whiter[i] = here;
                 }
                 d *= k;
                 r[i] += d; g[i] += d; b[i] += d;
@@ -870,6 +920,14 @@ std::vector<uint8_t> develop(const Raw& raw, const RawSource& from, const RawFra
             }
         });
     }
+    if (show <= kRawDust && show >= kRawDust - 100) {  // what is small and unlike what is round it
+        rows(h, [&](int y) { for (size_t i = static_cast<size_t>(y) * w, e = i + static_cast<size_t>(w); i < e; ++i) lum[i] = luma(r[i], g[i], b[i]); });
+        const Plane close = soft(lum, w, h, std::max(0.5f, 1.2f * px)), round = soft(lum, w, h, std::max(1.5f, 7 * px));
+        const float limit = 0.09f * std::pow(1 - static_cast<float>(kRawDust - show) / 101, 2.0f) + 0.003f;
+        whiter.resize(count);
+        for (size_t i = 0; i < count; ++i) whiter[i] = smooth(limit * 0.6f, limit * 1.6f, std::fabs(close[i] - round[i]));
+    }
+    if (!whiter.empty()) for (size_t i = 0; i < count; ++i) r[i] = g[i] = b[i] = whiter[i];
     // ---- and out
     const Plane* shown = nullptr;
     for (size_t k = 0; k < masks.size(); ++k) if (masks[k] - raw.masks.data() == show - 1) shown = &held[k];
@@ -923,11 +981,57 @@ std::pair<double, double> rawNeutral(std::array<float, 3> rgb) {
     return {std::round(temp * 100), std::round(tint * 100)};
 }
 
+namespace {
+// The lean and the turn that make the lines that were drawn stand or lie, whichever each is nearer to: by small steps
+// towards less of what is left of it. With two lines the picture is no more than leaned; more of them turn it as well.
+void byGuides(const Rect& area, Raw& raw) {
+    if (raw.guides.size() < 2 || area.empty()) return;
+    constexpr std::array<const char*, 3> knobs{"vertical", "horizontal", "rotate"};
+    const std::array<double, 3> unit{100, 100, 10};
+    std::array<double, 3> v{};
+    int standing = 0;
+    for (const auto& g : raw.guides) standing += std::fabs(g[2] - g[0]) < std::fabs(g[3] - g[1]);
+    const bool stands = standing >= 2, lies = static_cast<int>(raw.guides.size()) - standing >= 2;
+    const auto left = [&](const std::array<double, 3>& at) {
+        Raw one;
+        one.numbers = raw.numbers;
+        for (size_t i = 0; i < 3; ++i) one.numbers[knobs[i]] = std::clamp(at[i], -1.0, 1.0) * unit[i];
+        const RawMap map(one, area);
+        std::vector<double> e;
+        for (const auto& g : raw.guides) {
+            double x0 = g[0], y0 = g[1], x1 = g[2], y1 = g[3];
+            const bool up = std::fabs(x1 - x0) < std::fabs(y1 - y0);
+            map.over(x0, y0);
+            map.over(x1, y1);
+            const double len = std::max(1e-6, std::hypot(x1 - x0, y1 - y0));
+            e.push_back((up ? x1 - x0 : y1 - y0) / len);
+        }
+        e.push_back(at[0] * (stands ? 0.002 : 5)); e.push_back(at[1] * (lies ? 0.002 : 5)); e.push_back(at[2] * 0.002);
+        return e;
+    };
+    for (int turn = 0; turn < 24; ++turn) {  // Gauss and Newton
+        const std::vector<double> e = left(v);
+        std::array<std::vector<double>, 3> slope;
+        for (size_t k = 0; k < 3; ++k) { auto w = v; w[k] += 1e-3; slope[k] = left(w); for (size_t i = 0; i < e.size(); ++i) slope[k][i] = (slope[k][i] - e[i]) / 1e-3; }
+        std::array<std::array<double, 4>, 3> m{};
+        for (size_t a = 0; a < 3; ++a) { for (size_t b = 0; b < 3; ++b) for (size_t i = 0; i < e.size(); ++i) m[a][b] += slope[a][i] * slope[b][i]; m[a][a] += 1e-9; for (size_t i = 0; i < e.size(); ++i) m[a][3] -= slope[a][i] * e[i]; }
+        for (size_t a = 0; a < 3; ++a) for (size_t b = 0; b < 3; ++b) if (b != a) { const double q = m[b][a] / m[a][a]; for (size_t c = a; c < 4; ++c) m[b][c] -= q * m[a][c]; }
+        double most = 0;
+        for (size_t a = 0; a < 3; ++a) { const double d = std::clamp(m[a][3] / m[a][a], -0.4, 0.4); v[a] = std::clamp(v[a] + d, -1.0, 1.0); most = std::max(most, std::fabs(d)); }
+        if (most < 1e-5) break;
+    }
+    raw.set("vertical", std::round(v[0] * 1000) / 10);
+    raw.set("horizontal", std::round(v[1] * 1000) / 10);
+    raw.set("rotate", std::round(v[2] * 1000) / 100);
+}
+}  // namespace
+
 // Every strong edge says how far it is from standing up or lying down, and where: from how that changes across the picture
 // comes how far the camera was turned, and how far it looked up or to a side.
 void rawUpright(const RawSource& from, Upright how, Raw& raw) {
     for (const char* k : {"vertical", "horizontal", "rotate"}) raw.set(k, 0);
     if (how == Upright::Off || from.empty()) return;
+    if (how == Upright::Guided) { byGuides(from.area(), raw); return; }
     const Rect a = from.area();
     const double scale = std::min(1.0, 700.0 / std::max(a.w, a.h));
     const RawFrame f{static_cast<double>(a.x), static_cast<double>(a.y), scale, std::max(8, static_cast<int>(a.w * scale)), std::max(8, static_cast<int>(a.h * scale))};
@@ -972,6 +1076,54 @@ void rawUpright(const RawSource& from, Upright how, Raw& raw) {
     const double part = how == Upright::Auto ? 0.8 : 1.0;
     if (stand) raw.set("vertical", std::round(std::clamp(up.second / 0.55 * 100 * part, -100.0, 100.0)));
     if (lie) raw.set("horizontal", std::round(std::clamp(-flat.second / 0.55 * 100, -100.0, 100.0)));
+}
+
+// ---------------------------------------------------------------- where a point goes
+RawMap::RawMap(const Raw& raw, const Rect& a) : m_area(a) {
+    const auto n = [&](std::string_view id) { return raw.number(id); };
+    m_half = std::max(1, std::max(a.w, a.h)) / 2.0;
+    m_midX = a.x + a.w / 2.0;
+    m_midY = a.y + a.h / 2.0;
+    const double turn = -n("rotate") * std::numbers::pi / 180;
+    m_vert = n("vertical") / 100 * 0.55; m_hori = n("horizontal") / 100 * 0.55; m_cos = std::cos(turn); m_sin = std::sin(turn);
+    m_size = 100 / std::max(1.0, n("scale")); m_wide = std::exp2(-n("aspect") / 100 * 0.5); m_bulge = n("distortion") / 100 * 0.3;
+    m_offX = n("offsetX") / 100 * a.w / m_half; m_offY = -n("offsetY") / 100 * a.h / m_half;
+    m_moves = m_vert != 0 || m_hori != 0 || turn != 0 || m_size != 1 || m_wide != 1 || m_bulge != 0 || m_offX != 0 || m_offY != 0;
+    if (!raw.fit || !m_moves) return;
+    // As much larger as it takes for the whole edge to come from inside the picture.
+    const auto whole = [&] {
+        for (int i = 0; i < 160; ++i) {
+            const double t = (i % 40) / 40.0, w = a.w - 1.0, h = a.h - 1.0;
+            double x = a.x + 0.5 + (i < 40 ? t * w : i < 80 ? w : i < 120 ? w - t * w : 0), y = a.y + 0.5 + (i < 40 ? 0 : i < 80 ? t * h : i < 120 ? h : h - t * h);
+            if (!under(x, y) || x < a.x || y < a.y || x > a.x + a.w || y > a.y + a.h) return false;
+        }
+        return true;
+    };
+    if (whole()) return;
+    const double was = m_size;
+    double lo = 0.1, hi = 1;
+    for (int i = 0; i < 20; ++i) { const double k = (lo + hi) / 2; m_size = was * k; (whole() ? lo : hi) = k; }
+    m_size = was * lo;
+}
+bool RawMap::under(double& x, double& y) const noexcept {
+    const double u = ((x - m_midX) / m_half - m_offX) * m_size * m_wide, v = ((y - m_midY) / m_half - m_offY) * m_size / m_wide;
+    const double tu = u * m_cos - v * m_sin, tv = u * m_sin + v * m_cos, z = 1 + m_vert * tv + m_hori * tu;
+    if (z < 0.05) return false;
+    const double p = tu / z, q = tv / z, k = 1 + m_bulge * (p * p + q * q);
+    x = m_midX + p * k * m_half;
+    y = m_midY + q * k * m_half;
+    return true;
+}
+void RawMap::over(double& x, double& y) const noexcept {
+    if (!m_moves) return;
+    const double p0 = (x - m_midX) / m_half, q0 = (y - m_midY) / m_half;
+    double p = p0, q = q0;
+    if (m_bulge != 0) for (int i = 0; i < 12; ++i) { const double k = 1 + m_bulge * (p * p + q * q); p = p0 / k; q = q0 / k; }
+    // tu = p z and tv = q z, where z is made of both.
+    const double z = 1 / std::max(0.05, 1 - m_vert * q - m_hori * p), tu = p * z, tv = q * z;
+    const double u = tu * m_cos + tv * m_sin, v = -tu * m_sin + tv * m_cos;
+    x = m_midX + (u / (m_size * m_wide) + m_offX) * m_half;
+    y = m_midY + (v * m_wide / m_size + m_offY) * m_half;
 }
 
 } // namespace qd::photo

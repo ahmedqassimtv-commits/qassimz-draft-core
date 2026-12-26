@@ -19,7 +19,7 @@
   ["image.rotate", {}],
   ["layer.duplicate", {}],
   ["filter.sharpen", {"radius": 1.5, "amount": 1.2}],
-  ["filter.raw", {"raw": {"values": {"exposure": 0.4, "contrast": 18, "highlights": -40, "shadows": 30, "temp": 10, "vibrance": 20, "clarity": 25, "dehaze": 12, "vignette": -20, "grain": 15, "rotate": 1.5, "sharpen": 40, "noise": 15, "glow": 10, "shadow.hue": 210, "shadow.saturation": 20}, "curves": {"all": [[0, 6], [128, 134], [255, 250]]}, "masks": [{"kind": "radial", "from": [60, 50], "to": [90, 80], "values": {"exposure": 0.5}}]}}],
+  ["filter.raw", {"raw": {"values": {"exposure": 0.4, "contrast": 18, "highlights": -40, "shadows": 30, "temp": 10, "vibrance": 20, "clarity": 25, "dehaze": 12, "vignette": -20, "grain": 15, "rotate": 1.5, "sharpen": 40, "noise": 15, "glow": 10, "shadow.hue": 210, "shadow.saturation": 20}, "curves": {"all": [[0, 6], [128, 134], [255, 250]]}, "masks": [{"kind": "radial", "from": [60, 50], "to": [90, 80], "values": {"exposure": 0.5}, "parts": [{"how": "subtract", "kind": "linear", "from": [60, 60], "to": [60, 40]}]}], "look": {"name": "Ember", "amount": 0.7}, "fixes": [{"kind": "remove", "points": [70, 50, 78, 52], "size": 12, "feather": 0.3, "opacity": 1}, {"kind": "clone", "points": [40, 40], "size": 10, "feather": 0.3, "opacity": 0.8, "by": [20, 6]}]}}],
   ["select.similar", {"x": 20, "y": 20, "tolerance": 40, "allLayers": true}],
   ["select.modify", {"how": "expand", "amount": 4}],
   ["edit.fill", {"colour": "#88CCFF"}],

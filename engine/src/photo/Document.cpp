@@ -1358,7 +1358,8 @@ Result<void> Document::applyRaw(const Raw& raw) {
     Rect r = from->area();
     if (m_now.selection) r = intersect(r, selectionBox());
     if (r.empty()) return error("the selection holds nothing of this layer");
-    putFiltered(*t, r, develop(raw, *from, {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}));
+    RawFixed fixed;
+    putFiltered(*t, r, develop(raw, fixed.of(raw, *from), {static_cast<double>(r.x), static_cast<double>(r.y), 1, r.w, r.h}));
     return {};
 }
 Result<Document::Whole> Document::wholeLayer() {

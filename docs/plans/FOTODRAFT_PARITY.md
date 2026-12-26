@@ -386,7 +386,7 @@
 | Convert for Smart Filters | `Convert for Smart Filters` | ناقص | - | 7 |
 | Neural Filters | - | مش عندنا | خدمة وموديلات Adobe. المقابل اللي ينفع على الجهاز في المرحلة 10 | 10 |
 | Filter Gallery | `Filter Gallery…` | ناقص | - | 6 |
-| Camera Raw Filter | `Camera Raw Filter…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. الناقص: Lens Blur، وماسك Subject وSky، وRemove وRed Eye جواها، وHDR، وLUT | 6 |
+| Camera Raw Filter | `Raw Develop…` | جزئي | نافذته كلها: Light وColor وEffects وCurve وColor Mixer وPoint Color وColor Grading وDetail وOptics وCalibration وCrop & Geometry بالـ Upright وMasking وPresets وقبل/بعد. وRemove وHeal وClone وRed Eye، والماسك من كذا جزء (Add وSubtract وIntersect)، والـ Profiles بقوتها (24 شكل بتوعنا)، وثلاث LUTs، وSnapshots، وقوة الـ Preset واستيراده وتصديره، والـ Upright Guided وConstrain Crop. الناقص: Lens Blur، وماسك Subject وSky وPeople، وHDR، والـ Denoise بالذكاء، وفتح ملفات RAW نفسها ومزامنة كذا صورة | 6 |
 | Liquify | `Liquify…` | ناقص | - | 6 |
 | Adaptive Wide Angle, Lens Correction, Vanishing Point | `Adaptive Wide Angle…`<br>`Lens Correction…`<br>`Vanishing Point…` | ناقص | - | 6 |
 | Blur > Gaussian Blur | `Blur > Gaussian Blur…` | جزئي | بيوقف الواجهة | 1 |
@@ -508,7 +508,7 @@
 | Layer Cleanup: مسح الطبقات الفاضية وتسمية الطبقات بمعاينة | - | ناقص | - | 4 |
 | فتح JPEG كطبقة عادية، ومستند جديد من غير Background | - | جزئي | الـ JPEG بيفتح طبقة عادية. ناقص الاختيار في Preferences | 3 |
 | Select Subject وRemove tool على الجهاز | - | ناقص | - | 10 |
-| ثلاث LUTs فوق بعض في Camera Raw، وGlow باتجاه، وترميم البشرة | `Camera Raw Filter…` | جزئي | Glow بخمس أشكال شغال، ومنهم اتنين باتجاه. الناقص: LUTs جواه وترميم البشرة | 6 |
+| ثلاث LUTs فوق بعض في Camera Raw، وGlow باتجاه، وترميم البشرة | `Raw Develop…` | جزئي | Glow بخمس أشكال شغال، ومنهم اتنين باتجاه. ثلاث LUTs فوق بعض شغالين وكل واحد بقوته. الناقص: ترميم البشرة | 6 |
 | Timelapse: تسجيل الرسم كفيديو | - | ناقص | المحرك بيكتب فيديو، فالشغل في الواجهة | 9 |
 | Convert to Text Layers، Mockup | - | ناقص | في النسخة التجريبية عندهم | 10 |
 | Relight، Restyle، Recompose، Camera Angles، Prompt to edit | - | مش عندنا | بتشتغل على سيرفر وبرصيد مدفوع. الإضاءة على الجهاز تتبحث في المرحلة 10 | 10 |
@@ -529,7 +529,7 @@
 
 المصدر: [فهرس الكورس](https://tooltorial.net/photoshop/)، 475 درس في 24 شابتر، طلب المالك 26 ديسمبر 2026. الفهرس كله اتقارن بالجرد ده، واللي هنا هو اللي ما كانش مكتوب فوق أو كان مجمّع في صف واحد. رقم الدرس جنب كل صف عشان يتقري وقت بناء الجزء بتاعه.
 
-اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 9 لحد 23 و27 و28 و32 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
+اتقرت بالكامل: الدروس 1 و3 و4 و5 ومن 9 لحد 23 و27 و28 و32 و37 و258، ومراجع القوايم واللوحات 439 و445 لحد 452. ومن شابتر Camera Raw: ‏203 لحد 207 ومن 210 لحد 217 (الباقي منه 202 و208 و209). ومن شابتر الفلاتر: 270 و281 و285 و286 و287 و289 و291 و292 و294 و300. ترتيب القوايم واختصاراتها في `interface.json` ماشي عليهم. الباقي من عنوانه بس، فالإعدادات الداخلية لكل درس تتاخد منه لما نوصله. الموقع محفوظ الحقوق: بناخد منه إيه اللي البرنامج بيعمله، مش نصه ولا صوره.
 
 **التخطيط:** ترتيب القوايم الحداشر، وشريط الإعدادات تحتها، والأدوات شمال، والتابات فوق الصورة، والشريط العائم تحتها، واللوحات يمين بعمود أيقونات، وشريط الحالة تحت: كله عندنا في نفس المكان. خانات الأدوات كلها في مكانها بترتيب الدرس 11، واللي لسه مش معمول ظاهر ومعطّل.
 
@@ -563,7 +563,7 @@
 | Light وRelight وColor and Vibrance وClarity and Dehaze وGrain كطبقات ضبط (درس 188–190) | - | ناقص | - | 6 |
 | Adjustment Brush (درس 191) | `tool:adjustBrush` | ناقص | - | 6 |
 | عرض HDR وتصديره (درس 201) | - | ناقص | - | 2 |
-| Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | `Camera Raw Filter…` | جزئي | الناقص: مزامنة كذا صورة، وفتح ملفات RAW نفسها، وتصحيح العدسة من ملفها | 6 |
+| Camera Raw: ‏Light وColor وEffects وCurve وDetail وCalibration وCrop وMasks وPresets وLens ومزامنة صور (درس 202–217) | `Raw Develop…` | جزئي | الناقص: مزامنة كذا صورة، وفتح ملفات RAW نفسها، وتصحيح العدسة من ملفها | 6 |
 | Content-Aware Fill بنافذته وContent-Aware Scale (درس 224, 228) | - | ناقص | - | 5 |
 | Liquify على الوش: عين وأنف وبق (درس 238) | - | ناقص | - | 6 |
 | Split Warp (درس 245) | - | ناقص | - | 4 |

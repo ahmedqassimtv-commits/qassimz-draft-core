@@ -1,4 +1,4 @@
-// FotoDraft 2027 - the Camera Raw window: a layer developed as a photograph. The picture at the left as the engine makes
+// FotoDraft 2027 - the Raw window: a layer developed as a photograph. The picture at the left as the engine makes
 // it from the settings, at the right the histogram, the panels, and the strip that goes from one kind of work to the next.
 #include <algorithm>
 #include <array>
@@ -120,7 +120,7 @@ void Editor::recallRaw() {
     m_rawKept = Json::array();
     if (m_paths.settings.empty()) return;
     std::ifstream in(beside(m_paths.settings, "raw-presets.json"), std::ios::binary);
-    if (in) if (auto j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {})); j && j->isArray()) m_rawKept = std::move(*j);
+    if (in) if (auto j = Json::parse(std::string(std::istreambuf_iterator<char>(in), {}))) { if (j->isArray()) m_rawKept = std::move(*j); else { m_rawKept = j->at("presets").isArray() ? j->at("presets") : Json::array(); if (j->at("liked").isArray()) m_rawLiked = j->at("liked"); } }
 }
 void Editor::keepRaw() {
     if (m_paths.settings.empty()) return;
@@ -129,7 +129,7 @@ void Editor::keepRaw() {
     std::filesystem::create_directories(to.parent_path(), e);
     auto half = to;
     half += ".new";
-    { std::ofstream out(half, std::ios::binary | std::ios::trunc); out << m_rawKept.dump(0); if (!out.flush()) return; }
+    { std::ofstream out(half, std::ios::binary | std::ios::trunc); out << object({{"presets", m_rawKept}, {"liked", m_rawLiked}}).dump(0); if (!out.flush()) return; }
     std::filesystem::rename(half, to, e);
 }
 
@@ -200,16 +200,19 @@ bool Editor::rawKey(int vk, unsigned mods) {
     }
     switch (vk) {
     case 'Q': w.compare = (w.compare + 1) % 4; break;
-    case 'P': w.whole = !w.whole; break;
+    case 'P': if (mods & ModShift) w.page = "presets"; else w.whole = !w.whole; break;
     case 'U': w.darkClip = !w.darkClip; break;
     case 'O': w.lightClip = !w.lightClip; break;
     case 'E': w.page = "edit"; break;
     case 'C': w.page = "crop"; break;
-    case 'M': case 'K': w.page = "masks"; break;
+    case 'M': w.page = "masks"; break;
+    case 'W': if (mods & ModShift) w.page = "masks"; break;
+    case 'B': w.page = "remove"; break;
+    case 'K': case 'L': case 'R': w.page = "masks"; rawMaskAct(vk == 'K' ? "new:brush" : vk == 'L' ? "new:linear" : "new:radial"); break;
     case 'I': w.tool = w.tool == "neutral" ? "" : "neutral"; break;
     case 'V': w.grid = !w.grid; break;
     case 'Y': w.overlay = !w.overlay; break;
-    case 46: case 8: if (w.page == "masks" && rawMask()) rawMaskAct("delete"); break;
+    case 46: case 8: if (w.page == "masks" && rawMask()) rawMaskAct("delete"); else if (w.page == "remove" || w.page == "eye") rawFixGone(); break;
     default: break;
     }
     redraw();
@@ -271,9 +274,16 @@ void Editor::rawPicture(RawShot& shot, const Json& settings, const Rect& r, doub
         ++shot.stamp;
         if (w.darkClip || w.lightClip) shot.marked.clear();
     }
-    const std::string how = std::string(w.darkClip ? "d" : "") + (w.lightClip ? "l" : "") + key;
+    const std::string how = std::string(w.darkClip ? "d" : "") + (w.lightClip ? "l" : "") + std::to_string(w.only) + key;
     const std::vector<std::uint8_t>* px = &shot.px.rgba;
-    if (w.darkClip || w.lightClip) {
+    if (w.only == 1 || w.only == 2) {  // only what is lost: each colour at its end
+        if (shot.marked != how) {
+            shot.marked = how;
+            shot.flags = shot.px.rgba;
+            for (std::size_t i = 0; i < shot.flags.size(); ++i) if (i % 4 != 3) shot.flags[i] = w.only == 1 ? (shot.flags[i] == 255 ? 255 : 0) : (shot.flags[i] == 0 ? 0 : 255);
+        }
+        px = &shot.flags;
+    } else if (w.darkClip || w.lightClip) {
         if (shot.marked != how) {
             shot.marked = how;
             shot.flags = shot.px.rgba;
@@ -295,7 +305,7 @@ void Editor::rawView(const Rect& r) {
     const double k = rawScale();
     const auto o = rawCorner();
     const Json made = w.whole ? w.now : Json::object(), plain = Json::object();
-    const int show = w.page == "masks" && w.overlay && w.whole ? w.mask + 1 : 0;
+    const int show = w.only == 3 ? -1 : (w.page == "remove" && w.dust) ? -100 - static_cast<int>(w.dustFaint) : w.page == "masks" && w.overlay && w.whole ? w.mask + 1 : 0;
     // The part of the picture that a part of the view holds.
     const auto part = [&](Rect area) {
         const float l = std::max(area.x, static_cast<float>(area.x + o[0])), t = std::max(area.y, static_cast<float>(area.y + o[1]));
@@ -354,6 +364,8 @@ void Editor::rawView(const Rect& r) {
         s.drag = [this, in](const Mouse& m) { m_raw->split = std::clamp((m.x - in.x) / in.w, 0.0f, 1.0f); redraw(); };
     }
     if (w.page == "masks" && w.compare != 3) rawHandles();
+    if ((w.page == "remove" || w.page == "eye") && w.compare != 3) rawFixDraw();
+    if (w.page == "crop" && w.upright == "guided" && w.compare != 3) rawGuideDraw();
 }
 void Editor::dotted(const Rect& r) {  // the squares that say nothing is there
     m_c->fillRect(r, C::white);
@@ -367,8 +379,11 @@ Cursor Editor::rawCursor() const {
     const RawWork& w = *m_raw;
     if (m_space) return Cursor::Hand;
     if (w.tool == "zoom" || w.tool == "neutral" || w.tool == "point" || w.tool == "colour" || w.tool.starts_with("pull:")) return Cursor::Cross;
+    if ((w.page == "remove" || w.page == "eye") && w.tool != "hand") return Cursor::None;
+    if (w.page == "crop" && w.upright == "guided" && w.tool != "hand") return Cursor::Cross;
     if (w.page == "masks" && w.mask >= 0 && w.now.contains("masks") && w.tool != "hand") {
-        const std::string kind = w.now.at("masks").asArray()[static_cast<std::size_t>(w.mask)].at("kind").asString();
+        const Json& m = w.now.at("masks").asArray()[static_cast<std::size_t>(w.mask)];
+        const std::string kind = (w.part >= 0 && static_cast<std::size_t>(w.part) < m.at("parts").size() ? m.at("parts").asArray()[static_cast<std::size_t>(w.part)] : m).at("kind").asString();
         if (kind == "brush") return Cursor::None;
         if (kind == "linear" || kind == "radial") return Cursor::Cross;
     }
@@ -392,7 +407,7 @@ void Editor::rawDown(const Mouse& m) {
     if (w.tool == "point" || w.tool == "colour") {
         const Json j = ask("colour");
         if (!j.isObject()) { fails(); return; }
-        if (w.tool == "colour") { if (Json* k = rawMask()) rawChange([&](Json&) { (*k)["colour"] = j.at("rgb"); }, false); }
+        if (w.tool == "colour") { if (Json* k = rawShape()) rawChange([&](Json&) { (*k)["colour"] = j.at("rgb"); }, false); }
         else if (w.now.at("spots").size() < 8) {
             rawChange([&](Json& now) { if (!now.at("spots").isArray()) now["spots"] = Json::array(); now["spots"].push(object({{"hsl", j.at("hsl")}, {"hue", Json(0)}, {"saturation", Json(0)}, {"luminance", Json(0)}, {"variance", Json(0)}, {"range", Json(0.5)}})); }, false);
             w.spot = static_cast<int>(w.now.at("spots").size()) - 1;
@@ -417,7 +432,12 @@ void Editor::rawDown(const Mouse& m) {
         return;
     }
     if (w.tool == "zoom") { rawZoom(rawScale() * (m.mods & ModAlt ? 1 / 1.6 : 1.6), m.x - w.view.x, m.y - w.view.y); return; }
-    if (Json* k = w.page == "masks" && w.tool != "hand" ? rawMask() : nullptr) {
+    if ((w.page == "remove" || w.page == "eye") && w.tool != "hand") { if (w.compare != 3 && rawFixDown(m)) return; }
+    if (w.page == "crop" && w.upright == "guided" && w.tool != "hand") {
+        if (w.now.at("guides").size() < 4) { w.pull = "guide"; w.pullX = p[0]; w.pullY = p[1]; } else say("Four lines are the most");
+        return;
+    }
+    if (Json* k = w.page == "masks" && w.tool != "hand" ? rawShape() : nullptr) {
         const std::string kind = k->at("kind").asString();
         if (kind == "brush") {
             w.pull = "brush";
@@ -456,9 +476,11 @@ void Editor::rawDrag(const Mouse& m) {
         redraw();
         return;
     }
+    if (w.pull.starts_with("fix:")) { rawFixDrag(m); return; }
+    if (w.pull == "guide") { redraw(); return; }
     if (w.pull.starts_with("value:")) { const std::string id = w.pull.substr(6); const Json& v = rawEntry(id, false); rawSet(id, std::round(std::clamp(w.pullFrom + (w.pressY - m.y) / 2, v.at("min").asNumber(), v.at("max").asNumber())), true); return; }
     const auto p = rawAt(m.x, m.y), q = rawAt(w.pressX, w.pressY);
-    Json* k = rawMask();
+    Json* k = rawShape();
     if (!k) return;
     const auto pair = [](double x, double y) { return Json(Json::Array{Json(x), Json(y)}); };
     rawChange([&](Json&) {
@@ -481,14 +503,20 @@ void Editor::rawDrag(const Mouse& m) {
         }
     }, true);
 }
-void Editor::rawUp(const Mouse&) {
+void Editor::rawUp(const Mouse& m) {
     RawWork& w = *m_raw;
+    if (w.pull.starts_with("fix:")) rawFixUp();
+    if (w.pull == "guide" && std::hypot(m.x - w.pressX, m.y - w.pressY) > 12) {
+        const auto b = rawAt(m.x, m.y);
+        const auto g = rawWhere("under", {w.pullX, w.pullY, b[0], b[1]});  // the line is in the picture, whatever is done to that
+        rawChange([&](Json& j) { if (!j.at("guides").isArray()) j["guides"] = Json::array(); j["guides"].push(Json(Json::Array{Json(g[0]), Json(g[1]), Json(g[2]), Json(g[3])})); if (j.at("guides").size() > 1) rawGuided(); }, false);
+    }
     if (w.held) rawChange([](Json&) {}, false);
     w.pull.clear();
 }
 void Editor::rawHandles() {
     RawWork& w = *m_raw;
-    const Json* k = rawMask();
+    const Json* k = rawShape();
     if (!k) return;
     const auto P = [](const std::array<float, 2>& p) { return Canvas::Point{p[0], p[1]}; };
     const auto two = [&](const std::vector<Canvas::Point>& line) { m_c->polyline(line, 3, C::badge); m_c->polyline(line, 1.2f, C::white); };
@@ -566,9 +594,10 @@ float Editor::rawRow(const Json& v, float x, float y, float w, bool mask, const 
     m_c->strokeRoundRect(knob, 6, 2, hot(key + ".s") ? C::textStrong : C::text);
     Hit& h = hit({x - 4, y + 20, w + 8, 18}, key + ".s");
     const auto from = [=](const Mouse& m) { const double k = lo + std::clamp((m.x - track.x - 5) / (track.w - 10), 0.0f, 1.0f) * (hi - lo), s = digits == 2 ? 100 : digits ? 10 : 1; return std::round(k * s) / s; };
-    h.down = [=, this](const Mouse& m) { if (m.twice) rawSet(id, start, false, mask); else rawSet(id, from(m), true, mask); };
-    h.drag = [=, this](const Mouse& m) { if (!m_twice) rawSet(id, from(m), true, mask); };
-    h.up = [this](const Mouse&) { if (m_raw && m_raw->held) rawChange([](Json&) {}, false); };
+    const int only = mask ? 0 : id == "whites" || id == "exposure" || id == "highlights" ? 1 : id == "blacks" || id == "shadows" ? 2 : id.starts_with("sharpen") ? 3 : 0;
+    h.down = [=, this](const Mouse& m) { if (m.mods & ModAlt) m_raw->only = only; if (m.twice) rawSet(id, start, false, mask); else rawSet(id, from(m), true, mask); };
+    h.drag = [=, this](const Mouse& m) { m_raw->only = m.mods & ModAlt ? only : 0; if (!m_twice) rawSet(id, from(m), true, mask); };
+    h.up = [this](const Mouse&) { if (m_raw) m_raw->only = 0; redraw(); if (m_raw && m_raw->held) rawChange([](Json&) {}, false); };
     return y + 44;
 }
 float Editor::rawGroup(std::string_view panel, std::string_view group, float x, float y, float w) {
@@ -877,7 +906,7 @@ float Editor::rawPanel(std::string_view id, float x, float y, float w) {
             y += side + 32;
             for (const char* q : {".hue", ".saturation", ".luminance"}) y = rawRow(rawEntry(k.wheel + q, false), x, y, w);
         }
-        return rawGroup("grading", "", x, y, w);
+        return rawTables(x, rawGroup("grading", "", x, y, w) + 4, w);
     }
     if (id == "detail") {
         const auto part = [&](const char* first, std::initializer_list<const char*> rest) { if (more(first, first, y)) { y += 44; for (const char* q : rest) y = rawRow(rawEntry(q, false), x + 12, y, w - 12); } else y += 44; };
@@ -917,16 +946,38 @@ void Editor::rawMaskAct(const std::string& what) {
             j["masks"].push(std::move(m));
         }, false);
         w.mask = static_cast<int>(n);
+        w.part = -1;
         w.overlay = true;
         w.tool = kind == "colour" ? "colour" : "";
         return;
     }
     Json* k = rawMask();
     if (!k) return;
+    if (what.starts_with("part:")) {  // part:how:kind
+        const std::string how = what.substr(5, what.find(':', 5) - 5), kind = what.substr(what.rfind(':') + 1);
+        if (k->at("parts").size() >= 16) { say("Sixteen parts are the most"); return; }
+        rawChange([&](Json&) {
+            if (!k->at("parts").isArray()) (*k)["parts"] = Json::array();
+            Json m = object({{"how", Json(how)}, {"kind", Json(kind)}, {"feather", Json(0.5)}});
+            if (kind == "light") { m["low"] = Json(0.6); m["high"] = Json(1); m["soft"] = Json(0.15); }
+            if (kind == "colour") m["soft"] = Json(0.2);
+            (*k)["parts"].push(std::move(m));
+        }, false);
+        w.part = static_cast<int>(rawMask()->at("parts").size()) - 1;
+        w.overlay = true;
+        w.tool = kind == "colour" ? "colour" : "";
+        return;
+    }
+    if (what == "part.delete") { if (w.part >= 0 && static_cast<std::size_t>(w.part) < k->at("parts").size()) rawChange([&](Json&) { auto& l = (*k)["parts"].asArray(); l.erase(l.begin() + w.part); if (l.empty()) k->asObject().erase("parts"); }, false); w.part = -1; return; }
+    if (what == "part.invert") { if (Json* q = rawShape(); q && w.part >= 0) rawChange([&](Json&) { (*q)["invert"] = Json(!q->at("invert").asBool()); }, false); return; }
     if (what == "delete") { const int at = w.mask; rawChange([&](Json& j) { auto& l = j["masks"].asArray(); l.erase(l.begin() + at); if (l.empty()) j.asObject().erase("masks"); }, false); w.mask = std::min(at, static_cast<int>(w.now.at("masks").size()) - 1); }
     else if (what == "invert") rawChange([&](Json&) { (*k)["invert"] = Json(!k->at("invert").asBool()); }, false);
     else if (what == "copy") { rawChange([&](Json& j) { Json m = *k; m["name"] = Json(m.at("name").asString() + " Copy"); auto& l = j["masks"].asArray(); l.insert(l.begin() + w.mask + 1, std::move(m)); }, false); ++w.mask; }
     else if (what == "rename") nameBrush("Rename Mask", k->at("name").asString(), [this](const std::string& n) { if (Json* q = rawMask()) rawChange([&](Json&) { (*q)["name"] = Json(n); }, false); });
+}
+Json* Editor::rawShape() {
+    Json* m = rawMask();
+    return m && m_raw->part >= 0 && static_cast<std::size_t>(m_raw->part) < m->at("parts").size() ? &(*m)["parts"].asArray()[static_cast<std::size_t>(m_raw->part)] : m;
 }
 float Editor::rawMasks(float x, float y, float w) {
     RawWork& k = *m_raw;
@@ -953,7 +1004,7 @@ float Editor::rawMasks(float x, float y, float w) {
         const std::string kind = m.at("kind").asString();
         icon(kind == "brush" ? "brush" : kind == "radial" ? "radial" : kind == "linear" ? "gradient" : kind == "colour" ? "eyedropper" : "exposure", {q.x + 8, q.y + 7, 16, 16}, seen ? C::text : C::textOff);
         text(m.at("name").asString(), {q.x + 32, q.y, q.w - 100, q.h}, 12, on ? C::textStrong : seen ? C::text : C::textOff);
-        hit(q, id).down = [this, i](const Mouse& p) { const bool again = m_raw->mask == static_cast<int>(i); m_raw->mask = static_cast<int>(i); if (p.twice && again) rawMaskAct("rename"); redraw(); };
+        hit(q, id).down = [this, i](const Mouse& p) { const bool again = m_raw->mask == static_cast<int>(i); m_raw->mask = static_cast<int>(i); m_raw->part = -1; if (p.twice && again) rawMaskAct("rename"); redraw(); };
         iconButton(id + ".eye", seen ? "eye" : "eye-off", {q.right() - 60, q.y + 3, 26, 24}, seen ? "Leave this mask out" : "Bring it back", [this, i, seen] { rawChange([&](Json& j) { j["masks"].asArray()[i]["on"] = Json(!seen); }, false); });
         iconButton(id + ".more", "more", {q.right() - 32, q.y + 3, 26, 24}, "More", [this, i, q] {
             m_raw->mask = static_cast<int>(i);
@@ -963,9 +1014,36 @@ float Editor::rawMasks(float x, float y, float w) {
         });
     }
     y += 6;
+    if (const Json* of = rawMask()) {  // what the mask is made of, and more to put to it, take from it or keep of it
+        const auto shape = [](const std::string& s) { return s == "brush" ? "Brush" : s == "radial" ? "Radial Gradient" : s == "linear" ? "Linear Gradient" : s == "colour" ? "Color Range" : "Luminance Range"; };
+        const auto& parts = of->at("parts").asArray();
+        for (int i = -1; !parts.empty() && i < static_cast<int>(parts.size()); ++i, y += 28) {
+            const Json& p = i < 0 ? *of : parts[static_cast<std::size_t>(i)];
+            const std::string id = "raw:part:" + std::to_string(i + 1), how = i < 0 ? "add" : p.at("how").asString();
+            const Rect q{x + 12, y, w - 8, 26};
+            if (k.part == i) m_c->fillRoundRect(q, 5, C::controlRaised); else lit(q, 5, id);
+            icon(how == "subtract" ? "sel-sub" : how == "intersect" ? "sel-int" : "sel-add", {q.x + 8, q.y + 5, 16, 16}, C::textMuted);
+            text(shape(p.at("kind").asString()), {q.x + 32, q.y, q.w - 90, q.h}, 12, k.part == i ? C::textStrong : C::text);
+            hit(q, id).down = [this, i](const Mouse&) { m_raw->part = i; redraw(); };
+            if (i < 0) continue;
+            iconButton(id + ".invert", "invert", {q.right() - 56, q.y + 1, 26, 24}, "Turn it inside out", [this, i] { m_raw->part = i; rawMaskAct("part.invert"); }, p.at("invert").asBool(), {}, 13);
+            iconButton(id + ".x", "trash", {q.right() - 28, q.y + 1, 26, 24}, "Take this part off", [this, i] { m_raw->part = i; rawMaskAct("part.delete"); }, false, {}, 13);
+        }
+        const float third = (w - 12) / 3;
+        std::size_t at = 0;
+        for (const auto& [how, n] : std::initializer_list<std::pair<const char*, const char*>>{{"add", "Add"}, {"subtract", "Subtract"}, {"intersect", "Intersect"}}) {
+            const Rect q{x + static_cast<float>(at++) * (third + 6), y + 4, third, 26};
+            button(std::string("raw:part.") + how, n, q, [this, q, how = std::string(how)] {
+                std::vector<Row> rows;
+                for (const auto& [kind, name] : std::initializer_list<std::pair<const char*, const char*>>{{"brush", "Brush"}, {"linear", "Linear Gradient"}, {"radial", "Radial Gradient"}, {"colour", "Color Range"}, {"light", "Luminance Range"}}) { Row r; r.label = name; r.ui = "part:" + how + ":" + kind; rows.push_back(std::move(r)); }
+                openMenu(std::move(rows), q.x, q.bottom() + 4, [this](const Row& r) { rawMaskAct(r.ui); });
+            });
+        }
+        y += 40;
+    }
     checkbox("raw:overlay", "Show Overlay (Y)", x, y, 22, k.overlay, [this] { m_raw->overlay = !m_raw->overlay; redraw(); });
     y += 32;
-    const Json* m = rawMask();
+    const Json* m = rawShape();
     if (!m) return y;
     m_c->fillRect({x - 12, y - 4, w + 24, 1}, C::divider);
     y += 6;
@@ -976,7 +1054,7 @@ float Editor::rawMasks(float x, float y, float w) {
         slider("raw:owns." + q, {x - 6, y + 20, w + 12, 18}, now * by, lo, hi, [set, by](double v, bool live) { set(std::round(v) / by, live); });
         y += 44;
     };
-    const auto field = [this](const char* q) { return [this, q](double v, bool live) { if (Json* t = rawMask()) rawChange([&](Json&) { (*t)[q] = Json(v); }, live); }; };
+    const auto field = [this](const char* q) { return [this, q](double v, bool live) { if (Json* t = std::string_view(q) == "amount" ? rawMask() : rawShape()) rawChange([&](Json&) { (*t)[q] = Json(v); }, live); }; };
     if (kind == "brush") {
         own("size", "Size", k.brush, 1, 1000, 1, [this](double v, bool) { m_raw->brush = v; redraw(); });
         own("feather", "Feather", k.brushFeather, 0, 100, 100, [this](double v, bool) { m_raw->brushFeather = static_cast<float>(v); redraw(); });
@@ -991,7 +1069,7 @@ float Editor::rawMasks(float x, float y, float w) {
         y += 34;
         own("soft", "Refine", m->at("soft").asNumber(0.2), 0, 100, 100, field("soft"));
     }
-    own("amount", "Amount", m->at("amount").asNumber(1), 0, 200, 100, field("amount"));
+    own("amount", "Amount", rawMask()->at("amount").asNumber(1), 0, 200, 100, field("amount"));
     std::string panel;
     for (const Json& v : m_rawTable.at("mask").asArray()) {
         if (const std::string p = v.at("panel").asString(); p != panel) { panel = p; y += 4; text(nameOf(kPanels, panel), {x, y, w, 20}, 12.5f, C::text, 600); y += 26; }
@@ -1002,9 +1080,21 @@ float Editor::rawMasks(float x, float y, float w) {
 float Editor::rawPresets(float x, float y, float w) {
     RawWork& k = *m_raw;
     button("raw:preset.new", "Create Preset\u2026", {x, y, w, 28}, [this] {
-        nameBrush("Create Preset", "Preset " + std::to_string(m_rawKept.size() + 1), [this](const std::string& n) { Json own = m_raw->now; own.asObject().erase("masks"); m_rawKept.push(object({{"name", Json(n)}, {"raw", own}})); keepRaw(); redraw(); });
+        nameBrush("Create Preset", "Preset " + std::to_string(m_rawKept.size() + 1), [this](const std::string& n) { Json own = m_raw->now; for (const char* k_ : {"masks", "fixes", "guides"}) own.asObject().erase(k_); m_rawKept.push(object({{"name", Json(n)}, {"raw", own}})); keepRaw(); redraw(); });
     }, false, {}, k.now.asObject().empty() ? "Change something first" : "");
-    y += 38;
+    y += 36;
+    button("raw:preset.in", "Import\u2026", {x, y, (w - 8) / 2, 26}, [this] { rawPresetsIn(); });
+    button("raw:preset.out", "Export\u2026", {x + (w + 8) / 2, y, (w - 8) / 2, 26}, [this] { rawPresetsOut(); }, false, {}, m_rawKept.size() ? "" : "There are none of your own yet");
+    y += 36;
+    {
+        const std::string off = k.presetTo.isNull() ? "Press a preset first" : "";
+        text("Amount", {x, y, w - 70, 20}, 12, off.empty() ? C::text : C::textOff);
+        if (off.empty()) {
+            number("raw:preset.amount", "", {x + w - 62, y, 62, 20}, std::round(k.presetAmount * 100), 0, 200, 1, "", [this](double v, bool live) { rawStrength(v / 100, live); });
+            slider("raw:presets.amount", {x - 6, y + 20, w + 12, 18}, k.presetAmount * 100, 0, 200, [this](double v, bool live) { rawStrength(std::round(v) / 100, live); });
+        } else { text("100", {x + w - 62, y, 62, 20}, 12, C::textOff, 400, 2); m_c->fillRoundRect({x, y + 28, w, 2}, 1, C::sliderTrack); }
+        y += 48;
+    }
     const auto fold = [&](const std::string& name) {
         const std::string id = "raw:presets:" + name;
         const bool open = std::ranges::find(k.open, id) != k.open.end();
@@ -1019,7 +1109,7 @@ float Editor::rawPresets(float x, float y, float w) {
         const Rect q{x + 10, y, w - 10, 26};
         lit(q, 4, id);
         text(name, {q.x + 8, q.y, q.w - 40, q.h}, 12, C::text);
-        hit(q, id).down = [this, raw](const Mouse&) { rawTake(raw, true); };
+        hit(q, id).down = [this, raw](const Mouse&) { m_raw->presetFrom = m_raw->now; rawTake(raw, true); m_raw->presetTo = m_raw->now; m_raw->presetAmount = 1; };
         if (own >= 0) iconButton(id + ".x", "trash", {q.right() - 28, q.y, 26, 26}, "Delete the preset", [this, own] { m_rawKept.asArray().erase(m_rawKept.asArray().begin() + own); keepRaw(); redraw(); }, false, {}, 13);
         y += 27;
     };
@@ -1045,7 +1135,7 @@ void Editor::drawRaw() {
     // The name, and what the picture is.
     const Rect top{2, 2, m_w - 4, kTop};
     m_c->fillRoundRect(top, S::panelRadius, C::bar);
-    text("Camera Raw", {top.x + 14, top.y, 110, top.h}, 13, C::textStrong, 600);
+    text("Raw Develop", {top.x + 14, top.y, 110, top.h}, 13, C::textStrong, 600);
     text((doc() ? doc()->name : std::string()) + "  \u2022  " + std::to_string(w.area[2]) + " \u00D7 " + std::to_string(w.area[3]) + "  \u2022  sRGB, 8 bit", {top.x + 124, top.y, side - 140, top.h}, 12, C::textFaint);
     const float body = kTop + 4, high = m_h - body - kFoot - 4;
     rawView({2, body, side, high});
@@ -1057,7 +1147,7 @@ void Editor::drawRaw() {
     rawHistogram({x, col.y + 12, pw, 96});
     float y = col.y + 118;
     const std::string page = w.page;
-    text(page == "edit" ? "Edit" : page == "crop" ? "Crop & Geometry" : page == "masks" ? "Masking" : "Presets", {x, y, 140, 26}, 13, C::textStrong, 600);
+    text(page == "edit" ? "Edit" : page == "crop" ? "Crop & Geometry" : page == "masks" ? "Masking" : page == "remove" ? "Remove" : page == "eye" ? "Red Eye" : page == "profiles" ? "Profiles" : page == "versions" ? "Snapshots" : "Presets", {x, y, 140, 26}, 13, C::textStrong, 600);
     if (page == "edit") {
         const bool grey = w.now.at("grey").asBool();
         button("raw:auto", "Auto", {x + pw - 182, y, 58, 26}, [this] { auto j = Json::parse(qd_photo_raw_ask(m_raw->from.get(), "auto", m_raw->now.dump(0).c_str(), "{}")); if (j && j->isObject()) rawChange([&](Json& now) { now = *j; }, false); else fails(); });
@@ -1073,13 +1163,24 @@ void Editor::drawRaw() {
     const std::size_t firstHit = m_nextHits.size();
     if (page == "edit") {
         const bool grey = w.now.at("grey").asBool();
-        const Rect pb{x + 104, y, pw - 104, 26};
+        const std::string look = w.now.at("look").at("name").asString();
+        const Rect pb{x + 104, y, pw - 104 - 34, 26};
         text("Profile", {x, y, 100, 26}, 12, C::textMuted);
-        dropdown("raw:profile", grey ? "Monochrome" : "Color", pb, [this, pb, grey] {
+        dropdown("raw:profile", !look.empty() ? look : grey ? "Monochrome" : "Color", pb, [this, pb, grey, look] {
             std::vector<Row> rows;
-            for (const auto& [v, n] : std::initializer_list<std::pair<const char*, const char*>>{{"color", "Color"}, {"mono", "Monochrome"}}) { Row q; q.label = n; q.ui = v; q.check = (std::string_view(v) == "mono") == grey ? "on" : ""; rows.push_back(std::move(q)); }
-            openMenu(std::move(rows), pb.x, pb.bottom() + 4, [this](const Row& q) { rawChange([&](Json& j) { if (q.ui == "mono") j["grey"] = Json(true); else j.asObject().erase("grey"); }, false); });
+            const auto one = [&](const char* v, const std::string& n, bool on) { Row q; q.label = n; q.ui = v; q.check = on ? "on" : ""; rows.push_back(std::move(q)); };
+            one("color", "Color", look.empty() && !grey);
+            one("mono", "Monochrome", look.empty() && grey);
+            if (!look.empty()) one("", look, true);
+            rows.emplace_back();
+            rows.back().separator = true;
+            one("browse", "Browse\u2026", false);
+            openMenu(std::move(rows), pb.x, pb.bottom() + 4, [this](const Row& q) {
+                if (q.ui == "browse") { m_raw->page = "profiles"; redraw(); return; }
+                if (!q.ui.empty()) rawChange([&](Json& j) { j.asObject().erase("look"); if (q.ui == "mono") j["grey"] = Json(true); else j.asObject().erase("grey"); }, false);
+            });
         });
+        iconButton("raw:profiles", "swatches", {x + pw - 28, y, 28, 26}, "Browse the profiles", [this] { m_raw->page = "profiles"; redraw(); });
         y += 36;
         m_c->fillRect({col.x, y - 3, col.w, 1}, C::divider);
         for (const auto& [id, name] : kPanels) {
@@ -1108,14 +1209,26 @@ void Editor::drawRaw() {
     } else if (page == "crop") {
         text("Upright", {x, y, pw, 22}, 12, C::text, 600);
         y += 28;
-        rawTabs("raw:up:", {{"off", "Off"}, {"auto", "Auto"}, {"level", "Level"}, {"vertical", "Vertical"}, {"full", "Full"}}, w.upright, {x, y, pw, 28}, [this](const std::string& how) {
+        rawTabs("raw:up:", {{"off", "Off"}, {"auto", "Auto"}, {"level", "Level"}, {"vertical", "Vertical"}, {"full", "Full"}, {"guided", "Guided"}}, w.upright, {x, y, pw, 28}, [this](const std::string& how) {
             m_raw->upright = how;
+            if (how == "guided") { if (m_raw->now.at("guides").size() > 1) rawChange([this](Json&) { rawGuided(); }, false); redraw(); return; }
             auto j = Json::parse(qd_photo_raw_ask(m_raw->from.get(), "upright", m_raw->now.dump(0).c_str(), object({{"how", Json(how)}}).dump(0).c_str()));
             if (j && j->isObject()) rawChange([&](Json& now) { now = *j; }, false); else fails();
         });
-        y += 42;
+        y += 38;
+        if (w.upright == "guided") {
+            const std::size_t n = w.now.at("guides").size();
+            text(n < 2 ? "Draw along two edges that should stand or lie" : std::to_string(n) + " lines; four are the most", {x, y, pw - 100, 26}, 11.5f, C::textFaint);
+            button("raw:guides.none", "Clear", {x + pw - 70, y, 70, 26}, [this] { rawChange([](Json& j) { j.asObject().erase("guides"); for (const char* k : {"vertical", "horizontal", "rotate"}) if (j.at("values").isObject()) j["values"].asObject().erase(k); }, false); }, false, {}, n ? "" : "There are no lines");
+            y += 36;
+        }
+        checkbox("raw:fit", "Constrain Crop", x, y, 22, w.now.at("fit").asBool(), [this] { rawChange([](Json& j) { if (j.at("fit").asBool()) j.asObject().erase("fit"); else j["fit"] = Json(true); }, false); });
+        y += 34;
         y = rawGroup("geometry", "", x, y, pw);
     } else if (page == "masks") y = rawMasks(x, y, pw);
+    else if (page == "remove" || page == "eye") y = rawFixes(x, y, pw);
+    else if (page == "profiles") y = rawProfiles(x, y, pw);
+    else if (page == "versions") y = rawVersions(x, y, pw);
     else y = rawPresets(x, y, pw);
     m_c->popClip();
     // What has been scrolled out of the list is not pressed through what covers it.
@@ -1138,8 +1251,8 @@ void Editor::drawRaw() {
     const Rect strip{m_w - kStrip + 2, body, kStrip - 4, high};
     m_c->fillRoundRect(strip, S::panelRadius, C::bar);
     float sy = strip.y + 8;
-    for (const auto& [id, name, tip, later] : std::initializer_list<std::tuple<const char*, const char*, const char*, const char*>>{{"edit", "properties", "Edit (E)", ""}, {"crop", "transform", "Crop & Geometry (C)", ""}, {"remove", "remove", "Remove: not in this window yet; the Remove tool does it on the layer", "x"}, {"masks", "mask", "Masking (M)", ""}, {"eye", "eye", "Red Eye: not in this window yet; the Red Eye tool does it on the layer", "x"}, {"presets", "swatches", "Presets", ""}}) {
-        iconButton(std::string("raw:page:") + id, name, {strip.x + 4, sy, 32, 32}, *later ? "" : tip, [this, id = std::string(id)] { m_raw->page = id; m_raw->tool.clear(); if (id == "masks" && m_raw->mask < 0 && m_raw->now.at("masks").size()) m_raw->mask = 0; redraw(); }, page == id, *later ? std::string_view(tip) : std::string_view(), 18);
+    for (const auto& [id, name, tip, later] : std::initializer_list<std::tuple<const char*, const char*, const char*, const char*>>{{"edit", "properties", "Edit (E)", ""}, {"crop", "transform", "Crop & Geometry (C)", ""}, {"remove", "remove", "Remove, Heal and Clone (B)", ""}, {"masks", "mask", "Masking (M)", ""}, {"eye", "eye", "Red Eye", ""}, {"presets", "swatches", "Presets (Shift+P)", ""}, {"versions", "history", "Snapshots", ""}}) {
+        iconButton(std::string("raw:page:") + id, name, {strip.x + 4, sy, 32, 32}, *later ? "" : tip, [this, id = std::string(id)] { m_raw->page = id; m_raw->tool.clear(); m_raw->fix = -1; if (id == "masks" && m_raw->mask < 0 && m_raw->now.at("masks").size()) m_raw->mask = 0; redraw(); }, page == id, *later ? std::string_view(tip) : std::string_view(), 18);
         sy += 38;
     }
     iconButton("raw:more", "more", {strip.x + 4, sy, 32, 32}, "More image settings", [this, strip, sy] {
@@ -1160,7 +1273,7 @@ void Editor::drawRaw() {
             else if (q.ui == "last") rawTake(m_rawLast, false);
             else if (q.ui == "copy") m_rawCopied = m_raw->now;
             else if (q.ui == "paste") rawTake(m_rawCopied, false);
-            else nameBrush("Create Preset", "Preset " + std::to_string(m_rawKept.size() + 1), [this](const std::string& n) { Json own = m_raw->now; own.asObject().erase("masks"); m_rawKept.push(object({{"name", Json(n)}, {"raw", own}})); keepRaw(); });
+            else nameBrush("Create Preset", "Preset " + std::to_string(m_rawKept.size() + 1), [this](const std::string& n) { Json own = m_raw->now; for (const char* k_ : {"masks", "fixes", "guides"}) own.asObject().erase(k_); m_rawKept.push(object({{"name", Json(n)}, {"raw", own}})); keepRaw(); });
         });
     }, false, {}, 18);
     float by = strip.bottom() - 8 - 3 * 36;

@@ -174,19 +174,21 @@ QD_API int qd_photo_plugin_state(qd_photo_plugin* run, int* percent);  /* 0 work
 QD_API int qd_photo_plugin_apply(qd_photo_plugin* run, qd_photo* doc);  /* once, after 1: one step, by the plug-in's name */
 QD_API void qd_photo_plugin_cancel(qd_photo_plugin* run);
 QD_API void qd_photo_plugin_close(qd_photo_plugin* run);  /* ends the process too */
-/* Camera Raw. A layer's pixels are held while its window is open; `settings` is what the command "filter.raw" takes as
- * "raw": {"values": {"exposure": 0.5, ...}, "curves", "masks", ...}. */
+/* The Raw window. A layer's pixels are held while its window is open; `settings` is what the command "filter.raw" takes as
+ * "raw": {"values": {"exposure": 0.5, ...}, "curves", "masks", "fixes", "look", "tables", "guides", "fit", ...}. */
 typedef struct qd_photo_raw qd_photo_raw;
-QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...]} */
+QD_API const char* qd_photo_raw_values_json(void);  /* {"whole": [{"id", "label", "panel", "group", "min", "max", "start", "unit", "digits"}], "mask": [...], "looks": [{"group", "name"}]} */
 QD_API qd_photo_raw* qd_photo_raw_open(qd_photo* doc);  /* NULL: qd_photo_error says why */
 QD_API void qd_photo_raw_close(qd_photo_raw* raw);
 QD_API void qd_photo_raw_area(const qd_photo_raw* raw, int at[4]);  /* x, y, w, h in the document */
 /* `w` x `h` pixels of it from x, y of the document, `scale` of them to one of the document's: straight RGBA. `show`: 1 + the
- * mask to lay over it, or 0. `counts` (may be NULL): 768 numbers, how often red, green and blue have each value. */
+ * mask to lay over it, 0, -1 for what is made sharper, -100 - n (n to 100) for small spots. `counts` (may be NULL): 768 numbers, how often red, green and blue have each value. */
 QD_API int qd_photo_raw_draw(qd_photo_raw* raw, const char* settings, double x, double y, double scale, int w, int h, int show, uint8_t* rgba, uint32_t* counts);
-/* What the picture says by itself: "auto" and "upright" ({"how": "auto" | "level" | "vertical" | "full" | "off"}) give
+/* What the picture says by itself: "auto" and "upright" ({"how": "auto" | "level" | "vertical" | "full" | "guided" | "off"}) give
  * `settings` back with their values in it, "neutral" ({"x", "y"}) with the balance that makes that place grey; "colour"
- * ({"x", "y"}) gives {"rgb": [0..1], "hsl": [0..1]} of the picture as `settings` make it. */
+ * ({"x", "y"}) gives {"rgb": [0..1], "hsl": [0..1]} of the picture as `settings` make it; "under" and "over"
+ * ({"points": [x, y, ...]}) points of the result in the picture as it was, and back; "place" ({"index"}) how far away
+ * mended place `index` takes from, [x, y]. */
 QD_API const char* qd_photo_raw_ask(qd_photo_raw* raw, const char* what, const char* settings, const char* args);
 /* Where the letters of a text layer lie, in the document, turned and bent as the text is: {"frame": the block's corners,
  * "more": not all of it fits its box, "vertical", "lines": [{"begin", "end": letters counted as code points, "rtl", "base":

@@ -45,6 +45,10 @@
   "raw": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:auto"], ["press", "raw:panel:effects"]],
   "rawGrading": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:grading"], ["pull", "raww:shadow", -40, 6], ["pull", "raww:high", 30, -20], ["key", "Q"]],
   "rawMask": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:page:masks"], ["press", "raw:mask.new"], ["press", "menu:0:6"], ["drag", 620, 320, 800, 430], ["pull", "rawm:exposure.s", 50, 0]],
+  "rawRemove": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:page:remove"], ["drag", 560, 330, 640, 350], ["press", "raw:fixkind:heal"], ["drag", 360, 480, 362, 482], ["drag", 700, 560, 700, 560]],
+  "rawProfiles": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:profiles"], ["press", "raw:look:Artistic:Ember"], ["pull", "raw:looks.amount", 30, 0]],
+  "rawParts": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:page:masks"], ["press", "raw:mask.new"], ["press", "menu:0:6"], ["drag", 620, 420, 800, 560], ["press", "raw:part.subtract"], ["press", "menu:0:1"], ["drag", 620, 520, 620, 380], ["press", "raw:part:0"], ["pull", "rawm:exposure.s", 40, 0]],
+  "rawGuided": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:page:crop"], ["press", "raw:up:guided"], ["drag", 300, 200, 270, 620], ["drag", 900, 200, 940, 620], ["press", "raw:fit"]],
   "rawCurve": [["open", "{photo}"], ["act", "filter.raw"], ["press", "raw:panel:light"], ["press", "raw:panel:color"], ["press", "raw:panel:curve"], ["press", "raw:curve:all"], ["press", "raw:curveShape"], ["press", "menu:0:2"], ["press", "raw:grey"], ["press", "raw:panel:mixer"]],
   "plugins": [["act", "app.preferences", {"page": "Plug-ins"}]]
 }

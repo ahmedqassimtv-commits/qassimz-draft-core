@@ -284,3 +284,4 @@ $F/foto-bench 4000 3000 3 /tmp
 | 26 ديسمبر 2026 | النص (طلب المالك) | `foto/type` على `foto/brushes` | الكتابة على الصورة، وCharacter وParagraph وGlyphs، والكشيدة وOpenType، وWarp، ونص PSD رايح جاي |
 | 26 ديسمبر 2026 | فلتر Camera Raw (طلب المالك) | `foto/raw` على `foto/type` | `Raw.cpp` في المحرك ونافذته في `ui/Raw.cpp`. اللي بعده: بلاجنز `.8bf` |
 | 26 ديسمبر 2026 | بلاجنز `.8bf` (طلب المالك) | `foto/plugins` على `foto/raw` | `qd-8bf-host.exe` والمحرك والقايمة وPreferences. اللي بعده: الفلاتر الناقصة (Lens Blur وSmart Sharpen وReduce Noise وOil Paint وLighting) |
+| 26 ديسمبر 2026 | نافذة Raw بتاعتنا كاملة: Raw Develop (طلب المالك) | `foto/develop` على `foto/plugins` | `RawMore.cpp` في المحرك وفي `ui/`: ترميم وعين حمرا، ماسك من كذا جزء، Profiles وLUTs، Snapshots، Guided. الاسم مؤقت لحد ما المالك يختار. اللي بعده: فتح ملفات RAW نفسها، وبعدها الفلاتر الناقصة |
