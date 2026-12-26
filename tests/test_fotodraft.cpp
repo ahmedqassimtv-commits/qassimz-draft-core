@@ -353,7 +353,9 @@ FTEST(fotodraft_lists_and_panels_slide_the_same_on_every_screen) {
     s.frame();
     const float going = at();
     s.rest();
-    FCHECK(going < before && at() == before);  // on its way after one frame, and back in its place at the end
+    // On its way after one frame, and back in its place at the end: to the eye, not to the last bit, which compilers differ in.
+    if (!(going < before && std::fabs(at() - before) < 0.05f)) std::printf("  the layers were at %.4f, went up to %.4f, came by %.4f and rest at %.4f\n", before, up, going, at());
+    FCHECK(going < before && std::fabs(at() - before) < 0.05f);
     // The arrows over the dock fold every panel into its sign, and a press brings one out over the picture; the arrows over
     // the signs put them all back.
     FCHECK(s.run(R"([["press","dock:collapse"]])").empty());
