@@ -47,7 +47,20 @@ struct ExportJobRequest {
     bool usePreviews = false;
     bool noAudio = false;  // the picture alone
     bool smartRender = true;
+    // What the page puts over, under and around the sequence for this file alone; nothing in it = the sequence as it is.
+    // "width", "height", "scaling" ("fit", "fill", "stretch"), "fps" [num, den], "interpolation" 0 | 1 | 2, "level" (H.264:
+    // 41 = 4.1), "depth" (10), "useProxies", "metadata" {key: text}, "onlyTrack" (id of one audio track), "noCaptions", "reframe",
+    // "look" {"path", "amount"}, "sdr" {"brightness", "contrast", "knee"}, "limiter" {"least", "most"}, "image" {"path",
+    // "size" of the frame's height or, "absolute", of its own points, "opacity", "place", "x", "y"}, "text" {"text", "suffix", "format" 0 words | 1 the file seen | 2 without its
+    // ending | 3 the file made, "font", "size", "opacity", "place", "x", "y"}, "timecode" {"source" "sequence" | "media", "offset"
+    // in frames, "format" 0..3, "size", "opacity", "place", "x", "y"}, "tuner" {"seconds"}, "loudness" {"target", "peak"}. place: 0..8, by rows.
+    Json extras;
 };
+
+// Makes the sequence the file is of, in `project` (a copy that is thrown away): the one asked for as one clip of another,
+// with the extras round it. Returns its id; `whole` says that it holds the asked range and nothing else.
+class Renderer;
+Result<ObjectId> dressForExport(Project& project, const ExportJobRequest& req, bool* whole);
 
 struct EncodeSettings;
 struct ExportFormat;

@@ -5,6 +5,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cmath>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "draftui/Menu.h"
+#include "draftui/Motion.h"
 
 namespace draftui {
 namespace {
@@ -26,7 +28,20 @@ struct Level {
     int hover = -1;
     float scale = 1;
     RECT screen{};
+    // A menu comes in as every overlay does; one that opened from another menu stays in its place meanwhile.
+    std::chrono::steady_clock::time_point opened{};
+    float rise = 0;
+    bool moving = false;
 };
+
+// Shows the level as far as it has come; false once it is all there.
+bool come(const Level& lv) {
+    const float t = along(design::easeInOut, progress(lv.opened, motion::overlayMs));
+    SetLayeredWindowAttributes(lv.hwnd, 0, BYTE(std::lround(255.0f * t)), LWA_ALPHA);
+    SetWindowPos(lv.hwnd, nullptr, lv.screen.left, lv.screen.top - int(std::lround((1.0f - t) * lv.rise * lv.scale)), 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+    return t < 1.0f;
+}
 
 struct Run {
     const PopupOptions* opt = nullptr;
@@ -87,7 +102,7 @@ void registerClass() {
     static bool done = false;
     if (done) return;
     WNDCLASSEXW wc{sizeof wc};
-    wc.style = CS_DROPSHADOW;
+    // No shadow of Windows' own: it stands there whole while the menu is still coming in, and that is a flash.
     wc.lpfnWndProc = &proc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -101,7 +116,7 @@ void registerClass() {
 bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX) {
     auto lv = std::make_unique<Level>();
     lv->items = &items;
-    lv->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, kClass, L"", WS_POPUP, x, y, 1, 1,
+    lv->hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED, kClass, L"", WS_POPUP, x, y, 1, 1,
                                static_cast<HWND>(run.opt->owner), nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!lv->hwnd) return false;
     SetWindowLongPtrW(lv->hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&run));
@@ -117,14 +132,14 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     }
     lv->canvas = std::move(c.value());
     (void)lv->canvas->loadFonts(run.opt->fontsDir);
-    lv->layout = layoutMenu(*lv->canvas, items, 0);
+    lv->layout = layoutMenu(*lv->canvas, items, 0, float(mi.rcWork.bottom - mi.rcWork.top) / lv->scale);
     const int w = int(std::lround(lv->layout.width * lv->scale)), h = int(std::lround(lv->layout.height * lv->scale));
     if (run.levels.empty() && run.opt->toTheLeft) x -= w;
     if (x + w > mi.rcWork.right) x = flipX >= 0 ? flipX - w : mi.rcWork.right - w;
     if (y + h > mi.rcWork.bottom) y = std::max(mi.rcWork.top, mi.rcWork.bottom - h);
     x = std::max<int>(x, mi.rcWork.left);
-    // Radius 4 (board C-Menu): Windows 11 rounds the window itself; elsewhere a rounded region.
-    const DWORD corner = 3;  // DWMWCP_ROUNDSMALL
+    // Windows 11 rounds the window itself; elsewhere a rounded region.
+    const DWORD corner = 2;  // DWMWCP_ROUND, 8 px
     if (FAILED(DwmSetWindowAttribute(lv->hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof corner))) {
         const int r = int(std::lround(2 * MenuStyle::radius * lv->scale));
         SetWindowRgn(lv->hwnd, CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r), FALSE);
@@ -132,8 +147,12 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     SetWindowPos(lv->hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
     lv->canvas->resize(w, h);
     lv->screen = {x, y, x + w, y + h};
+    lv->opened = std::chrono::steady_clock::now();
+    lv->rise = run.levels.empty() ? motion::overlayRise : 0.0f;
+    lv->moving = come(*lv);
     ShowWindow(lv->hwnd, SW_SHOWNOACTIVATE);
     paint(*lv, *run.opt);
+    lv->opened = std::chrono::steady_clock::now();  // it comes in from when it has something to show
     run.levels.push_back(std::move(lv));
     return true;
 }
@@ -197,6 +216,15 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
     while (!done) {
         // The end of the program comes out of GetMessage as a 0, and only once: taken here and not handed on, the
         // program's own loop waits for it for ever (the window closed while its menu was open).
+        // While a menu is coming in it takes a step with every picture the screen shows, and what is asked meanwhile is
+        // answered in between.
+        const bool moving = std::ranges::any_of(run.levels, [](const auto& lv) { return lv->moving; });
+        if (moving && !PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE)) {
+            for (auto& lv : run.levels)
+                if (lv->moving) lv->moving = come(*lv);
+            if (FAILED(DwmFlush())) Sleep(8);
+            continue;
+        }
         if (const BOOL got = GetMessageW(&msg, nullptr, 0, 0); got <= 0) {
             if (got == 0) PostQuitMessage(int(msg.wParam));
             break;

@@ -47,7 +47,30 @@ std::vector<Editor::Floating> Editor::floating() const {
     if (m_home || m_firstRun || m_fullScreen || m_mode == "import" || m_mode == "export" || signInShown()) return {};  // no workspace, no panels
     std::vector<Floating> out = m_floating;
     for (Floating& f : out) f.title = isSoundWindow(f.panel) ? soundWindowTitle(f.panel) : shownText(panelTitle(f.panel));
+    // The picture alone on the monitors that were chosen for it (Preferences > Playback).
+    for (const Host::Screen& s : outputs()) {
+        Floating f;
+        f.panel = std::string(kOutput) + s.id;
+        f.title = "FilmDraft Pro";
+        out.push_back(f);
+    }
     return out;
+}
+
+std::vector<Host::Screen> Editor::outputs() const {
+    if (!m_seq || !prefBool("Playback", kTransmit, true) || (!m_front && prefBool("Playback", "Disable video output when in background", true))) return {};
+    // Asked at every tick of the clock: the monitors themselves are looked up only when one was ever chosen.
+    constexpr std::string_view kKey = "Playback/Video stream ";
+    if (!m_prefs.isObject() || std::ranges::none_of(m_prefs.asObject(), [&](const auto& p) { return p.first.starts_with(kKey) && p.second.isBool() && p.second.asBool(); })) return {};
+    auto all = m_host.screens();
+    std::erase_if(all, [this](const Host::Screen& s) { return s.ours || !sendsTo(s.id); });
+    return all;
+}
+
+bool Editor::sendsTo(const std::string& screen) const { return prefBool("Playback", "Video stream " + screen, false); }
+
+void Editor::setForeground(bool on) {
+    if (std::exchange(m_front, on) != on) m_host.invalidate();
 }
 
 bool Editor::undock(const std::string& panel, std::optional<Mouse> at) {
@@ -150,6 +173,20 @@ void Editor::loadFloating() {
 }
 
 void Editor::paintFloating(Canvas& c, const std::string& panel, float width, float height) {
+    dragNow();
+    if (panel.starts_with(kOutput)) {  // nothing but the picture, as large as the monitor takes it
+        const OnSurface on(*this, panel);
+        m_c = &c;
+        const float dots = c.scale().factor();
+        m_outputW = std::max(m_outputW, int(std::ceil(width * dots))), m_outputH = std::max(m_outputH, int(std::ceil(height * dots)));
+        c.setMirror(m_mirrored = false);
+        c.clear(rgb(0x000000));
+        takePicture(true);
+        const float k = m_seqW > 0 && m_seqH > 0 ? std::min(width / float(m_seqW), height / float(m_seqH)) : 0, w = float(m_seqW) * k, h = float(m_seqH) * k;
+        if (k > 0) drawPicture(true, {(width - w) / 2, (height - h) / 2, w, h});
+        m_c = nullptr;
+        return;
+    }
     const Floating* f = floats(panel);
     if (!f) return;
     const OnSurface on(*this, panel);
@@ -157,6 +194,12 @@ void Editor::paintFloating(Canvas& c, const std::string& panel, float width, flo
     m_w = width;
     m_h = height;
     m_nextHits.clear();
+    m_flow.begin();
+    m_flow.mark();
+    struct Moves {  // a window of its own is always painted whole: it only has to be known that it is to be painted again
+        Editor& e;
+        ~Moves() { e.m_floatMoves = std::max(e.m_floatMoves, e.m_flow.until()); }
+    } moves{*this};
     c.setMirror(m_mirrored = m_rtl);
     c.clear(gutter());
     if (isSoundWindow(panel)) {  // a scale runs from the left in every language, as the timeline does

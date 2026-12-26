@@ -8,13 +8,18 @@
 //          │               speed/reverse, effects chain, motion, opacity, blend
 //          └─ Audio tracks
 //                └─ Clips: media audio, volume (dB, animated), pan
+#include <algorithm>
+#include <array>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "qd/anim/Keyframes.h"
 #include "qd/audio/AudioEffects.h"
+#include "qd/audio/Remix.h"
 #include "qd/core/Id.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/image/ImageOps.h"
@@ -30,6 +35,17 @@ struct ClipMotion {
     AnimatedProperty<float> rotation{0.0f};      // degrees
     AnimatedProperty<Vec2> anchor{Vec2{0, 0}};   // offset from source center, pixels
     AnimatedProperty<float> opacity{1.0f};
+    // What is taken off each side of the source, percent of it: left, top, right, bottom. After the effects, before the place.
+    std::array<AnimatedProperty<float>, 4> crop{AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}, AnimatedProperty<float>{0.0f}};
+    AnimatedProperty<float> antiFlicker{0.0f};  // 0..1: lines one pixel thin are softened up and down, so they do not blink as they move
+    static constexpr std::array<const char*, 4> kCropNames{"cropLeft", "cropTop", "cropRight", "cropBottom"};
+    bool cropped(Time at) const { return std::ranges::any_of(crop, [at](const auto& c) { return c.valueAt(at) > 0; }); }
+    // The side a name means, or nullptr; the softening goes with them.
+    AnimatedProperty<float>* cropSide(std::string_view name) {
+        if (name == "antiFlicker") return &antiFlicker;
+        const auto it = std::ranges::find(kCropNames, name);
+        return it == kCropNames.end() ? nullptr : &crop[std::size_t(it - kCropNames.begin())];
+    }
     BlendMode blend = BlendMode::Normal;
 };
 
@@ -40,13 +56,15 @@ struct ClipMotion {
 struct SpeedKey {
     Time at;           // clip-local timeline time
     Rational speed{1};
-    bool ramp = false; // linear ramp to the next key's speed
+    bool ramp = false; // goes over to the next key's speed
+    float bend = 0;    // of a ramp: 0 straight .. 1 leaving the one speed and reaching the other gently; as long either way
 };
 struct TimeRemapCurve {
     std::vector<SpeedKey> keys; // sorted by `at`; keys[0].at == 0 (normalize() enforces it)
 
     bool empty() const { return keys.empty(); }
     void normalize();                 // sort, merge duplicates, make the first key start at 0
+    void straighten(Time local);      // the bent ramp `local` lies inside of, as eight straight ones: for a cut there
     Rational speedAt(Time local) const;
     Time offsetAt(Time local) const;  // source advance from the clip start: integral of speed over [0, local]
     // Same in double seconds, for per-sample audio (no Rational per sample).
@@ -71,6 +89,16 @@ struct Transition {
     // How much of it is over before the cut: nothing starts at the cut, half is centred on it, all of it ends there. Both
     // clips play on under it, past the cut, from what their files hold there. Only where two clips touch.
     Time before{};
+    // Its own settings, by the keys of its node; those not here are as the node comes.
+    Json settings;
+    // How far along it stands at its beginning and at its end, how gently it leaves the one and comes to the other
+    // (0 straight .. 100), and whether it runs the other way.
+    float from = 0, to = 1, easeOut = 0, easeIn = 0;
+    bool reverse = false;
+    double progressAt(double along) const;  // `along` 0..1 in time
+    uint64_t signature() const;             // of everything but the time
+    void lookToJson(Json& j) const;
+    void lookFromJson(const Json& j);
 };
 
 // Markers (Premiere): on the sequence, or on a clip (then `time` is in source media time, so they stay on
@@ -107,6 +135,18 @@ public:
     Time start;      // timeline position
     Time duration;   // length on the timeline
     Time sourceIn;   // media time that plays at `start`
+    Time keepIn, keepOut;  // Restrict Trims to Subclip: the part of the media its edges stay in; keepOut 0 = all of it
+
+    // Music that was remixed: the clip then plays this new sound, made of pieces of its file, and sourceIn is a time in it.
+    struct Remix {
+        std::vector<audio::RemixPiece> pieces;
+        double seconds = 0;             // how long the new sound is
+        Time in, length, inside, until;  // the clip as it was: sourceIn, duration, keepIn, keepOut
+        double wanted = 0;
+        float segments = 0.5f, variations = 0.5f;
+        double sourceAt(double t) const;  // the time in the file of a time in the new sound
+    };
+    std::optional<Remix> remix;
 
     // Media clips.
     std::string mediaPath;
@@ -200,6 +240,12 @@ public:
     // Keyframes are counted from the clip's start. When the start moves over the material (a trim, a cut), they are
     // moved the other way, so each stays on the frame it was put on; those left outside come back with the material.
     void shiftKeyframes(Time by);
+    // Responsive Design: the seconds at its start and at its end that keep their time when the clip gets longer or shorter;
+    // only what lies between them is stretched.
+    double intro = 0, outro = 0;
+    void respond(Time from, Time to);
+    void moveKeyframes(const std::function<Time(Time)>& to);
+    void scaleKeyframes(double by, double later = 0);  // each as far into the clip, times `by`, and `later` seconds after that
 
     std::shared_ptr<Clip> clone() const; // deep copy with a new id (effects/generator via JSON)
     Json toJson() const;
@@ -292,6 +338,11 @@ public:
     // as time on a track of its own that no list of tracks shows, so what works on a clip's effects works on these.
     TrackPtr grade;
     const Clip& gradeClip() const { return *grade->clips.front(); }
+
+    // The effects of whole files (Project::sources, the same for every sequence of a project): a clip for each file that has
+    // some, from its first moment on, so that a time in it is a time in the file. findClip knows them too.
+    TrackPtr sources;
+    const Clip* sourceOf(const Clip& shown) const;  // the one of the file `shown` is of; null when it has no effects
 
     // The Audio Track Mixer beyond the audio tracks: submixes, which tracks and other submixes play into, and the mix
     // that everything ends in. They hold no clips.

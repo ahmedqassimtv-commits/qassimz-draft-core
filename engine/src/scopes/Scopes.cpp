@@ -568,6 +568,24 @@ Image drawHistogramTrace(const Image& img, int width, int height, const TraceOpt
         smooth.emplace_back(ch.begin(), ch.end());
         joinCodes(smooth.back(), height, 1, static_cast<float>(height - 1) / 255.0f);
     }
+    // A photograph's levels run into each other: what stands up by itself from one code to the next is the count's noise.
+    const float sigma = std::max(0.6f, static_cast<float>(height - 1) / 255.0f * 1.7f);
+    const int near = static_cast<int>(std::ceil(sigma * 3));
+    std::vector<float> weight;
+    for (int d = 0; d <= near; ++d) weight.push_back(std::exp(-0.5f * static_cast<float>(d * d) / (sigma * sigma)));
+    for (auto& ch : smooth) {
+        const std::vector<float> was = ch;
+        for (int y = 0; y < height; ++y) {
+            float sum = 0, of = 0;
+            for (int d = -near; d <= near; ++d) {
+                if (y + d < 0 || y + d >= height) continue;
+                sum += was[static_cast<size_t>(y + d)] * weight[static_cast<size_t>(std::abs(d))];
+                of += weight[static_cast<size_t>(std::abs(d))];
+            }
+            // The ends stay what they are: clipped black and white are a line there, and no slope.
+            if (y > near && y < height - 1 - near) ch[static_cast<size_t>(y)] = sum / of;
+        }
+    }
     const size_t edge = static_cast<size_t>(height) / 100 + 2;
     float peak = 0;
     for (const auto& ch : smooth)
@@ -576,19 +594,33 @@ Image drawHistogramTrace(const Image& img, int width, int height, const TraceOpt
         for (const auto& ch : smooth) peak = std::max(peak, *std::max_element(ch.begin(), ch.end()));
     Image out(width, height, Color(0, 0, 0, 1));
     if (peak <= 0) return out;
-    static constexpr Rgb kMix[8] = {{0, 0, 0}, {216, 42, 32}, {46, 188, 52}, {209, 187, 41}, {64, 100, 232}, {222, 44, 178}, {48, 200, 208}, {158, 158, 158}};
+    // Light on light: each channel is a veil of its own colour with its outline drawn brighter, and where they lie over
+    // each other they add up - to grey where all three are. The outline falls between pixels, so it is as wide as it is.
+    static constexpr float kVeil[3][3] = {{0.36f, 0.06f, 0.05f}, {0.05f, 0.33f, 0.07f}, {0.07f, 0.13f, 0.44f}};
+    static constexpr float kLine[3][3] = {{0.50f, 0.14f, 0.12f}, {0.12f, 0.46f, 0.15f}, {0.14f, 0.24f, 0.50f}};
+    const auto reachOf = [&](size_t c, int y) {
+        const float n = std::min(1.0f, smooth[c][static_cast<size_t>(std::clamp(y, 0, height - 1))] / peak) * static_cast<float>(width - 1);
+        // One pixel is left for a level that is there at all, and none for one that is only next to it.
+        return bins[c][static_cast<size_t>(std::clamp(y, 0, height - 1))] ? std::max(1.0f, n) : n;
+    };
     for (int y = 0; y < height; ++y) {
-        int reach[3];
+        float reach[3], low[3];
         for (size_t c = 0; c < 3; ++c) {
-            const float n = smooth[c][static_cast<size_t>(y)];
-            // One pixel is left for a level that is there at all, and none for one that is only next to it.
-            reach[c] = std::max(bins[c][static_cast<size_t>(y)] ? 1 : 0, static_cast<int>(std::min(1.0f, n / peak) * static_cast<float>(width)));
+            reach[c] = reachOf(c, y);
+            // Between this row and its neighbours the outline runs across: it is drawn over all of the way it takes.
+            low[c] = std::min({reach[c], (reach[c] + reachOf(c, y - 1)) / 2, (reach[c] + reachOf(c, y + 1)) / 2});
         }
-        const int most = std::max({reach[0], reach[1], reach[2]});
+        const int most = std::min(width, static_cast<int>(std::ceil(std::max({reach[0], reach[1], reach[2]}))));
         for (int i = 0; i < most; ++i) {
-            const size_t mix = (i < reach[0] ? 1u : 0u) | (i < reach[1] ? 2u : 0u) | (i < reach[2] ? 4u : 0u);
-            const Rgb m = kMix[mix];
-            out.setPixel(width - 1 - i, y, fromDisplay({m.r / 255, m.g / 255, m.b / 255}));
+            float rgb[3] = {0, 0, 0};
+            const float at = static_cast<float>(i);
+            for (size_t c = 0; c < 3; ++c) {
+                const float inside = std::clamp(reach[c] - at, 0.0f, 1.0f);
+                if (inside <= 0) continue;
+                const float line = inside * std::clamp(at + 1.6f - low[c], 0.0f, 1.0f);
+                for (size_t k = 0; k < 3; ++k) rgb[k] += kVeil[c][k] * inside + kLine[c][k] * line;
+            }
+            out.setPixel(width - 1 - i, y, fromDisplay({std::min(1.0f, rgb[0]), std::min(1.0f, rgb[1]), std::min(1.0f, rgb[2])}));
         }
     }
     return out;

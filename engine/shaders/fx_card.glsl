@@ -2,7 +2,7 @@
 layout(push_constant) uniform Numbers {
     int w, h, mode, seed;
     float t;
-    float p[20];
+    float p[26];
 } pc;
 #define W float(pc.w)
 #define H float(pc.h)

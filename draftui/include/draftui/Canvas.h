@@ -41,7 +41,10 @@ public:
     // A bitmap of widthPx x heightPx device pixels drawn at `scale`. Windows only; elsewhere an error.
     static qd::Result<std::unique_ptr<Canvas>> create(int widthPx, int heightPx, Scale scale);
     // Draws straight into a window (HWND) on the GPU when there is one; end() presents. pixel() reads nothing.
-    static qd::Result<std::unique_ptr<Canvas>> createForWindow(void* hwnd, Scale scale);
+    // monitors: the window shows moving pictures, and can draw them from the graphics card (drawCard) where Windows and the
+    // card allow it. Opening one takes longer, so a menu or a small window does without.
+    static qd::Result<std::unique_ptr<Canvas>> createForWindow(void* hwnd, Scale scale, bool monitors = false);
+    bool drawsFromCard() const;
     // The window's client area changed size (device px), or it moved to a monitor with another DPI.
     void resize(int widthPx, int heightPx);
     void setScale(Scale scale);
@@ -84,9 +87,14 @@ public:
     // Draws what the slot holds when it is this stamp, and says whether it did: a picture that takes work to make (a
     // waveform) is made only when it is not. What no paint has asked for lately is let go.
     bool drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp);
+    // A picture that lies on the graphics card, by its Direct3D 11 shared handle, fitted inside r as drawImage fits it.
+    // `serial` names the texture: it is opened once and kept while it is drawn. False: it could not be opened here.
+    bool drawCard(void* handle, std::uint64_t serial, const Rect& r);
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
+    // The accent those files are drawn in from now on: what is amber in them becomes this (Recolour.h). Alpha 0: as they are.
+    void setPictureAccent(Color accent);
     // A photo that fills r whatever its shape (cut, never stretched), with rounded corners. `zoom` (1 = just filling) and
     // `focus` (0..1 of what is left over, 0.5 the middle) move by less than a pixel, so a slow travel does not shake.
     void drawPhoto(const std::string& path, const Rect& r, float radius, float zoom = 1, Point focus = {0.5f, 0.5f}, float opacity = 1);
@@ -101,6 +109,20 @@ public:
     bool drawSvg(const std::string& path, const Rect& r, Color c);
     void pushClip(const Rect& r);
     void popClip();
+    // What is drawn until popMoved() is on its way: made larger or smaller and turned (degrees, with the clock) about the
+    // middle of `about`, moved by dx and dy, and seen through. For things that move for a moment: they are drawn between
+    // pixels, and what stands still is not. Layout, clips and mirroring stay those of the thing at rest.
+    struct Moved {
+        Rect about;
+        float scale = 1, turn = 0, dx = 0, dy = 0, opacity = 1;
+        bool still() const { return scale == 1 && turn == 0 && dx == 0 && dy == 0 && opacity >= 1; }
+    };
+    void pushMoved(const Moved& how);
+    void popMoved();
+    // What the canvas shows in `r` now, taken before anything is drawn over it, and drawn again later: what is closed can go
+    // the way it came without being painted any more. One piece at a time; false when it cannot be taken.
+    bool keep(const Rect& r);
+    void drawKept(const Rect& r);
     // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).
     float measureText(std::string_view utf8, const TextStyle& style);
     // Where each letter of one line stands, for a caret and a selection: its bytes [at, next) and the places of its first

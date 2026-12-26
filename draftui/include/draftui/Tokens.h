@@ -4,8 +4,10 @@
 // Sizes are design pixels at 100 % scale (96 DPI); Scale.h turns them into device pixels.
 #include <span>
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -40,12 +42,12 @@ constexpr Palette kDark{
     rgb(0xE5484D)};
 
 // Clip label colours: the clip body and the ~50 % darker shade its waveform is drawn in. They do not change with
-// the theme.
-struct LabelColor {
+// the theme. The names and colours are the person's to change (Preferences > Labels), so these are what they start from.
+struct LabelStart {
     std::string_view name;
     Color clip, wave;
 };
-constexpr LabelColor kLabels[] = {
+inline constexpr LabelStart kLabelStarts[] = {
     {"Violet", rgb(0x7A6FD8), rgb(0x3D3592)},   {"Lavender", rgb(0x9A7FD6), rgb(0x4D3884)},
     {"Caribbean", rgb(0x1F9E78), rgb(0x0A5640)}, {"Cerulean", rgb(0x2F86CF), rgb(0x164873)},
     {"Forest", rgb(0x4D8A3A), rgb(0x264A1B)},    {"Mango", rgb(0xE8A13F), rgb(0x7A4E10)},
@@ -59,6 +61,16 @@ constexpr LabelColor kLabels[] = {
     {"Olive", rgb(0x8E9A38), rgb(0x484F16)},
     {"Slate", rgb(0x71808F), rgb(0x384350)},
 };
+struct LabelColor {
+    std::string name;
+    Color clip, wave;
+};
+// The labels as they are now. Changed on the interface thread, between paints.
+inline std::array<LabelColor, std::size(kLabelStarts)> kLabels = [] {
+    std::array<LabelColor, std::size(kLabelStarts)> all;
+    for (std::size_t i = 0; i < all.size(); ++i) all[i] = {std::string(kLabelStarts[i].name), kLabelStarts[i].clip, kLabelStarts[i].wave};
+    return all;
+}();
 
 // Fonts: the designs' own, Barlow for the interface and Azeret Mono for numbers and timecode, the same in every
 // EffectDraft program (owner, 20 Dec 2026); Vazirmatn for Arabic text. The interface and numbers fonts are a

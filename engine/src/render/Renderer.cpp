@@ -11,6 +11,7 @@
 #include <new>
 #include <thread>
 
+#include "qd/audio/Remix.h"
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/BitmapFont.h"
 #include "qd/image/FrameInterp.h"
@@ -69,6 +70,13 @@ void FrameCache::put(uint64_t key, ConstImagePtr img) {
         m_lru.push_front({key, std::move(img), bytes, ++g_cacheClock});
         m_map[key] = m_lru.begin();
         g_cachedBytes += bytes;
+        // Pictures left on the graphics card take the room the next ones need there: the last few are kept, not all that
+        // memory would hold.
+        std::size_t onCard = 0;
+        for (auto it = m_lru.begin(); it != m_lru.end();) {
+            const auto here = it++;
+            if (here->image->onCard() && ++onCard > kKeptOnCard) drop(here);
+        }
     }
     makeRoom();
 }
@@ -141,6 +149,18 @@ struct MatteScope {
     ~MatteScope() { --t_matteDepth; }
 };
 
+// The effects a clip is seen with: those of its file first (Sequence::sources), then its own.
+struct Chain {
+    std::vector<NodePtr> all;
+    std::size_t ofFile = 0;  // so many at the front belong to the file: their time is the file's
+};
+Chain chainOf(const Sequence& seq, const Clip& clip) {
+    Chain out;
+    if (const Clip* held = seq.sourceOf(clip)) out.all = held->effects, out.ofFile = held->effects.size();
+    out.all.insert(out.all.end(), clip.effects.begin(), clip.effects.end());
+    return out;
+}
+
 // If the clip has an enabled Posterize Time effect, snap timeline time `t` onto the requested frame-rate grid
 // using exact Rational arithmetic so the clip holds each frame cleanly with no floating-point drift.
 Time posterizedTimelineTime(const Sequence& seq, const Clip& clip, Time t) {
@@ -168,8 +188,16 @@ uint64_t hashKey(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
 }
 } // namespace
 
+uint64_t Renderer::sourcesRevision(const Sequence& seq) const {
+    if (!seq.sources || seq.sources->clips.empty()) return 0;
+    uint64_t h = 1;  // a file's effects may be changed from any sequence
+    for (const SequencePtr& s : m_project.sequences) h += s->revision;
+    return h;
+}
+
 uint64_t Renderer::deepRevision(const Sequence& seq, int depth) const {
     uint64_t h = seq.revision;
+    if (const uint64_t files = sourcesRevision(seq)) h = hashKey(h, files, 0x66696c65, 0);
     if (depth > kMaxNestDepth) return h;
     for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
         for (const auto& tr : *list)
@@ -272,6 +300,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         if (!clip.generator) return ConstImagePtr{};
         RenderContext ctx;
         ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(t);  // a held generator stays on its frame
+        ctx.clipLength = clip.duration;
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;  // generators author in sequence pixel space
         ctx.height = seq.height;
@@ -324,7 +353,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         return offlineFrame(w, h, clip.name);
     }
     if (!reader.value()->info().hasVideo) return ConstImagePtr{};
-    MediaReader* rd = reader.value();
+    const std::shared_ptr<MediaReader> rd = reader.value();
     const MediaInfo& info = rd->info();
     // Authoring space is the original media size, even when a smaller proxy is playing.
     const bool proxy = usesProxies() && !m_project.media.proxyFor(clip.mediaPath).empty();
@@ -376,7 +405,7 @@ Result<ConstImagePtr> Renderer::effectInput(const Sequence& seq, const Clip& cli
     ctx.width = aw, ctx.height = ah, ctx.quality = quality;
     for (const auto& fx : clip.effects) {
         if (fx->id() == effect) return img;
-        if (!fx->enabled()) continue;
+        if (!plays(*fx)) continue;
         if (ImagePtr out = runMasked(*fx, ctx, img)) img = out;
     }
     return img;
@@ -417,6 +446,20 @@ Result<ConstImagePtr> Renderer::maskView(const Sequence& seq, const Clip& clip, 
     return ConstImagePtr(out);
 }
 
+// The Crop effect, set to what Motion takes off the clip. The sides are measured on the clip's own picture, which an effect
+// may have grown: what grew outside a side that is cut goes with it, and stays at a side that is not.
+static NodePtr cropOf(const Clip& clip, Time at, float width, float height, float baseW, float baseH) {
+    NodePtr node = NodeRegistry::instance().create("fx.transform.crop");
+    const float grownX = (width - baseW) / 2, grownY = (height - baseH) / 2;
+    const auto side = [&](std::size_t i, const char* name, float grown, float base, float whole) {
+        const float off = std::clamp(clip.motion.crop[i].valueAt(at), 0.0f, 100.0f);
+        node->setFloat(name, off > 0 ? 100 * (grown + off / 100 * base) / whole : 0);
+    };
+    side(0, "left", grownX, baseW, width), side(1, "top", grownY, baseH, height);
+    side(2, "right", grownX, baseW, width), side(3, "bottom", grownY, baseH, height);
+    return node;
+}
+
 // An adjustment layer carries no picture of its own: its effect chain runs over the composite of the video tracks
 // below it, and its output becomes that composite for the tracks above. Both renderers share this rule.
 static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& canvas, Time t, float quality) {
@@ -434,7 +477,7 @@ static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& 
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (t_muteEffects || !fx->enabled()) continue;
+        if (t_muteEffects || !plays(*fx)) continue;
         ctx.maxGrow = growAllowance(w, h, src->width(), src->height());
         if (ImagePtr out = runMasked(*fx, ctx, src)) src = out;
     }
@@ -460,7 +503,7 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (t_muteEffects || !fx->enabled()) continue;
+        if (t_muteEffects || !plays(*fx)) continue;
         ctx.maxGrow = growAllowance(w, h, cur->width(), cur->height());
         gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur);
         if (!next) {  // no GPU kernel: the same CPU fallback the per-clip chain uses
@@ -509,7 +552,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
                 if (auto er = clipSource(seq, clip, et, quality); er && er.value())
                     ctx.externals["echo_" + std::to_string(k)] = er.value();
             }
-        } else if (fx.typeName() == "fx.distort.warp_stabilizer") {
+        } else if (fx.typeName() == "fx.distort.warp_stabilizer" && fx.getString("analysis").empty()) {
             const Time fd = seq.frameRate.frameDuration();
             const Time maxT = std::max(clip.start, clip.end() - fd);
             const Time tp = std::clamp(t - fd, clip.start, maxT);
@@ -527,7 +570,8 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.externals.erase("previous_frame");
     };
 
-    if (!clip.effects.empty()) {
+    const Chain chain = chainOf(seq, clip);
+    if (!chain.all.empty()) {
         RenderContext ctx;
         ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
@@ -539,8 +583,10 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
-        for (const auto& fx : clip.effects) {
-            if (t_muteEffects || !fx->enabled()) continue;
+        std::size_t place = 0;
+        for (const auto& fx : chain.all) {
+            ctx.time = place++ < chain.ofFile ? ctx.mediaTime : clip.effectTime(sampleT);
+            if (t_muteEffects || !plays(*fx)) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
             if (fx->typeName() == "fx.keying.track_matte_key") {
                 const int matteIdx = static_cast<int>(std::lround(fx->getFloat("matte", ctx.time)));
@@ -567,6 +613,11 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
 
     // Place on a canvas with the clip's motion (fit-to-frame + user transform).
     const Time lt = clip.effectTime(t);
+    if (clip.motion.cropped(lt)) {
+        RenderContext ctx;
+        const ConstImagePtr whole = src;
+        if (ImagePtr cut = cropOf(clip, lt, float(src->width()), float(src->height()), baseW, baseH)->process(ctx, std::span(&whole, 1))) src = cut;
+    }
     auto layer = std::make_shared<Image>(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
                           ? static_cast<float>(cw) / baseW
@@ -579,6 +630,14 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     tr.anchor = Vec2{src->width() * 0.5f, src->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * quality;
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     ops::composite(*layer, *src, tr.matrix(), 1.0f, BlendMode::Normal);
+    if (const float soft = std::clamp(clip.motion.antiFlicker.valueAt(lt), 0.0f, 1.0f); soft > 0) {  // Anti-flicker Filter: a part of the lines above and below
+        Image up(cw, ch), down(cw, ch);
+        ops::composite(up, *layer, Mat3::translate({0, -quality}), 1.0f, BlendMode::Normal);
+        ops::composite(down, *layer, Mat3::translate({0, quality}), 1.0f, BlendMode::Normal);
+        float* d = layer->data();
+        const float *a = up.data(), *b = down.data();
+        for (size_t i = 0, n = size_t(cw) * size_t(ch) * 4; i < n; ++i) d[i] += ((a[i] + b[i]) * 0.5f - d[i]) * (soft * 0.5f);
+    }
 
     return ConstImagePtr(layer);
 }
@@ -591,6 +650,11 @@ float opacityAt(const Clip& c, Time t) { return clamp01(c.motion.opacity.valueAt
 NodePtr transitionNode(const Track::Joint& joint, const Sequence& seq, float quality, RenderContext& ctx) {
     NodePtr node = NodeRegistry::instance().create(joint.how->type);
     if (!node || node->inputCount() != 2) return nullptr;
+    if (joint.how->settings.isObject()) {
+        Json own = Json::object();
+        own["params"] = joint.how->settings;
+        node->paramsFromJson(own);
+    }
     node->setFloat("progress", static_cast<float>(joint.progress));
     ctx.width = seq.width;
     ctx.height = seq.height;
@@ -650,7 +714,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                 if (auto original = m_project.media.probe(clip.mediaPath)) fullW = original.value().width, fullH = original.value().height;
             const Vec2 user = clip.motion.scale.valueAt(clip.localTime(t));
             const float shown = std::min(float(seq.width) / float(std::max(1, fullW)), float(seq.height) / float(std::max(1, fullH))) * std::max(std::abs(user.x), std::abs(user.y));
-            if (std::none_of(clip.effects.begin(), clip.effects.end(), needsWhole))
+            if (std::ranges::none_of(chainOf(seq, clip).all, needsWhole))
                 for (float s = shown; s <= 0.5f && sourceQuality > quality * 0.13f; s *= 2) sourceQuality *= 0.5f;
         }
     gpu::TexturePtr cur;
@@ -659,6 +723,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         if (!clip.generator) return gpu::TexturePtr{};
         RenderContext ctx;
         ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(sampleT);
+        ctx.clipLength = clip.duration;
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;
         ctx.height = seq.height;
@@ -682,7 +747,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         baseH = srcR.value()->height();  // fit by the source (see clipImage)
     }
 
-    if (!clip.effects.empty()) {
+    const Chain chain = chainOf(seq, clip);
+    if (!chain.all.empty()) {
         RenderContext ctx;
         ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
@@ -694,8 +760,10 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
-        for (const auto& fx : clip.effects) {
-            if (t_muteEffects || !fx->enabled()) continue;
+        std::size_t place = 0;
+        for (const auto& fx : chain.all) {
+            ctx.time = place++ < chain.ofFile ? ctx.mediaTime : clip.effectTime(sampleT);
+            if (t_muteEffects || !plays(*fx)) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
             gpu::TexturePtr matteTex;
             if (fx->typeName() == "fx.keying.track_matte_key") {
@@ -724,7 +792,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                     if (auto er = clipSource(seq, clip, et, quality); er && er.value())
                         ctx.externals["echo_" + std::to_string(k)] = er.value();
                 }
-            } else if (fx->typeName() == "fx.distort.warp_stabilizer") {
+            } else if (fx->typeName() == "fx.distort.warp_stabilizer" && fx->getString("analysis").empty()) {
                 const Time fd = seq.frameRate.frameDuration();
                 const Time maxT = std::max(clip.start, clip.end() - fd);
                 const Time tp = std::clamp(t - fd, clip.start, maxT);
@@ -750,6 +818,11 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     }
 
     const Time lt = clip.effectTime(t);
+    if (clip.motion.cropped(lt)) {
+        RenderContext ctx;
+        gpu::Texture* const whole = cur.get();
+        if (auto cut = cropOf(clip, lt, float(cur->width()), float(cur->height()), baseW, baseH)->processGpu(dev, ctx, std::span(&whole, 1))) cur = cut;
+    }
     auto layer = dev.create(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
                           ? static_cast<float>(cw) / baseW
@@ -761,6 +834,12 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     tr.anchor = Vec2{cur->width() * 0.5f, cur->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * sourceQuality;
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     dev.composite(*layer, *cur, tr.matrix(), 1.0f, BlendMode::Normal);
+    if (const float soft = std::clamp(clip.motion.antiFlicker.valueAt(lt), 0.0f, 1.0f); soft > 0) {
+        const auto up = dev.create(cw, ch), down = dev.create(cw, ch);
+        dev.composite(*up, *layer, Mat3::translate({0, -quality}), 1.0f, BlendMode::Normal);
+        dev.composite(*down, *layer, Mat3::translate({0, quality}), 1.0f, BlendMode::Normal);
+        layer = dev.mix(*layer, *dev.mix(*up, *down, 0.5f), soft * 0.5f);
+    }
     return layer;
 }
 
@@ -807,7 +886,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
     const int h = std::max(1, static_cast<int>(seq.height * rs.quality));
     auto canvas = dev.create(w, h);
     const bool grid = rs.transparencyGrid && t_nestDepth == 0;
-    const Color bg = grid ? Color(0, 0, 0, 0) : seq.background;
+    const Color bg = grid || (rs.keepAlpha && t_nestDepth == 0) ? Color(0, 0, 0, 0) : seq.background;
     dev.fill(*canvas, {bg.r * bg.a, bg.g * bg.a, bg.b * bg.a, bg.a});
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
@@ -837,6 +916,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         dev.composite(*floor, *canvas, Mat3::identity(), 1.0f, BlendMode::Normal);
         canvas = floor;
     }
+    if (rs.forDisplay && rs.onCard && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.forWindow(*canvas)));
     if ((rs.forDisplay || rs.eightBit) && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).
@@ -860,14 +940,14 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
-                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u) + (rs.eightBit ? 1u << 25 : 0u) + (rs.transparencyGrid && t_nestDepth == 0 ? 1u << 24 : 0u));  // proxy frames never stand in for originals
+                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u) + (rs.eightBit ? 1u << 25 : 0u) + (rs.transparencyGrid && t_nestDepth == 0 ? 1u << 24 : 0u) + (rs.keepAlpha && t_nestDepth == 0 ? 1u << 26 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
         if (auto cached = m_cache.get(key)) return cached;
     // Disk render cache (green frames), for the outermost sequence only.
     uint64_t diskSig = 0;
-    if (t_nestDepth == 0 && !hasLink && !t_muteEffects && !rs.transparencyGrid && m_project.renderCache) {
+    if (t_nestDepth == 0 && !hasLink && !t_muteEffects && !rs.transparencyGrid && !rs.keepAlpha && m_project.renderCache) {
         diskSig = frameSignature(seq, frame);
         if (m_useDiskCache && diskSig && m_project.renderCache->contains(diskSig)) {
             if (auto stored = m_project.renderCache->load(diskSig)) {
@@ -923,7 +1003,7 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
     const int w = std::max(1, static_cast<int>(seq.width * rs.quality));
     const int h = std::max(1, static_cast<int>(seq.height * rs.quality));
     const bool grid = rs.transparencyGrid && t_nestDepth == 0;
-    auto canvas = std::make_shared<Image>(ops::solid(w, h, grid ? Color(0, 0, 0, 0) : seq.background));
+    auto canvas = std::make_shared<Image>(ops::solid(w, h, grid || (rs.keepAlpha && t_nestDepth == 0) ? Color(0, 0, 0, 0) : seq.background));
     const Time ft = seq.frameRate.timeOfFrame(frame);
 
     for (const auto& track : seq.videoTracks) {
@@ -972,8 +1052,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
         auto reader = mediaReader(clip.mediaPath);
         if (!reader) return reader.error();
         if (!reader.value()->info().hasAudio) return AudioBuffer(frames, fmt.channels);
-        MediaReader* r = reader.value();
-        read = [r, fmt](Time at, size_t n) { return r->audio(at, n, fmt); };
+        read = [r = reader.value(), fmt](Time at, size_t n) { return r->audio(at, n, fmt); };
     } else if (clip.kind == Clip::Kind::Linked) {
         if (m_project.linkDepth > 4) return AudioBuffer(frames, fmt.channels);
         auto doc = m_project.linked.open(clip.linkedPath);
@@ -1012,7 +1091,14 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
         return out;
     };
 
-    if (!clip.hasTimeRemap()) return readPadded(clip.sourceTime(from), frames);
+    // Music that was remixed is one new sound, made of pieces of the file; speed and direction are of that one.
+    const auto heard = [&](Time at, size_t n) -> Result<AudioBuffer> {
+        if (!clip.remix) return readPadded(at, n);
+        return audio::readRemixed(clip.remix->pieces, static_cast<int64_t>(std::llround(at.toDouble() * fmt.sampleRate)), n, fmt.sampleRate, fmt.channels,
+                                  [&](int64_t first, size_t much) { return readPadded(Rational(first, fmt.sampleRate), much); });
+    };
+
+    if (!clip.hasTimeRemap()) return heard(clip.sourceTime(from), frames);
 
     if (!clip.timeRemap.empty()) {
         const double sr = fmt.sampleRate;
@@ -1021,7 +1107,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
         return audio::remapAudioCurve([&](int64_t j) { return curve.offsetSeconds(double(j) / sr) * sr; },
                                       [&](int64_t j) { return curve.speedSeconds(double(j) / sr); }, outFirst, frames,
                                       fmt.channels, [&](int64_t first, size_t n) {
-                                          return readPadded(clip.sourceIn + Rational(first, fmt.sampleRate), n);
+                                          return heard(clip.sourceIn + Rational(first, fmt.sampleRate), n);
                                       });
     }
 
@@ -1032,7 +1118,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
     map.spanSamples = static_cast<int64_t>(std::llround((clip.sourceSpan() * Rational(fmt.sampleRate)).toDouble()));
     const int64_t outFirst = static_cast<int64_t>(std::llround((clip.localTime(from) * Rational(fmt.sampleRate)).toDouble()));
     return audio::remapAudio(map, outFirst, frames, fmt.channels, [&](int64_t first, size_t n) {
-        return readPadded(clip.sourceIn + Rational(first, fmt.sampleRate), n);
+        return heard(clip.sourceIn + Rational(first, fmt.sampleRate), n);
     });
 }
 
@@ -1230,14 +1316,31 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
     return mix;
 }
 
+std::string channelPath(const std::string& path, int channel, int channels) {
+    static constexpr const char* kStereo[] = {"L", "R"}, *kSurround[] = {"L", "R", "C", "LFE", "Ls", "Rs"};
+    const std::string name = channels == 2 ? kStereo[channel & 1] : channels == 6 && channel < 6 ? kSurround[channel] : std::to_string(channel + 1);
+    const std::size_t dot = path.find_last_of('.'), slash = path.find_last_of("/\\");
+    const std::size_t at = dot == std::string::npos || (slash != std::string::npos && dot < slash) ? path.size() : dot;
+    return path.substr(0, at) + "_" + name + path.substr(at);
+}
+
 Result<void> Renderer::exportAudioOnly(const Sequence& seq, const std::string& path, ExportOptions opts) {
     EncodeSettings es = opts.encode;
     es.audioOnly = true;
     es.withAudio = true;
     es.audioFormat = seq.audioFormat;
-    auto writerR = createMediaWriter(path, es);
-    if (!writerR) return writerR.error();
-    MediaWriter& writer = *writerR.value();
+    // One file, or one for each channel.
+    const int channels = es.audioFormat.channels;
+    const bool apart = es.separateChannels && channels > 1;
+    if (apart) es.audioFormat.channels = es.audioChannels = 1;
+    std::vector<std::unique_ptr<MediaWriter>> writers;
+    std::vector<std::string> written;
+    for (int c = 0; c < (apart ? channels : 1); ++c) {
+        written.push_back(apart ? channelPath(path, c, channels) : path);
+        auto one = createMediaWriter(written.back(), es);
+        if (!one) return one.error();
+        writers.push_back(std::move(one.value()));
+    }
 
     // The original media, like any export (proxies are for the monitor).
     struct Originals {
@@ -1255,16 +1358,32 @@ Result<void> Renderer::exportAudioOnly(const Sequence& seq, const std::string& p
     const int64_t block = std::max<int64_t>(1, rate / 10);  // a tenth of a second per mix
     int64_t done = 0;
     while (done < total) {
-        if (opts.cancel && opts.cancel->load()) return makeError("export cancelled");
+        if (opts.cancel && opts.cancel->load()) {
+            writers.clear();
+            std::error_code ec;
+            if (apart)  // the one who asked knows only the name it asked for
+                for (const std::string& p : written) std::filesystem::remove(std::filesystem::u8path(p), ec);
+            return makeError("export cancelled");
+        }
         const int64_t n = std::min(block, total - done);
         auto ab = renderAudio(seq, opts.rangeStart + Rational(done, rate), static_cast<size_t>(n));
         if (!ab) return ab.error();
-        if (auto r = writer.writeAudio(ab.value()); !r) return r;
+        for (std::size_t c = 0; c < writers.size(); ++c) {
+            if (!apart) {
+                if (auto r = writers[c]->writeAudio(ab.value()); !r) return r;
+                continue;
+            }
+            AudioBuffer one(std::size_t(n), 1);
+            for (std::size_t i = 0; i < std::size_t(n); ++i) one.data()[i] = ab.value().data()[i * std::size_t(channels) + c];
+            if (auto r = writers[c]->writeAudio(one); !r) return r;
+        }
         done += n;
         if (opts.onProgress) opts.onProgress(static_cast<double>(done) / static_cast<double>(total));
     }
     m_exportStats = ExportStats{};
-    return writer.finish();
+    for (const auto& one : writers)
+        if (auto r = one->finish(); !r) return r;
+    return {};
 }
 
 Result<void> Renderer::exportImageSequence(const Sequence& seq, const ImageSequenceSettings& settings, ExportOptions opts) {
@@ -1327,7 +1446,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         bool disk;
         ~Originals() { r.m_useProxies = was; r.m_useDiskCache = disk; }
     } originals{*this, m_useProxies, m_useDiskCache};
-    m_useProxies = false;
+    m_useProxies = opts.useProxies;
     m_useDiskCache = opts.usePreviews;
     {
         std::lock_guard lk(m_interpMutex);
@@ -1375,6 +1494,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
 
     RenderSettings asked;
     asked.quality = quality;
+    asked.keepAlpha = writer.keepsAlpha();
     asked.eightBit = true;  // every writer takes its pictures in 8 bits
     // Render ahead on worker threads (each with its own Renderer) while this thread encodes in order.
     int workers = opts.renderWorkers > 0 ? opts.renderWorkers : perf::currentProfile().renderWorkers;
@@ -1401,7 +1521,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     if (workers > 1) {
         for (int i = 0; i < workers; ++i) {
             renderers.push_back(std::make_unique<Renderer>(m_project));
-            renderers.back()->setUseProxies(false);
+            renderers.back()->setUseProxies(opts.useProxies);
             renderers.back()->setUseDiskCache(opts.usePreviews);
         }
         for (int i = 0; i < workers; ++i) {
@@ -1514,12 +1634,13 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     }
     if (!only || only->kind != Clip::Kind::Media) return false;
     const Clip& c = *only;
-    for (const auto& fx : c.effects)
+    for (const auto& fx : chainOf(seq, c).all)
         if (fx->enabled()) return false;
     if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty() || c.frameHold) return false;
     const Time lt = c.localTime(t);
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
     if (pos.x != 0 || pos.y != 0 || scale.x != 1 || scale.y != 1 || anchor.x != 0 || anchor.y != 0) return false;
+    if (c.motion.cropped(lt) || c.motion.antiFlicker.valueAt(lt) > 0) return false;
     if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.fadeAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
     auto info = m_project.media.probe(c.mediaPath);
     if (!info || !info.value().hasVideo || info.value().isStill) return false;
@@ -1547,10 +1668,10 @@ int effectWeight(const std::string& type) {
 }
 } // namespace
 
-uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq) {
+uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq, uint64_t also) {
     // By what the clip is, not where it is in memory: playback draws from copies of the timeline, and a copy may stand
     // where another one stood.
-    const uint64_t key = hashKey(seq.id, clip.id, 0x636c6970, 0), revision = seq.revision;
+    const uint64_t key = hashKey(seq.id, clip.id, 0x636c6970, 0), revision = seq.revision + also;
     {
         std::lock_guard lk(m_sigMutex);
         auto it = m_clipHashes.find(key);
@@ -1567,7 +1688,10 @@ uint64_t Renderer::clipHash(const Clip& clip, const Sequence& seq) {
             if (e.isObject()) e.asObject().erase("id");
     // The length only changes the picture of a reversed clip (it plays from its end); trimming the out point
     // of any other clip keeps its renders.
-    if (!clip.reverse) o.erase("duration");
+    const bool rolls = clip.generator && std::ranges::any_of(clip.generator->nodes(), [](const auto& n) {
+        return n.second->typeName() == "fx.generate.text" && n.second->getFloat("roll", Time{}) > 0.5f;
+    });  // words that roll take the whole of the clip for it
+    if (!clip.reverse && !rolls) o.erase("duration");
     const uint64_t h = fnv64(j.dump(0));
     std::lock_guard lk(m_sigMutex);
     if (m_clipHashes.size() > 20000) m_clipHashes.clear();
@@ -1606,6 +1730,10 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
         switch (c.kind) {
         case Clip::Kind::Media:
             ch = hashKey(ch, fileIdentity(c.mediaPath), 0, 0);
+            if (const Clip* held = seq.sourceOf(c)) {
+                ch = hashKey(ch, clipHash(*held, seq, sourcesRevision(seq)), 0x66696c65, 0);
+                for (const auto& e : held->effects) *weight += effectWeight(e->typeName());
+            }
             break;
         case Clip::Kind::Linked:
             *cacheable = false;  // another document: may change at any time
@@ -1642,7 +1770,7 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
         uint64_t lh = 0;
         if (from || to) {
             *weight += 1;
-            lh = hashKey(from ? clipPart(*from, t) : 0, to ? clipPart(*to, t) : 0, fnv64(joint->how->type), uint64_t(std::llround(joint->progress * 1e6)));
+            lh = hashKey(from ? clipPart(*from, t) : 0, to ? clipPart(*to, t) : 0, joint->how->signature(), uint64_t(std::llround(joint->progress * 1e6)));
         } else {
             lh = clipPart(*clip, t);
         }

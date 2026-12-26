@@ -1,5 +1,7 @@
 #include "qd/graph/NodeGraph.h"
 
+#include <cmath>
+#include <cstdlib>
 #include <set>
 
 #include "qd/gpu/Gpu.h"
@@ -59,6 +61,32 @@ void NodeGraph::disconnect(ObjectId to, int input) {
     std::erase_if(m_connections, [&](const Connection& c) { return c.to == to && c.input == input; });
 }
 
+RenderContext NodeGraph::contextOf(ObjectId id, const RenderContext& ctx, int depth) const {
+    RenderContext own = ctx;
+    own.pinned = {};
+    const NodePtr node = find(id);
+    if (!node || depth > 8 || !node->findParam("pin_to")) return own;
+    const std::string& to = node->param("pin_to").s;
+    const int edges = int(std::lround(node->getFloat("pin_edges", ctx.time)));
+    if (to.empty() || !(edges & 15)) return own;
+    std::array<float, 4> now{0, 0, float(ctx.width), float(ctx.height)};
+    if (to != "frame") {
+        const ObjectId other = std::strtoull(to.c_str(), nullptr, 10);
+        const NodePtr target = other == id ? nullptr : find(other);
+        const auto box = target ? target->drawnBox(contextOf(other, ctx, depth + 1)) : std::nullopt;
+        if (!box) return own;  // gone, or nothing in it: the layer stays where it was put
+        for (std::size_t i = 0; i < 4; ++i) now[i] = (*box)[i] / std::max(ctx.quality, 1e-6f);
+    }
+    const Vec2 from = node->getVec2("pin_from", ctx.time), upto = node->getVec2("pin_upto", ctx.time);
+    const std::array<float, 4> was{from.x, from.y, upto.x, upto.y};
+    for (std::size_t i = 0; i < 4; ++i)
+        if (edges & (1 << i)) own.pinned[i] = now[i] - was[i];
+    // An edge that is free goes with the one across from it, so the layer keeps its size.
+    for (std::size_t i = 0; i < 4; ++i)
+        if (!(edges & (1 << i))) own.pinned[i] = edges & (1 << ((i + 2) % 4)) ? own.pinned[(i + 2) % 4] : 0;
+    return own;
+}
+
 ConstImagePtr NodeGraph::eval(ObjectId id, const RenderContext& ctx, std::map<ObjectId, ConstImagePtr>& memo) const {
     if (auto it = memo.find(id); it != memo.end()) return it->second;
     NodePtr node = find(id);
@@ -69,7 +97,7 @@ ConstImagePtr NodeGraph::eval(ObjectId id, const RenderContext& ctx, std::map<Ob
         if (src) inputs[static_cast<size_t>(i)] = eval(src, ctx, memo);
     }
     ConstImagePtr result;
-    if (node->enabled()) result = node->process(ctx, inputs);
+    if (node->enabled()) result = node->process(contextOf(id, ctx), inputs);
     else result = node->inputCount() > 0 ? inputs[0] : nullptr; // bypass
     memo[id] = result;
     return result;
@@ -90,16 +118,17 @@ gpu::TexturePtr NodeGraph::evalGpu(ObjectId id, gpu::Device& dev, const RenderCo
         }
     }
     gpu::TexturePtr result;
+    const RenderContext own = contextOf(id, ctx);
     if (!node->enabled()) {
         result = node->inputCount() > 0 ? ownedInputs[0] : nullptr;
     } else {
-        if (node->supportsGpu()) result = node->processGpu(dev, ctx, rawInputs);
+        if (node->supportsGpu()) result = node->processGpu(dev, own, rawInputs);
         if (!result) {
             std::vector<ConstImagePtr> cpuInputs(static_cast<size_t>(node->inputCount()));
             for (int i = 0; i < node->inputCount(); ++i)
                 if (rawInputs[static_cast<size_t>(i)])
                     cpuInputs[static_cast<size_t>(i)] = std::make_shared<Image>(dev.download(*rawInputs[static_cast<size_t>(i)]));
-            if (ImagePtr out = node->process(ctx, cpuInputs)) result = dev.upload(*out);
+            if (ImagePtr out = node->process(own, cpuInputs)) result = dev.upload(*out);
         }
     }
     memo[id] = result;

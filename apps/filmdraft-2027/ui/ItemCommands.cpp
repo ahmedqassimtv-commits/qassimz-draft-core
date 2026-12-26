@@ -34,6 +34,11 @@ void Editor::itemRows(std::vector<draftui::MenuItem>& items, const std::string& 
         if (it.label.rfind("Reveal in Finder", 0) == 0) it.label = "Reveal in Explorer…", it.command = of + "Reveal File";
         if (it.label == "Properties") it.command = of + it.label;
         if (it.label == "New Search Bin") it.label = "New Search Bin…";
+        if (const auto at = std::ranges::find(it.items, "Attach Proxies…", &draftui::MenuItem::label); at != it.items.end()) {
+            draftui::MenuItem off;
+            off.label = off.command = "Detach Proxies";
+            it.items.insert(at + 1, off);
+        }
     }
 }
 
@@ -91,6 +96,7 @@ void Editor::sequenceFromItem(const MediaView& m) {
     const std::string path = m.path, name = m.name;  // making the sequence reads the project again, and `m` goes with it
     const bool video = m.hasVideo, audio = m.hasAudio;
     const double in = m.in, length = m.sub || m.still ? m.duration : 0;
+    const bool held = m.sub && m.held;
     const qd_id before = m_seq;
     createSequence(name, w, h, num, den);
     if (m_seq == before) return;
@@ -100,8 +106,9 @@ void Editor::sequenceFromItem(const MediaView& m) {
         if (t.label == "A1") a = t.id;
     }
     qd_id made[8];
-    if (qd_clip_add_media_linked(m_project, m_seq, video ? v : 0, audio ? a : 0, path.c_str(), 0, in, length, made, 8) < 1)
-        m_host.ask("New Sequence From Clip", std::string(qd_last_error()), 1);
+    const int n = qd_clip_add_media_linked(m_project, m_seq, video ? v : 0, audio ? a : 0, path.c_str(), 0, in, length, made, 8);
+    if (n < 1) m_host.ask("New Sequence From Clip", std::string(qd_last_error()), 1);
+    else if (held) qd_clips_keep_within(m_project, m_seq, made, n, in, in + length);
     edited();
 }
 
@@ -177,8 +184,16 @@ bool Editor::acceptInterpret(const Dialog& d) {
 }
 
 bool Editor::itemCommand(const std::string& cmd) {
+    static const std::set<std::string> ofItems{"item:Properties", "New Sequence From Clip", "Transcribe", "Attach Proxies…", "Detach Proxies", "Reconnect Full-Res Media…", "Replace Footage…"};
+    if (ofItems.contains(cmd) && pickedMedia().empty()) return true;  // a shortcut with nothing chosen
     if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) {
         cmd == "Clear" ? clearProjectChoice() : renameProjectChoice();
+    } else if (cmd == "Duplicate" && projectChosen() && m_pickedSequence) {
+        if (const qd_id copy = qd_sequence_duplicate(m_project, m_pickedSequence, nullptr)) {
+            refresh();
+            m_pickedSequence = copy;
+        } else m_host.ask(cmd, qd_last_error(), 1);
+        m_host.invalidate();
     } else if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
         // The engine draws a clip from its full picture and fits it to the frame at 100 %, so nothing is lost either way.
         for (const ClipView& c : m_clips)
@@ -188,7 +203,7 @@ bool Editor::itemCommand(const std::string& cmd) {
     } else if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") {
         m_prefs[prefKey("Timeline view", cmd)] = !shows(cmd.c_str(), false);
         savePrefs();
-        if (m_pb && cmd[0] == 'T') qd_playback_transparency_grid(m_pb, shows("Transparency Grid", false));
+        if (m_pb && cmd[0] == 'T') qd_playback_transparency_grid(m_pb, floorShown());
         m_host.invalidate();
     } else if (cmd == "Toggle Audio During Scrubbing") {
         const bool on = !prefBool("Audio", "Play audio while scrubbing", true);
@@ -253,6 +268,9 @@ bool Editor::itemCommand(const std::string& cmd) {
         if (files.empty()) return true;
         if (qd_proxy_attach(m_project, media.c_str(), files.front().c_str()) != 1) m_host.ask("Attach Proxies", std::string(qd_last_error()), 1);
         else edited();
+    } else if (cmd == "Detach Proxies") {
+        for (const int i : pickedMedia()) qd_proxy_detach(m_project, m_media[std::size_t(i)].path.c_str());
+        edited();
     } else if (cmd == "Reconnect Full-Res Media…") {
         // The small file the edit was made with becomes the proxy of the large one, and the clips take the large one.
         const std::string small = m_media[std::size_t(pickedMedia().front())].path;
@@ -296,7 +314,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
         return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment"; });
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return m_project && m_seq != 0;
     if (cmd == "Toggle Audio During Scrubbing") return true;
-    if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) return idle;
+    if ((cmd == "Clear" || cmd == "Rename…" || (cmd == "Duplicate" && m_pickedSequence)) && projectChosen()) return idle;
     if (cmd == "Global FX Mute") return m_project && m_seq != 0;
     if (cmd == "Multi-Camera Record On/Off") return m_project && m_multicam.on;
     if (cmd.rfind("Cut to Camera ", 0) == 0) return idle && m_multicam.on && std::size_t(std::atoi(cmd.c_str() + 14)) <= cameraAngles().size();
@@ -314,6 +332,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     if (cmd == "Transcribe") return idle && m && m->online && m->hasAudio && !m->sub;
     if (cmd == "Interpret Footage…") return idle && m && m->online && m->hasVideo;
     if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return idle && m && m->online && m->hasVideo && !m->still && !m->sub;
+    if (cmd == "Detach Proxies") return idle && std::ranges::any_of(pickedMedia(), [this](int i) { return proxyFor(m_media[std::size_t(i)].path); });
     if (cmd == "Replace Footage…") return idle && m && !m->sub;
     return {};
 }

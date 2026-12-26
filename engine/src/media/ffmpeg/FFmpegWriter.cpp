@@ -18,6 +18,7 @@ extern "C" {
 
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
+#include "qd/media/Palette.h"
 #include "qd/core/Log.h"
 #include "qd/media/Media.h"
 
@@ -124,6 +125,7 @@ public:
         // extension does not mean what a user means by it: .m4v is raw MPEG-4 video to FFmpeg, an Apple .m4v is
         // the ipod muxer.
         const char* container = s.container.empty() ? nullptr : s.container.c_str();
+        m_metadata = s.metadata;
         if (int e = avformat_alloc_output_context2(&m_fmt, nullptr, container, path.c_str()); e < 0 || !m_fmt)
             return makeError("output format: " + ffErr(e));
         m_pkt = av_packet_alloc();
@@ -153,6 +155,7 @@ public:
                 avcodec_free_context(&ctx);
                 continue;
             }
+            if (s.level > 0 && (ctx->codec_id == AV_CODEC_ID_H264 || ctx->codec_id == AV_CODEC_ID_HEVC)) ctx->level = ctx->codec_id == AV_CODEC_ID_HEVC ? s.level * 3 : s.level;
             ctx->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
             ctx->color_primaries = avPrimaries(s.primaries);
             ctx->color_trc = avTransfer(s.transfer);
@@ -211,6 +214,9 @@ public:
         m_vst = avformat_new_stream(m_fmt, nullptr);
         avcodec_parameters_from_context(m_vst->codecpar, m_venc);
         m_vst->time_base = m_venc->time_base;
+        m_ditherAlpha = s.ditherAlpha;
+        m_keepsAlpha = s.alpha && (inFmt == AV_PIX_FMT_PAL8 || (av_pix_fmt_desc_get(inFmt)->flags & AV_PIX_FMT_FLAG_ALPHA));
+        if (inFmt == AV_PIX_FMT_YUVA420P) av_dict_set(&m_vst->metadata, "alpha_mode", "1", 0);  // how WebM says so
         // The frame rate on the stream, not only in the encoder: MXF takes its edit rate from here and refuses the
         // header with "Unsupported frame rate 0/0" without it (seen on MXF + DNxHR).
         m_vst->avg_frame_rate = m_vst->r_frame_rate = m_venc->framerate;
@@ -287,6 +293,7 @@ public:
             if (int e = avio_open(&m_fmt->pb, path.c_str(), AVIO_FLAG_WRITE); e < 0)
                 return makeError("cannot write '" + path + "': " + ffErr(e));
         }
+        for (const auto& [key, value] : m_metadata) av_dict_set(&m_fmt->metadata, key.c_str(), value.c_str(), 0);
         if (int e = avformat_write_header(m_fmt, nullptr); e < 0) return makeError("write header: " + ffErr(e));
         m_headerWritten = true;
         return {};
@@ -323,12 +330,12 @@ public:
         if (!m_venc) return makeError("this export has no video stream (audio only)");
         if (frame.width() != m_settings.width || frame.height() != m_settings.height)
             return makeError("frame size does not match export settings");
-        // Flatten onto black (video has no alpha) then convert to 8-bit sRGB.
+        // Flatten onto black (unless the file holds what is see-through) then convert to 8-bit sRGB.
         // Rows padded to 64 bytes plus slack: swscale's SIMD reads whole vectors past a row's last pixel.
         const int stride = ((frame.width() * 4 + 63) / 64) * 64;
         std::vector<uint8_t> rgba(static_cast<size_t>(stride) * frame.height() + 128);
         frame.toRGBA8(rgba.data(), stride);
-        for (int y = 0; y < frame.height(); ++y) {
+        for (int y = 0; y < frame.height() && !m_keepsAlpha; ++y) {
             uint8_t* row = rgba.data() + static_cast<size_t>(y) * stride;
             for (int x = 0; x < frame.width(); ++x) {
                 // toRGBA8 un-premultiplies; re-apply alpha over black.
@@ -349,6 +356,13 @@ public:
         to->colorspace = m_vframe->colorspace;
         to->color_range = m_vframe->color_range;
         if (av_frame_get_buffer(to, 0) < 0) return makeError("out of memory");
+        if (to->format == AV_PIX_FMT_PAL8) {
+            const Indexed few = indexColours(rgba.data(), frame.width(), frame.height(), stride, !m_keepsAlpha ? Cover::Whole : m_ditherAlpha ? Cover::Dithered : Cover::HardEdges);
+            for (int y = 0; y < frame.height(); ++y)
+                std::memcpy(to->data[0] + std::ptrdiff_t(y) * to->linesize[0], few.pixels.data() + std::size_t(y) * std::size_t(frame.width()), std::size_t(frame.width()));
+            std::memcpy(to->data[1], few.palette.data(), sizeof few.palette);
+            return std::shared_ptr<PreparedFrame>(std::move(made));
+        }
         Converter sws = converter();
         if (!sws) return makeError("colour conversion for the encoder could not be set up");
         const uint8_t* src[4] = {rgba.data(), nullptr, nullptr, nullptr};
@@ -373,6 +387,7 @@ public:
     }
 
     CompressedFormat videoFormat() const override { return m_format; }
+    bool keepsAlpha() const override { return m_keepsAlpha; }
 
     Result<void> writeVideoPacket(const CompressedFrame& frame) override {
         if (!m_format.intraOnly) return makeError("this export cannot take copied frames");
@@ -474,9 +489,11 @@ private:
     bool encoderIsHardware() const override { return m_encoderHw; }
 
     EncodeSettings m_settings;
+    bool m_keepsAlpha = false, m_ditherAlpha = false;
     std::string m_encoderName;
     bool m_encoderHw = false;
     AVFormatContext* m_fmt = nullptr;
+    std::map<std::string, std::string> m_metadata;
     AVCodecContext *m_venc = nullptr, *m_aenc = nullptr;
     AVStream *m_vst = nullptr, *m_ast = nullptr;
     AVFrame *m_vframe = nullptr, *m_aframe = nullptr;

@@ -29,6 +29,9 @@ public:
     ObjectId output() const { return m_output; }
 
     // Evaluate the output node at ctx.time. Each node is evaluated at most once per call.
+    // ctx as this node is to be drawn with: where a layer has "pin_to" (another layer's id, or "frame"), its pinned edges go
+    // as far as the edges of that one have gone from where they were when it was pinned.
+    RenderContext contextOf(ObjectId id, const RenderContext& ctx, int depth = 0) const;
     ConstImagePtr evaluate(const RenderContext& ctx) const;
     ConstImagePtr evaluateNode(ObjectId id, const RenderContext& ctx) const;
     // GPU evaluation of the output node, falling back per-node to CPU+upload when a node has no GPU kernel.

@@ -223,6 +223,9 @@ QD_API const char* qd_mixer_json(qd_project* p, qd_id seq, double time);
 /* ---- clips (every call is undoable) */
 QD_API qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path,
                                double start, double source_in, double duration /* <=0: whole file */);
+/* What a generator clip is made of, as qd_clip_add_generator takes it, and another in its place (one undo step). */
+QD_API const char* qd_clip_generator_json(qd_project* p, qd_id seq, qd_id clip);
+QD_API int qd_clip_set_generator(qd_project* p, qd_id seq, qd_id clip, const char* graph_json);
 QD_API qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* graph_json,
                                    double start, double duration, const char* name);
 /* A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed. duration
@@ -281,7 +284,8 @@ QD_API int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name
 QD_API int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
-/* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).
+/* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x) |
+   "cropLeft" | "cropTop" | "cropRight" | "cropBottom" (x, percent of the source).
    time < 0 sets the static value, otherwise adds/replaces a keyframe at clip-local time. */
 QD_API int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, double x, double y,
                               double time, int ease /* 0 linear, 1 ease in-out, 2 hold */);
@@ -331,6 +335,12 @@ QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const ch
  * there: 0 starts at the cut, half the duration is centred on it, all of it ends at it. Both clips play on under it.
  * Sound clips take the "atrans." types. An empty type takes it off. */
 QD_API int qd_clip_set_transition_at(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type, double duration, double before);
+/* What it looks like. {"type", "from", "to", "easeOut", "easeIn", "reverse", "params": [{"key", "label", "type", "min",
+ * "max", "unit", "coded", "choices", "value"}]}; "" when there is none. seq = 0: the type given as `type` at rest. */
+QD_API const char* qd_transition_json(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* type);
+/* Changes what the object names and leaves the rest: {"from": 0..1, "to": 0..1, "easeOut": 0..100, "easeIn": 0..100,
+ * "reverse": bool, "values": {key: number | [x, y] | [r, g, b, a]}}. One undo step. */
+QD_API int qd_transition_set(qd_project* p, qd_id seq, qd_id clip, int at_end, const char* changes_json);
 
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
@@ -343,9 +353,24 @@ QD_API int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effec
 QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 /* One keyframe (within half a frame of `time`, clip time) of a property (effect = 0: position, scale, rotation,
  * anchor, opacity, volume; else the effect's parameter): its interpolation towards the next keyframe - kind 0
- * linear, 1 bezier (ease in and out), 4 hold, 5 ease in, 6 ease out - or removed. clip.get reports each keyframe's
+ * linear, 1 bezier (ease in and out), 2 auto bezier (through it without a corner, on both sides), 4 hold, 5 ease in,
+ * 6 ease out - or removed. clip.get reports each keyframe's
  * kind ("keyframeKinds", and "kinds" per effect parameter). Undoable. */
 QD_API int qd_keyframe_set_kind(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, int kind);
+/* The keyframe at `time` goes to `to`, its value and its way to the next one with it. */
+QD_API int qd_keyframe_move(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, double to);
+/* The curve from the keyframe at `time` to the next: the handles x1, y1, x2, y2 of (0,0) (x1,y1) (x2,y2) (1,1), of the time
+ * and the change between the two. */
+QD_API int qd_keyframe_ease(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, const double ease[4]);
+/* The way a place goes through the picture at the keyframe at `time`: handles from its value, into it and out of it; all zero:
+ * straight. Along a curve it goes at the pace the easing gives, by the curve's length. */
+QD_API int qd_keyframe_path(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, const double in[2], const double out[2]);
+/* Where a place is every `step` seconds from its first keyframe to its last, x and y of each: how many there are, the first
+ * `room` of them written to `xy` (NULL: none). 0: it does not move. */
+QD_API int qd_clip_way(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double step, double* xy, int room);
+/* Every keyframe of a property: [{"time", "values": [...], "kind", "ease": [x1, y1, x2, y2]}], and "pathIn", "pathOut" where a
+ * place goes along a curve. */
+QD_API const char* qd_clip_curve_json(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
@@ -420,6 +445,31 @@ QD_API int qd_mask_take_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect
 
 /* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
 QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);
+/* Where the letters of a text lie in the frame at `time` (the sequence's), as {left, top, right, bottom} in the sequence's
+ * pixels: what aligning a title needs. 1, or 0 when the effect draws no such thing or has nothing written in it. */
+QD_API int qd_effect_box(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double box[4]);
+/* The effects of a whole file, seen wherever the file is used: the id of a clip that holds them, for every function that takes a
+ * clip's effects (with any sequence of the project). It lies from 0 to the end of the file, so its times are the file's. */
+QD_API qd_id qd_media_source_effects(qd_project* p, const char* path);
+/* Warp Stabilizer's analysis: how the camera shook over the part of the file a clip shows and a second to each side of it.
+ * Takes its time: call it from a thread of its own; progress returns 0 to stop, and then nothing comes back. The text goes to
+ * the effect's "analysis" (qd_effect_set_string); it is counted on the file's own frames, so trims and cuts leave it right.
+ * "" with qd_last_error() when it failed. */
+QD_API const char* qd_stabilize_analyze(qd_project* p, qd_id seq, qd_id clip, int detailed, int (*progress)(double done, void* user), void* user);
+/* Remix: a clip of music on an audio track made to last about `seconds` on the timeline, by leaving out or repeating whole
+ * beats where the music sounds alike. segments 0..1: few long pieces, or many short ones; variations 0..1: beats are alike by
+ * their notes, or by their instruments. qd_remix_listen finds the beats, which takes its time: call it from a thread of its own
+ * (progress returns 0 to stop; only_ask = 1 only says whether it was done). qd_clip_remix is then quick, listens first when
+ * nobody has, and can be undone; the clip is trimmed, cut and moved like any other afterwards. Revert gives the clip back as
+ * it was. 1, or 0 with qd_last_error(). */
+QD_API int qd_remix_listen(qd_project* p, qd_id seq, qd_id clip, int only_ask, int (*progress)(double done, void* user), void* user);
+QD_API int qd_clip_remix(qd_project* p, qd_id seq, qd_id clip, double seconds, double segments, double variations);
+QD_API int qd_clip_remix_revert(qd_project* p, qd_id seq, qd_id clip);
+/* Where the letters of a text stand in the frame at `time`: how many places there are - one for each code point ('\n' counted,
+ * '\r' not) and one for its end -, the first `room` of them written to `out`, eight numbers each: the side of the letter reading
+ * comes to first (x and y of its top, then of its bottom) and the other side the same. 0: nothing is written there. */
+QD_API int qd_effect_letters(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double* out, int room);
+/* "text" changed: the kerning between the letters that stay, and the look of single words, go along with them. */
 QD_API int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value);
 
 /* ---- real-time playback (program monitor). Video renders ahead on its own thread; audio is mixed
@@ -439,8 +489,10 @@ QD_API void qd_playback_set_shown_size(qd_playback* pb, int width, int height);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* while it plays: 1, 0.5 ... 0.0625 */
 QD_API void qd_playback_set_paused_quality(qd_playback* pb, float quality); /* standing still; 0: as while it plays */
 QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
-QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
+QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* 1: a chequered floor where nothing covers the frame; 2: nothing there, so that the picture's alpha can be read */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
+/* What reaches the ears: 0 everything, 1 the left channel alone, 2 the right, 3 nothing. The meters and exports are as they were. */
+QD_API void qd_playback_hear(qd_playback* pb, int what);
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
 /* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
    positive when the sound is heard later than the device says, so the picture waits for it. Playback only, never
@@ -455,6 +507,13 @@ QD_API size_t qd_playback_pull_audio(qd_playback* pb, float* interleaved, size_t
 /* A number that changes whenever qd_playback_frame would hand out another picture, an edit of the same frame included.
  * A window that keeps it copies and uploads a picture once, not in every paint. 0 = no picture yet. */
 QD_API unsigned long long qd_playback_picture(qd_playback* pb);
+/* Windows: the same picture where it lies on the graphics card, for a window that draws with Direct3D 11 on that card.
+ * keep: finished pictures are left there from now on (0 by default); qd_playback_frame still gives their pixels, fetched
+ * when it is asked. card_picture: 1 and a shared handle (ID3D11Device::OpenSharedResource; RGBA8) with a serial that names
+ * the texture and is never used for another; 0 when this picture is in memory. What a handle names stays as it is until
+ * the third picture after it has been asked for. */
+QD_API void qd_playback_keep_on_card(qd_playback* pb, int keep);
+QD_API int qd_playback_card_picture(qd_playback* pb, void** handle, unsigned long long* serial, int* w, int* h);
 QD_API const char* qd_playback_stats_json(qd_playback* pb);
 /* How loud each strip of the mixer is as it is heard now: {"<id>": [left, right]}, 0..1. Empty while nothing plays. */
 QD_API const char* qd_playback_strips_json(qd_playback* pb);
@@ -529,6 +588,15 @@ QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
 QD_API void qd_set_linked_selection(qd_project* p, int on);
 /* Ripple Sequence Markers (off by default): an edit that moves what comes after it moves the sequence markers too. */
 QD_API void qd_set_ripple_markers(qd_project* p, int on);
+/* Pictures put on the timeline from now on: fitted to the frame (0), or in their own size (1). */
+/* Responsive Design: the seconds at a graphic's start and end that keep their time when its length changes; the keyframes
+ * between them are stretched. clip.get gives them as "intro" and "outro". */
+QD_API int qd_clip_set_responsive(qd_project* p, qd_id seq, qd_id clip, double intro, double outro);
+/* The layers of a Photoshop file that have pixels, each written to `dir` as a PNG of the document's size (what is outside a
+ * layer is clear): {"width","height","layers":[{"name","file","opacity" 0..1,"blend","visible"}]}, the lowest first.
+ * "" on error. */
+QD_API const char* qd_psd_layers(const char* path, const char* dir);
+QD_API void qd_set_native_size(qd_project* p, int on);
 /* A file placed like Premiere: video on video_track, audio on audio_track (either may be 0), linked.
  * duration <= 0: the whole file from source_in. Writes the new clip ids to out_ids; returns how many, or -1. */
 QD_API int qd_clip_add_media_linked(qd_project* p, qd_id seq, qd_id video_track, qd_id audio_track, const char* path,
@@ -567,9 +635,19 @@ QD_API int qd_edit_remove_ranges(qd_project* p, qd_id seq, const double* in_out,
 QD_API qd_id qd_marker_add(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* 0 on error */
 QD_API int qd_marker_update(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* "id" picks the marker */
 QD_API int qd_marker_remove(qd_project* p, qd_id seq, qd_id clip, qd_id marker);
+/* Everything in the project that has all of these words, in any order: what titles and captions say, markers, clips and
+ * files with what is known about them. [{"kind": "text|marker|clip|file", "item", "sequence", "sequenceName", "clip",
+ * "time", "name", "where"}], at most 500; [] for no words. */
+QD_API const char* qd_project_search_json(qd_project* p, const char* words);
 QD_API const char* qd_markers_json(qd_project* p, qd_id seq, qd_id clip); /* array, time order */
-/* Paste / Remove Attributes. what: 1 motion, 2 opacity, 4 effects, 8 time remap, 16 volume, 32 audio effects. */
+/* Paste / Remove Attributes. what: 1 motion, 2 opacity, 4 effects, 8 time remap, 16 volume, 32 audio effects; with
+ * 64 the pasted keyframes are spread over each clip as they were over the first. */
 QD_API int qd_clips_paste_attributes(qd_project* p, qd_id seq, qd_id from_clip, const qd_id* to_clips, int count, unsigned what);
+/* An effect preset: what a clip carries, written down, and given to other clips later. effect: that one alone with its
+ * settings and keyframes (of the picture or the sound), 0 = everything `what` names. what as above, and 128: the
+ * keyframes keep their distance from the clip's end. qd_clip_look_json returns "" on error. */
+QD_API const char* qd_clip_look_json(qd_project* p, qd_id seq, qd_id clip, qd_id effect, unsigned what);
+QD_API int qd_clips_apply_look(qd_project* p, qd_id seq, const char* look_json, const qd_id* to_clips, int count, unsigned what);
 QD_API int qd_clips_remove_attributes(qd_project* p, qd_id seq, const qd_id* clips, int count, unsigned what);
 /* Replace With Clip (same place, length and effects; another source from source_in). */
 QD_API int qd_clip_replace_source(qd_project* p, qd_id seq, qd_id clip, const char* path, double source_in);
@@ -578,6 +656,8 @@ QD_API int qd_media_relink(qd_project* p, const char* old_path, const char* new_
 /* Snapping: the nearest clip edge / marker / playhead within tolerance seconds of t (playhead < 0: none;
  * exclude_clip: the clip being dragged). Returns 1 and writes *snapped, or 0 when nothing is close. */
 QD_API int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhead, qd_id exclude_clip, double* snapped);
+/* The same while several clips are carried: none of their own edges counts, so they are never held by the place they leave. */
+QD_API int qd_snap_moving(qd_project* p, qd_id seq, double t, double tolerance, double playhead, const qd_id* moving, int count, double* snapped);
 /* Match Frame: {"track": "...", "clip": "...", "path": "...", "sourceTime": 2.52} or "null". */
 QD_API const char* qd_match_frame_json(qd_project* p, qd_id seq, double t);
 /* Reverse Match Frame: [{"clip": "...", "time": 1.52}] where the sequence shows that source frame. */
@@ -659,6 +739,10 @@ QD_API const char* qd_panel_json(qd_project* p);
  * "duration" is the part's. edit: its ends and name; whole 1 makes it the whole file again. One undo step each. */
 QD_API qd_id qd_subclip_add(qd_project* p, const char* path, const char* name, double in, double out);
 QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double in, double out, int whole);
+/* Restrict Trims to Subclip ("held"): clips made of the item are told so with qd_clips_keep_within - in and out in seconds of
+ * the file, out 0 = free again - and then their edges go no further. */
+QD_API int qd_subclip_hold(qd_project* p, qd_id item, int on);
+QD_API int qd_clips_keep_within(qd_project* p, qd_id seq, const qd_id* clips, int count, double in, double out);
 /* Make Offline (offline 1) and back (0): the files are not read although they may be there; clips keep everything done to
  * them. qd_media_relink brings a file back too. One undo step. */
 QD_API int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int offline);
@@ -809,6 +893,7 @@ typedef struct qd_export_options {
     int audio_channels;  /* 1 or 2; 0 = the sequence's */
     int use_previews;    /* 1 = take the rendered previews where there are any */
     int no_audio;        /* 1 = a video file with its picture and no sound */
+    const char* extras;  /* JSON: what is put on for this file alone (engine/include/qd/media/ExportQueue.h lists it) */
 } qd_export_options;
 
 /* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format
@@ -897,6 +982,9 @@ QD_API const char* qd_hardware_info_json(void);
 /* {"machine": {...cores, RAM, GPU, codecs}, "profile": {...}} - the adaptive settings Draft Core picked for
  * this computer: tier, playback resolution budget, parallel frames, frame cache, automatic proxies. */
 QD_API const char* qd_performance_profile_json(void);
+/* How much of this computer's memory the program may use, in GB, out of what is installed; 0 = as the engine sees fit. The
+ * pictures kept to save work later are held to it from then on. */
+QD_API void qd_memory_share_set(double gigabytes);
 
 /* ---- interop: Adobe Photoshop */
 /* Opens a .psd/.psb and composites its layers. rgba = NULL to query size. */
@@ -935,6 +1023,8 @@ QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const cha
 QD_API int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested_sequence, double at, qd_id video_track, qd_id audio_track, int insert,
                         qd_id* out_ids, int max_ids);
 /* One undo step each. A project keeps one sequence, and one that lies in another is not removed: 0 with the reason. */
+/* A copy of the sequence, with all it holds, under `name` (null: its own name and "Copy"). One step to undo. */
+QD_API qd_id qd_sequence_duplicate(qd_project* p, qd_id seq, const char* name);
 QD_API int qd_sequence_rename(qd_project* p, qd_id seq, const char* name);
 QD_API int qd_sequence_remove(qd_project* p, qd_id seq);
 /* Place another sequence of the same project as one clip. Refuses a sequence that would contain itself. */
@@ -951,6 +1041,12 @@ QD_API int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percen
  * negative = backwards); ramp[i] != 0 ramps linearly to key i+1. n = 0 removes time remapping. */
 QD_API int qd_clip_set_time_remap(qd_project* p, qd_id seq, qd_id clip, const double* times, const double* speed_percent,
                                   const int* ramp, int n);
+/* The same, with how gently each ramp leaves and arrives (bend, 0..1, may be NULL) and the length the clip then has: for it
+ * and its own sound, up to the next clip, or moving what follows along (ripple). qd_clip_speed_keys_json reads them:
+ * [{"at", "speed": percent, "ramp", "bend"}], [] without time remapping. */
+QD_API int qd_clip_set_speed_keys(qd_project* p, qd_id seq, qd_id clip, const double* times, const double* speed_percent,
+                                  const int* ramp, const double* bend, int n, double duration, int ripple);
+QD_API const char* qd_clip_speed_keys_json(qd_project* p, qd_id seq, qd_id clip);
 /* Freeze the frame at timeline time `at` for `length` seconds (the clip gets longer). */
 QD_API int qd_clip_insert_frame_hold(qd_project* p, qd_id seq, qd_id clip, double at, double length, int ripple);
 /* 0 = frame sampling, 1 = frame blending, 2 = optical flow (in-betweens for slow motion / frame-rate changes). */

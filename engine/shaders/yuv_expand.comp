@@ -1,0 +1,28 @@
+#version 450
+// A decoded 8-bit 4:2:0 frame -> float linear, by way of 8-bit sRGB codes and the CPU's own table (Image::fromRGBA8), so a
+// frame is the same whichever side turns it into colour (FramePlanes::pixels does these very sums). A pixel takes the colour
+// of its block of four.
+// Bindings: 0 out (w x h float RGBA), 1 the planes as bytes: rows of yStride, then of cStride from uAt (and vAt).
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 0) buffer B0 { float d0[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint px[]; };
+layout(std430, binding = 4) readonly buffer B4 { float tbl[]; };
+layout(push_constant) uniform P {
+    int w, h, yStride, cStride;
+    int uAt, vAt, step, pad;  // step: bytes from one block's colour to the next (2: U and V side by side)
+    float yFrom, yScale, rv, gu;
+    float gv, bu;
+} pc;
+float at(int i) { return float((px[i >> 2] >> ((i & 3) * 8)) & 255u); }
+float linear(float code) { return tbl[int(clamp(floor(code + 0.5), 0.0, 255.0))]; }
+void main() {
+    int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+    if (x >= pc.w || y >= pc.h) return;
+    int c = (y >> 1) * pc.cStride + (x >> 1) * pc.step;
+    float l = (at(y * pc.yStride + x) - pc.yFrom) * pc.yScale, u = at(pc.uAt + c) - 128.0, v = at(pc.vAt + c) - 128.0;
+    int i = (y * pc.w + x) * 4;
+    d0[i] = linear(l + pc.rv * v);
+    d0[i + 1] = linear(l + pc.gu * u + pc.gv * v);
+    d0[i + 2] = linear(l + pc.bu * u);
+    d0[i + 3] = 1.0;
+}

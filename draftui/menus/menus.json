@@ -87,6 +87,9 @@
      "shortcut": "Ctrl+I"
     },
     {
+     "label": "Import Image Sequence…"
+    },
+    {
      "label": "Import Recent File",
      "submenu": true
     },
@@ -195,6 +198,15 @@
      "separator": true
     },
     {
+     "label": "Remove Unused"
+    },
+    {
+     "label": "Consolidate Duplicates"
+    },
+    {
+     "separator": true
+    },
+    {
      "label": "Label",
      "submenu": true
     },
@@ -242,6 +254,10 @@
     {
      "label": "Speed/Duration…",
      "shortcut": "Ctrl+R"
+    },
+    {
+     "label": "Remix",
+     "submenu": true
     },
     {
      "label": "Scene Edit Detection…"
@@ -406,6 +422,9 @@
      "submenu": true
     },
     {
+     "label": "Close Gap"
+    },
+    {
      "separator": true
     },
     {
@@ -424,6 +443,9 @@
      "label": "Show Through Edits"
     },
     {
+     "label": "Join Through Edits"
+    },
+    {
      "separator": true
     },
     {
@@ -435,6 +457,9 @@
     {
      "label": "Make Subsequence",
      "shortcut": "Shift+U"
+    },
+    {
+     "label": "Simplify Sequence…"
     },
     {
      "label": "Auto Reframe Sequence…"
@@ -751,6 +776,12 @@
      "label": "Reference Monitor"
     },
     {
+     "label": "Search"
+    },
+    {
+     "label": "Sequence Index"
+    },
+    {
      "label": "Source Monitor",
      "submenu": true
     },
@@ -938,10 +969,19 @@
      "label": "Add Frame Hold"
     },
     {
+     "label": "Insert Frame Hold Segment"
+    },
+    {
      "label": "Set to Frame Size"
     },
     {
      "label": "Scale to Frame Size"
+    },
+    {
+     "label": "Fit to Frame"
+    },
+    {
+     "label": "Fill Frame"
     },
     {
      "label": "Adjustment Layer"
@@ -1137,6 +1177,9 @@
     },
     {
      "separator": true
+    },
+    {
+     "label": "Import Layers"
     },
     {
      "label": "Interpret Footage…"

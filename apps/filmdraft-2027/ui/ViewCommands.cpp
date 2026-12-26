@@ -165,6 +165,7 @@ void Editor::addMarkerOf(const char* type, const char* colour) {
 
 // The commands of this file; false: not one of them.
 bool Editor::viewCommand(const std::string& cmd) {
+    if (moreCommand(cmd) || optionCommand(cmd)) return true;
     const auto flip = [this](const char* what, bool now) {
         m_prefs[prefKey("Timeline view", what)] = !now;
         savePrefs();
@@ -173,12 +174,26 @@ bool Editor::viewCommand(const std::string& cmd) {
     if (cmd == "Show Rulers") flip("Show Rulers", rulersShown());
     else if (cmd == "Show Guides") flip("Show Guides", guidesShown());
     else if (cmd == "Lock Guides") flip("Lock Guides", guidesLocked());
+    else if (cmd == "Comparison View" || cmd == "compare") {
+        m_compare.on = !m_compare.on;
+        if (!m_compare.on) closeComparison();
+        m_host.invalidate();
+    }
     else if (cmd == "Loop") {
         flip("Loop", shows("Loop", false));
         for (qd_playback* pb : {m_pb, m_src.pb})
             if (pb) qd_playback_set_loop(pb, shows("Loop", false) ? 1 : 0);
     } else if (cmd == "Snap in Program Monitor") flip("Snap in Program Monitor", shows("Snap in Program Monitor"));
     else if (cmd == "Workspaces Bar") flip("Workspaces Bar", shows("Workspaces Bar"));
+    else if (cmd == "Mute Monitors") m_quiet = !m_quiet, m_host.invalidate();
+    else if (cmd == "Revert Trim Session") {  // as it was when Trim Edit was opened
+        const int out = std::exchange(m_trim.shiftOut, 0), in = std::exchange(m_trim.shiftIn, 0);
+        const bool roll = std::exchange(m_trim.roll, false);
+        const Step one(*this);
+        if (out) trimBy(-out, 0);
+        if (in) trimBy(-in, 1);
+        m_trim.shiftOut = m_trim.shiftIn = 0, m_trim.roll = roll;
+    }
     else if (cmd == "Clear Guides") keepGuides({});
     else if (cmd == "Add Guide…") openClipDialog("guide");
     else if (cmd == "Synchronize…" || cmd == "Synchronise…") openClipDialog("sync");
@@ -205,14 +220,25 @@ bool Editor::viewCommand(const std::string& cmd) {
 
 // Whether one of them can be done now; no value: not one of them.
 std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
+    if (cmd.starts_with("opt:")) return true;
+    if (const auto known = moreEnabled(cmd)) return known;
     const bool idle = !m_exporting;
-    if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop") return m_seq != 0;
+    if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop" || cmd == "Comparison View" ||
+        cmd == "compare")
+        return m_seq != 0;
+    if (cmd == "Mute Monitors") return true;
+    if (cmd == "Revert Trim Session") return idle && m_trim.active && (m_trim.shiftOut != 0 || m_trim.shiftIn != 0);
     if (cmd == "Clear Guides") return m_seq != 0 && !guides().empty();
     if (cmd == "Workspaces Bar" || cmd == "Show Logs" || cmd == "Copy System Info" || cmd == "FilmDraft Pro Help…" || cmd == "Learn" ||
         cmd == "What's New in 2027" || cmd == "Release Notes" || cmd == "Updates…" || cmd == "Send Feedback…")
         return true;
     if (cmd == "Close" || cmd == "Close All Projects" || cmd == "Save All") return m_project != nullptr && idle;
-    if (cmd == "Synchronize…" || cmd == "Synchronise…") return idle && m_selected.size() >= 2;
+    if (cmd == "Synchronize…" || cmd == "Synchronise…") {  // two takes, not the picture and the sound of one
+        std::set<qd_id> takes;
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) takes.insert(m_linked && c.link ? c.link : c.id);
+        return idle && takes.size() >= 2;
+    }
     if (cmd == "Frame Hold Options…") return idle && anySelectedOnTrack(true);
     if (cmd == "Add Frame Hold") return idle && oneSelectedAtPlayhead();
     if (cmd == "Add Chapter Marker…" || cmd == "Add Segmentation Marker…") return idle && m_seq != 0;
@@ -221,12 +247,13 @@ std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
 
 std::string Editor::viewDisabledReason(const std::string& cmd) const {
     if (!viewEnabled(cmd)) return {};
+    if (moreEnabled(cmd)) return moreDisabledReason(cmd);
     if (toolEnabled(cmd)) return toolDisabledReason(cmd);
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
     if (!m_seq) return "open a sequence first";
     if (cmd == "Clear Guides") return "there are no guides";
-    if (cmd == "Synchronize…" || cmd == "Synchronise…") return "select two or more clips first";
+    if (cmd == "Synchronize…" || cmd == "Synchronise…") return "select clips of two takes or more first";
     if (cmd == "Frame Hold Options…") return "select a video clip first";
     if (cmd == "Add Frame Hold") return "put the playhead inside a video clip first";
     return "open or make a project first";

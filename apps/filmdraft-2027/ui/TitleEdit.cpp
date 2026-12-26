@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
@@ -111,14 +112,7 @@ Json animatedColor(double r, double g, double b, double a) {
 }
 
 // hh:mm:ss:ff, as the monitor's footer prints it.
-std::string tcOf(double seconds, double fps) {
-    const int f = std::max(1, int(std::lround(fps > 0 ? fps : 25)));
-    const long long frames = std::llround(std::max(0.0, seconds) * (fps > 0 ? fps : 25));
-    char b[64];
-    std::snprintf(b, sizeof b, "%02lld:%02lld:%02lld:%02lld", frames / (3600LL * f), frames / (60LL * f) % 60, frames / f % 60,
-                  frames % f);
-    return b;
-}
+std::string tcOf(double seconds, double fps) { return timeCode(seconds, fps > 0 ? fps : 25); }
 }  // namespace
 
 // The board's sample lower third as one graphic: plate, bar, role and name, chained bottom to top. Everything is
@@ -400,15 +394,8 @@ void Editor::paintTitleEdit(const Rect& card) {
         fit.x = pic.x + (pic.w - fit.w) / 2;
     }
     if (m_pb) {
-        int w = 0, h = 0;
-        if (m_frame.empty() && qd_playback_frame(m_pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
-            m_frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            m_frameW = w;
-            m_frameH = h;
-            m_frameIndex = qd_playback_frame(m_pb, m_frame.data(), w * 4, &w, &h);
-        }
-        if (!m_frame.empty() && m_frameW > 0 && m_frameH > 0)
-            m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, fit);
+        takePicture(true);
+        drawPicture(true, fit);
     }
     // The board's two guides: the title-safe area (5 % in) and the text box (10 % in).
     const auto guide = [&](float f, Color c) {

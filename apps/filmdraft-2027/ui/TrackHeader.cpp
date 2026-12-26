@@ -1,6 +1,7 @@
 // What an open track's header carries: the keyframes of the line on its clips - step to the one before or after, put one
 // under the playhead or take it away - and the microphone, which records onto the track while the sequence plays.
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -79,7 +80,7 @@ void Editor::paintTrackKeys(std::size_t ti, float left, float cy) {
     if (!t.video) {  // what the keyframes are of
         const Rect r = place(at++);
         const std::string id = "trk:keys:" + t.label;
-        if (hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
+        hoverGround(id, r, 4, C::control);
         const float x = r.x + r.w / 2 - 1;
         m_c->strokeRoundRect({x - 3.5f, cy - 5.5f, 7, 11}, 3.5f, 1.3f, T(C::textMuted));
         m_c->fillPolygon({{x + 6, cy + 3}, {x + 10, cy + 3}, {x + 8, cy + 6}}, T(C::textMuted));
@@ -95,7 +96,7 @@ void Editor::paintTrackKeys(std::size_t ti, float left, float cy) {
     const auto button = [&](const char* what, bool live, const char* tip, const char* why, std::function<void()> act) {
         const Rect r = place(at++);
         const std::string id = std::string("trk:") + what + ":" + t.label;
-        if (live && hot(id)) m_c->fillRoundRect(r, 4, T(C::control));
+        hoverGround(id, r, 4, C::control, live);
         const float x = r.x + r.w / 2;
         const Color ink = T(live ? C::textMuted : C::textOff);
         if (std::string_view(what) == "key") {
@@ -116,8 +117,63 @@ void Editor::paintTrackKeys(std::size_t ti, float left, float cy) {
     button("next-key", after, "Next keyframe", "There is no keyframe that way.", [this, ti] { jumpToKey(ti, 1); });
 }
 
+// ---------------------------------------------------------------- the mix
+// Under the sound tracks, what they end in: its level, which is the mixer's Mix, and the line of it along the time.
+void Editor::paintMixRow(const Rect& row) {
+    const float hx = row.x + S::trackHeaders(), cy = row.y + row.h / 2;
+    m_c->fillRect({row.x, row.y, S::trackHeaders(), row.h}, T(C::panel));
+    m_c->fillRect({row.x, row.bottom(), row.w, 1}, T(C::trackLine));
+    if (row.bottom() < m_audioLanes.y || row.y > m_audioLanes.bottom()) return;
+    if (m_mixStripRev != m_uiRevision || m_mixStripSeq != m_seq || !m_riding.empty()) {
+        const auto all = qd::Json::parse(qd_mixer_json(m_project, m_seq, m_position));
+        m_mixStrip = all && all.value().isArray() && all.value().size() ? all.value().asArray().back() : qd::Json();
+        m_mixStripRev = m_uiRevision;
+        m_mixStripSeq = m_seq;
+    }
+    if (!m_mixStrip.isObject()) return;
+    const double db = m_mixStrip.at("volumeDb").asNumber();
+    text(shownText("Mix"), {row.x + S::headerStep(2), cy - 7, S::headerStep(3) - S::headerStep(2) + 12, 14}, 11.5f, C::text);
+    valueCell("trk:mix", row.x + S::headerStep(3) + 16, cy, std::round(db * 10) / 10, "dB", -60, 15, 0.1, true, [this, strip = m_mixStrip](double v) {
+        moveLevel(strip, false, v);
+        releaseLevel(strip.at("id").asU64(0), false);
+    });
+    // Its level along the time: in the middle at 0 dB, on the scale of a clip's own line.
+    const float level = std::clamp(cy - float(db) * (row.h / 2 - 4) / (db > 0 ? 15.f : 60.f), row.y + 3, row.bottom() - 3);
+    m_c->fillRect({hx, std::round(level), row.right() - hx, 1}, T(C::textOff));
+}
+
 // ---------------------------------------------------------------- voice-over
 void Editor::startVoice(std::size_t track) {
+    if (m_voice || track >= m_tracks.size() || m_tracks[track].locked || m_exporting || !m_project) return;
+    if (m_countIn) return m_countIn.reset(), m_host.invalidate();  // pressed again while it counts: not now
+    const int wait = std::atoi(prefString("Voice-over", "Count-in", "0").c_str());
+    if (wait <= 0) return beginVoice(track);
+    m_countIn = CountIn{m_tracks[track].id, std::chrono::steady_clock::now() + std::chrono::seconds(wait)};
+    lookAgain();
+}
+
+// The seconds before a recording starts, large over the picture.
+void Editor::paintCountIn(const Rect& over) {
+    if (!m_countIn) return;
+    const double left = std::chrono::duration<double>(m_countIn->begins - std::chrono::steady_clock::now()).count();
+    if (left <= 0) {
+        const qd_id id = m_countIn->track;
+        m_countIn.reset();
+        m_host.post([this, id] {
+            for (std::size_t i = 0; i < m_tracks.size(); ++i)
+                if (m_tracks[i].id == id) return beginVoice(i);
+        });
+        return;
+    }
+    const float r = 44;
+    const Rect disc{over.x + over.w / 2 - r, over.y + over.h / 2 - r, 2 * r, 2 * r};
+    m_c->fillRoundRect(disc, r, rgba(0x000000B0));
+    m_c->strokeRoundRect(disc, r, 3, T(C::renderRed));
+    text(std::to_string(int(std::ceil(left))), {disc.x, disc.y + 22, disc.w, 44}, 38, C::white, 700, 1);
+    lookAgain();
+}
+
+void Editor::beginVoice(std::size_t track) {
     if (m_voice || track >= m_tracks.size() || m_tracks[track].locked || m_exporting || !m_project) return;
     // Beside the project once it is saved; until then with the program's own documents.
     fs::path dir = m_projectPath.empty() ? pathOf(m_host.documentsDir()) / "FilmDraft Pro" : pathOf(m_projectPath).parent_path();
@@ -126,9 +182,9 @@ void Editor::startVoice(std::size_t track) {
     fs::create_directories(dir, ec);
     fs::path file;
     for (int n = 1; n < 10000; ++n) {
-        char name[32];
-        std::snprintf(name, sizeof name, "Voice-over %02d.wav", n);
-        file = dir / name;
+        char number[16];
+        std::snprintf(number, sizeof number, " %02d.wav", n);
+        file = dir / pathOf(prefString("Voice-over", "Name", "Voice-over") + number);
         if (!fs::exists(file, ec)) break;
     }
     Voice v;
@@ -153,7 +209,7 @@ void Editor::startVoice(std::size_t track) {
     if (m_src.pb) qd_playback_pause(m_src.pb);
     if (m_pb) qd_playback_play(m_pb, 1.0);
     m_voice = std::move(v);
-    animatingFor(500);
+    lookAgain();
 }
 
 void Editor::finishVoice(bool keep) {

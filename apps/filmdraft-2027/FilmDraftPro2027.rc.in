@@ -12,6 +12,13 @@
 // as well produces a duplicate MANIFEST resource (CVT1100 / LNK1123). The values are the numbers from winver.h
 // rather than its names, so this file needs no header from the Windows SDK.
 1 ICON "@FILMDRAFT_APP_ICON@"
+201 ICON "@FILMDRAFT_FILE_ICONS@/fdproj.ico"
+202 ICON "@FILMDRAFT_FILE_ICONS@/fdkeys.ico"
+203 ICON "@FILMDRAFT_FILE_ICONS@/fdpreset.ico"
+204 ICON "@FILMDRAFT_FILE_ICONS@/fdfx.ico"
+205 ICON "@FILMDRAFT_FILE_ICONS@/fdfxp.ico"
+206 ICON "@FILMDRAFT_FILE_ICONS@/fdlook.ico"
+207 ICON "@FILMDRAFT_FILE_ICONS@/fdgt.ico"
 
 1 VERSIONINFO
  FILEVERSION @FILMDRAFT_VERSION_MAJOR@,@FILMDRAFT_VERSION_MINOR@,@FILMDRAFT_VERSION_PATCH@,0

@@ -42,8 +42,15 @@ qd::Result<void> drawField(Canvas& canvas, const Rect& r, std::string_view text,
 enum class Check { Off, On, Mixed };
 enum class TrackToggleKind { Mute, Solo, Record };
 
+// A square of a colour that is chosen from a list, `size` high about `centre`: on whole pixels with a dark edge, so it is as
+// sharp at 125 % as at 100 % and a pale colour ends where it ends.
+void drawColourSquare(Canvas& canvas, float x, float centre, float size, Color colour);
 void drawCheckBox(Canvas& canvas, float x, float y, Check value, bool disabled);  // 14 x 14
 void drawSwitch(Canvas& canvas, float x, float y, bool on, bool disabled);        // 26 x 14, knob 10
+// The same switch on its way: `on` 0..1 is how far the handle has gone, `held` 0..1 how far it is pressed. The handle is
+// smaller while the switch is off, and grows as it travels (Spectrum 2's switch).
+struct SwitchColors { Color offFill, off, on, onHandle; };  // the track's ground, its ring and handle, then those when on
+void drawSwitch(Canvas& canvas, const Rect& track, float on, float held, const SwitchColors& colors);
 void drawRadio(Canvas& canvas, float x, float y, bool selected, bool disabled);   // 14 x 14
 // The M / S / R buttons of a track header (18 x 18): mute amber, solo yellow, record red when on.
 qd::Result<void> drawTrackToggle(Canvas& canvas, float x, float y, TrackToggleKind kind, bool on, bool disabled);

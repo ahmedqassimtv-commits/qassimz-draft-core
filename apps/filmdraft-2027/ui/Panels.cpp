@@ -15,27 +15,33 @@
 
 #include "../../shared/ClipLook.h"
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
 using namespace draftui;
 using qd::Json;
 
-std::string timecode(double seconds, double fps) {
-    if (seconds < 0) seconds = 0;
-    const long long rate = std::max(1LL, (long long)std::lround(fps));
-    const long long total = (long long)std::floor(seconds * fps + 1e-6);
-    char buf[96];
-    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%02lld", total / rate / 3600, (total / rate / 60) % 60, (total / rate) % 60,
-                  total % rate);
-    return buf;
-}
+std::string timecode(double seconds, double fps) { return timeCode(seconds, fps); }
 
 // A time of the sequence as the monitor and the ruler write it: frames, or samples of the sound (Show Audio Time Units).
-std::string Editor::shownTime(double seconds) const {
-    if (!shows("Show Audio Time Units", false)) return timecode(seconds, m_fps);
-    const long long rate = std::max(1, m_seqRate), all = std::llround(std::max(0.0, seconds) * double(rate)), whole = all / rate;
+std::string Editor::shownTime(double seconds, double fps) const {
+    if (fps <= 0) fps = m_fps;
     char buf[64];
+    if (!shows("Show Audio Time Units", false)) {
+        const TimeShown how = timeShown();
+        if (how == TimeShown::Timecode) return timecode(seconds, fps);
+        const long long frame = (long long)std::floor(std::max(0.0, seconds) * fps + 1e-6), foot = how == TimeShown::Feet16 ? 40 : 16;
+        if (how == TimeShown::Frames) return std::to_string(frame);
+        std::snprintf(buf, sizeof buf, "%lld+%02lld", frame / foot, frame % foot);
+        return buf;
+    }
+    if (prefString("Project", "Audio display", "Audio samples") == "Milliseconds") {
+        const long long ms = std::llround(std::max(0.0, seconds) * 1000);
+        std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld.%03lld", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000);
+        return buf;
+    }
+    const long long rate = std::max(1, m_seqRate), all = std::llround(std::max(0.0, seconds) * double(rate)), whole = all / rate;
     std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%05lld", whole / 3600, whole / 60 % 60, whole % 60, all % rate);
     return buf;
 }
@@ -48,13 +54,6 @@ std::string minsec(double seconds) {
     char buf[48];
     std::snprintf(buf, sizeof buf, "%02lld:%02lld", s / 60, s % 60);
     return buf;
-}
-// Label colours (C-LabelColors) by what a clip is, as the board's clips are coloured.
-Color clipColor(const std::string& kind, bool video, bool audioOnlyFile) {
-    if (kind == "generator") return kLabels[5].clip;   // Mango: titles and graphics
-    if (kind == "nested") return kLabels[6].clip;      // Rose: sequences
-    if (video) return kLabels[0].clip;                 // Violet: video
-    return audioOnlyFile ? kLabels[3].clip : kLabels[2].clip;  // Cerulean: audio files; Caribbean: a video's sound
 }
 // The colour taken towards black (by < 0) or white (by > 0).
 Color shade(Color c, float by) {
@@ -69,16 +68,16 @@ Color Editor::clipLabel(const ClipView& c) const {
     const bool known = c.track < m_tracks.size();
     if (c.label) return of(c.label);
     if (known && m_tracks[c.track].colour && shows("Clips Take the Track's Colour")) return of(m_tracks[c.track].colour);
-    bool soundOnly = false;
-    for (const auto& m : m_media) {
-        if (m.path != c.media) continue;
-        if (m.label) return of(m.label);
-        soundOnly = !m.hasVideo;
-    }
-    const bool picture = known && m_tracks[c.track].video;
-    if (const int chosen = labelPref(c.kind == "generator" ? "Graphic" : c.kind == "nested" ? "Sequence" : picture ? "Video" : "Audio")) return of(chosen);
-    return clipColor(c.kind, picture, soundOnly);
+    if (c.kind == "generator") return of(labelOf("Graphic"));
+    if (c.kind == "nested") return sequenceColour();
+    // The picture and the sound of one file are one thing in the project, so they have one colour (Premiere).
+    if (!c.media.empty())
+        for (const auto& m : m_media)
+            if (m.path == c.media) return of(labelOf(m));
+    return of(labelOf(known && !m_tracks[c.track].video ? "Audio" : "Video"));
 }
+
+Color Editor::sequenceColour() const { return kLabels[std::size_t(labelOf("Sequence") - 1)].clip; }
 
 // A colour chosen in Preferences > Labels: 1 to 16, or 0 for none.
 int Editor::labelPref(const std::string& what) const {
@@ -98,22 +97,21 @@ qd_id Editor::addTrack(qd_id sequence, bool video) {
 
 std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, const char* none) const {
     std::vector<MenuItem> items;
-    MenuItem first;
-    first.label = none;
-    first.command = command + "0";
-    first.checked = now == 0;
-    items.push_back(first);
-    MenuItem line;
-    line.separator = true;
-    items.push_back(line);
     for (std::size_t i = 0; i < std::size(kLabels); ++i) {
         MenuItem it;
-        it.label = std::string(kLabels[i].name);
+        it.label = kLabels[i].name;
         it.command = command + std::to_string(i + 1);
         it.checked = now == int(i) + 1;
         it.swatch = kLabels[i].clip;
         items.push_back(it);
     }
+    MenuItem line, own;
+    line.separator = true;
+    own.label = none;
+    own.command = command + "0";
+    own.checked = now == 0;
+    items.push_back(line);
+    items.push_back(own);
     return items;
 }
 
@@ -141,7 +139,11 @@ void Editor::paintPanelBody(const std::string& id, const Rect& bIn) {
         m_mirrored = false;
     }
     if (id == "program" || id == "source") paintMonitor(id == "program", b);
-    else if (id == "project") paintProject(b);
+    else if (id == "project") {
+        swapBin(m_inBin);  // the panel's own place, while something is being done in a bin's
+        paintProject(b);
+        swapBin(m_inBin);
+    } else if (binPanel(id)) paintBinPanel(id, b);
     else if (id == "timeline") paintTimeline(b);
     else if (id == "properties") paintProperties(b);
     else if (id == "effect_controls") paintEffectControls(b);
@@ -163,8 +165,11 @@ void Editor::paintPanelBody(const std::string& id, const Rect& bIn) {
     else if (id == "timecode") paintTimecode(b);
     else if (id == "reference_monitor") paintReferenceMonitor(b);
     else if (id == "progress") paintProgress(b);
+    else if (id == "search") paintSearch(b);
     else if (id == "export_queue") paintExportQueue(b);
     else if (id == "events") paintEvents(b);
+    else if (id == "sequence_index") paintSequenceIndex(b);
+    else if (id == "audio_clip_effect_editor" || id == "audio_track_effect_editor") paintSoundRack(b, id == "audio_track_effect_editor");
     else if (id == "info") paintInfo(b);
     else if (id == "metadata") paintMetadata(b);
     else if (id == "media_browser") paintMediaBrowser(b);
@@ -190,7 +195,7 @@ const char* qualityLabel(float quality) {
     return "1/16";
 }
 
-// The newest picture of a monitor's playback, copied when there is a new one.
+// The newest picture of a monitor's playback: where it lies on the graphics card, else copied when there is a new one.
 void Editor::takePicture(bool program) {
     qd_playback* pb = program ? m_pb : m_src.pb;
     if (!pb) return;
@@ -198,16 +203,62 @@ void Editor::takePicture(bool program) {
     int &fw = program ? m_frameW : m_src.w, &fh = program ? m_frameH : m_src.h;
     long long& fi = program ? m_frameIndex : m_src.index;
     unsigned long long& picture = program ? m_framePicture : m_src.picture;
+    CardPicture& card = cardOf(program);
+    const bool fromCard = m_c && m_c->drawsFromCard() && !m_cardRefused;
+    qd_playback_keep_on_card(pb, fromCard ? 1 : 0);
     int w = 0, h = 0;
     const unsigned long long now = qd_playback_picture(pb);
-    if ((now == picture && !frame.empty()) || now == 0 || qd_playback_frame(pb, nullptr, 0, &w, &h) < 0 || w <= 0 || h <= 0) return;
+    if ((now == picture && (!frame.empty() || (fromCard && card.handle))) || now == 0) return;
+    const long long was = fi;
+    if (CardPicture next; fromCard && qd_playback_card_picture(pb, &next.handle, &next.serial, &w, &h) == 1) {
+        card = next;
+        frame.clear();  // the last one's; pictureBytes fetches this one's for whoever reads them
+        fi = qd_playback_frame(pb, nullptr, 0, nullptr, nullptr);
+    } else {
+        if (qd_playback_frame(pb, nullptr, 0, &w, &h) < 0 || w <= 0 || h <= 0) return;
+        card = {};
+        if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+        fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
+    }
     picture = now;
-    if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
     fw = w;
     fh = h;
-    const long long was = fi;
-    fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
     if (program && fi != was) ++m_pictureStamp;
+}
+
+bool Editor::hasPicture(bool program) const {
+    return (program ? m_pb : m_src.pb) && (program ? m_frameIndex : m_src.index) >= 0 &&
+           ((program ? m_onCard : m_src.onCard).handle || !(program ? m_frame : m_src.frame).empty());
+}
+
+const std::vector<std::uint8_t>& Editor::pictureBytes(bool program) {
+    std::vector<std::uint8_t>& frame = program ? m_frame : m_src.frame;
+    qd_playback* pb = program ? m_pb : m_src.pb;
+    int &fw = program ? m_frameW : m_src.w, &fh = program ? m_frameH : m_src.h;
+    int w = 0, h = 0;
+    if (frame.empty() && pb && qd_playback_frame(pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
+        frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+        if (qd_playback_frame(pb, frame.data(), w * 4, &w, &h) < 0) frame.clear();
+        else fw = w, fh = h;
+    }
+    return frame;
+}
+
+bool Editor::drawPicture(bool program, const Rect& r) {
+    if (!hasPicture(program)) return false;
+    if (CardPicture& card = cardOf(program); card.handle) {
+        if (m_c->drawsFromCard() && m_c->drawCard(card.handle, card.serial, r)) return true;
+        if (m_c->drawsFromCard()) {  // a window that says it can and then does not: two cards, or a driver that refuses
+            m_cardRefused = true;
+            logEvent("Pictures go through memory", "The window could not open the graphics card's picture");
+        }
+        card = {};
+    }
+    const std::vector<std::uint8_t>& px = pictureBytes(program);
+    if (px.empty()) return false;
+    const int w = program ? m_frameW : m_src.w, h = program ? m_frameH : m_src.h;
+    m_c->drawImage(px.data(), w, h, w * 4, r, program ? "program" : "source", program ? m_framePicture : m_src.picture);
+    return true;
 }
 
 void Editor::paintMonitor(bool program, const Rect& b) {
@@ -227,17 +278,12 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const float perButton = S::control + S::controlGap, sides = 2 * (S::monitorSide + 2 * S::control);
     const bool editingBar = m_btnEdit.open && m_btnEdit.program == program;
     const int fitRow = std::max(1, int((b.w - sides + S::controlGap) / perButton)), count = int(barButtons.size());
-    const bool zoomRow = b.h >= 250, rulerRow = b.h >= 190;
+    const bool zoomRow = b.h >= 250 && option("Show Scroll Bars"), rulerRow = b.h >= 190, buttonsRow = editingBar || option("Show Transport Controls");
     const int lines = editingBar || count <= fitRow || b.h < 300 ? 1 : 2;
-    const float footer = 34 + (rulerRow ? 25 : 14) + (zoomRow ? 21 : 0) + 38 + (lines == 2 ? 25 : 0);
+    const float footer = 34 + (rulerRow ? 25 : 19) + (zoomRow ? 21 : 0) + (buttonsRow ? 38 + (lines == 2 ? 25.f : 0.f) : 8.f);
     const Rect pic{b.x + S::monitorSide, b.y + 8, b.w - 2 * S::monitorSide, std::max(40.f, b.h - footer - 8)};
     // The picture: the engine's frame at the sequence's (or clip's) aspect, 6 px from the edges.
     qd_playback* pb = program ? m_pb : m_src.pb;
-    std::vector<std::uint8_t>& frame = program ? m_frame : m_src.frame;
-    int& fw = program ? m_frameW : m_src.w;
-    int& fh = program ? m_frameH : m_src.h;
-    long long& fi = program ? m_frameIndex : m_src.index;
-    unsigned long long& picture = program ? m_framePicture : m_src.picture;
     const Rect inner = program && m_seq ? insideRulers(pic) : pic;
     const LookAt look = program ? LookProgram : LookSource;
     Rect whole{0, 0, 0, 0};  // the whole picture, where it stands: larger than the monitor when it is looked at from near
@@ -245,19 +291,28 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         // Tell the playback engine the exact display pixel size BEFORE taking the first frame so frame 0 renders sharp.
         whole = lookRect(look, inner, program ? m_seqW : m_src.wide, program ? m_seqH : m_src.high);
         const float dots = m_c->scale().factor();
-        qd_playback_set_shown_size(pb, int(std::ceil(whole.w * dots)), int(std::ceil(whole.h * dots)));
+        if (program && m_outputW > 0 && outputs().empty()) m_outputW = m_outputH = 0;
+        // as large as the largest place it is seen in: the monitor here, or a whole screen it is sent to
+        qd_playback_set_shown_size(pb, std::max(program ? m_outputW : 0, int(std::ceil(whole.w * dots))), std::max(program ? m_outputH : 0, int(std::ceil(whole.h * dots))));
     }
     takePicture(program);
     const auto meet = [](const Rect& a, const Rect& b) {
         const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
         return Rect{x, y, std::max(0.f, std::min(a.right(), b.right()) - x), std::max(0.f, std::min(a.bottom(), b.bottom()) - y)};
     };
+    const bool comparing = program && m_compare.on && m_seq != 0 && hasPicture(true);
+    if (comparing) whole = {0, 0, 0, 0};
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
-    if (pb && !frame.empty() && fi >= 0) {
+    if (comparing) {
+        m_picture = m_pictureSeen = {0, 0, 0, 0};  // nothing on it is taken hold of
+    } else if (hasPicture(program)) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
         m_c->pushClip(inner);
         m_c->fillRect(whole, T(C::black));
-        m_c->drawImage(frame.data(), fw, fh, fw * 4, whole, program ? "program" : "source", picture);
+        if (program && m_channel) {
+            const auto& px = channelPicture();
+            m_c->drawImage(px.data(), m_frameW, m_frameH, m_frameW * 4, whole, "channel", m_framePicture * 6 + unsigned(m_channel));
+        } else drawPicture(program, whole);
         m_c->popClip();
         if (program) {
             m_picture = whole;
@@ -282,7 +337,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         text(m_src.path, {pic.x + 8, pic.y + pic.h / 2 + 12, pic.w - 16, 14}, 11, C::textMuted, 400, 1);
         const float lw = measure("Link Media…", 12, 600) + 32;
         const Rect link{std::round(pic.x + (pic.w - lw) / 2), pic.y + pic.h / 2 + 40, lw, 24};
-        m_c->fillRoundRect(link, 12, T(hot("src:link") ? rgb(0xF5B366) : C::accent));
+        m_c->fillRoundRect(link, 12, T(lit("src:link", rgb(0xF5B366), C::accent)));
         text("Link Media…", {link.x, link.y + 4, link.w, 15}, 12, C::onAccent, 600, 1);
         hit(link, "src:link").down = [this](const Mouse&) { command("Link Media…"); };
     } else if (!program) {
@@ -293,14 +348,16 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         m_c->fillRoundRect(pic, 3, Color{(a.rgba & 0xFFFFFF00u) | 0x20u});
         m_c->strokeRoundRect(pic, 3, 1.5f, a);
     }
-    if (program && m_seq && safeMargins()) {  // where a caption is sure to be seen, and what may be cut
+    if (program && m_seq && !comparing && (safeMargins() || titleMargins())) {  // where a caption is sure to be seen, and what may be cut
         const Rect f = lookRect(look, inner, m_seqW, m_seqH);
         m_c->pushClip(inner);
-        for (const float part : {0.05f, 0.10f}) {
+        const float action = float(std::clamp(std::atof(prefString("Project", "Action safe", "10").c_str()), 0.0, 90.0) / 200);
+        const float title = float(std::clamp(std::atof(prefString("Project", "Title safe", "20").c_str()), 0.0, 90.0) / 200);
+        for (const float part : {action, title}) {
             const Rect m{std::round(f.x + f.w * part), std::round(f.y + f.h * part), std::round(f.w * (1 - 2 * part)), std::round(f.h * (1 - 2 * part))};
             m_c->strokeRoundRect({m.x + 1, m.y + 1, m.w, m.h}, 0, 1, rgba(0x00000080));
             m_c->strokeRoundRect(m, 0, 1, rgba(0xFFFFFFE0));
-            if (part < 0.08f) continue;
+            if (part != title) continue;
             const float cx = m.x + m.w / 2, cy = m.y + m.h / 2;
             for (const Rect& t : {Rect{cx - 0.5f, m.y - 5, 1, 11}, Rect{cx - 0.5f, m.bottom() - 6, 1, 11}, Rect{m.x - 5, cy - 0.5f, 11, 1}, Rect{m.right() - 6, cy - 0.5f, 11, 1}})
                 m_c->fillRect(t, rgba(0xFFFFFFE0));
@@ -332,17 +389,31 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };
     if (overPicture) {
+        if (!pb || !qd_playback_is_playing(pb) || option("Direct Manipulation During Playback")) paintPictureHands();
         m_c->pushClip(inner);
         paintMasksOnPicture();
-        paintEffectPoints();
+        if (!pb || !qd_playback_is_playing(pb) || option("Direct Manipulation During Playback")) paintEffectPoints();
         paintColourHud();
         m_c->popClip();
     }
+    if (program && m_seq && !comparing && option("Overlays")) paintOverlays(m_pictureSeen);
+    if (program && m_seq && !comparing && paintEditView(pic)) {
+    } else if (program && m_gesture.on && m_gesture.moved && !m_gesture.box && m_pictureSeen.w > 200 && option("Timecode Overlay During Edit")) {
+        const auto to = targetOf(m_gesture.clip);
+        const std::string s = (m_gesture.delta < 0 ? "-" : "+") + shownTime(std::fabs(m_gesture.delta), m_fps) + "   " + shownTime(to.start, m_fps);
+        const float w = measure(s, 13, 600, true) + 24;
+        const Rect box{std::round(m_pictureSeen.x + (m_pictureSeen.w - w) / 2), m_pictureSeen.bottom() - 40, w, 26};
+        m_c->fillRoundRect(box, 4, rgba(0x000000B0));
+        ownText(s, {box.x + 12, box.y + 6, box.w - 20, 15}, 13, C::white, 600);
+    }
+    if (program && !comparing && m_cm.tool == "select") paintDrawTools(m_pictureSeen);
+    if (program) paintCountIn(pic);
     if (whole.w > 0) lookBars(look, inner, whole);
-    if (program && m_seq) paintRulers(pic);
+    if (program && m_seq && !comparing) paintRulers(pic);
     // Row 1: timecode (amber), Fit, quality, wrench, duration.
     const double pos = program ? m_position : m_src.position;
     const double fps = program ? m_fps : m_src.fps;
+    const double dur0 = program ? m_duration : m_src.duration;  // all of it
     const double dur = program ? ((m_in >= 0 && m_out > m_in) ? m_out - m_in : m_duration)
                                : ((m_src.in >= 0 && m_src.out > m_src.in) ? m_src.out - m_src.in : m_src.duration);
     const float y1 = pic.bottom() + 6;
@@ -351,10 +422,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // duration grouped at the right edge - the duration ending 10 px in, the wrench 12 px before it, the chip 12 px
     // before that. Nothing is padded out to fill the row: the slack sits between the two groups, and at a narrow
     // panel it is the gap that gives, not the string.
-    const std::string tcPos = program ? shownTime(pos) : timecode(pos, fps), tcDur = program ? shownTime(dur) : timecode(dur, fps);
+    const std::string tcPos = shownTime(pos, fps), tcDur = shownTime(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
-    const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(lookLabel(m_look[look]), 11)) + 30;
-    const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
+    const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = pickerWidth(lookLabel(m_look[look]), 20);
+    const float chipW = pickerWidth(qualityLabel(program ? m_quality : m_sourceQuality), 20);
     // Where the row has no air left for all of it the wrench goes: its menu is the picture's right-click too.
     const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - chipW - 14 >= 5 * 10;
     const float wrenchX = wrench ? durRight - durw - 12 - 14 : durRight - durw;
@@ -364,10 +435,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
     // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
     // from the string, so nothing moves; the box only stops eliding its own content.
-    text(tcPos, {edge, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
-    lookChip(look, side + ":fit", {fitX, y1 + 4, fitW, 20});
+    (void)timeCell(side + ":time", edge, y1 + 14, 12, tcPos, pos, dur0, fps, [this, program](double t) { program ? seek(t) : sourceSeek(t); });
+    if (comparing) paintComparison(pic, {edge + tcw + S::stripInset, y1 + 2, wrenchX - 10 - edge - tcw - S::stripInset, 24});
+    else lookChip(look, side + ":fit", {fitX, y1 + 4, fitW, 20});
     const std::string q = qualityLabel(program ? m_quality : m_sourceQuality);
-    dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
+    if (!comparing) dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
         std::vector<MenuItem> items;
         // The resolutions the engine can render at. The playback quality is a multiplier on the frame's size, so 1/8
         // and 1/16 are real sizes the engine renders, not labels: a render at 0.125 comes back one eighth as wide.
@@ -387,10 +459,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         if (m_src.pb) qd_playback_set_quality(m_src.pb, m_sourceQuality), qd_playback_set_paused_quality(m_src.pb, m_sourceQuality);
         m_host.invalidate();
     });
-    const auto monitorMenu = [this](float x, float y) {
+    const auto monitorMenu = [this, program](float x, float y) {
         if (const Menu* m = m_menus.contextMenu("PROGRAM MONITOR")) {
             auto items = m->items;
             bind(items);
+            for (MenuItem& it : monitorRows(program)) items.push_back(std::move(it));
             command(menu(items, x, y));
         }
     };
@@ -400,12 +473,24 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // renderer disagree by a pixel or two and the ellipsis takes whole characters with it. The right edge does not
     // move - the box grows to the left.
     text(tcDur, {durRight - durw - 4, y1 + 7, durw + 4, 14}, 12, C::text, 400, 2, true);
+    if (pb && option("Show Dropped Frame Indicator")) {  // green while every frame was shown, yellow from the first that was not
+        if (const auto st = qd::Json::parse(qd_playback_stats_json(pb)); st) {
+            const long long dropped = (long long)st.value().at("frames_dropped").asNumber();
+            long long& from = m_droppedFrom[program];
+            if (!qd_playback_is_playing(pb) || dropped < from) from = std::min(from, dropped);
+            const Rect dot{chipX - 18, y1 + 10, 9, 9};
+            m_c->fillRoundRect(dot, 4.5f, T(dropped > from ? C::peak : C::renderGreen));
+            auto& dh = hit({dot.x - 4, dot.y - 4, 17, 17}, side + ":dropped");
+            dh.tip = shownText("Dropped frames") + ": " + std::to_string(dropped - from);
+            dh.down = [&from = m_droppedFrom[program], dropped](const Mouse&) { from = dropped; };
+        }
+    }
     // Row 2: the ruler of what is shown, with In..Out and the playhead; drag to scrub. The bar under it is the stretch
     // shown: pull an end to look closer, drag it to go along, double-click for everything.
     const double total = program ? std::max(m_duration, 1e-6) : std::max(m_src.duration, 1e-6);
     MonitorView& view = m_monitorView[program];
     if (view.of != total) view = {0, 1, total};  // another length: all of it again
-    const Rect scrub{b.x + S::stripInset, y1 + (rulerRow ? 28.f : 20.f), b.w - 2 * S::stripInset, rulerRow ? 20.f : 10.f};
+    const Rect scrub{b.x + S::stripInset, y1 + (rulerRow ? 28.f : 25.f), b.w - 2 * S::stripInset, rulerRow ? 20.f : 10.f};
     const bool playing = pb && qd_playback_is_playing(pb);
     if (playing && (pos / total < view.from || pos / total > view.to) && view.to - view.from < 1) {  // it goes along with the playhead
         const double span = view.to - view.from;
@@ -420,6 +505,12 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const float a = xOf(in >= 0 ? in : 0), z = xOf(out >= 0 ? out : total);
         m_c->fillRect({a, scrub.y + 2, std::max(1.f, z - a), scrub.h - 2}, T(C::accentRange));
     }
+    if (!program)  // the picture's own points over the sound's, where they are apart
+        for (int i = 0; i < 2; ++i) {
+            const double *own = &m_src.split[i * 2], from = own[0] >= 0 ? own[0] : std::max(0.0, in), to = own[1] >= 0 ? own[1] : out >= 0 ? out : total;
+            if (own[0] < 0 && own[1] < 0) continue;
+            m_c->fillRect({xOf(from), scrub.y + 2 + float(i) * 4, std::max(1.f, float(xOf(to) - xOf(from))), 3}, T(i == 0 ? C::accent : C::textStrong));
+        }
     {
         const double frame = 1 / std::max(1.0, fps);
         double small = frame, large = frame * 5;
@@ -434,6 +525,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             const float h = near < small / 4 ? 11 : 5;
             m_c->fillRect({std::round(xOf(t)), scrub.bottom() - h, 1, h}, T(near < small / 4 ? C::rulerMajor : C::rulerMinor));
         }
+        if (rulerRow && option("Time Ruler Numbers")) {
+            const double every = large * std::max(1.0, std::ceil((measure(shownTime(t1, fps), 9, 400, true) + 14) * perPx / large));
+            for (double t = std::ceil(t0 / every - 1e-6) * every; t <= t1; t += every) text(shownTime(t, fps), {std::round(xOf(t)) + 3, scrub.y - 3, 90, 10}, 9, C::textMuted, 400, 0, true);
+        }
+        if (program && option("Show Markers"))
+            for (const auto& mk : m_markers)
+                if (const double t = mk.at("time").asNumber(); t >= t0 && t <= t1) icon("marker2", {float(std::round(xOf(t))) - 4, scrub.y - 3, 8, 9}, C::renderGreen);
     }
     if (pos >= t0 - perPx && pos <= t1 + perPx) {
         const float x = m_c->onPixel(xOf(pos)) + 0.5f, y = scrub.bottom() - 13;
@@ -455,7 +553,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const Rect groove{scrub.x, scrub.bottom() + 16, scrub.w, 9};
         const float room = groove.w - 9, a = groove.x + float(view.from) * room, z = groove.x + float(view.to) * room + 9;
         m_c->fillRoundRect(groove, 4.5f, T(C::control));
-        m_c->fillRoundRect({a, groove.y, z - a, groove.h}, 4.5f, T(hot(side + ":zoombar") ? C::sliderTrack : C::controlRaised));
+        m_c->fillRoundRect({a, groove.y, z - a, groove.h}, 4.5f, T(lit(side + ":zoombar", C::sliderTrack, C::controlRaised)));
         for (const float x : {a, z - 9}) {
             m_c->fillRoundRect({x, groove.y, 9, 9}, 4.5f, T(C::panel));
             m_c->strokeRoundRect({x + 0.75f, groove.y + 0.75f, 7.5f, 7.5f}, 3.75f, 1.5f, T(C::text));
@@ -484,6 +582,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         }
         y3 = groove.bottom() + 8;
     }
+    if (!buttonsRow) return;
     // Row 3: the monitor's buttons (MonitorButtons.cpp), centred, on a second line when one is not enough; what does
     // not fit on two is behind the arrows. While the Button Editor is open they stand on one line and can be dragged.
     const float middle = b.x + b.w / 2;
@@ -511,7 +610,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const bool canDo = monitorButtonEnabled(cmd);
         const bool on = (canDo && checked(cmd)) || (cmd == "Trim Edit" && m_trim.active) || (cmd == "Safe Margins" && safeMargins());
         if (on) m_c->fillRoundRect(r, 4, T(C::controlRaised));
-        else if (hot(id) && canDo) m_c->fillRoundRect(r, 4, T(C::hoverFill));
+        else hoverGround(id, r, 4, C::hoverFill, canDo);
         const float is = S::smallIcon;
         icon(cmd == "play" && playing ? "pause" : btn->icon, {r.x + (r.w - is) / 2, r.y + (r.h - is) / 2, is, is},
              !canDo ? C::textOff : hot(id) || on ? C::textStrong : C::text);
@@ -531,7 +630,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const float sideY = y3 + (lines == 2 ? 12.5f : 0);
     if (program) {  // what is drawn over the picture
         const Rect o{b.x + S::stripInset, sideY, S::control + 16, S::control};
-        if (hot("pgm:over")) m_c->fillRoundRect(o, 4, T(C::hoverFill));
+        hoverGround("pgm:over", o, 4, C::hoverFill);
         icon("safe-margins", {o.x + 3, o.y + 3, S::smallIcon, S::smallIcon}, safeMargins() ? C::textStrong : C::text);
         icon("chevron-down", {o.right() - 14, o.y + 7, 10, 10}, C::textMuted);
         auto& h = hit(o, "pgm:over");
@@ -552,8 +651,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const bool ready = !m_src.path.empty() && !m_src.offline && !m_opening;
         const auto dragBtn = [&](const std::string& id, const char* ic, float x, bool can, int mode, const char* tip, const char* why) {
             const Rect r{x, sideY, S::control, S::control};
-            if (can && hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
-            icon(ic, {r.x + (r.w - S::smallIcon) / 2, r.y + (r.h - S::smallIcon) / 2, S::smallIcon, S::smallIcon}, can ? (hot(id) ? C::textStrong : C::text) : C::textOff);
+            hoverGround(id, r, 4, C::hoverFill, can);
+            icon(ic, {r.x + (r.w - S::smallIcon) / 2, r.y + (r.h - S::smallIcon) / 2, S::smallIcon, S::smallIcon}, can ? (lit(id, C::textStrong, C::text)) : C::textOff);
             auto& h = hit(r, id, can ? Cursor::Hand : Cursor::Arrow);
             h.tip = shownText(tip);
             if (!can) h.tipWhy = shownText(why);
@@ -569,7 +668,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     m_nextHits.back().tip = shownText("Button Editor");
     if (shown < count) {
         const Rect o{b.right() - S::stripInset - 2 * S::control, sideY, S::control, S::control};
-        if (hot(side + ":rest")) m_c->fillRoundRect(o, 4, T(C::hoverFill));
+        hoverGround(side + ":rest", o, 4, C::hoverFill);
         icon("chevron-right", {o.x + 3, o.y + 6, 12, 12}, C::text);
         icon("chevron-right", {o.x + 9, o.y + 6, 12, 12}, C::text);
         hit(o, side + ":rest").down = [this, program, o, shown](const Mouse&) {
@@ -595,7 +694,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
 void Editor::paintProject(const Rect& b) {
     // Where this is, then the search and how much there is, then the items in their own frame, then the foot.
     const float inset = 18;
-    const Rect box{b.x + inset, b.y + 61, std::max(40.f, b.w - 2 * inset + 1), std::max(20.f, b.h - 61 - 40)};
+    const float lookH = option("Preview Area") && b.h > 260 && b.w > 220 ? 84.f : 0.f;
+    const Rect box{b.x + inset, b.y + 61 + lookH, std::max(40.f, b.w - 2 * inset + 1), std::max(20.f, b.h - 61 - 40 - lookH)};
     const float counted = 86;
     const Rect field{b.x + inset, b.y + 29, std::max(60.f, box.w - counted - 40), 24};
     searchField("prj:search", field, m_search, "Search");
@@ -632,10 +732,11 @@ void Editor::paintProject(const Rect& b) {
         text(path, {b.x + inset + 30, b.y + 3, box.w - 34, 14}, 12, C::text);
     } else {
         icon("folder-up", {b.x + inset + 3, b.y + 1, S::smallIcon, S::smallIcon}, C::textOff);
-        text(projectFileName(), {b.x + inset + 30, b.y + 3, box.w - 34, 14}, 12, C::text);
+        text(projectFileName() + (m_search.empty() ? "" : " " + shownText("(filtered)")), {b.x + inset + 30, b.y + 3, box.w - 34, 14}, 12, C::text);
     }
     const std::string counts = m_selectedMedia >= 0 ? (m_arabic ? "محدد " + std::to_string(pickedMedia().size()) + " من " + std::to_string(nMedia) : std::to_string(pickedMedia().size()) + " of " + std::to_string(nMedia) + " selected") : mediaCount;
     text(counts, {box.right() - counted - 8, field.y + 5, counted + 2, 14}, 12, C::textMuted, 400, 2);
+    if (lookH > 0) paintPreviewArea({box.x, b.y + 61, box.w, lookH - 8});
     m_c->strokeRoundRect(box, 4, 1, T(C::field));
     // The foot: how the items are shown on the left, what is made and done on the right, on one step. A narrow panel
     // gives up the size slider first and then the air between the buttons.
@@ -656,10 +757,7 @@ void Editor::paintProject(const Rect& b) {
     m_nextHits.back().tip = shownText("Freeform View");
     if (const float from = lx + 4 * step + 8, to = std::min(from + 70, rx - 5 * step - 8); to - from >= 40) {
         const Rect track{from, fy + 11, to - from, 2};
-        m_c->fillRoundRect(track, 1, T(C::sliderTrack));
-        const float kx = track.x + (m_tileZoom - 0.6f) / 1.4f * track.w;
-        m_c->fillRoundRect({kx - 5, fy + 7, 10, 10}, 5, T(C::panel));
-        m_c->strokeRoundRect({kx - 4.25f, fy + 7.75f, 8.5f, 8.5f}, 4.25f, 1.5f, T(C::text));
+        sliderMark("prj:zoom", track.x, track.right(), fy + 12, (m_tileZoom - 0.6f) / 1.4f);
         auto& zh = hit({track.x - 6, fy, track.w + 12, S::control}, "prj:zoom", Cursor::Hand);
         zh.down = [this, track](const Mouse& m) {
             auto set = [this, track](const Mouse& mm) { m_tileZoom = 0.6f + std::clamp((mm.x - track.x) / track.w, 0.f, 1.f) * 1.4f; };
@@ -755,8 +853,11 @@ std::string lowerOf(std::string s) {
 bool containsNoCase(const std::string& hay, const std::string& needle) { return lowerOf(hay).find(lowerOf(needle)) != std::string::npos; }
 }  // namespace
 
-std::vector<Editor::ProjectRow> Editor::projectRows() {
-    std::vector<ProjectRow> rows;
+// What the columns say of one file.
+Editor::ProjectRow Editor::rowOfMedia(int item) const {
+    ProjectRow row;
+    row.item = item;
+    row.id = m_media[std::size_t(item)].id;
     auto rateOf = [](const MediaView& m) {
         if (!m.hasVideo) return m.sampleRate > 0 ? std::to_string(m.sampleRate) + " Hz" : std::string();
         char b[32];
@@ -779,6 +880,17 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
                             : (m.width > 0 && m.height > 0 ? std::to_string(m.width) + "×" + std::to_string(m.height) : std::string());
         r.pixels = static_cast<long long>(m.width) * m.height;
         r.codec = r.offline ? std::string("Offline") : (m.hasVideo ? m.videoCodec : m.audioCodec);
+    };
+    fill(row, m_media[std::size_t(item)]);
+    return row;
+}
+
+std::vector<Editor::ProjectRow> Editor::projectRows() {
+    std::vector<ProjectRow> rows;
+    const auto fill = [this](ProjectRow& r, const MediaView& m) {
+        ProjectRow said = rowOfMedia(int(&m - m_media.data()));
+        said.id = r.id, said.item = r.item, said.depth = r.depth;
+        r = std::move(said);
     };
     const auto sequenceRow = [&](const SequenceView& s, int depth) {
         ProjectRow r;
@@ -877,12 +989,11 @@ std::vector<std::string> Editor::projectListRows() {
 void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& rows) {
     // Header (board ProjectList): the name, which stays while the rest is moved along, then the columns. The sorted one
     // carries its arrow, a press sorts by it (again turns it round), and the line after the name pulls it wider.
-    struct Col {
-        const char* label;
-        float w;
-        int index;
-    };
-    constexpr Col cols[] = {{"Frame rate", 82, 1}, {"Media start", 98, 2}, {"Media end", 98, 6}, {"Media duration", 110, 3}, {"Video info", 104, 4}, {"Codec", 90, 5}};
+    using Col = ProjectColumn;
+    std::vector<Col> cols;
+    for (const int i : projectColumns())
+        for (const Col& c : kProjectColumns)
+            if (c.index == i) cols.push_back(c);
     float wide = 0;
     for (const Col& c : cols) wide += c.w;
     const float headerY = area.y, nameW = std::clamp(m_projectNameW, 120.f, std::max(120.f, area.w - 90)), room = std::max(0.f, area.w - nameW);
@@ -893,10 +1004,29 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         const std::string said = shownText(label);
         ownText(said, {x + 8, headerY + 3, w - 18, 13}, 11, active ? C::text : C::textFaint);
         if (active) icon(m_sortUp ? "chevron-up" : "chevron-down", {x + 8 + std::min(w - 20, measure(said, 11)) + 4, headerY + 6, 8, 8}, C::textMuted);
-        hit({x + 2, headerY, w - 6, 20}, "prjsort:" + std::to_string(index)).down = [this, index](const Mouse&) {
-            if (m_sortColumn == index) m_sortUp = !m_sortUp;
-            else m_sortColumn = index, m_sortUp = true;
-            m_host.invalidate();
+        // pressed: sorted by it; pulled over another one: it stands there from now on
+        if (m_columnHeld == index && m_columnAt >= 0) m_c->fillRect({x, headerY, w, 20}, T(C::controlRaised));
+        hit({x + 2, headerY, w - 6, 20}, "prjsort:" + std::to_string(index)).down = [this, index, cols, restX](const Mouse& m) {
+            startDrag([this, index, cols, restX, x0 = m.x](const Mouse& mm) {
+                if (index == 0 || (m_columnHeld != index && std::fabs(mm.x - x0) < 5)) return;
+                m_columnHeld = index;
+                float at = restX;
+                m_columnAt = 0;
+                for (std::size_t i = 0; i < cols.size(); ++i, at += cols[i - 1].w)
+                    if (mm.x >= at) m_columnAt = int(i);
+            }, [this, index](const Mouse&) {
+                if (m_columnHeld != index) {
+                    if (m_sortColumn == index) m_sortUp = !m_sortUp;
+                    else m_sortColumn = index, m_sortUp = true;
+                } else {
+                    auto all = projectColumns();
+                    std::erase(all, index);
+                    all.insert(all.begin() + std::clamp(m_columnAt, 0, int(all.size())), index);
+                    keepColumns(all);
+                }
+                m_columnHeld = -1, m_columnAt = -1;
+                m_host.invalidate();
+            }, Cursor::Arrow);
         };
     };
     const Rect rest{area.x + nameW, area.y, room, area.h};
@@ -906,7 +1036,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         float x = restX;
         for (const Col& c : cols) {
             head(c.label, c.index, x, c.w);
-            m_c->fillRect({x, headerY + 4, 1, 12}, T(C::barBorder));
+            m_c->fillRect({x, headerY + 4, 1, 12}, T(m_columnHeld >= 0 && m_columnAt == int(&c - cols.data()) ? C::accent : C::barBorder));
             x += c.w;
         }
         m_c->popClip();
@@ -932,29 +1062,27 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         const std::string id = (r.bin ? "prjbin:" : r.sequence ? "seq:" : "media:") + std::to_string(r.bin || r.sequence ? r.id : qd_id(r.item));
         const bool selected = r.sequence ? r.id == m_pickedSequence : !r.bin && isPicked(r.item);
         if (selected) m_c->fillRect(row, T(C::control));
-        else if (hot(id)) m_c->fillRect(row, T(C::hoverFill));
+        else hoverGround(id, row, 0, C::hoverFill);
         const float x = area.x + 26 + float(r.depth) * 16;
         const float nameRoom = area.x + nameW - 8;
         if (r.bin) {
             const bool open = !m_collapsedBins.count(r.id);
-            icon(open ? "chevron-down" : "chevron-right", {x, y + 8, 10, 10}, C::textMuted);
+            chevron(id, open, {x, y + 8, 10, 10}, C::textMuted);
             icon(binOf(r.id) && !binOf(r.id)->search.empty() ? "folder-search" : "folder", {x + 14, y + 7, 12, 12}, C::textMuted);
             ownText(r.name, {x + 32, y + 5, std::max(40.f, area.right() - x - 36), 14}, 12, C::text);
         } else {
             // Its label, what it is, and its name.
             const MediaView* m = r.sequence || r.item < 0 ? nullptr : &m_media[std::size_t(r.item)];
-            const Color label = m && m->label ? kLabels[std::size_t(std::clamp(m->label, 1, int(std::size(kLabels))) - 1)].clip
-                                : r.sequence ? kLabels[6].clip : m && !m->hasVideo ? kLabels[3].clip : kLabels[0].clip;
+            const Color label = m ? kLabels[std::size_t(labelOf(*m) - 1)].clip : sequenceColour();
             m_c->fillRoundRect({area.x + 8, y + 8, 10, 10}, 2, T(label));
             const Color ink = r.offline ? C::renderRed : selected ? C::white : C::text;
             icon(r.sequence ? "sequence" : m && m->still ? "image" : m && !m->hasVideo ? "wave-audio" : "film", {x, y + 7, 12, 12}, r.sequence && r.id == m_seq ? C::accent : C::textMuted);
             ownText(r.name, {x + 18, y + 5, std::max(20.f, nameRoom - x - 18), 14}, 12, ink);
             m_c->pushClip(rest);
             float cx = restX;
-            const std::string* said[] = {&r.rate, &r.start, &r.end, &r.duration, &r.video, &r.codec};
             for (std::size_t i = 0; i < std::size(cols); ++i) {
                 if (cx + cols[i].w > rest.x && cx < rest.right())
-                    text(*said[i], {cx + 8, y + 6, cols[i].w - 12, 13}, 11, r.offline ? C::renderRed : cols[i].index == 3 ? C::text : C::textMuted);
+                    text(projectCell(r, cols[i].index), {cx + 8, y + 6, cols[i].w - 12, 13}, 11, r.offline ? C::renderRed : cols[i].index == 3 ? C::text : C::textMuted);
                 cx += cols[i].w;
             }
             m_c->popClip();
@@ -968,9 +1096,8 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
                 else m_collapsedBins.insert(id);
                 m_host.invalidate();
             };
-            h.dbl = [this, id = r.id](const Mouse&) {
-                m_collapsedBins.erase(id);
-                openBin(id);
+            h.dbl = [this, id = r.id](const Mouse& m) {
+                openBinAs(id, m.mods);
             };
         } else if (r.sequence) {
             sequenceHits(h, r.id);
@@ -987,7 +1114,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
     m_c->popClip();
     if (wide > room + 1 && room > 40) {  // the columns are moved along by their own bar
         const float w = std::max(24.f, room * room / wide), at = rest.x + (room - w) * m_projectAcross / (wide - room);
-        m_c->fillRoundRect({at, area.bottom() - 6, w, 4}, 2, T(hot("prj:across") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({at, area.bottom() - 6, w, 4}, 2, T(lit("prj:across", C::textMuted, C::controlRaised)));
         hit({rest.x, area.bottom() - 9, room, 9}, "prj:across", Cursor::Hand).down = [this, perPx = (wide - room) / std::max(1.f, room - w)](const Mouse& m) {
             startDrag([this, perPx, last = m.x](const Mouse& mm) mutable {
                 m_projectAcross += (mm.x - last) * perPx;
@@ -1048,7 +1175,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         const Rect tile{x, y, tw, th};
         const std::string id = "bin:" + std::to_string(r.id);
         m_c->fillRoundRect(tile, 3, T(C::control));
-        m_c->strokeRoundRect(tile, 3, hot(id) ? 1.5f : 1.f, T(hot(id) ? C::accent : C::fieldRing));
+        m_c->strokeRoundRect(tile, 3, hot(id) ? 1.5f : 1.f, T(lit(id, C::accent, C::fieldRing)));
         const float side = std::min(34.f, th * 0.55f);
         const BinView* own = binOf(r.id);
         icon(own && !own->search.empty() ? "folder-search" : "folder", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, C::textMuted);
@@ -1059,7 +1186,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         m_binPlaces.push_back({r.id, tile});
         auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom() + 26, area.bottom()) - std::max(tile.y, area.y))}, id);
         h.down = [this](const Mouse&) { m_selectedMedia = -1; m_picked.clear(); m_focus = "project"; };
-        h.dbl = [this, bin = r.id](const Mouse&) { openBin(bin); };
+        h.dbl = [this, bin = r.id](const Mouse& m) { openBinAs(bin, m.mods); };
         return;
     }
         if (r.sequence) return paintSequenceTile(area, r, x, y);
@@ -1079,10 +1206,11 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         } else {
             icon("wave-audio", {x + tw / 2 - 12, y + th / 2 - 12, 24, 24}, C::textFaint);
         }
+        const bool scrubbing = hoverScrub(m, id, tile);
         // What it holds, in the corner of the picture.
         float mark = x + tw - 2;
         for (const bool sound : {true, false}) {
-            if (!(sound ? m.hasAudio : m.hasVideo && !m.still)) continue;
+            if (scrubbing || !option("Badges") || !(sound ? m.hasAudio : m.hasVideo && !m.still)) continue;
             mark -= 16;
             const Rect badge{mark, y + th - 15, 15, 13};
             m_c->fillRoundRect(badge, 2, rgba(0x000000CC));
@@ -1092,7 +1220,17 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         std::string d = m.still ? std::string() : timecode(m.duration, m.fps > 0 ? m.fps : m_fps);
         while (d.size() > 4 && (d[0] == '0' || d[0] == ':')) d.erase(0, 1);  // 5:00, 57:37:19
         const float dw = d.empty() ? 0 : std::ceil(measure(d, 11)) + 2;
-        ownText(m.name, {x, y + th + 9, tw - dw - 8, 14}, 11.5f, m.online ? C::text : C::renderRed);
+        const auto line = [&](int which) {
+            const std::string what = m_freeView ? tileLine(which) : which == 1 ? "Name" : "None";
+            if (what == "Name") return m.name;
+            for (const ProjectColumn& c : kProjectColumns)
+                if (what == c.label) return projectCell(r, c.index);
+            return std::string();
+        };
+        const float in = m_freeView && option("Label Colours") ? 14.f : 0.f;
+        if (in > 0) m_c->fillRoundRect({x, y + th + 11, 9, 9}, 2, T(kLabels[std::size_t(labelOf(m) - 1)].clip));
+        ownText(line(1), {x + in, y + th + 9, tw - dw - 8 - in, 14}, 11.5f, m.online ? C::text : C::renderRed);
+        if (const std::string more = line(2); !more.empty()) text(more, {x, y + th + 24, tw, 12}, 10.5f, C::textMuted);
         if (!d.empty()) text(d, {x + tw - dw, y + th + 9, dw, 14}, 11, C::textMuted, 400, 2);
         if (isPicked(i)) m_c->strokeRoundRect(tile, 3, 2, T(C::accent));
         else if (hot(id)) m_c->strokeRoundRect(tile, 3, 1, T(C::textMuted));
@@ -1133,9 +1271,10 @@ bool Editor::createSequenceForMedia(const std::vector<int>& items) {
         for (const MediaView& md : list) {
             const double len = md.duration > 0 ? md.duration : stillLen;
             qd_id made[8];
-            if (qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in,
-                                         md.sub || md.still ? len : 0, made, 8) >= 1)
-                at += len;
+            const int n = qd_clip_add_media_linked(m_project, m_seq, md.hasVideo ? v : 0, md.hasAudio ? a : 0, md.path.c_str(), at, md.in, md.sub || md.still ? len : 0, made, 8);
+            if (n < 1) continue;
+            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, made, n, md.in, md.in + len);
+            at += len;
         }
     }
     edited();
@@ -1173,10 +1312,13 @@ void Editor::placeMediaOnTimeline(const std::vector<int>& items, const Drop& dro
             const qd_id v = md.hasVideo ? drop.video : 0;
             const qd_id a = md.hasAudio ? drop.audio : 0;
             if (!v && !a) continue;
-            if (put(m_project, m_seq, md.path.c_str(), md.in, md.in + len, at, v, a, ids, 8) < 0)
+            const int n = put(m_project, m_seq, md.path.c_str(), md.in, md.in + len, at, v, a, ids, 8);
+            if (n < 0) {
                 anyFailed = true;
-            else
-                at += len;
+                continue;
+            }
+            if (md.sub && md.held) qd_clips_keep_within(m_project, m_seq, ids, n, md.in, md.in + len);
+            at += len;
         }
     }
     if (anyFailed) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
@@ -1188,6 +1330,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
     m_pickedSequence = 0;
     if (m_selectedMedia < 0) return;
     m_focus = "project";
+    takeHold("media:" + std::to_string(i), m0);
     // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
     startDrag(
         [this, i, m0](const Mouse& mm) {
@@ -1274,7 +1417,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
         Cursor::Arrow);
 }
 
-std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& mm) {
+std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& mm, double before) {
     m_snapLine.reset();
     if (!m_seq || !here("timeline") || mm.x < m_tlArea.x || mm.x >= m_tlArea.right() ||
         mm.y < m_tlArea.y - 18.f || mm.y >= m_tlArea.bottom())
@@ -1303,18 +1446,37 @@ std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio
     }
     if (!hasVideo) d.video = 0;
     if (!hasAudio) d.audio = 0;
-    d.at = xToTime(mm.x);
+    d.at = std::max(0.0, xToTime(mm.x) - before);
     d.length = length;
     double s = 0;
     if (m_snap && qd_snap(m_project, m_seq, d.at, 8 / m_pxPerSec, m_position, 0, &s) == 1) m_snapLine = d.at = s;
     return d;
 }
 
+// A thing is carried by the spot it was taken by: a third of the way along its picture stays a third of the way along it.
+void Editor::takeHold(const std::string& id, const Mouse& at) {
+    m_heldX = m_heldY = 0.5f;  // a row of the list has no picture to speak of: by the middle
+    if (m_listView && !m_freeView) return;
+    const auto h = std::ranges::find(m_hits, id, &Hit::id);
+    if (h == m_hits.end() || h->r.w <= 0) return;
+    m_heldX = std::clamp((at.x - h->r.x) / h->r.w, 0.f, 1.f);
+    if (m_rtl) m_heldX = 1 - m_heldX;
+    m_heldY = std::clamp((at.y - h->r.y) / std::max(1.f, S::tileH * m_tileZoom), 0.f, 1.f);
+}
+
+// Never more than the picture in the hand was wide, so that the start of a long clip stays in sight.
+double Editor::heldBefore(double length) const {
+    return std::min(length, kCarriedWide / std::max(1e-6, m_pxPerSec)) * m_heldX;
+}
+
 std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
     if (item < 0 || item >= int(m_media.size())) return std::nullopt;
     const MediaView& md = m_media[std::size_t(item)];
     const double len = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
-    return timelineDropFor(md.hasVideo, md.hasAudio, len, mm);
+    double first = len;  // of several the first is the one in the hand
+    if (const auto all = pickedMedia(); !all.empty())
+        if (const double d = m_media[std::size_t(all.front())].duration; d > 0) first = d;
+    return timelineDropFor(md.hasVideo, md.hasAudio, len, mm, heldBefore(first));
 }
 
 std::optional<Editor::Drop> Editor::sourceDrop(int mode, const Mouse& mm) {
@@ -1324,12 +1486,13 @@ std::optional<Editor::Drop> Editor::sourceDrop(int mode, const Mouse& mm) {
     if (!wantV && !wantA) return std::nullopt;
     const double in = m_src.in >= 0 ? m_src.in : 0;
     const double out = m_src.out > in ? m_src.out : m_src.duration;
-    return timelineDropFor(wantV, wantA, std::max(0.04, out - in), mm);
+    return timelineDropFor(wantV, wantA, std::max(0.04, out - in), mm, heldBefore(std::max(0.04, out - in)));
 }
 
 void Editor::carrySource(int mode, const Mouse& m0) {
     if (m_src.path.empty() || m_src.offline || m_opening) return;
     const Carried kind = mode == 1 ? Carried::SourceVideo : mode == 2 ? Carried::SourceAudio : Carried::SourceBoth;
+    m_heldX = m_heldY = 0.5f;
     startDrag(
         [this, mode, kind, m0](const Mouse& mm) {
             if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4 && m_carried != kind) {
@@ -1398,10 +1561,10 @@ void Editor::paintProjectEmpty(const Rect& area) {
     const float bw = measure("Import…", 12, 600) + 32, mw = measure("Media Browser", 12) + 32;
     const float bx = std::round(area.x + (area.w - (bw + 8 + mw)) / 2);
     const Rect imp{bx, area.y + 104, bw, 24}, mb{bx + bw + 8, area.y + 104, mw, 24};
-    m_c->fillRoundRect(imp, 12, T(hot("prj:empty-import") ? rgb(0xF5B366) : C::accent));
+    m_c->fillRoundRect(imp, 12, T(lit("prj:empty-import", rgb(0xF5B366), C::accent)));
     text("Import…", {imp.x, imp.y + 4, imp.w, 15}, 12, C::onAccent, 600, 1);
     hit(imp, "prj:empty-import").down = [this](const Mouse&) { importDialog(); };
-    m_c->fillRoundRect(mb, 12, T(hot("prj:empty-browser") ? C::controlRaised : C::control));
+    m_c->fillRoundRect(mb, 12, T(lit("prj:empty-browser", C::controlRaised, C::control)));
     text("Media Browser", {mb.x, mb.y + 4, mb.w, 15}, 12, C::textStrong, 400, 1);
     hit(mb, "prj:empty-browser").down = [this](const Mouse&) { command("Media Browser"); };
 }
@@ -1413,7 +1576,7 @@ void Editor::paintProjectNoResults(const Rect& area) {
     text("Check the spelling, or search all bins.", {area.x + 12, area.y + 64, area.w - 24, 16}, 12, C::textMuted, 400, 1);
     const float w = measure("Search all bins", 12) + 24;
     const Rect all{std::round(area.x + (area.w - w) / 2), area.y + 92, w, 24};
-    if (hot("prj:search-all")) m_c->fillRoundRect(all, 12, T(C::hoverFill));
+    hoverGround("prj:search-all", all, 12, C::hoverFill);
     text("Search all bins", {all.x, all.y + 4, all.w, 15}, 12, C::text, 400, 1);
     hit(all, "prj:search-all").down = [this](const Mouse&) {
         m_search.clear();
@@ -1474,7 +1637,7 @@ void Editor::paintTimeline(const Rect& b) {
         return;
     }
     // Timecode (15 px amber) and the timeline's toggles (23 x 22, #3A3A3A when on).
-    text(shownTime(m_position), {b.x + S::stripInset, b.y + 2, 150, 18}, 15, C::accent, 400, 0, true);
+    (void)timeCell("tl:time", b.x + S::stripInset, b.y + 11, 15, shownTime(m_position), m_position, m_duration, m_fps, [this](double t) { seek(t); });
     const float tx = b.x + S::stripInset, ty = b.y + 25;
     const auto place = [tx, ty](int i) { return Rect{tx + float(i) * (S::control + S::controlGap), ty, S::control, S::control}; };
     const auto says = [this](const char* tip, const char* keys, const char* why = "") {
@@ -1488,14 +1651,13 @@ void Editor::paintTimeline(const Rect& b) {
     says("Snap in Timeline", "S");
     iconButton("tl:link", "link", place(2), S::smallIcon, m_linked ? C::textStrong : C::textMuted, [this] { command("Linked Selection"); }, m_linked, C::controlRaised);
     says("Linked Selection", "");
-    iconButton("tl:marker", "marker2", place(3), S::smallIcon, C::textMuted, [this] { addMarker(); });
+    const bool follows = shows("Selection Follows Playhead", false);
+    iconButton("tl:follow", "follow-playhead", place(3), S::smallIcon, follows ? C::textStrong : C::textMuted, [this] { command("Selection Follows Playhead"); }, follows, C::controlRaised);
+    says("Selection Follows Playhead", "");
+    iconButton("tl:marker", "marker2", place(4), S::smallIcon, C::textMuted, [this] { addMarker(); });
     says("Add Marker", "M");
-    iconButton("tl:settings", "wrench", place(4), S::smallIcon, C::textMuted, [this, r = place(4)] { timelineView(r.x, r.bottom() + 4); });
+    iconButton("tl:settings", "wrench", place(5), S::smallIcon, C::textMuted, [this, r = place(5)] { timelineView(r.x, r.bottom() + 4); });
     says("Timeline display settings", "");
-    const bool canCaption = enabled("Create Captions…");
-    iconButton("tl:captions", "captions", place(5), S::smallIcon, canCaption ? C::textMuted : C::textOff, canCaption ? std::function<void()>([this] { command("Create Captions…"); }) : nullptr);
-    if (canCaption) says("Create Captions", "");
-    else says("Create Captions", "", itemDisabledReason("Create Captions…").c_str());
     // Areas: the headers; ruler to y + 54; tracks under it; scrollbars right (14) and bottom (12).
     const float hx = b.x + S::trackHeaders();
     const Rect ruler{hx, b.y, b.right() - S::vScroll - hx, 54};
@@ -1505,16 +1667,16 @@ void Editor::paintTimeline(const Rect& b) {
     // A view that stands, or goes along with the playhead, begins on a whole pixel: all the clips then move by the same
     // number of pixels, instead of each rounding for itself and trembling against its neighbour.
     if (!m_view.on()) m_scrollSec = std::max(0.0, std::round(m_scrollSec * m_pxPerSec * m_c->scale().factor()) / m_c->scale().factor() / m_pxPerSec);
-    // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
+    // Ruler: a labelled mark every N s (labels at least 110 px apart), nine small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
-        if ((stepSec = s) * m_pxPerSec >= (shows("Show Audio Time Units", false) ? 100 : 80)) break;  // samples take more room
+        if ((stepSec = s) * m_pxPerSec >= (shows("Show Audio Time Units", false) ? 130 : 110)) break;  // samples take more room
     m_c->pushClip(ruler);
     for (double t = std::floor(m_scrollSec / stepSec) * stepSec; timeToX(t) < ruler.right(); t += stepSec) {
         const float x = float(timeToX(t));
         m_c->fillRect({x, b.y + 42, 1, 9}, T(C::rulerMajor));
-        for (int k = 1; k < 5; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 5)), b.y + 47, 1, 4}, T(C::rulerMinor));
-        text(shownTime(t), {x + 3, b.y + 17, 90, 11}, 9.5f, C::textMuted, 400, 0, true);
+        for (int k = 1; k < 10; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 10)), b.y + 47, 1, 4}, T(C::rulerMinor));
+        text(shownTime(t), {x - 60, b.y + 17, 120, 11}, 9.5f, C::textMuted, 400, 1, true);  // over its mark
     }
     // Render bar (3 px): cached across frames over a padded time window so scrolling and playback do not parse JSON every paint.
     {
@@ -1572,7 +1734,8 @@ void Editor::paintTimeline(const Rect& b) {
         const auto to = [this](const Mouse& mm) {  // Shift: from edit to edit and marker to marker
             double at = xToTime(mm.x), s = 0;
             m_snapLine.reset();
-            if ((mm.mods & ModShift) && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
+            const bool snaps = (mm.mods & ModShift) || (m_snap && prefBool("Timeline", "Snap playhead in Timeline when Snap is enabled", false));
+            if (snaps && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
             scrubTo(at, true);
         };
         to(m);
@@ -1584,8 +1747,17 @@ void Editor::paintTimeline(const Rect& b) {
     };
     rh.wheel = [this](float n, unsigned mods) {
         // Alt zooms about the moment under the pointer, Ctrl goes through the tracks, Shift goes further.
-        if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
-        else if (mods & ModCtrl) scrollTracks(m_mouse.y < m_audioLanes.y, n * 40);
+        if ((mods & ModAlt) && m_mouse.x < m_tlArea.x) {  // over the headers: the track under the pointer grows or shrinks
+            for (const TrackView& t : m_tracks)
+                if (const float at = m_mouse.y - m_tlTracks.y; at >= t.y && at < t.y + t.h) {
+                    float& high = trackHeight(t);
+                    high = std::clamp(high * std::pow(1.15f, n), 0.6f, 6.f);
+                    keepTrackHeights();
+                    break;
+                }
+            m_host.invalidate();
+        } else if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
+        else if (((mods & ModCtrl) != 0) != (prefString("Timeline", "Mouse scrolling", "Horizontal") == "Vertical")) scrollTracks(m_mouse.y < m_audioLanes.y, n * 40);
         else viewTo(zoomGoal(), std::max(0.0, scrollGoal() - n * (mods & ModShift ? 300 : 90) / zoomGoal()));
     };
 
@@ -1598,15 +1770,18 @@ void Editor::paintTimeline(const Rect& b) {
     float tall[2] = {0, 0};  // the sound tracks' height, the picture tracks'
     for (std::size_t k = 0; k < order.size(); ++k) {
         TrackView& t = m_tracks[order[k]];
-        t.h = std::round(std::max(24.f, S::trackHeight * (t.video ? m_videoHeight : m_audioHeight)));
+        const auto own = m_trackHeights.find(t.id);
+        t.h = std::round(std::max(24.f, S::trackHeight * (own != m_trackHeights.end() ? own->second : t.video ? m_videoHeight : m_audioHeight)));
         tall[t.video] += t.h + 1;
     }
+    tall[0] += kMixRow + 1;  // under the last sound track, what they end in
+    constexpr float kAbove = 22;  // over the last picture track, where a clip is dropped to make another one
     // The line between them: where the person put it, or low enough for the picture tracks while the sound keeps a share.
     const float share = m_split >= 0 ? m_split * tracks.h : std::min(tall[1], std::max(tracks.h * 0.35f, tracks.h - tall[0] - S::trackLine));
     const float line = std::round(std::clamp(share, std::min(24.f, tracks.h), std::max(24.f, tracks.h - 26)));
     m_videoLanes = {tracks.x, tracks.y, tracks.w, line};
     m_audioLanes = {tracks.x, tracks.y + line + S::trackLine, tracks.w, std::max(0.f, tracks.h - line - S::trackLine)};
-    m_trackScrollMax = std::max(0.f, tall[1] - line);
+    m_trackScrollMax = tall[1] > line ? tall[1] + kAbove - line : 0;
     m_audioScrollMax = std::max(0.f, tall[0] - m_audioLanes.h);
     scrollTracks(true, 0);
     scrollTracks(false, 0);
@@ -1617,6 +1792,7 @@ void Editor::paintTimeline(const Rect& b) {
         t.y = y;
         y += t.h + 1;
     }
+    const float mixY = tracks.y + ay;
     m_tlTracks = tracks;
     m_c->pushClip(tracks);
     for (const bool pictures : {true, false}) {
@@ -1640,23 +1816,42 @@ void Editor::paintTimeline(const Rect& b) {
         }
         m_c->fillRect({b.x, ry + t.h, tracks.w, 1}, T(C::trackLine));
         const float cy = ry + t.h / 2;
-        const bool first = t.label == "V1" || t.label == "A1";
-        // Source patch (the Source clip's V1 / A1 goes here), lock, the track's target button, its toggles.
-        if (first && !m_src.path.empty()) {
-            const Rect patch{b.x + S::headerStep(0) + 2, cy - 10, 20, 20};
+        // The header itself lies under its buttons and its name, so each of those answers first.
+        auto& hd = hit(head, "trk:head:" + t.label);
+        hd.right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
+        hd.dbl = [this, id = t.id, open = t.h > S::trackHeight * 1.2f](const Mouse&) {  // small, or open enough to read
+            for (const TrackView& one : m_tracks)
+                if (one.id == id) trackHeight(one) = open ? 0.6f : 2.f;
+            keepTrackHeights();
+        };
+        hd.wheel = rh.wheel;
+        // Source patch (the Source clip's picture and sound go here, and are dragged to another track), lock, the track's
+        // target button, its toggles.
+        const std::size_t patched = patchTrack(t.video);
+        if (headerShows("Source Patch") && !m_src.path.empty() && (patched < m_tracks.size() ? patched == ti : t.label == "V1" || t.label == "A1")) {
+            const Rect patch{b.x + S::headerStep(0) + 2, ry, S::control, t.h};
             const bool on = m_patch[t.video ? 0 : 1];
-            if (on) m_c->fillRoundRect(patch, 3, T(C::accentSoft));
-            else m_c->strokeRoundRect(patch, 3, 1, T(C::fieldRing));
-            text(t.label, {patch.x, cy - 5.5f, 20, 11}, 9.5f, on ? C::accent : C::textOff, 400, 1, true);
-            auto& ph = hit(patch, "trk:patch:" + t.label);
+            if (on) m_c->fillRoundRect(patch, 3, T(C::accent));
+            text(t.video ? "V1" : "A1", {patch.x, cy - 6.5f, patch.w, 13}, 10.5f, on ? C::onAccent : C::textOff, on ? 600 : 400, 1, true);
+            auto& ph = hit(patch, std::string("trk:patch:") + (t.video ? "V1" : "A1"));
             ph.tip = shownText(t.video ? "Source video goes here" : "Source audio goes here");
-            ph.down = [this, video = t.video](const Mouse&) { command(video ? "Toggle All Source Video" : "Toggle All Source Audio"); };
+            ph.down = [this, video = t.video, y0 = tracks.y](const Mouse& m) {
+                const auto moved = std::make_shared<bool>(false);
+                startDrag([this, video, y0, moved, from = m.y](const Mouse& mm) {
+                    if (!*moved && std::fabs(mm.y - from) < 4) return;
+                    *moved = true;
+                    for (const TrackView& at : m_tracks)
+                        if (at.video == video && mm.y - y0 >= at.y && mm.y - y0 < at.y + at.h) m_patchTo[video ? 0 : 1] = at.id;
+                }, [this, video, moved](const Mouse&) {
+                    if (!*moved) command(video ? "Toggle All Source Video" : "Toggle All Source Audio");
+                }, Cursor::SizeNS);
+            };
         }
         // One row of buttons in the middle; two when the track is open; three when there is height for the keyframes.
         const int rows = t.h >= 64 ? 3 : t.h >= 50 ? 2 : 1;
         const auto line = [&](int row) { return cy + (float(row) - float(rows - 1) / 2) * 20; };
         const auto step = [&](int i) { return Rect{b.x + S::headerStep(i), (i > 2 ? line(0) : cy) - (rows > 1 ? 10 : S::control / 2), S::control, rows > 1 ? 20 : S::control}; };
-        iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", step(1), S::smallIcon, t.locked ? C::accent : C::textMuted,
+        if (headerShows("Toggle Track Lock")) iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", step(1), S::smallIcon, t.locked ? C::accent : C::textMuted,
                    [this, ti] {
                        TrackView& tt = m_tracks[ti];
                        qd_track_set(m_project, m_seq, tt.id, "locked", tt.locked ? 0 : 1);
@@ -1667,7 +1862,6 @@ void Editor::paintTimeline(const Rect& b) {
         text(t.label, {tb.x, cy - 6.5f, tb.w, 13}, 10.5f, t.target ? C::onAccent : C::textMuted, t.target ? 600 : 400, 1, true);
         auto& th = hit(tb, "trk:target:" + t.label);
         th.tip = shownText("Target track");
-        th.tipBody = shownText("Shift: every track of this kind");
         th.down = [this, ti](const Mouse& m) {
             const bool on = !m_tracks[ti].target;
             for (std::size_t i = 0; i < m_tracks.size(); ++i)
@@ -1686,43 +1880,54 @@ void Editor::paintTimeline(const Rect& b) {
                 });
             };
         }
-        if (rows > 2) paintTrackKeys(ti, b.x, line(2));
+        if (rows > 2 && headerShows("Keyframe Navigator")) paintTrackKeys(ti, b.x, line(2));
         const auto sync = [this, ti] {
             qd_track_set(m_project, m_seq, m_tracks[ti].id, "syncLocked", m_tracks[ti].synced ? 0 : 1);
             edited();
         };
         if (t.video) {
-            iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
-            says(t.synced ? "Sync lock: on" : "Sync lock: off", "");
-            iconButton("trk:eye:" + t.label, t.muted ? "eye-off" : "eye", step(4), S::smallIcon, t.muted ? C::textOff : C::textMuted,
+            if (headerShows("Toggle Sync Lock")) {
+                iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
+                says(t.synced ? "Sync lock: on" : "Sync lock: off", "");
+            }
+            if (headerShows("Toggle Track Output"))
+                iconButton("trk:eye:" + t.label, t.muted ? "eye-off" : "eye", step(4), S::smallIcon, t.muted ? C::textOff : C::textMuted,
                        [this, ti] {
                            qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
                            edited();
                        });
         } else {
-            iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
-            says(t.synced ? "Sync lock: on" : "Sync lock: off", "");
+            if (headerShows("Toggle Sync Lock")) {
+                iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
+                says(t.synced ? "Sync lock: on" : "Sync lock: off", "");
+            }
             const Rect mb = step(4), sb = step(5);
-            if (t.muted) m_c->fillRoundRect(mb, 3, T(C::accent));
-            text("M", mb, 10, t.muted ? C::onAccent : C::textMuted, 600, 1);
-            hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) {
-                qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
-                edited();
-            };
-            if (t.solo) m_c->fillRoundRect(sb, 3, T(C::peak));
-            text("S", sb, 10, t.solo ? C::onAccent : C::textMuted, 600, 1);
-            hit(sb, "trk:solo:" + t.label).down = [this, ti](const Mouse&) {
-                m_tracks[ti].solo = !m_tracks[ti].solo;
-                qd_track_set(m_project, m_seq, m_tracks[ti].id, "solo", m_tracks[ti].solo ? 1 : 0);
-                edited();
-            };
+            if (headerShows("Toggle Track Output")) {
+                if (t.muted) m_c->fillRoundRect(mb, 3, T(C::accent));
+                text("M", mb, 10, t.muted ? C::onAccent : C::textMuted, 600, 1);
+                hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) {
+                    qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
+                    edited();
+                };
+            }
+            if (headerShows("Solo Track")) {
+                if (t.solo) m_c->fillRoundRect(sb, 3, T(C::peak));
+                text("S", sb, 10, t.solo ? C::onAccent : C::textMuted, 600, 1);
+                hit(sb, "trk:solo:" + t.label).down = [this, ti](const Mouse&) {
+                    m_tracks[ti].solo = !m_tracks[ti].solo;
+                    qd_track_set(m_project, m_seq, m_tracks[ti].id, "solo", m_tracks[ti].solo ? 1 : 0);
+                    edited();
+                };
+            }
             const bool recording = m_voice && m_voice->track == t.id;
-            if (recording) m_c->fillRoundRect(step(6), 4, rgb(0xC93A34));
-            iconButton("trk:mic:" + t.label, "mic", step(6), S::smallIcon, recording ? C::white : C::textMuted, [this, ti] { m_voice ? finishVoice(true) : startVoice(ti); });
-            says(recording ? "Stop recording" : "Record a voice-over", "");
+            if (recording || headerShows("Voice-Over Record")) {
+                if (recording) m_c->fillRoundRect(step(6), 4, rgb(0xC93A34));
+                iconButton("trk:mic:" + t.label, "mic", step(6), S::smallIcon, recording ? C::white : C::textMuted, [this, ti] { m_voice ? finishVoice(true) : startVoice(ti); });
+                says(recording ? "Stop recording" : "Record a voice-over", "");
+            }
         }
-        hit(head, "trk:head:" + t.label).right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
     }
+    if (!pictures) paintMixRow({b.x, mixY, tracks.w, kMixRow});
     m_c->popClip();
     clipHits(firstHit, view);
     }
@@ -1740,13 +1945,16 @@ void Editor::paintTimeline(const Rect& b) {
             }
     }
     const bool softer = prefBool("Appearance", "Reduce Contrast", false);
+    struct SoundBadge { std::string id; qd_id clip; Rect r; };
+    std::vector<SoundBadge> soundBadges;
     // What the clips' files are, looked up once: asking the whole project for every clip drawn cost clips times files.
-    struct Facts { bool soundOnly = false, offline = false; double length = 0; };
+    struct Facts { bool soundOnly = false, both = false, offline = false; double length = 0; };
     std::unordered_map<std::string_view, Facts> files;
     files.reserve(m_media.size());
     for (const auto& m : m_media) {
         Facts& f = files[m.path];
         f.soundOnly = f.soundOnly || !m.hasVideo;
+        f.both = f.both || (m.hasVideo && m.hasAudio);
         f.offline = f.offline || !m.online;
         if (!m.still) f.length = m.duration;
     }
@@ -1769,11 +1977,11 @@ void Editor::paintTimeline(const Rect& b) {
         const auto known = files.find(c.media);
         const Facts file = known != files.end() ? known->second : Facts{};
         const bool offline = file.offline;
-        // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a disabled clip is drawn at 40 %
-        const auto dim = [this, &c, shadow](Color col) {
+        // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a clip that is not seen or heard is drawn at 40 %
+        const auto dim = [this, runs = plays(c), shadow](Color col) {
             col = T(col);
             if (shadow) return Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.72f))};
-            return c.enabled ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
+            return runs ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
         };
         const Color label = offline ? rgb(0x5A2224) : clipLabel(c);
         // A sound clip is its label's colour made dark, and its waveform the same colour made light: whatever the label,
@@ -1787,22 +1995,25 @@ void Editor::paintTimeline(const Rect& b) {
         if (t.video && expanded && !shadow && !offline) paintPictures(c, {r.x, r.y + 14, r.w, r.h - 14});
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
-            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, look.wave);
+            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, dim(look.wave));
+            if (!c.pieces.empty()) paintSeams(c, wave, dim(look.name));
         }
-        std::string name = shows(t.video ? "Show Video Names" : "Show Audio Names") ? c.name : std::string();
+        std::string name = (t.video ? shows("Show Video Names") : shows("Show Audio Names", false)) ? c.name : std::string();
+        if (!name.empty() && file.both) name += t.video ? " [V]" : " [A]";  // one half of a file that has both
         if (shows("Show Clip Durations", false) && r.w > 110) name += (name.empty() ? "" : "  ") + timecode(c.duration, m_fps);
-        if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150 %]", reversed "[-100 %]"
+        if (!c.pieces.empty() && !name.empty()) name += " · " + shownText("Remixed") + " " + timecode(c.duration, m_fps);
+        if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150%]", reversed "[-100%]"
             char pct[32];
-            std::snprintf(pct, sizeof pct, " [%s%g %%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
+            std::snprintf(pct, sizeof pct, " [%s%g%%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
             name += pct;
         }
         if (c.remapped && t.video) name += " · Time Remapping ▾";
         const Color nameColor = look.name;
         const bool badge = r.w > 30 && shows("Show FX Badges");
-        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (badge ? 28 : 12)), 13},
+        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (badge ? t.video ? 28 : 46 : 12)), 13},
              t.video ? 11.f : 10.5f, dim(nameColor));
         if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
-        if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays
+        if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && shows("Show Proxy Badges") && proxyFor(c.media)) {  // "PROXY" while a proxy plays
             const Rect badge{r.right() - 61, r.y + 2, 39, 12};
             m_c->fillRoundRect(badge, 2, rgba(0x000000AA));
             text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
@@ -1810,25 +2021,45 @@ void Editor::paintTimeline(const Rect& b) {
         if (badge) {
             // Always there: faint while the clip is as it came, as clear as its name once something was put on it or changed.
             const Color ink = dim(nameColor);
+            if (!shadow && r.right() - 18 > m_tlArea.x) soundBadges.push_back({"tl:fx:" + std::to_string(c.id), c.id, {r.right() - 19, r.y, 16, 15}});
             icon("fx-clip", {r.right() - 18, r.y + 1, 13, 13}, c.fx || c.changed ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
+        }
+        if (badge && !t.video && expanded && r.w > 56 && shows("Show Audio Type Badges")) {  // what kind of sound it is; a press opens the panel that says it
+            static constexpr const char* kOf[] = {"mic", "music", "bell", "waves"};
+            const std::string id = "tl:sound:" + std::to_string(c.id);
+            const Color ink = dim(nameColor);
+            const Rect at{r.right() - 36, r.y + 1, 13, 13};
+            icon(c.soundKind >= 0 && c.soundKind < 4 ? kOf[c.soundKind] : "wave-audio", at, c.soundKind >= 0 || hot(id) ? ink : Color{(ink.rgba & 0xFFFFFF00u) | std::uint32_t(ink.a() * 2 / 5)});
+            if (!shadow && at.x > m_tlArea.x) soundBadges.push_back({id, c.id, {at.x - 2, at.y, 17, 14}});
+        }
+        if (const auto late = m_outOfSync.find(c.id); !shadow && late != m_outOfSync.end() && r.w > 60) {
+            // How far it has moved against what it came with, on red (Premiere).
+            const std::string by = (late->second > 0 ? "+" : "-") + timecode(std::fabs(late->second), m_fps);
+            const float wide = measure(by, 9.5f, 400, true) + 8;
+            const Rect tag{r.x + 3, r.y + (expanded ? 15.f : 2.f), std::min(wide, r.w - 6), 13};
+            m_c->fillRoundRect(tag, 2, rgb(0xC93A34));
+            text(by, {tag.x + 4, tag.y, tag.w - 4, 13}, 9.5f, C::white, 400, 0, true);
         }
         const bool sel = m_selected.count(c.id) > 0;
         if (shadow) {
             m_c->strokeRoundRect(r, 2, 1.5f, T(C::accent));
         } else if (sel) {
             m_c->fillRoundRect(r, 2, T(C::clipSelectedFill));
-            m_c->strokeRoundRect(r, 2, 1.5f, T(C::white));
+            m_c->strokeRoundRect({r.x + 1, r.y + 1, std::max(0.f, r.w - 2), r.h - 2}, 2, 2, T(C::white));
+            if (r.w > 12) m_c->strokeRoundRect({r.x + 2.5f, r.y + 2.5f, r.w - 5, r.h - 5}, 1, 1, rgba(0x00000073));  // the white is read on a pale clip too
         } else {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
         if (!shadow && expanded) paintFades(c, lineArea(c));
+        if (!shadow && hasSpeedLine(c)) paintSpeed(c, lineArea(c));
         if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
-        if (!shadow && r.w > 12) {  // a white corner: the file has nothing before its first frame, or after its last
+        if (!shadow && !m_keyLines.empty() && m_keyLines.count(c.id)) paintKeyLine(c, lineArea(c));
+        if (!shadow && r.w > 12) {  // a white quarter in the corner: the file has nothing before its first frame, or after its last
             const double length = file.length;
             const double end = c.sourceIn + c.duration * std::fabs(c.speed), close = 0.5 / std::max(1.0, m_fps);
             const bool first = length > 0 && c.sourceIn < close, last = length > 0 && end > length - close;
-            if (c.reverse ? last : first) m_c->fillPolygon({{r.x, r.y}, {r.x + 5, r.y}, {r.x, r.y + 5}}, T(C::white));
-            if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 5, r.y}, {r.right(), r.y + 5}}, T(C::white));
+            if (c.reverse ? last : first) m_c->fillPolygon({{r.x, r.y}, {r.x + 6, r.y}, {r.x + 5.2f, r.y + 3}, {r.x + 3, r.y + 5.2f}, {r.x, r.y + 6}}, T(C::white));
+            if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 6, r.y}, {r.right() - 5.2f, r.y + 3}, {r.right() - 3, r.y + 5.2f}, {r.right(), r.y + 6}}, T(C::white));
         }
     }
     paintTransitions(pictures);
@@ -1846,20 +2077,20 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->fillPolygon({{x + 6, y0 + 4}, {x + 2, y0 + 8}, {x + 6, y0 + 12}}, ink);
         }
     paintTimelineGesture(tracks);
-    // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
+    // The playhead: an amber line through the tracks, one pixel wide with a dark edge so that it reads on any clip.
     // On whole pixels, line and head together: between two pixels it would blur and sharpen by turns as it goes.
     const float px = m_c->onPixel(float(timeToX(m_position)));
     if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
-        m_c->fillRect({px - 1, tracks.y, 4, tracks.h}, rgba(0x00000059));
-        m_c->fillRect({px, tracks.y, 2, tracks.h}, T(C::accent));
+        m_c->fillRect({px - 1, tracks.y, 3, tracks.h}, rgba(0x00000059));
+        m_c->fillRect({px, tracks.y, 1, tracks.h}, T(C::accent));
     }
     m_c->popClip();
     m_c->popClip();
     // Playhead head on the ruler (11 x 16, pointing down).
     if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
         const float yb = b.y + 54;
-        m_c->fillPolygon({{px - 5, yb - 16}, {px + 7, yb - 16}, {px + 7, yb - 6}, {px + 1, yb}, {px - 5, yb - 6}}, T(C::accent));
-        m_c->fillRect({px, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
+        m_c->fillPolygon({{px - 5, yb - 16}, {px + 6, yb - 16}, {px + 6, yb - 6}, {px + 0.5f, yb}, {px - 5, yb - 6}}, T(C::accent));
+        m_c->fillRect({px, yb - 4, 1, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
     }
     // Clip interaction: one hit for the whole lane area (tools decide).
     auto& ch = hit(m_tlArea, "tl:clips", Cursor::Arrow);
@@ -1885,6 +2116,16 @@ void Editor::paintTimeline(const Rect& b) {
             transitionMenu(*mix, m.x, m.y);
             return;
         }
+        if (const auto key = keyLineAt(m); key && key->point >= 0) {
+            const auto c = std::ranges::find(m_clips, key->clip, &ClipView::id);
+            const KeyLine* l = keyLineOf(*c);
+            const auto& p = l->points[std::size_t(key->point)];
+            const KeyAt own{key->clip, l->effect, l->prop, p.time};
+            if (!keyChosen(own)) m_chosenKeys = {own};
+            m_effectClip = key->clip;
+            return keyframeMenu(own, key->start, p.kind, m.x, m.y);
+        }
+        if (const auto fast = speedAt(m)) return speedMenu(*fast, m.x, m.y);
         if (const auto line = lineAt(m); line && (line->point >= 0 || line->onLine)) {
             lineMenu(*line, m.x, m.y);
             return;
@@ -1893,6 +2134,22 @@ void Editor::paintTimeline(const Rect& b) {
         clipMenu(target, m.x, m.y);
     };
     ch.wheel = rh.wheel;
+    const auto over = ch.wheel;
+    for (const SoundBadge& s : soundBadges) {
+        auto& h = hit(s.r, s.id, Cursor::Hand);
+        h.wheel = over;
+        if (s.id.starts_with("tl:fx:")) {  // what the line on the clip is of
+            h.down = [this, clip = s.clip, at = s.r](const Mouse&) { keyLineMenu(clip, at.x, at.bottom() + 2); };
+            h.right = h.down;
+            continue;
+        }
+        h.tip = shownText("Essential Sound");
+        h.down = [this, clip = s.clip](const Mouse&) {
+            m_selected = {clip};
+            refresh();
+            command("Essential Sound");
+        };
+    }
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
     const float vx = b.right() - S::vScroll;
     // One bar for the picture tracks and one for the sound: the bar is the stretch of tracks on screen, the circle at
@@ -1906,7 +2163,7 @@ void Editor::paintTimeline(const Rect& b) {
         const float knobH = std::max(14.f, grooveH * view.h / (view.h + most)), knobY = grooveY + (most > 0 ? (grooveH - knobH) * at / most : 0);
         const std::string id = pictures ? "tl:v" : "tl:a";
         m_c->fillRoundRect({vx + 5, grooveY, 4, grooveH}, 2, T(C::control));
-        m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(hot(id + "scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(lit(id + "scroll", C::textMuted, C::controlRaised)));
         for (const bool top : {true, false}) {
             const float cy = top ? knobY - 1 : knobY + knobH + 1;
             m_c->fillRoundRect({vx + 3, cy - 4, 8, 8}, 4, T(C::panel));
@@ -1927,12 +2184,30 @@ void Editor::paintTimeline(const Rect& b) {
             auto& end = hit({vx - 1, (top ? knobY - 1 : knobY + knobH + 1) - 7, 16, 14}, id + (top ? "top" : "end"), Cursor::SizeNS);
             end.down = [this, pictures, top](const Mouse& m) {
                 const float y0 = m.y, h0 = pictures ? m_videoHeight : m_audioHeight;
+                std::erase_if(m_trackHeights, [this, pictures](const auto& own) { return std::ranges::any_of(m_tracks, [&](const TrackView& t) { return t.id == own.first && t.video == pictures; }); });
                 startDrag([this, pictures, top, y0, h0](const Mouse& mm) {
                     (pictures ? m_videoHeight : m_audioHeight) = std::clamp(h0 * std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f), 0.6f, 6.f);
-                }, nullptr, Cursor::SizeNS);
+                }, [this](const Mouse&) { keepTrackHeights(); }, Cursor::SizeNS);
             };
-            end.dbl = [this, pictures](const Mouse&) { (pictures ? m_videoHeight : m_audioHeight) = pictures ? 1.f : kAudioHeight; };
+            end.dbl = [this, pictures](const Mouse&) {
+                (pictures ? m_videoHeight : m_audioHeight) = kOpenTrack;
+                keepTrackHeights();
+            };
         }
+    }
+    // The line between two headers makes the one track taller or lower (Shift: every one of its kind).
+    for (const TrackView& t : m_tracks) {
+        const Rect& view = t.video ? m_videoLanes : m_audioLanes;
+        const float at = tracks.y + (t.video ? t.y - 1 : t.y + t.h);
+        if (at < view.y + 2 || at > view.bottom() - 2) continue;
+        auto& pull = hit({b.x, at - 2, S::trackHeaders(), 5}, "trk:pull:" + t.label, Cursor::SizeNS);
+        pull.down = [this, id = t.id, video = t.video, h0 = t.h / S::trackHeight](const Mouse& m) {
+            startDrag([this, id, video, h0, y0 = m.y](const Mouse& mm) {
+                const float to = std::clamp(h0 + (video ? y0 - mm.y : mm.y - y0) / S::trackHeight, 0.6f, 6.f);
+                for (const TrackView& one : m_tracks)
+                    if (one.id == id || ((mm.mods & ModShift) && one.video == video)) trackHeight(one) = to;
+            }, [this](const Mouse&) { keepTrackHeights(); }, Cursor::SizeNS);
+        };
     }
     // The line between them moves; a double-click puts it back where the tracks want it.
     auto& mid = hit({b.x, m_videoLanes.bottom() - 1, S::trackHeaders(), S::trackLine + 2}, "tl:line", Cursor::SizeNS);
@@ -2017,29 +2292,62 @@ bool Editor::toolDragClip(qd_id id, double delta) {
     return true;
 }
 
-void Editor::clipMenu(qd_id, float x, float y) {
-    const Menu* m = m_menus.contextMenu("CLIP IN TIMELINE");
-    if (!m) return;
-    auto items = m->items;
+// The rows of a clip in the timeline, in the order an editor's hand knows them. A row that cannot run now says why.
+void Editor::clipMenu(qd_id clip, float x, float y) {
+    static constexpr std::array kRows{
+        "Cut", "Copy", "Paste Attributes…", "Remove Attributes…", "Clear", "Ripple Delete", "",
+        "Edit Original", "Replace With Clip>", "",
+        "Enable", "Unlink", "Group", "Ungroup", "Synchronize…", "Merge Clips…", "Nest…", "Make Subsequence", "Multi-Camera>", "",
+        "Label>", "",
+        "Speed/Duration…", "Remix>", "Scene Edit Detection…", "Audio Gain…", "Audio Channels…", "Frame Hold Options…", "Add Frame Hold", "Insert Frame Hold Segment", "Set to Frame Size", "Scale to Frame Size", "Fill Frame", "Join Through Edits", "Adjustment Layer", "",
+        "Link Media…", "Make Offline…", "Rename…", "Make Subclip…", "Reveal in Finder…", "Reveal in Project", "Properties"};
     m_focus = "timeline";
+    std::vector<MenuItem> items;
+    for (std::string_view row : kRows) {
+        MenuItem it;
+        it.separator = row.empty();
+        it.submenu = row.ends_with('>');
+        it.label = std::string(it.submenu ? row.substr(0, row.size() - 1) : row);
+        items.push_back(std::move(it));
+    }
     itemRows(items, "clip:");
     bind(items);
+    if (m_outOfSync.count(clip)) {  // it has moved against what it came with: take it back, or take what it shows back
+        MenuItem move, slip, line;
+        move.label = "Move into Sync", move.command = "sync:move";
+        slip.label = "Slip into Sync", slip.command = "sync:slip";
+        line.separator = true;
+        items.insert(items.begin(), {move, slip, line});
+    }
     int now = -1;  // the colour they share, if they do
     for (const auto& c : m_clips)
         if (m_selected.count(c.id)) now = now == -1 || now == c.label ? c.label : -2;
     for (auto& it : items)
         if (it.label == "Label") {
-            it.items = labelItems("label:", now, "By track or kind");
-            MenuItem line, group;
+            MenuItem group, line;
+            group.label = group.command = "Select Label Group";
             line.separator = true;
-            group.label = "Select Label Group";
-            group.command = "Select Label Group";
-            it.items.push_back(line);
-            it.items.push_back(group);
+            it.items = labelItems("label:", now, "By track or kind");
+            it.items.insert(it.items.begin(), {group, line});
             it.enabled = !m_exporting;
             it.reason.clear();
         }
-    command(menu(items, x, y));
+    if (const auto c = std::ranges::find(m_clips, clip, &ClipView::id); c != m_clips.end() && canRamp(*c)) {  // Time Remapping, under Speed/Duration
+        const auto at = std::ranges::find(items, std::string("Speed/Duration…"), &MenuItem::label);
+        MenuItem line;
+        line.label = "Time Remapping: Speed", line.command = "speed:line";
+        line.checked = hasSpeedLine(*c);
+        if (at != items.end()) items.insert(at + 1, line);
+    }
+    const std::string got = menu(items, x, y);
+    if (got == "speed:line") {
+        const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+        if (c == m_clips.end()) return;
+        m_speedShown[clip] = !hasSpeedLine(*c);
+        if (m_speedShown[clip] && m_tracks[c->track].h < S::trackHeight) say(shownText("Make the track taller to see the speed line"));
+        return m_host.invalidate();
+    }
+    got.starts_with("sync:") ? bringIntoSync(clip, got == "sync:slip") : command(got);
 }
 
 void Editor::trackMenu(std::size_t track, float x, float y) {
@@ -2047,7 +2355,42 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
     if (!m) return;
     auto items = m->items;
     for (auto& it : items) it.command = "track:" + it.label;
+    const auto keep = [&](const char* label, std::vector<MenuItem> rows) {
+        for (auto& it : items)
+            if (it.label == label) {
+                it.submenu = true;
+                it.items = std::move(rows);
+                it.enabled = true;
+                it.reason.clear();
+            }
+    };
     bind(items);
+    {   // what the line on the clips is of, and which buttons the headers carry
+        const bool picture = m_tracks[track].video;
+        const char* name = picture ? "Show Opacity Line" : "Show Volume Line";
+        MenuItem line, none, own;
+        line.label = picture ? "Opacity" : "Volume";
+        line.command = std::string("view:") + name;
+        line.checked = shows(name, !picture);
+        none.label = "None";
+        none.command = line.checked ? line.command : "track:none";
+        none.checked = !line.checked;
+        keep("Show Clip Keyframes", {line, none});
+        own.label = picture ? "Opacity" : "Track Volume";
+        own.enabled = !picture;
+        own.reason = picture ? "a picture track has no level of its own: its clips have" : "";
+        own.command = "Audio Track Mixer";
+        keep("Show Track Keyframes", {own});
+        std::vector<MenuItem> buttons;
+        for (const char* what : {"Source Patch", "Toggle Track Lock", "Toggle Sync Lock", "Toggle Track Output", "Solo Track", "Voice-Over Record", "Keyframe Navigator"}) {
+            MenuItem b;
+            b.label = what;
+            b.command = std::string("header:") + what;
+            b.checked = headerShows(what);
+            buttons.push_back(b);
+        }
+        keep("Customize…", buttons);
+    }
     for (auto& it : items)
         for (const char* can : {"Add Track", "Add Tracks…", "Delete Track", "Delete Tracks…"})
             if (it.label == can) {
@@ -2064,7 +2407,8 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
             }
     // The heights Premiere offers, of the tracks of this kind (pulled by hand they go together too).
     static const std::map<std::string, float> kHeights{{"Small", 0.6f}, {"Medium", 1.f}, {"Large", 2.f}, {"Extra large", 4.f}};
-    float& height = m_tracks[track].video ? m_videoHeight : m_audioHeight;
+    const auto own = m_trackHeights.find(m_tracks[track].id);
+    const float height = own != m_trackHeights.end() ? own->second : m_tracks[track].video ? m_videoHeight : m_audioHeight;
     for (auto& it : items) {
         const auto can = [](MenuItem& row) { row.enabled = true; row.reason.clear(); };
         if (it.label == "Rename") can(it);
@@ -2092,21 +2436,33 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
     }
     items.push_back(line);
     items.push_back(colour);
+    for (MenuItem& it : trackRows(track)) items.push_back(std::move(it));
     const std::string c = menu(items, x, y);
-    if (c.empty() || track >= m_tracks.size()) return;
+    if (c.empty() || track >= m_tracks.size() || trackCommand(c, track)) return;
     if (c.rfind("colour:", 0) == 0) {
         if (qd_track_set_label(m_project, m_seq, m_tracks[track].id, std::stoi(c.substr(7))) == 1) edited();
         return;
     }
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Fill Tracks");
+        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Fill Tracks" && what != "Show Opacity Line");
         savePrefs();
         m_host.invalidate();
         return;
     }
+    if (c.rfind("header:", 0) == 0) {
+        m_prefs[prefKey("Track header", c.substr(7))] = !headerShows(c.c_str() + 7);
+        savePrefs();
+        m_host.invalidate();
+        return;
+    }
+    if (c == "Audio Track Mixer") {
+        if (!checked(c)) command(c);
+        return;
+    }
     if (c.rfind("height:", 0) == 0) {
-        height = kHeights.at(c.substr(7));
+        trackHeight(m_tracks[track]) = kHeights.at(c.substr(7));
+        keepTrackHeights();
         m_host.invalidate();
     } else if (c == "track:Rename") {
         const TrackView& t = m_tracks[track];
@@ -2155,17 +2511,19 @@ void Editor::paintTools(const Rect& b) {
         // offers the others.
         static const std::map<std::string, std::vector<std::pair<std::string, std::string>>, std::less<>> kFamily{
             {"track", {{"track", "Track Select Forward Tool"}, {"track-back", "Track Select Backward Tool"}}},
-            {"ripple", {{"ripple", "Ripple Edit Tool"}, {"roll", "Rolling Edit Tool"}, {"stretch", "Rate Stretch Tool"}}},
+            {"ripple", {{"ripple", "Ripple Edit Tool"}, {"roll", "Rolling Edit Tool"}, {"stretch", "Rate Stretch Tool"}, {"remix", "Remix Tool"}}},
             {"slip", {{"slip", "Slip Tool"}, {"slide", "Slide Tool"}}},
-            {"hand", {{"hand", "Hand Tool"}, {"zoom", "Zoom Tool"}}}};
+            {"hand", {{"hand", "Hand Tool"}, {"zoom", "Zoom Tool"}}},
+            {"pen", {{"pen", "Pen Tool"}, {"shape-rect", "Rectangle Tool"}, {"shape-ellipse", "Ellipse Tool"}, {"shape-polygon", "Polygon Tool"}}},
+            {"type", {{"type", "Type Tool"}, {"type-vertical", "Vertical Type Tool"}}}};
         const auto family = kFamily.find(t.id);
         bool on = m_tool == t.id;
         if (family != kFamily.end())
             for (const auto& [tid, label] : family->second) on = on || m_tool == tid;
         const std::string id = std::string("tool:") + t.id;
         if (on) m_c->fillRoundRect(r, 4, T(C::accent));
-        else if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
-        static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"zoom", "search"}};
+        else hoverGround(id, r, 4, C::hoverFill);
+        static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"remix", "remix"}, {"zoom", "search"}, {"shape-rect", "rect"}, {"shape-ellipse", "ellipse"}, {"shape-polygon", "star"}};
         const auto other = on ? kOther.find(m_tool) : kOther.end();
         icon(other != kOther.end() ? other->second : t.icon, {r.x + (r.w - S::toolIcon) / 2, r.y + (r.h - S::toolIcon) / 2, S::toolIcon, S::toolIcon}, on ? C::onAccent : C::text);
         if (t.more) m_c->fillPolygon({{r.right(), r.bottom() - 4}, {r.right(), r.bottom()}, {r.right() - 4, r.bottom()}}, T(on ? C::onAccent : C::text));
@@ -2184,19 +2542,12 @@ void Editor::paintTools(const Rect& b) {
                 }
                 if (const std::string pick = menu(items, r.right() + 4, r.y); !pick.empty()) m_tool = pick;
             };
-        static const std::map<std::string, std::pair<const char*, const char*>> names = {
-            {"select", {"Selection Tool", ""}},
-            {"track", {"Track Select Forward Tool", "Selects a clip and everything after it on the track."}},
-            {"ripple", {"Ripple Edit Tool", "Trims a clip and moves everything after it to close or open the gap."}},
-            {"blade", {"Razor Tool", "Cuts a clip in two where you click."}},
-            {"slip", {"Slip Tool", "Changes which part of the source a clip shows, keeping its place and length."}},
-            {"pen", {"Pen Tool", "Adds and moves keyframes on a clip's lines."}},
-            {"hand", {"Hand Tool", "Drags the timeline's view."}},
-            {"type", {"Type Tool", "Adds text in the Program monitor."}}};
+        static const std::map<std::string, const char*> names = {
+            {"select", "Selection Tool"}, {"track", "Track Select Forward Tool"}, {"ripple", "Ripple Edit Tool"}, {"blade", "Razor Tool"},
+            {"slip", "Slip Tool"}, {"pen", "Pen Tool"}, {"hand", "Hand Tool"}, {"type", "Type Tool"}};
         if (auto n = names.find(t.id); n != names.end()) {
-            th.tip = n->second.first;
-            th.tipKeys = shortcutOf(n->second.first);
-            th.tipBody = n->second.second;
+            th.tip = n->second;
+            th.tipKeys = shortcutOf(n->second);
         }
     }
 }
@@ -2205,7 +2556,7 @@ void Editor::paintTools(const Rect& b) {
 void Editor::paintMeters(const Rect& b) {
     // Two bars and their scale beside them; over each a lamp that is lit once the sound has gone past full scale, and
     // under it the channel's letter. A strip too narrow for both keeps the bars and drops the scale's marks.
-    const float lamp = b.y + S::stripTop, top = lamp + 9, bottom = b.bottom() - 34, h = bottom - top;
+    const float lamp = b.y + S::stripTop, top = lamp + 9, bottom = b.bottom() - 52, h = bottom - top;
     const bool scale = b.w >= 46;
     const float scaleW = scale ? 34.f : 12.f, barW = std::clamp((b.w - scaleW - S::stripInset) / 2 - 1, 5.f, 18.f);
     const float x0 = std::round(b.x + std::max(4.f, (b.w - scaleW - 2 * barW - 1) / 2)), sx = x0 + 2 * barW + 4;
@@ -2228,6 +2579,16 @@ void Editor::paintMeters(const Rect& b) {
         }
         if (held > 1e-5f) m_c->fillRect({x, yOf(20 * std::log10(held)) - 1, barW, 2}, T(C::peak));
         text(ch ? "R" : "L", {x - 5, bottom + 9, barW + 10, 12}, 9.5f, C::textMuted, 600, 1);
+        // Heard alone, one channel at a time: the ears only, the mix stays as it is.
+        const Rect solo{x + barW / 2 - 7, bottom + 25, 14, 14};
+        const std::string id = ch ? "meters:solo:R" : "meters:solo:L";
+        const bool on = m_hear == ch + 1;
+        if (on) m_c->fillRoundRect(solo, 3, T(C::peak));
+        else hoverGround(id, solo, 3, C::hoverFill);
+        text("S", {solo.x, solo.y + 1, 14, 12}, 9.5f, on ? C::onAccent : C::textMuted, 600, 1);
+        auto& sh = hit(solo, id);
+        sh.tip = shownText(ch ? "Hear the right channel alone" : "Hear the left channel alone");
+        sh.down = [this, ch](const Mouse&) { m_hear = m_hear == ch + 1 ? 0 : ch + 1; };
     }
 }
 

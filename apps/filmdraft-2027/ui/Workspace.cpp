@@ -56,13 +56,15 @@ void Editor::carryPanels(std::vector<std::string> panels, const Mouse& m) {
     if (panels.empty()) return;
     m_dragPanel = panels.front();
     m_dragGroup = std::move(panels);
+    m_dragGrab = 14;
+    m_carriedFrom = {};
     m_carried = Carried::Panel;
     m_dragging = false;
     m_dragX0 = m.x;
     m_dragY0 = m.y;
     startDrag(
         [this](const Mouse& mm) {
-            if (!m_dragging && std::hypot(mm.x - m_dragX0, mm.y - m_dragY0) < 5) return;
+            if (!m_dragging && std::hypot(mm.x - m_dragX0, mm.y - m_dragY0) < 4) return;
             if (workspaceLocked()) return;
             m_dragging = true;
             findDrop(mm);
@@ -95,6 +97,25 @@ void Editor::findDrop(const Mouse& m) {
     m_dropStack.clear();
     m_dropIndex = -1;
     if (!m_surface.empty() || m_mouse.x < 0 || m_mouse.y < 0 || m_mouse.x >= m_w || m_mouse.y >= m_h) return;  // not in the program's window
+    // Along its own row a tab is moved by its edges: the one it goes over gives way when half of it is covered. A hand that
+    // drifts a little above or below the row has not left it.
+    if (m_dragGroup.size() == 1)
+        if (const Group* g = groupOf(m_dragPanel); g && m.x >= g->r.x && m.x < g->r.right() && m.y >= g->r.y - 24 && m.y < g->r.y + S::tabRow + 24) {
+            const auto own = std::ranges::find(m_tabs, m_dragPanel, &TabPlace::panel);
+            if (own != m_tabs.end()) {
+                const float left = std::max(m.x - m_dragGrab - 4, g->r.x), right = left + own->r.w;
+                m_dropZone = "tabs";
+                m_dropStack = g->stack;
+                m_dropPreview = {g->r.x, g->r.y, g->r.w, S::tabRow};
+                m_dropIndex = 0;
+                for (const auto& t : m_tabs) {
+                    if (t.stack != g->stack || t.panel == m_dragPanel) continue;
+                    const float middle = t.r.x + t.r.w / 2;
+                    if (t.index < own->index ? left >= middle : right > middle) m_dropIndex = std::max(m_dropIndex, t.index < own->index ? t.index + 1 : t.index);
+                }
+                return;
+            }
+        }
     // Over a tab row: a tab of that group, between the two tabs the pointer is between.
     for (const auto& g : m_groups) {
         const Rect row{g.r.x, g.r.y, g.r.w, S::tabRow};
@@ -168,6 +189,7 @@ void Editor::dropCarried() {
 // What a carried panel shows: the place it would go to, lit, and its tab beside the pointer.
 void Editor::paintCarried(docking::Clock::time_point now) {
     if (!m_dragging || m_carried != Carried::Panel || m_dragPanel.empty()) {
+        m_flow.forget("carry:in");
         m_light.hide();
         return;
     }
@@ -191,18 +213,21 @@ void Editor::paintCarried(docking::Clock::time_point now) {
     } else {
         m_light.hide();
     }
-    std::string label = panelTitle(m_dragPanel);
-    if (m_dragGroup.size() > 1) label += "  +" + std::to_string(m_dragGroup.size() - 1);
-    const float tw = measure(label, 12, 600);
+    // Along its own row the tab itself goes with the hand (paintGroup); anywhere else it hangs from where it was taken.
+    if (m_dropZone == "tabs" && m_dragGroup.size() == 1 && groupOf(m_dragPanel) && groupOf(m_dragPanel)->stack == m_dropStack) return m_flow.forget("carry:in");
+    // The panel itself, small: it shrinks out of its place into the hand.
+    if (m_carriedFrom.w <= 0) return;
+    const Rect& from = m_carriedFrom;
+    const float in = m_flow.in("carry:in", 0, 1, 200), small = std::min({1.f, 260 / from.w, 180 / from.h}), k = 1 + (small - 1) * in;
+    animatingFor(200);
     const Mouse at = mouseIn(m_mirrored);
-    Rect tab{at.x + 14, at.y + 8, tw + 20, 24};
-    tab.x = std::min(tab.x, m_area.right() - tab.w - 4);
-    tab.y = std::min(tab.y, m_area.bottom() - tab.h - 4);
+    const Rect ghost{at.x - std::clamp(m_dragX0 - from.x, 0.f, from.w) * k, at.y - std::clamp(m_dragY0 - from.y, 0.f, from.h) * k, from.w * k, from.h * k};
+    m_c->pushMoved({.about = ghost, .opacity = 1 - 0.2f * in});
     for (int i = 3; i > 0; --i)
-        m_c->fillRoundRect({tab.x - float(i), tab.y - float(i) + 2, tab.w + 2.f * float(i), tab.h + 2.f * float(i)}, 6 + float(i), rgba(0x00000028));
-    m_c->fillRoundRect(tab, 6, T(C::controlRaised));
-    m_c->strokeRoundRect(tab, 6, 1, T(C::pillRing));
-    text(label, {tab.x + 10, tab.y, tw + 4, tab.h}, 12, C::textStrong, 600);
+        m_c->fillRoundRect({ghost.x - float(i), ghost.y - float(i) + 2, ghost.w + 2.f * float(i), ghost.h + 2.f * float(i)}, 6 + float(i), rgba(0x00000028));
+    m_c->drawKept(ghost);
+    m_c->strokeRoundRect(ghost, 6, 1, T(C::pillRing));
+    m_c->popMoved();
 }
 
 // Where a divider that runs down meets one that runs across: both follow the pointer.

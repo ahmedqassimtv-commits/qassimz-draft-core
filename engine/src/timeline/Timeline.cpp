@@ -77,6 +77,8 @@ void Clip::shiftKeyframes(Time by) {
     motion.rotation.shiftKeyframes(by);
     motion.anchor.shiftKeyframes(by);
     motion.opacity.shiftKeyframes(by);
+    for (auto& side : motion.crop) side.shiftKeyframes(by);
+    motion.antiFlicker.shiftKeyframes(by);
     volumeDb.shiftKeyframes(by);
     for (const auto& e : effects) {
         for (const auto& [key, unused] : e->params()) {
@@ -89,6 +91,47 @@ void Clip::shiftKeyframes(Time by) {
     }
     for (const auto& e : audioEffects)
         for (const auto& [key, unused] : e->params()) e->param(key).value.shiftKeyframes(by);
+}
+
+void Clip::scaleKeyframes(double by, double later) {
+    if (!(by > 0) || (by == 1 && later == 0)) return;
+    moveKeyframes([by, later](Time t) { return Rational(std::llround((t.toDouble() * by + later) * 1e6), 1'000'000); });
+}
+
+void Clip::moveKeyframes(const std::function<Time(Time)>& to) {
+    motion.position.moveKeyframes(to);
+    motion.scale.moveKeyframes(to);
+    motion.rotation.moveKeyframes(to);
+    motion.anchor.moveKeyframes(to);
+    motion.opacity.moveKeyframes(to);
+    for (auto& side : motion.crop) side.moveKeyframes(to);
+    motion.antiFlicker.moveKeyframes(to);
+    volumeDb.moveKeyframes(to);
+    const auto node = [&to](Node& n) {
+        for (const auto& [key, unused] : n.params()) {
+            Param& p = n.param(key);
+            p.f.moveKeyframes(to);
+            p.v2.moveKeyframes(to);
+            p.c.moveKeyframes(to);
+        }
+        for (auto& m : n.masks()) m.moveKeyframes(to);
+    };
+    for (const auto& e : effects) node(*e);
+    if (generator)
+        for (const auto& [id, n] : generator->nodes()) node(*n);
+    for (const auto& e : audioEffects)
+        for (const auto& [key, unused] : e->params()) e->param(key).value.moveKeyframes(to);
+}
+
+void Clip::respond(Time from, Time to) {
+    if (from == to || (intro <= 0 && outro <= 0) || !(to > Time{})) return;
+    const double was = from.toDouble(), now = to.toDouble(), a = std::min(intro, was), z = std::min(outro, was - a), middle = was - a - z;
+    const double stretch = middle > 1e-6 ? std::max(0.0, now - a - z) / middle : 1;
+    moveKeyframes([=](Time at) {
+        const double t = at.toDouble();
+        const double there = t <= a ? t : t >= was - z ? t + now - was : a + (t - a) * stretch;
+        return Rational(std::llround(std::max(0.0, there) * 1e6), 1'000'000);
+    });
 }
 
 float Clip::fadeAt(Time local) const {
@@ -123,6 +166,24 @@ Time timeFromSeconds(double s) {
 }
 } // namespace
 
+// How far a ramp has come at u (0..1) of its length, and the sum of that from its beginning. The sum over all of it is a half
+// whatever the bend: bending a ramp plays the same frames.
+static double rampAt(double u, double bend) { return (1 - bend) * u + bend * u * u * (3 - 2 * u); }
+static double rampSum(double u, double bend) { return (1 - bend) * u * u / 2 + bend * u * u * u * (1 - u / 2); }
+
+void TimeRemapCurve::straighten(Time local) {
+    for (std::size_t i = 0; i + 1 < keys.size(); ++i) {
+        if (!keys[i].ramp || keys[i].bend <= 0 || local <= keys[i].at || local >= keys[i + 1].at) continue;
+        const SpeedKey from = keys[i];
+        const Time length = keys[i + 1].at - from.at;
+        const double s0 = from.speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
+        keys[i].bend = 0;
+        for (int k = 1; k < 8; ++k)
+            keys.insert(keys.begin() + std::ptrdiff_t(i) + k, SpeedKey{from.at + length * Rational(k, 8), Rational(std::llround((s0 + (s1 - s0) * rampAt(k / 8.0, from.bend)) * 1e6), 1000000), true, 0});
+        return;
+    }
+}
+
 void TimeRemapCurve::normalize() {
     if (keys.empty()) return;
     std::stable_sort(keys.begin(), keys.end(), [](const SpeedKey& a, const SpeedKey& b) { return a.at < b.at; });
@@ -145,7 +206,7 @@ Rational TimeRemapCurve::speedAt(Time l) const {
     const SpeedKey& k = keys[i];
     if (!k.ramp || i + 1 >= keys.size() || l <= k.at) return k.speed;
     const SpeedKey& n = keys[i + 1];
-    const double u = ((l - k.at) / (n.at - k.at)).toDouble();
+    const double u = rampAt(((l - k.at) / (n.at - k.at)).toDouble(), k.bend);
     const double v = k.speed.toDouble() + (n.speed.toDouble() - k.speed.toDouble()) * u;
     return Rational(static_cast<int64_t>(std::llround(v * 1e6)), 1000000);
 }
@@ -166,7 +227,7 @@ Time TimeRemapCurve::offsetAt(Time l) const {
             const Time full = keys[i + 1].at - k.at;
             const double x = len.toDouble(), f = full.toDouble();
             const double s0 = k.speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
-            acc += timeFromSeconds(x * s0 + (s1 - s0) * x * x / (2.0 * f));
+            acc += timeFromSeconds(x * s0 + (s1 - s0) * f * rampSum(x / f, k.bend));
         }
         if (segEnd == l) break;
     }
@@ -180,7 +241,7 @@ double TimeRemapCurve::speedSeconds(double l) const {
     const SpeedKey& k = keys[i];
     if (!k.ramp || i + 1 >= keys.size() || l <= k.at.toDouble()) return k.speed.toDouble();
     const double a = k.at.toDouble(), b = keys[i + 1].at.toDouble();
-    return k.speed.toDouble() + (keys[i + 1].speed.toDouble() - k.speed.toDouble()) * (l - a) / (b - a);
+    return k.speed.toDouble() + (keys[i + 1].speed.toDouble() - k.speed.toDouble()) * rampAt((l - a) / (b - a), k.bend);
 }
 
 double TimeRemapCurve::offsetSeconds(double l) const {
@@ -196,7 +257,7 @@ double TimeRemapCurve::offsetSeconds(double l) const {
         if (!keys[i].ramp || last) acc += x * s0;
         else {
             const double f = keys[i + 1].at.toDouble() - a, s1 = keys[i + 1].speed.toDouble();
-            acc += x * s0 + (s1 - s0) * x * x / (2.0 * f);
+            acc += x * s0 + (s1 - s0) * f * rampSum(x / f, keys[i].bend);
         }
         if (b == l) break;
     }
@@ -217,7 +278,9 @@ std::pair<Time, Time> TimeRemapCurve::extent(Time duration) const {
         if (keys[i].ramp && i + 1 < keys.size()) {
             const double s0 = keys[i].speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
             if ((s0 < 0) != (s1 < 0)) {
-                const Time z = keys[i].at + timeFromSeconds((keys[i + 1].at - keys[i].at).toDouble() * s0 / (s0 - s1));
+                double u = 0, above = 1;  // where the ramp stands at nothing
+                for (int k = 0; k < 40; ++k) (rampAt((u + above) / 2, keys[i].bend) < s0 / (s0 - s1) ? u : above) = (u + above) / 2;
+                const Time z = keys[i].at + timeFromSeconds((keys[i + 1].at - keys[i].at).toDouble() * u);
                 if (z < duration) see(z);
             }
         }
@@ -229,6 +292,11 @@ std::pair<Time, Time> TimeRemapCurve::extent(Time duration) const {
 TimeRemapCurve TimeRemapCurve::slice(Time l0, Time l1) const {
     TimeRemapCurve out;
     if (keys.empty()) return out;
+    if (std::ranges::any_of(keys, [](const SpeedKey& k) { return k.ramp && k.bend > 0; })) {
+        TimeRemapCurve plain = *this;
+        plain.straighten(l0), plain.straighten(l1);
+        if (plain.keys.size() != keys.size()) return plain.slice(l0, l1);
+    }
     // Start key: the speed in effect at l0, still ramping toward the next key if it was.
     size_t i = 0;
     while (i + 1 < keys.size() && keys[i + 1].at <= l0) ++i;
@@ -267,6 +335,7 @@ Json TimeRemapCurve::toJson() const {
         o["at"] = timeToJson(k.at);
         o["speed"] = timeToJson(k.speed);
         if (k.ramp) o["ramp"] = true;
+        if (k.ramp && k.bend > 0) o["bend"] = double(k.bend);
         a.push(std::move(o));
     }
     return a;
@@ -275,7 +344,7 @@ Json TimeRemapCurve::toJson() const {
 TimeRemapCurve TimeRemapCurve::fromJson(const Json& j) {
     TimeRemapCurve c;
     if (!j.isArray()) return c;
-    for (const auto& o : j.asArray()) c.keys.push_back(SpeedKey{timeFromJson(o.at("at")), timeFromJson(o.at("speed")), o.at("ramp").asBool(false)});
+    for (const auto& o : j.asArray()) c.keys.push_back(SpeedKey{timeFromJson(o.at("at")), timeFromJson(o.at("speed")), o.at("ramp").asBool(false), std::clamp(float(o.at("bend").asNumber(0)), 0.0f, 1.0f)});
     c.normalize();
     return c;
 }
@@ -297,6 +366,12 @@ Clip::Kind kindFrom(const std::string& name) {
 }
 }  // namespace
 
+double Clip::Remix::sourceAt(double t) const {
+    auto it = std::ranges::upper_bound(pieces, t, {}, &audio::RemixPiece::at);
+    if (it != pieces.begin()) --it;
+    return it == pieces.end() ? t : it->from + t - it->at;
+}
+
 Json Clip::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);
@@ -311,6 +386,19 @@ Json Clip::toJson() const {
     if (linkGroup) j["link"] = Json(linkGroup);
     if (group) j["group"] = Json(group);
     if (label) j["label"] = label;
+    if (remix) {
+        Json r = Json::object(), pieces = Json::array();
+        for (const auto& p : remix->pieces) {
+            Json one = Json::array();
+            one.push(p.at), one.push(p.from);
+            pieces.push(std::move(one));
+        }
+        r["pieces"] = std::move(pieces), r["seconds"] = remix->seconds, r["wanted"] = remix->wanted;
+        r["in"] = timeToJson(remix->in), r["length"] = timeToJson(remix->length), r["inside"] = timeToJson(remix->inside), r["until"] = timeToJson(remix->until);
+        r["segments"] = double(remix->segments), r["variations"] = double(remix->variations);
+        j["remix"] = std::move(r);
+    }
+    if (keepOut > Time{}) j["keepIn"] = timeToJson(keepIn), j["keepOut"] = timeToJson(keepOut);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (source == Kind::Media) {
         j["media"] = mediaPath;
@@ -349,6 +437,9 @@ Json Clip::toJson() const {
     m["rotation"] = motion.rotation.toJson();
     m["anchor"] = motion.anchor.toJson();
     m["opacity"] = motion.opacity.toJson();
+    for (std::size_t i = 0; i < motion.crop.size(); ++i)
+        if (motion.crop[i].isAnimated() || motion.crop[i].staticValue() != 0) m[ClipMotion::kCropNames[i]] = motion.crop[i].toJson();
+    if (motion.antiFlicker.isAnimated() || motion.antiFlicker.staticValue() != 0) m["antiFlicker"] = motion.antiFlicker.toJson();
     m["blend"] = blendModeName(motion.blend);
     j["motion"] = std::move(m);
     Json fx = Json::array();
@@ -359,16 +450,20 @@ Json Clip::toJson() const {
         t["type"] = transitionIn->type;
         t["duration"] = timeToJson(transitionIn->duration);
         if (transitionIn->before > Time{}) t["before"] = timeToJson(transitionIn->before);
+        transitionIn->lookToJson(t);
         j["transitionIn"] = std::move(t);
     }
     if (transitionOut) {
         Json t = Json::object();
         t["type"] = transitionOut->type;
         t["duration"] = timeToJson(transitionOut->duration);
+        transitionOut->lookToJson(t);
         j["transitionOut"] = std::move(t);
     }
     if (fadeIn > Time{}) j["fadeIn"] = timeToJson(fadeIn);
     if (fadeOut > Time{}) j["fadeOut"] = timeToJson(fadeOut);
+    if (intro > 0) j["intro"] = intro;
+    if (outro > 0) j["outro"] = outro;
     j["volumeDb"] = volumeDb.toJson();
     j["pan"] = pan;
     if (soundKind >= 0) j["soundKind"] = soundKind;
@@ -415,8 +510,24 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->start = timeFromJson(j.at("start"));
     c->duration = timeFromJson(j.at("duration"));
     c->sourceIn = timeFromJson(j.at("sourceIn"));
+    if (const Json& r = j.at("remix"); r.isObject()) {
+        Remix m;
+        for (const Json& p : r.at("pieces").asArray())
+            if (p.size() == 2 && m.pieces.size() < 20000) {
+                const double at = p.asArray()[0].asNumber(), from = p.asArray()[1].asNumber();
+                if (at >= 0 && at < 1e6 && from >= 0 && from < 1e6) m.pieces.push_back({at, from});
+            }
+        std::ranges::sort(m.pieces, {}, &audio::RemixPiece::at);
+        m.seconds = r.at("seconds").asNumber(), m.wanted = r.at("wanted").asNumber();
+        m.in = timeFromJson(r.at("in")), m.length = timeFromJson(r.at("length")), m.inside = timeFromJson(r.at("inside")), m.until = timeFromJson(r.at("until"));
+        m.segments = float(r.at("segments").asNumber(0.5)), m.variations = float(r.at("variations").asNumber(0.5));
+        if (!m.pieces.empty() && m.seconds > 0 && m.seconds < 1e6) c->remix = std::move(m);
+    }
+    if (j.contains("keepOut")) c->keepIn = timeFromJson(j.at("keepIn")), c->keepOut = timeFromJson(j.at("keepOut"));
     c->enabled = j.at("enabled").asBool(true);
     c->mediaPath = j.at("media").asString();
+    c->intro = std::max(0.0, j.at("intro").asNumber(0));
+    c->outro = std::max(0.0, j.at("outro").asNumber(0));
     c->useVideo = j.at("useVideo").asBool(true);
     c->useAudio = j.at("useAudio").asBool(true);
     if (j.contains("generator")) {
@@ -433,6 +544,9 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         c->motion.rotation.fromJson(m.at("rotation"));
         c->motion.anchor.fromJson(m.at("anchor"));
         c->motion.opacity.fromJson(m.at("opacity"));
+        for (std::size_t i = 0; i < c->motion.crop.size(); ++i)
+            if (m.contains(ClipMotion::kCropNames[i])) c->motion.crop[i].fromJson(m.at(ClipMotion::kCropNames[i]));
+        if (m.contains("antiFlicker")) c->motion.antiFlicker.fromJson(m.at("antiFlicker"));
         c->motion.blend = blendModeFromName(m.at("blend").asString());
     }
     for (const auto& ej : j.at("effects").asArray()) {
@@ -444,12 +558,14 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         Transition t;
         t.type = j.at("transitionOut").at("type").asString();
         t.duration = timeFromJson(j.at("transitionOut").at("duration"));
+        t.lookFromJson(j.at("transitionOut"));
         c->transitionOut = t;
     }
     if (j.contains("transitionIn")) {
         Transition t;
         t.type = j.at("transitionIn").at("type").asString();
         t.duration = timeFromJson(j.at("transitionIn").at("duration"));
+        t.lookFromJson(j.at("transitionIn"));
         if (j.at("transitionIn").contains("before")) t.before = timeFromJson(j.at("transitionIn").at("before"));
         c->transitionIn = t;
     }
@@ -504,10 +620,56 @@ Track::Span Track::transitionSpan(const Clip& c) const {
     return {c.start - before, std::min(c.start - before + how.duration, c.end())};
 }
 
+double Transition::progressAt(double along) const {
+    double t = std::clamp(along, 0.0, 1.0);
+    if (easeOut > 0 || easeIn > 0) {
+        // The line from corner to corner, bent by a handle at each end: x is the time, y how far it has come.
+        const double x1 = std::clamp(easeOut / 100.0, 0.0, 1.0), x2 = 1 - std::clamp(easeIn / 100.0, 0.0, 1.0);
+        double lo = 0, hi = 1, s = t;
+        for (int i = 0; i < 40; ++i) {
+            s = (lo + hi) / 2;
+            const double x = 3 * (1 - s) * (1 - s) * s * x1 + 3 * (1 - s) * s * s * x2 + s * s * s;
+            (x < t ? lo : hi) = s;
+        }
+        t = 3 * (1 - s) * s * s + s * s * s;
+        if (along <= 0) t = 0;
+        if (along >= 1) t = 1;
+    }
+    return std::clamp(from + (to - from) * (reverse ? 1 - t : t), 0.0, 1.0);
+}
+
+uint64_t Transition::signature() const {
+    uint64_t h = 14695981039346656037ull;
+    for (const char c : settings.isObject() ? type + settings.dump(0) : type) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    return h;
+}
+
+void Transition::lookToJson(Json& j) const {
+    if (settings.isObject() && settings.size() > 0) j["settings"] = settings;
+    if (from != 0) j["from"] = from;
+    if (to != 1) j["to"] = to;
+    if (easeOut != 0) j["easeOut"] = easeOut;
+    if (easeIn != 0) j["easeIn"] = easeIn;
+    if (reverse) j["reverse"] = true;
+}
+
+void Transition::lookFromJson(const Json& j) {
+    const auto number = [&j](const char* key, double rest, double least, double most) {
+        const double v = j.at(key).asNumber(rest);
+        return static_cast<float>(std::isfinite(v) ? std::clamp(v, least, most) : rest);
+    };
+    if (j.at("settings").isObject()) settings = j.at("settings");
+    from = number("from", from, 0, 1);
+    to = number("to", to, 0, 1);
+    easeOut = number("easeOut", easeOut, 0, 100);
+    easeIn = number("easeIn", easeIn, 0, 100);
+    reverse = j.at("reverse").asBool(reverse);
+}
+
 std::optional<Track::Joint> Track::transitionAt(Time t) const {
     const ClipPtr c = clipAt(t);
     if (!c) return std::nullopt;
-    const auto along = [t](Span s, const Transition& how) { return std::clamp(((t - s.from) / how.duration).toDouble(), 0.0, 1.0); };
+    const auto along = [t](Span s, const Transition& how) { return how.progressAt(((t - s.from) / how.duration).toDouble()); };
     if (c->transitionIn)
         if (const Span s = transitionSpan(*c); t < s.to) return Joint{touching(*c, false), c, &*c->transitionIn, along(s, *c->transitionIn)};
     const ClipPtr next = touching(*c, true);
@@ -662,6 +824,7 @@ std::shared_ptr<const Sequence> Sequence::picturesOf(Time from, Time to) const {
     for (TrackPtr& track : out->videoTracks)
         if (!(track = copied(track, near))) return nullptr;
     out->grade = copied(grade, [](const auto&, std::size_t) { return true; });
+    if (sources) out->sources = copied(sources, [](const auto&, std::size_t) { return true; });
     return out->grade ? out : nullptr;
 }
 
@@ -736,7 +899,16 @@ std::pair<TrackPtr, ClipPtr> Sequence::findClip(ObjectId cid) const {
         for (const auto& t : *list)
             if (auto c = t->findClip(cid)) return {t, c};
     if (auto c = grade->findClip(cid)) return {grade, c};
+    if (sources)
+        if (auto c = sources->findClip(cid)) return {sources, c};
     return {nullptr, nullptr};
+}
+
+const Clip* Sequence::sourceOf(const Clip& shown) const {
+    if (!sources || shown.kind != Clip::Kind::Media) return nullptr;
+    for (const ClipPtr& c : sources->clips)
+        if (c->mediaPath == shown.mediaPath) return c->effects.empty() ? nullptr : c.get();
+    return nullptr;
 }
 
 Json Sequence::toJson() const {

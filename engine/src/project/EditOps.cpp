@@ -197,8 +197,10 @@ Result<void> checkTimeline(const Sequence& seq, MediaPool& media) {
             if (c->kind != Clip::Kind::Media || !c->timeRemap.empty()) continue;
             if (c->sourceIn < Time(Rational(-1, 1000))) return makeError("not enough media before the in point of " + c->name);
             auto info = media.probe(c->mediaPath);
-            if (info && !info.value().isStill && c->sourceIn + c->sourceSpan() > info.value().duration + Rational(1, 1000))
+            if (info && !info.value().isStill && !c->remix && c->sourceIn + c->sourceSpan() > info.value().duration + Rational(1, 1000))
                 return makeError("not enough media after the out point of " + c->name);
+            if (c->keepOut > Time{} && (c->sourceIn < c->keepIn - Rational(1, 1000) || c->sourceIn + c->sourceSpan() > c->keepOut + Rational(1, 1000)))
+                return makeError(c->name + " stays inside its subclip");
         }
     }
     return {};
@@ -635,8 +637,9 @@ Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& cli
             starts[i] = ref->start - Time(Rational(lag, kEnvelopeRate));
         }
     }
-    for (const auto& s : starts)
-        if (s < Time{}) return makeError("synchronizing would move a clip before the start of the sequence");
+    // One that began before the others would start before the sequence does: then all of them come later by that much.
+    if (const Time first = *std::ranges::min_element(starts); first < Time{})
+        for (Time& s : starts) s -= first;
     return edit(seq, "Synchronize", [this, &seq, clips, starts]() -> Result<void> {
         std::set<ObjectId> moved;
         for (std::size_t i = 0; i < clips.size(); ++i) {
@@ -793,6 +796,7 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
             c->useVideo = video;
             c->useAudio = !video;
             c->linkGroup = group;
+            sizeNew(seq, *c);
             track->clips.push_back(c);
             track->sortClips();
             made.push_back(c->id);
@@ -1233,18 +1237,30 @@ Result<void> Editor::pasteAttributes(Sequence& seq, ObjectId fromClip, const std
         if (!c) return makeError("clip not found");
         if (t->locked) return makeError("track is locked");
     }
-    const Json src = from->toJson();  // the attributes as they are now
+    return applyLook(seq, from->toJson(), toClips, what);  // the attributes as they are now
+}
+
+Result<void> Editor::applyLook(Sequence& seq, const Json& src, const std::vector<ObjectId>& toClips, unsigned what) {
+    if (auto readable = Clip::fromJson(src); !readable) return readable.error();
+    for (ObjectId id : toClips) {
+        auto [t, c] = seq.findClip(id);
+        if (!c) return makeError("clip not found");
+        if (t->locked) return makeError("track is locked");
+    }
     return edit(seq, "Paste Attributes", [this, &seq, src, toClips, what]() -> Result<void> {
         for (ObjectId id : toClips) {
             auto copy = Clip::fromJson(src);  // fresh effect objects and keyframes for every target
             if (!copy) return copy.error();
             Clip& from = *copy.value();
             Clip& to = *seq.findClip(id).second;
+            if ((what & AttrScaleTimes) && from.duration > Time{}) from.scaleKeyframes(to.duration.toDouble() / from.duration.toDouble());
+            else if (what & AttrFromEnd) from.scaleKeyframes(1, to.duration.toDouble() - from.duration.toDouble());
             if (what & AttrMotion) {
                 to.motion.position = from.motion.position;
                 to.motion.scale = from.motion.scale;
                 to.motion.rotation = from.motion.rotation;
                 to.motion.anchor = from.motion.anchor;
+                to.motion.crop = from.motion.crop;
             }
             if (what & AttrOpacity) {
                 to.motion.opacity = from.motion.opacity;
@@ -1253,7 +1269,7 @@ Result<void> Editor::pasteAttributes(Sequence& seq, ObjectId fromClip, const std
             if (what & AttrEffects)
                 for (auto& fx : from.effects) {  // added after the clip's own, as Premiere does; ids of their own
                     fx->setId(generateId());
-                    to.effects.push_back(fx);
+                    to.effects.insert(to.effects.end() - (!to.effects.empty() && to.effects.back()->typeName() == kOpacityMask ? 1 : 0), fx);
                 }
             if (what & AttrTimeRemap) to.timeRemap = from.timeRemap;
             if (what & AttrVolume) {
@@ -1261,7 +1277,10 @@ Result<void> Editor::pasteAttributes(Sequence& seq, ObjectId fromClip, const std
                 to.pan = from.pan;
             }
             if (what & AttrAudioEffects)
-                for (auto& fx : from.audioEffects) to.audioEffects.push_back(fx);
+                for (auto& fx : from.audioEffects) {
+                    fx->setId(generateId());
+                    to.audioEffects.push_back(fx);
+                }
         }
         return checkTimeline(seq, m_project->media);
     });
@@ -1282,6 +1301,7 @@ Result<void> Editor::removeAttributes(Sequence& seq, const std::vector<ObjectId>
                 c.motion.scale = defaults.motion.scale;
                 c.motion.rotation = defaults.motion.rotation;
                 c.motion.anchor = defaults.motion.anchor;
+                c.motion.crop = defaults.motion.crop;
             }
             if (what & AttrOpacity) {
                 c.motion.opacity = defaults.motion.opacity;
@@ -1314,7 +1334,47 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
         c.mediaPath = path;
         c.name = name;
         c.sourceIn = sourceIn;
+        c.keepIn = c.keepOut = Time{};
+        c.remix.reset();
         return checkTimeline(seq, m_project->media);  // refused if the new source is too short
+    });
+}
+
+Result<void> Editor::setSpeedKeys(Sequence& seq, ObjectId clipId, TimeRemapCurve curve, Time duration, bool ripple) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (clip->kind == Clip::Kind::Generator || clip->kind == Clip::Kind::Adjustment) return makeError("time remapping applies to media, linked and nested clips");
+    if (duration <= Time{}) return makeError("the clip would have no length");
+    curve.normalize();
+    for (const auto& k : curve.keys)
+        if (k.speed < Rational(-100) || k.speed > Rational(100)) return makeError("speed keys must be within -10000% .. 10000%");
+    // Its sound, where it has one, goes along.
+    std::vector<std::pair<TrackPtr, ObjectId>> all;
+    for (const auto* kind : {&seq.videoTracks, &seq.audioTracks})
+        for (const TrackPtr& t : *kind)
+            for (const ClipPtr& c : t->clips) {
+                const bool same = c->id == clipId || (clip->linkGroup && c->linkGroup == clip->linkGroup && c->kind == clip->kind && c->start == clip->start && c->duration == clip->duration && c->sourceIn == clip->sourceIn);
+                if (!same) continue;
+                if (t->locked) return makeError("track is locked");
+                all.emplace_back(t, c->id);
+            }
+    const Time was = clip->duration, start = clip->start;
+    if (!ripple)  // as far as the clip after it, on any of them
+        for (const auto& [t, id] : all)
+            for (const ClipPtr& c : t->clips)
+                if (c->id != id && c->start >= start + was) duration = std::min(duration, c->start - start);
+    return edit(seq, "Time Remapping", [this, all, curve, duration, was, start, ripple, &seq]() -> Result<void> {
+        for (const auto& [t, id] : all) {
+            const ClipPtr c = t->findClip(id);
+            c->timeRemap = curve;
+            if (!curve.empty()) c->speed = Rational(1), c->reverse = false;
+            c->duration = duration;
+            if (ripple)
+                for (const ClipPtr& after : t->clips)
+                    if (after->id != id && after->start >= start + was) after->start += duration - was;
+        }
+        seq.touch();
+        return checkTimeline(seq, m_project->media);
     });
 }
 
@@ -1432,7 +1492,7 @@ std::vector<Time> snapPoints(const Sequence& seq, const SnapOptions& opts) {
     if (opts.clipEdges)
         for (const auto& t : allTracks(seq))
             for (const auto& c : t->clips)
-                if (c->id != opts.exclude) {
+                if (c->id != opts.exclude && !opts.moving.contains(c->id)) {
                     pts.push_back(c->start);
                     pts.push_back(c->end());
                 }

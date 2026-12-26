@@ -78,7 +78,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
             std::vector<std::uint8_t> px;
             int w = 0, h = 0;
             if (source) {
-                px = m_src.frame;
+                px = pictureBytes(false);
                 w = m_src.w;
                 h = m_src.h;
             } else if (qd_render_frame(m_project, m_seq, time, m_ref.quality, nullptr, 0, &w, &h) == 1 && w > 0 && h > 0) {
@@ -188,7 +188,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     const char* res = fd::qualityLabel(m_ref.quality);
     const std::string tcPos = tc(time), tcDur = tc(dur);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
-    const float durRight = b.right() - 10, chipW = std::max(46.f, std::ceil(measure(res, 11)) + 28), chipX = durRight - durw - 12 - chipW, fitW = std::max(43.f, std::ceil(measure(lookLabel(m_look[LookReference]), 11)) + 28);
+    const float durRight = b.right() - 10, chipW = pickerWidth(res, 20), chipX = durRight - durw - 12 - chipW, fitW = pickerWidth(lookLabel(m_look[LookReference]), 20);
     float fitX = b.x + 10 + tcw + 12;
     if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
     // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed

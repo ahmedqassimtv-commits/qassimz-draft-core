@@ -174,6 +174,9 @@ if(QD_GPU_ENABLED)
   target_include_directories(qd_core PRIVATE ${SHADER_OUT})
   add_dependencies(qd_core qd_shaders)
   target_link_libraries(qd_core PUBLIC Vulkan::Vulkan)
+  if(WIN32)  # finished pictures shared with the window (VulkanDevice.cpp)
+    target_link_libraries(qd_core PUBLIC d3d11 dxgi)
+  endif()
   target_compile_definitions(qd_core PUBLIC QD_HAS_GPU=1)
   message(STATUS "EffectDraft Suite: Vulkan GPU backend enabled")
 else()
@@ -439,6 +442,15 @@ if(QD_BUILD_APPS OR QD_BUILD_TESTS)
   add_subdirectory(apps/filmdraft-2027)
   # FotoDraft 2027, the same way: the interface everywhere, the program on Windows.
   add_subdirectory(apps/fotodraft-2027)
+  # The engine holds the digest of the worker it was built with. A build of one program alone has to put that worker
+  # beside it too, or the program finds an older one, does not trust it, and reads files without it.
+  if(TARGET qd_worker_package)
+    foreach(_program FilmDraftPro2027 FotoDraft2027)
+      if(TARGET ${_program})
+        add_dependencies(${_program} qd_worker_package)
+      endif()
+    endforeach()
+  endif()
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)
@@ -488,3 +500,14 @@ if(QD_BUILD_TESTS)
   target_compile_definitions(qd-tests PRIVATE QD_TEST_PLUGIN_DIR="$<TARGET_FILE_DIR:qcore-plugin-sample-exposure>")
   add_test(NAME qd-tests COMMAND qd-tests)
 endif()
+
+# ---------------------------------------------------------------- one program at a time
+# FilmDraft Pro and what it runs with, and nothing of the other programs or the tests:
+#   cmake --build --preset windows-release --target filmdraft
+set(_filmdraft_parts "")
+foreach(_part FilmDraftPro2027 EffectDraftCore qassimz-ipc-worker qd-aex-host qd-bench)
+  if(TARGET ${_part})
+    list(APPEND _filmdraft_parts ${_part})
+  endif()
+endforeach()
+add_custom_target(filmdraft DEPENDS ${_filmdraft_parts})

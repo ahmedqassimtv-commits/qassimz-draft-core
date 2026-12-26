@@ -81,6 +81,8 @@ public:
     // Raw bytes on the device, for compact transfers (the texture's size is nominal: bytes / 16 x 1).
     virtual TexturePtr uploadBytes(const void* data, size_t bytes) = 0;
     virtual TexturePtr createBytes(size_t bytes) = 0;
+    // The same as uploadBytes, for what does not lie in one piece: `fill` writes all of it, in order.
+    virtual TexturePtr uploadFilled(size_t bytes, const std::function<void(uint8_t*)>& fill);
     // Waits for queued work, then hands the first `bytes` of tex to `consume` straight from transfer memory.
     virtual void downloadBytes(Texture& tex, size_t bytes, const std::function<void(const uint8_t*)>& consume) = 0;
 
@@ -92,6 +94,10 @@ public:
     Image downloadHalf(Texture& tex);
     // As a window shows it: straight sRGB, 8 bits a channel, a quarter of the traffic of floats.
     Image downloadSrgb8(Texture& tex);
+    // The same picture left on the card for a window to draw (Image::onCard); fetched as above where that cannot be.
+    Image forWindow(Texture& tex);
+    // Whether forWindow has a way to leave it there: Windows, and a driver that shares with Direct3D 11.
+    virtual bool sharesWithWindows() const { return false; }
 
     // ---- built-in operations (mirror ImageOps 1:1)
     void fill(Texture& dst, Color premultiplied);
@@ -102,6 +108,15 @@ public:
     // Per-pixel effect kernel ("pixel_ops" uber shader). op = PixelOp code, p = up to 16 floats.
     void pixelOp(Texture& img, int op, std::span<const float> p, std::span<const float> table = {});
     TexturePtr copy(Texture& src);
+
+protected:
+    // `packed` holds w x h pixels of 4 bytes, row after row. Null: no room left for it, or it cannot be shared.
+    virtual std::shared_ptr<const Image::OnCard> share([[maybe_unused]] Texture& packed, [[maybe_unused]] int w, [[maybe_unused]] int h) { return nullptr; }
+
+private:
+    TexturePtr uploadPlanes(const Image::Planes& frame, int w, int h);
+    TexturePtr packSrgb8(Texture& tex);
+    Image fetchSrgb8(Texture& packed, int w, int h);
 };
 using DevicePtr = std::shared_ptr<Device>;
 

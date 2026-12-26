@@ -30,6 +30,15 @@ std::string u8s(const fs::path& p) {
     const auto s = p.u8string();
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
+bool mediaFile(const fs::path& p) {
+    std::string e = u8s(p.extension());
+    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+    static const char* exts[] = {".mp4", ".mov", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mts", ".wav", ".mp3", ".aac", ".m4a",
+                                 ".flac", ".aif", ".aiff", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".exr", ".webp"};
+    return std::any_of(std::begin(exts), std::end(exts), [&](const char* x) { return e == x; });
+}
+}  // namespace
+
 Color markerColor(const std::string& c) {
     if (c == "red") return rgb(0xDF3422);
     if (c == "purple") return rgb(0x9A7FD6);
@@ -40,30 +49,23 @@ Color markerColor(const std::string& c) {
     if (c == "cyan") return rgb(0x2EC4B0);
     return rgb(0x099D59);
 }
-bool mediaFile(const fs::path& p) {
-    std::string e = u8s(p.extension());
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
-    static const char* exts[] = {".mp4", ".mov", ".mkv", ".avi", ".mxf", ".webm", ".m4v", ".mts", ".wav", ".mp3", ".aac", ".m4a",
-                                 ".flac", ".aif", ".aiff", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".exr", ".webp"};
-    return std::any_of(std::begin(exts), std::end(exts), [&](const char* x) { return e == x; });
-}
-}  // namespace
 
 void Editor::searchField(const std::string& id, const Rect& r, std::string_view placeholder) {
-    m_c->fillRoundRect(r, 4, T(C::field));
-    m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
-    icon("search", {r.x + 8, r.y + 6, 13, 13}, C::textFaint);
-    text(placeholder, {r.x + 27, r.y + 5, r.w - 34, 14}, 12, C::textFaint);
+    fieldBox(id, r, false, true);
+    icon("search", {r.x + kSmall.edge, r.y + (r.h - kSmall.icon) / 2, kSmall.icon, kSmall.icon}, ControlInk::hint);
+    const float in = kSmall.edge + kSmall.icon + kSmall.gap;
+    text(placeholder, {r.x + in, r.y + (r.h - kSmall.line) / 2, r.w - in - kSmall.edge, kSmall.line}, kSmall.font, ControlInk::hint);
     hit(r, id, Cursor::IBeam);
 }
 
 void Editor::searchField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder) {
     const bool editing = m_editId == id;
-    m_c->fillRoundRect(r, 4, T(C::field));
-    m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : C::fieldRing));
-    icon("search", {r.x + 8, r.y + 6, 13, 13}, C::textFaint);
-    if (value.empty() && !editing) text(placeholder, {r.x + 27, r.y + 5, r.w - 34, 14}, 12, C::textFaint);
-    fieldLine(id, value, {r.x + 27, r.y + 5, r.w - 34, 14}, r, 12, C::text);
+    fieldBox(id, r, editing, true);
+    icon("search", {r.x + kSmall.edge, r.y + (r.h - kSmall.icon) / 2, kSmall.icon, kSmall.icon}, ControlInk::hint);
+    const float in = kSmall.edge + kSmall.icon + kSmall.gap;
+    const Rect line{r.x + in, r.y + (r.h - kSmall.line) / 2, r.w - in - kSmall.edge, kSmall.line};
+    if (value.empty() && !editing) text(placeholder, line, kSmall.font, ControlInk::hint);
+    fieldLine(id, value, line, r, kSmall.font, ControlInk::ink);
 }
 
 // ---------------------------------------------------------------- Markers
@@ -89,7 +91,7 @@ void Editor::paintMarkers(const Rect& b) {
         const std::string mid = mk.at("id").asString();
         const bool selected = !m_selectedMarker.empty() && m_selectedMarker == mid;
         if (current) m_c->fillRect({b.x, y, b.w, h}, T(rgba(0xF0A34A1F)));
-        else if (hot(id)) m_c->fillRect({b.x, y, b.w, h}, T(C::hoverFill));
+        else hoverGround(id, {b.x, y, b.w, h}, 0, C::hoverFill);
         if (selected) m_c->fillRect({b.x, y, 3, h}, T(C::accent));  // the one Clear Selected Marker and Edit Marker act on
         m_c->fillRect({b.x, y + h - 1, b.w, 1}, T(C::barBorder));
         m_c->fillRoundRect({b.x + 14, y + 12, 10, 10}, 2, markerColor(mk.at("color").asString()));
@@ -126,7 +128,7 @@ void Editor::paintHistory(const Rect& b) {
         const bool current = doneAfter == done, undone = doneAfter > done;
         const std::string id = "hist:" + std::to_string(doneAfter);
         if (current) m_c->fillRect({b.x, y, b.w, 24}, T(C::accent));
-        else if (hot(id)) m_c->fillRect({b.x, y, b.w, 24}, T(C::hoverFill));
+        else hoverGround(id, {b.x, y, b.w, 24}, 0, C::hoverFill);
         icon("history", {b.x + 10, y + 5, 14, 14}, current ? C::onAccent : undone ? C::textOff : C::textMuted);
         text(name, {b.x + 30, y + 5, b.w - 40, 14}, 12, current ? C::onAccent : undone ? C::textOff : C::text);
         hit({b.x, y, b.w, 24}, id).down = [this, doneAfter](const Mouse&) {
@@ -303,10 +305,34 @@ void Editor::paintMediaBrowser(const Rect& b) {
         const bool on = m_browseDir.rfind(d, 0) == 0;
         const std::string id = "mb:drive:" + d;
         if (on) m_c->fillRoundRect({b.x + 8, y - 5, lw - 16, 24}, 3, T(C::control));
-        else if (hot(id)) m_c->fillRoundRect({b.x + 8, y - 5, lw - 16, 24}, 3, T(C::hoverFill));
+        else hoverGround(id, {b.x + 8, y - 5, lw - 16, 24}, 3, C::hoverFill);
         icon("folder", {b.x + 34, y - 1, 14, 14}, C::textMuted);
         text(d, {b.x + 54, y, lw - 64, 14}, 12, on ? C::textStrong : C::text);
         hit({b.x + 8, y - 5, lw - 16, 24}, id).down = [this, d](const Mouse&) { m_browseDir = d; m_browseScroll = 0; };
+        y += 25;
+    }
+    const auto favourites = browseFavourites();
+    if (!favourites.empty()) {
+        y += 8;
+        text("Favorites", {b.x + 20, y, lw - 30, 14}, 12, C::text);
+        y += 25;
+    }
+    for (const auto& d : favourites) {
+        const std::string id = "mb:fav:" + d;
+        const Rect r{b.x + 8, y - 5, lw - 16, 24};
+        if (m_browseDir == d) m_c->fillRoundRect(r, 3, T(C::control));
+        else hoverGround(id, r, 3, C::hoverFill);
+        icon("star-filled", {b.x + 34, y - 1, 14, 14}, C::accent);
+        ownText(u8s(u8p(d).filename()).empty() ? d : u8s(u8p(d).filename()), {b.x + 54, y, lw - 66, 14}, 12, m_browseDir == d ? C::textStrong : C::text);
+        auto& h = hit(r, id, Cursor::Hand);
+        h.tip = d;
+        h.down = [this, d](const Mouse&) { m_browseDir = d; m_browseScroll = 0; };
+        h.right = [this, d](const Mouse& m) {
+            MenuItem gone;
+            gone.label = "Remove from Favorites";
+            gone.command = "gone";
+            if (menu({gone}, m.x, m.y) == "gone") turnFavourite(d);
+        };
         y += 25;
     }
     // Top: where we are (click a part to go there), the way up.
@@ -326,7 +352,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
         if (px + w > top.right() - 10) break;
         const std::string target = u8s(acc);
         const std::string id = "mb:crumb:" + target;
-        text(name, {px, top.y + 13, w + 2, 14}, 11.5f, hot(id) ? C::textStrong : C::textMuted);
+        text(name, {px, top.y + 13, w + 2, 14}, 11.5f, lit(id, C::textStrong, C::textMuted));
         hit({px - 2, top.y + 8, w + 6, 24}, id).down = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };
         px += w + 6;
         icon("chevron-right", {px, top.y + 15, 10, 10}, C::textFaint);
@@ -358,10 +384,21 @@ void Editor::paintMediaBrowser(const Rect& b) {
         const Rect r = cell(i++);
         if (r.bottom() < area.y || r.y > area.bottom()) continue;
         const std::string target = u8s(d.path()), id = "mb:dir:" + target;
-        m_c->fillRoundRect(r, 4, T(hot(id) ? C::control : rgb(0x161616)));
+        m_c->fillRoundRect(r, 4, T(lit(id, C::control, rgb(0x161616))));
         icon("folder", {r.x + r.w / 2 - 16, r.y + r.h / 2 - 16, 32, 32}, C::textMuted);
         text(u8s(d.path().filename()), {r.x, r.bottom() + 4, r.w, 13}, 11, C::text);
-        hit({r.x, r.y, r.w, r.h + 18}, id).dbl = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };
+        auto& dh = hit({r.x, r.y, r.w, r.h + 18}, id);
+        dh.dbl = [this, target](const Mouse&) { m_browseDir = target; m_browseScroll = 0; };
+        dh.right = [this, target, had = std::ranges::find(favourites, target) != favourites.end()](const Mouse& m) {
+            MenuItem fav, rev;
+            fav.label = had ? "Remove from Favorites" : "Add to Favorites";
+            fav.command = "fav";
+            rev.label = "Reveal in Explorer";
+            rev.command = "reveal";
+            const std::string c = menu({fav, rev}, m.x, m.y);
+            if (c == "fav") turnFavourite(target);
+            else if (c == "reveal") m_host.reveal(target);
+        };
     }
     for (const auto& f : files) {
         const Rect r = cell(i++);
@@ -390,7 +427,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
         };
         h.dbl = [this, path](const Mouse&) {
             if (!m_project && !newProject()) return;
-            importFiles({path});
+            checkThenImport({path});
         };
         h.right = [this, path](const Mouse& m) {
             MenuItem imp;
@@ -399,10 +436,16 @@ void Editor::paintMediaBrowser(const Rect& b) {
             MenuItem rev;
             rev.label = "Reveal in Explorer";
             rev.command = "reveal";
-            const std::string c = menu({imp, rev}, m.x, m.y);
-            if (c == "import") {
+            MenuItem run;
+            run.label = "Import as Image Sequence";
+            run.command = "numbered";
+            run.enabled = numberedFrom(path).size() > 1;
+            run.reason = "there are no other images that follow this one by number";
+            const std::string c = menu({imp, run, rev}, m.x, m.y);
+            if (c == "numbered") importNumbered(path);
+            else if (c == "import") {
                 if (!m_project && !newProject()) return;
-                importFiles({path});
+                checkThenImport({path});
             } else if (c == "reveal") m_host.reveal(path);
         };
     }

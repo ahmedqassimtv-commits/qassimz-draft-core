@@ -13,7 +13,7 @@ Canvas::~Canvas() = default;
 qd::Result<std::unique_ptr<Canvas>> Canvas::create(int, int, Scale) {
     return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
 }
-qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale) {
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale, bool) {
     return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
 }
 void Canvas::resize(int, int) {}
@@ -22,8 +22,11 @@ void Canvas::setMirror(bool on) { m->mirror = on; }
 bool Canvas::mirror() const { return m->mirror; }
 void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&) {}
 void Canvas::fillPolygon(const std::vector<Point>&, Color) {}
+void Canvas::setPictureAccent(Color) {}
 void Canvas::drawImageFile(const std::string&, const Rect&, float) {}
 void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&, std::string_view, std::uint64_t) {}
+bool Canvas::drawsFromCard() const { return false; }
+bool Canvas::drawCard(void*, std::uint64_t, const Rect&) { return false; }
 bool Canvas::drawKept(const Rect&, std::string_view, std::uint64_t) { return false; }
 void Canvas::drawPhoto(const std::uint8_t*, int, int, int, const Rect&, float, float, Point, float, std::string_view, std::uint64_t) {}
 void Canvas::drawPhoto(const std::string&, const Rect&, float, float, Point, float) {}
@@ -32,6 +35,10 @@ void Canvas::line(Point, Point, float, Color) {}
 bool Canvas::drawSvg(const std::string&, const Rect&, Color) { return false; }
 void Canvas::pushClip(const Rect&) {}
 void Canvas::popClip() {}
+void Canvas::pushMoved(const Moved&) {}
+void Canvas::popMoved() {}
+bool Canvas::keep(const Rect&) { return false; }
+void Canvas::drawKept(const Rect&) {}
 qd::Result<void> Canvas::loadFonts(const std::string&) { return qd::makeError("draftui: Windows only"); }
 bool Canvas::hasFont(std::string_view) const { return false; }
 void Canvas::begin() {}

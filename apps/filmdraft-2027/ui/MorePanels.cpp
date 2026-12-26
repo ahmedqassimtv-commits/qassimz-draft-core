@@ -9,6 +9,7 @@
 #include <ctime>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
@@ -16,24 +17,13 @@ using namespace draftui;
 using qd::Json;
 
 namespace {
-std::string tcOf(double seconds, double fps) {
-    const int f = std::max(1, int(std::lround(fps)));
-    const long long frames = std::llround(std::max(0.0, seconds) * fps);
-    char b[64];
-    std::snprintf(b, sizeof b, "%02lld:%02lld:%02lld:%02lld", frames / (3600LL * f), frames / (60LL * f) % 60, frames / f % 60, frames % f);
-    return b;
-}
+std::string tcOf(double seconds, double fps) { return timeCode(seconds, fps); }
 
 std::string fileName(const std::string& path) {
     const auto at = path.find_last_of("/\\");
     return at == std::string::npos ? path : path.substr(at + 1);
 }
 
-std::string panText(double pan) {
-    const int v = int(std::lround(pan * 100));
-    if (v == 0) return "C";
-    return (v < 0 ? "L" : "R") + std::to_string(std::abs(v));
-}
 }  // namespace
 
 void Editor::logEvent(const std::string& title, const std::string& detail) {
@@ -49,129 +39,119 @@ void Editor::logEvent(const std::string& title, const std::string& detail) {
     m_host.invalidate();
 }
 
-// ---------------------------------------------------------------- Audio Clip Mixer
-void Editor::paintAudioClipMixer(const Rect& b) {
-    if (!m_project) return;
-    float x = b.x + 10;
-    const float cw = 96, gap = 5;
-    int n = 0;
-    for (std::size_t ti = 0; ti < m_tracks.size(); ++ti) {
-        if (m_tracks[ti].video) continue;
-        ++n;
-        if (x + cw > b.right() - 4) break;
-        const TrackView& t = m_tracks[ti];
-        // the clip under the playhead on this track
-        qd_id clip = 0;
-        for (const auto& c : m_clips)
-            if (c.track == ti && m_position >= c.start && m_position < c.start + c.duration) clip = c.id;
-        Json info;
-        if (clip) {
-            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                                  std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
-            auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
-            if (r) info = r.value().at("result");
-        }
-        const bool selected = clip && m_selected.count(clip);
-        const Rect s{x, b.y + 10, cw, b.h - 20};
-        m_c->fillRoundRect(s, 4, T(selected ? C::accentSoft : rgb(0x232323)));
-        if (t.colour) m_c->fillRect({s.x, s.y, s.w, 4}, T(kLabels[std::size_t(std::min<int>(t.colour, int(std::size(kLabels))) - 1)].clip));  // the track's colour
-        const double pan = info.isObject() ? info.at("pan").asNumber() : 0;
-        const double db = info.isObject() ? info.at("volumeDb").asNumber() : 0;
-        const bool enabled = !info.isObject() || info.at("enabled").asBool();
-        const float kx = s.x + cw / 2, ky = s.y + 23;
-        // pan knob (30, round) with its arc from the centre
-        m_c->fillRoundRect({kx - 15, ky - 15, 30, 30}, 15, T(C::control));
-        m_c->strokeRoundRect({kx - 15, ky - 15, 30, 30}, 15, 1, T(C::trackSplit));
-        if (std::abs(pan) > 0.005) {
-            const float w = float(std::abs(pan)) * 11;
-            m_c->fillRect({pan < 0 ? kx - w : kx, ky - 11, w, 11}, T(C::accent));
-        }
-        text(panText(pan), {s.x, ky + 24, cw, 12}, 10, C::textMuted, 400, 1);
-        if (clip)
-            hit({kx - 16, ky - 16, 32, 32}, "acm:pan:" + std::to_string(clip), Cursor::SizeWE).down = [this, clip, pan](const Mouse& m) {
-                const float x0 = m.x;
-                startDrag([this, clip, pan, x0](const Mouse& mm) {
-                    qd_clip_set_pan(m_project, m_seq, clip, std::clamp(pan + (mm.x - x0) / 100.0, -1.0, 1.0));
-                    m_host.invalidate();
-                }, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
-            };
-        // M (the clip plays or not), S (the track's solo), R (writes keyframes while playing: not yet)
-        const float by = s.y + 70;
-        auto btn = [&](const char* l, float bx, bool on, Color onc, std::function<void()> act) {
-            const Rect r{bx, by, 18, 18};
-            if (on) m_c->fillRoundRect(r, 3, T(onc));
-            else m_c->strokeRoundRect(r, 3, 1, T(C::trackSplit));
-            text(l, r, 10, on ? C::onAccent : act ? C::textMuted : C::textOff, 600, 1);
-            if (act) hit(r, std::string("acm:") + l + std::to_string(ti)).down = [act](const Mouse&) { act(); };
-        };
-        btn("M", kx - 30, !enabled, C::accent, clip ? std::function<void()>([this, clip, enabled] {
-            qd_clip_set_enabled(m_project, m_seq, clip, enabled ? 0 : 1);
-            edited();
-        }) : nullptr);
-        btn("S", kx - 9, t.solo, C::peak, [this, ti] {
-            qd_track_set(m_project, m_seq, m_tracks[ti].id, "solo", m_tracks[ti].solo ? 0 : 1);
-            edited();
-        });
-        btn("R", kx + 12, false, C::renderRed, nullptr);
-        // level fader: +15 dB at the top to -60 at the bottom; double-click returns to 0 dB
-        const float ft = by + 40, fb = s.bottom() - 60;
-        m_c->fillRect({kx - 1, ft, 2, fb - ft}, T(C::sliderTrack));
-        auto yOf = [&](double d) { return ft + float(std::clamp((15 - d) / 75.0, 0.0, 1.0)) * (fb - ft); };
-        m_c->fillRect({kx - 6, yOf(0), 12, 1}, T(C::textFaint));
-        m_c->fillRoundRect({kx - 10, yOf(db) - 5, 20, 10}, 2, T(clip ? C::text : C::textOff));
-        char dv[16];
-        std::snprintf(dv, sizeof dv, "%.1f", db);
-        text(clip ? dv : "—", {s.x, fb + 14, cw, 13}, 11, C::accent, 400, 1);
-        if (clip) {
-            auto& h = hit({kx - 14, ft - 6, 28, fb - ft + 12}, "acm:fader:" + std::to_string(clip), Cursor::SizeNS);
-            h.down = [this, clip, ft, fb](const Mouse& m) {
-                auto set = [this, clip, ft, fb](const Mouse& mm) {
-                    setVolumeHere(clip, 15 - std::clamp(double(mm.y - ft) / (fb - ft), 0.0, 1.0) * 75);
-                    m_host.invalidate();
-                };
-                set(m);
-                startDrag(set, [this](const Mouse&) { edited(); }, Cursor::SizeNS);
-            };
-            h.dbl = [this, clip](const Mouse&) {
-                setVolumeHere(clip, 0);
-                edited();
-            };
-        }
-        // the track's name; the selected clip's strip is amber
-        const Rect nr{s.x + 6, s.bottom() - 30, cw - 12, 20};
-        m_c->fillRoundRect(nr, 3, T(selected ? C::accent : C::control));
-        text("A" + std::to_string(n), nr, 11, selected ? C::onAccent : C::text, selected ? 600 : 400, 1);
-        if (clip) hit(nr, "acm:sel:" + std::to_string(clip), Cursor::Hand).down = [this, clip](const Mouse&) {
-            m_selected = {clip};
-            refresh();
-        };
-        x += cw + gap;
-    }
-    if (n == 0) text("The sequence has no audio tracks", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);
+// ---------------------------------------------------------------- Timecode
+namespace {
+constexpr const char* kTimeLines[] = {"Absolute", "Duration", "In to Out", "Remaining", "Top Clip Name", "Source", "Frame"};
 }
 
-// ---------------------------------------------------------------- Timecode
+// What the panel says under the time: as the person arranged it, or the four it comes with.
+std::vector<std::string> Editor::timeLines() const {
+    if (const Json& kept = m_prefs.at(prefKey("Timecode", "Lines")); kept.isArray()) {
+        std::vector<std::string> out;
+        for (const Json& one : kept.asArray())
+            if (std::ranges::find(kTimeLines, one.asString(), [](const char* s) { return std::string(s); }) != std::end(kTimeLines)) out.push_back(one.asString());
+        return out;
+    }
+    return {"Duration", "In to Out", "Source", "Frame"};
+}
+
+std::string Editor::timeOfLine(const std::string& what) const {
+    if (what == "Absolute") return shownTime(m_position);
+    if (what == "Duration") return shownTime(m_duration);
+    if (what == "In to Out") return shownTime(m_in >= 0 && m_out > m_in ? m_out - m_in : m_duration);
+    if (what == "Remaining") return shownTime(std::max(0.0, m_duration - m_position));
+    if (what == "Frame") return std::to_string(std::llround(m_position * m_fps));
+    // The clip under the playhead on the topmost picture track.
+    for (std::size_t i = m_tracks.size(); i-- > 0;)
+        if (m_tracks[i].video)
+            for (const auto& c : m_clips)
+                if (c.track == i && m_position >= c.start && m_position < c.start + c.duration) return what == "Source" ? tcOf(c.sourceIn + (m_position - c.start) * c.speed, m_fps) : c.name;
+    return "—";
+}
+
 void Editor::paintTimecode(const Rect& b) {
-    text(tcOf(m_position, m_fps), {b.x + 14, b.y + 28, b.w - 28, 52}, 44, C::accent, 400, 0, true);
-    const double inOut = m_in >= 0 && m_out > m_in ? m_out - m_in : m_duration;
-    // the source timecode of the clip under the playhead on the topmost video track
-    std::string source = "—";
-    for (auto it = m_tracks.rbegin(); it != m_tracks.rend() && source == "—"; ++it) {
-        if (!it->video) continue;
-        const std::size_t ti = std::size_t(m_tracks.rend() - it - 1);
-        for (const auto& c : m_clips)
-            if (c.track == ti && m_position >= c.start && m_position < c.start + c.duration) source = tcOf(c.sourceIn + (m_position - c.start), m_fps);
+    const bool full = prefBool("Timecode", "Full Size", true);
+    const float big = full ? std::clamp((b.w - 28) / 7.2f, 20.f, 44.f) : 20.f;
+    float y = b.y + (full ? 28 : 12);
+    text(shownTime(m_position), {b.x + 14, y, b.w - 28, big + 8}, big, C::accent, 400, 0, true);
+    y += big + (full ? 39 : 16);
+    hit(b, "tc:panel").right = [this](const Mouse& m) { timecodeMenu(std::size_t(-1), m.x, m.y); };
+    const std::vector<std::string> lines = timeLines();
+    const float at = std::min(209.f, b.w * 0.5f);
+    for (std::size_t i = 0; i < lines.size() && y < b.bottom() - 10; ++i) {
+        const std::string id = "tc:line:" + std::to_string(i);
+        hit({b.x, y - 4, b.w, 22}, id).right = [this, i](const Mouse& m) { timecodeMenu(i, m.x, m.y); };
+        text(lines[i], {b.x + 14, y, at - 24, 14}, 11.5f, C::textFaint);
+        ownText(timeOfLine(lines[i]), {b.x + at, y, S::fit(b.w - at - 14), 14}, 12, C::text, 400, 0, lines[i] != "Top Clip Name");
+        y += full ? 22 : 18;
     }
-    const std::pair<const char*, std::string> rows[] = {{"Duration", tcOf(m_duration, m_fps)},
-                                                        {"In to Out", tcOf(inOut, m_fps)},
-                                                        {"Source", source},
-                                                        {"Frame", std::to_string(std::llround(m_position * m_fps))}};
-    float y = b.y + 111;
-    for (const auto& [label, value] : rows) {
-        text(label, {b.x + 14, y, 180, 14}, 11.5f, C::textFaint);
-        text(value, {b.x + 209, y, S::fit(b.w - 223), 14}, 12, C::text, 400, 0, true);
-        y += 22;
+}
+
+// The panel's own menu, on the line that was pressed (or none).
+void Editor::timecodeMenu(std::size_t line, float x, float y) {
+    std::vector<std::string> lines = timeLines();
+    const bool full = prefBool("Timecode", "Full Size", true);
+    const Json kept = m_prefs.at(prefKey("Timecode", "Presets"));
+    std::vector<MenuItem> items;
+    MenuItem apart;
+    apart.separator = true;
+    const auto row = [](std::string label, std::string command, bool can = true, bool on = false) {
+        MenuItem m;
+        m.label = std::move(label), m.command = std::move(command);
+        m.enabled = can, m.checked = on;
+        return m;
+    };
+    MenuItem display = row("Display", "", line < lines.size());
+    display.submenu = true;
+    for (const char* what : kTimeLines) display.items.push_back(row(what, std::string("is:") + what, true, line < lines.size() && lines[line] == what));
+    items = {display, apart, row("Add Line", "add", lines.size() < 12), row("Remove Line", "remove", line < lines.size()), apart, row("Compact", "compact", true, !full), row("Full Size", "full", true, full), apart};
+    if (kept.isObject())
+        for (const auto& [name, how] : kept.asObject()) items.push_back(row(name, "use:" + name));
+    items.push_back(row("Save Preset…", "save"));
+    if (kept.isObject() && kept.size() > 0) {
+        MenuItem gone = row("Delete Preset", "");
+        gone.submenu = true;
+        for (const auto& [name, how] : kept.asObject()) gone.items.push_back(row(name, "gone:" + name));
+        items.push_back(gone);
     }
+    const std::string c = menu(items, x, y);
+    const auto put = [this](const std::vector<std::string>& all) {
+        Json j = Json::array();
+        for (const auto& one : all) j.push(one);
+        m_prefs[prefKey("Timecode", "Lines")] = std::move(j);
+    };
+    if (c.starts_with("is:") && line < lines.size()) lines[line] = c.substr(3), put(lines);
+    else if (c == "add") {  // the first that is not there yet
+        std::string next = kTimeLines[0];
+        for (const char* what : kTimeLines)
+            if (std::ranges::find(lines, std::string(what)) == lines.end()) { next = what; break; }
+        lines.insert(line < lines.size() ? lines.begin() + std::ptrdiff_t(line) + 1 : lines.end(), next);
+        put(lines);
+    } else if (c == "remove" && line < lines.size()) lines.erase(lines.begin() + std::ptrdiff_t(line)), put(lines);
+    else if (c == "compact" || c == "full") m_prefs[prefKey("Timecode", "Full Size")] = c == "full";
+    else if (c.starts_with("use:")) {
+        const Json& one = kept.at(c.substr(4));
+        m_prefs[prefKey("Timecode", "Lines")] = one.at("lines");
+        m_prefs[prefKey("Timecode", "Full Size")] = one.at("full").asBool(true);
+    } else if (c.starts_with("gone:")) {
+        Json all = Json::object();
+        for (const auto& [name, one] : kept.asObject())
+            if (name != c.substr(5)) all[name] = one;
+        m_prefs[prefKey("Timecode", "Presets")] = std::move(all);
+    } else if (c == "save") {
+        askText("Save Preset", "Timecode " + std::to_string((kept.isObject() ? kept.size() : 0) + 1), [this, kept, lines, full](const std::string& name) {
+            if (name.empty()) return;
+            Json all = kept.isObject() ? kept : Json::object(), one = Json::object(), list = Json::array();
+            for (const auto& l : lines) list.push(l);
+            one["lines"] = std::move(list), one["full"] = full;
+            all[name] = std::move(one);
+            m_prefs[prefKey("Timecode", "Presets")] = std::move(all);
+            savePrefs();
+        });
+        return;
+    } else return;
+    savePrefs();
+    m_host.invalidate();
 }
 
 // ---------------------------------------------------------------- Progress

@@ -14,6 +14,29 @@ inline float bezDeriv(float a, float b, float t) {
 }
 } // namespace
 
+Vec2 alongPath(Vec2 a, Vec2 out, Vec2 in, Vec2 b, float t) {
+    const Vec2 p1 = a + out, p2 = b + in;
+    const auto at = [&](float u) {
+        const float v = 1 - u;
+        return a * (v * v * v) + p1 * (3 * v * v * u) + p2 * (3 * v * u * u) + b * (u * u * u);
+    };
+    if (t <= 0 || t >= 1) return at(t <= 0 ? std::max(t, -1.0f) : std::min(t, 2.0f));  // an ease that goes past an end goes on along the curve
+    constexpr int kParts = 48;
+    float lengths[kParts + 1] = {0};
+    Vec2 last = a;
+    for (int i = 1; i <= kParts; ++i) {
+        const Vec2 now = at(float(i) / kParts);
+        lengths[i] = lengths[i - 1] + (now - last).length();
+        last = now;
+    }
+    const float want = lengths[kParts] * t;
+    if (want <= 0) return at(t);
+    int i = 1;
+    while (i < kParts && lengths[i] < want) ++i;
+    const float part = lengths[i] > lengths[i - 1] ? (want - lengths[i - 1]) / (lengths[i] - lengths[i - 1]) : 0.0f;
+    return at((float(i - 1) + part) / kParts);
+}
+
 float Easing::evaluate(float x) const {
     x = clamp01(x);
     // Solve bez_x(t) = x with Newton-Raphson, fall back to bisection.

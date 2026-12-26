@@ -49,7 +49,7 @@ void Editor::pickFrom(const std::array<double, 3>& now, std::function<void(const
     d.kind = "colour";
     d.w = 452;
     d.h = 352;
-    d.hold = std::make_shared<Step>(*this);
+    if (!m_dialogUnder) d.hold = std::make_shared<Step>(*this);  // a colour of the program itself is no step of the project
     m_colourPick = {};
     m_colourPick.first = m_colourPick.now = now;
     readHsb(now, m_colourPick.hue, m_colourPick.sat, m_colourPick.value);
@@ -156,14 +156,24 @@ void Editor::paintColourPicker(const Rect& card) {
     }
     text("#", {cx, field.bottom() - 19, 12, 14}, 12, C::textMuted);
     textField("colour:hex", {cx + 14, field.bottom() - 24, cw - 14, 24}, d.text["hex"]);
-    const float by = card.bottom() - 37, ow = buttonWidth("OK", 38, 600), aw = buttonWidth("Cancel", 52, 400);
-    dialogButton("dlg:cancel", {card.right() - 23 - ow - aw, by, aw, 24}, "Cancel", false, [this] { closeColourPicker(false); });
-    dialogButton("dlg:ok", {card.right() - 16 - ow, by, ow, 24}, "OK", true, [this] { closeColourPicker(true); });
+    const float by = card.bottom() - 37;
+    dialogButton("dlg:cancel", cancelRect(card, by), "Cancel", false, [this] { closeColourPicker(false); });
+    dialogButton("dlg:ok", okRect(card, by), "OK", true, [this] { closeColourPicker(true); });
 }
 
 void Editor::closeColourPicker(bool keep) {
     if (!m_dialog) return;
     const bool changed = m_colourPick.now != m_colourPick.first;
+    if (m_dialogUnder) {
+        if (!keep && m_colourPick.set) m_colourPick.set(m_colourPick.first);
+        m_colourPick.set = nullptr;
+        m_typing.reset();
+        m_dialog.reset();
+        m_editId.clear();
+        m_editText = nullptr;
+        m_host.invalidate();
+        return;
+    }
     if (!keep) qd_history_drop(m_project);
     m_colourPick.set = nullptr;
     m_typing.reset();

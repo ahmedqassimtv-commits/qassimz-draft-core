@@ -43,6 +43,16 @@ private:
     std::map<std::string, std::map<std::string, std::string, std::less<>>, std::less<>> m_metrics;
 };
 
+// What a person changes about a theme with the sliders of Preferences > Appearance: how light its surfaces are, how
+// strong its accent is, and words that stand further out of their ground. The defaults change nothing.
+struct Adjust {
+    static constexpr float kBrightness = 0.2f, kControls = 0.62f;
+    float brightness = kBrightness, controls = kControls;  // 0..1
+    bool contrast = false;
+    bool any() const { return brightness != kBrightness || controls != kControls || contrast; }
+};
+std::function<Color(Color)> adjusted(std::function<Color(Color)> colors, const Adjust& how, bool light);
+
 // "#RRGGBB" / "#RRGGBBAA" -> Color; `ok` false when it is not a colour.
 Color parseHexColor(std::string_view s, bool* ok = nullptr);
 

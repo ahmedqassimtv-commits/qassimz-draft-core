@@ -17,6 +17,11 @@ uint64_t pictureLimitFor(uint64_t installedBytes, uint64_t availableBytes, uint6
 // Blocks of released pictures kept for the next one: a thirty-second, between 64 MB and 512 MB.
 uint64_t recycledLimitFor(uint64_t installedBytes);
 
+// What the person leaves to these programs, of the memory that is installed (Preferences > Memory). The figures above are
+// for a program that may use eleven sixteenths of it; more or less than that moves them all by as much. 0: not said.
+void setShare(uint64_t bytes);
+uint64_t machineBytes();  // the installed memory the figures are reckoned from, with that taken into account
+
 uint64_t pictureBudget();                    // of this computer
 uint64_t pictureLimit(uint64_t keptBytes);   // of this computer, now (looked up at most four times a second)
 // Tests and the preferences may set the budget; 0 goes back to the computer's own.

@@ -21,6 +21,7 @@
 #include <numbers>
 #include <utility>
 
+#include "draftui/Recolour.h"
 #include "draftui/Assets.h"
 
 namespace draftui {
@@ -69,6 +70,8 @@ struct Canvas::Impl {
     struct Kept { std::uint64_t stamp = 0; int width = 0, height = 0; Picture picture; };
     std::map<std::string, Kept> kept;
     std::vector<PixelRect> clips;
+    cairo_surface_t* piece = nullptr;  // keep()
+    std::vector<float> moved;  // pushMoved: how much of each is seen
     // What Direct2D refuses at the end of a frame is refused here too, or it is first found out on Windows.
     bool open = false, strayed = false;
     TextLog log;
@@ -76,6 +79,7 @@ struct Canvas::Impl {
     ~Impl() {
         files.clear();
         kept.clear();
+        if (piece) cairo_surface_destroy(piece);
         if (cr) cairo_destroy(cr);
         if (surface) cairo_surface_destroy(surface);
     }
@@ -126,13 +130,17 @@ struct Canvas::Impl {
         paint(pic, p, k, -(w * k - p.w) * focus.x, -(h * k - p.h) * focus.y, radius * scale.factor(), opacity);
         if (opacity >= 0.99f) cover(p, rgba(0xFF));
     }
-    const Picture* file(const std::string& path) {
-        auto [at, fresh] = files.try_emplace(path);
+    Color accent{0};  // setPictureAccent
+    const Picture* file(const std::string& path, Color as = {0}) {
+        auto [at, fresh] = files.try_emplace(as.a() ? path + "#" + std::to_string(as.rgba) : path);
         if (fresh) {
             const auto bytes = assets::read(path);
             GdkPixbufLoader* loader = gdk_pixbuf_loader_new();
             if (bytes && !bytes->empty() && gdk_pixbuf_loader_write(loader, bytes->data(), bytes->size(), nullptr) && gdk_pixbuf_loader_close(loader, nullptr)) {
                 const Object<GdkPixbuf> plain(gdk_pixbuf_add_alpha(gdk_pixbuf_loader_get_pixbuf(loader), FALSE, 0, 0, 0));
+                if (as.a())
+                    for (int y = 0; y < gdk_pixbuf_get_height(plain.get()); ++y)
+                        recolourAmber(gdk_pixbuf_get_pixels(plain.get()) + std::size_t(y) * std::size_t(gdk_pixbuf_get_rowstride(plain.get())), std::size_t(gdk_pixbuf_get_width(plain.get())), as, false);
                 at->second = fromPixels(gdk_pixbuf_get_pixels(plain.get()), gdk_pixbuf_get_width(plain.get()), gdk_pixbuf_get_height(plain.get()), gdk_pixbuf_get_rowstride(plain.get()));
             } else {
                 gdk_pixbuf_loader_close(loader, nullptr);
@@ -198,7 +206,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int w, int h, Scale scale) {
     i->cr = cairo_create(i->surface);
     return std::unique_ptr<Canvas>(new Canvas(std::move(i)));
 }
-qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale) { return qd::makeError("draftui: pictures only"); }
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale, bool) { return qd::makeError("draftui: pictures only"); }
 void Canvas::resize(int, int) {}
 void Canvas::setScale(Scale s) { m->scale = s; }
 void Canvas::setMirror(bool on) { m->mirror = on; }
@@ -326,6 +334,8 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
     if (rgba && width > 0 && height > 0) m->kept[std::string(slot)] = {stamp, width, height, fromPixels(rgba, width, height, stride)};
     drawKept(r, slot, stamp);
 }
+bool Canvas::drawsFromCard() const { return false; }
+bool Canvas::drawCard(void*, std::uint64_t, const Rect&) { return false; }
 bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp) {
     const auto it = m->kept.find(std::string(slot));
     if (it == m->kept.end() || it->second.stamp != stamp) return false;
@@ -335,9 +345,10 @@ bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp)
     m->paint(it->second.picture, {int(p.x + (p.w - width * k) / 2), int(p.y + (p.h - height * k) / 2), int(width * k + 0.5), int(height * k + 0.5)}, k, 0, 0, 0, 1);
     return true;
 }
+void Canvas::setPictureAccent(Color accent) { m->accent = accent; }
 void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
     const PixelRect p = m->box(r);
-    if (const Picture* pic = m->file(path)) {
+    if (const Picture* pic = m->file(path, m->accent)) {
         const double w = cairo_image_surface_get_width(pic->surface), h = cairo_image_surface_get_height(pic->surface);
         cairo_save(m->cr);
         cairo_rectangle(m->cr, p.x, p.y, p.w, p.h);
@@ -379,6 +390,50 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
     cairo_paint_with_alpha(m->cr, c.a() / 255.0);
     g_object_unref(svg);
     return true;
+}
+
+void Canvas::pushMoved(const Moved& how) {
+    const PixelRect p = m->box(how.about);
+    const double x = p.x + p.w / 2.0, y = p.y + p.h / 2.0, k = m->scale.factor(), side = m->mirror ? -1 : 1;
+    cairo_save(m->cr);
+    cairo_translate(m->cr, x + how.dx * k * side, y + how.dy * k);
+    cairo_rotate(m->cr, how.turn * side * std::numbers::pi / 180);
+    cairo_scale(m->cr, how.scale, how.scale);
+    cairo_translate(m->cr, -x, -y);
+    m->moved.push_back(how.opacity);
+    if (how.opacity < 1) cairo_push_group(m->cr);
+}
+void Canvas::popMoved() {
+    if (m->moved.empty()) return;
+    if (m->moved.back() < 1) {
+        cairo_pop_group_to_source(m->cr);
+        cairo_paint_with_alpha(m->cr, std::max(0.f, m->moved.back()));
+    }
+    m->moved.pop_back();
+    cairo_restore(m->cr);
+}
+
+bool Canvas::keep(const Rect& r) {
+    const PixelRect p = m->box(r);
+    if (m->piece) cairo_surface_destroy(std::exchange(m->piece, nullptr));
+    if (p.w <= 0 || p.h <= 0) return false;
+    m->piece = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, p.w, p.h);
+    cairo_t* to = cairo_create(m->piece);
+    cairo_set_source_surface(to, m->surface, -p.x, -p.y);
+    cairo_paint(to);
+    cairo_destroy(to);
+    return true;
+}
+void Canvas::drawKept(const Rect& r) {
+    if (!m->piece) return;
+    const PixelRect p = m->box(r);
+    const int w = cairo_image_surface_get_width(m->piece), h = cairo_image_surface_get_height(m->piece);
+    cairo_save(m->cr);
+    cairo_translate(m->cr, p.x, p.y);
+    cairo_scale(m->cr, double(p.w) / w, double(p.h) / h);
+    cairo_set_source_surface(m->cr, m->piece, 0, 0);
+    cairo_paint(m->cr);
+    cairo_restore(m->cr);
 }
 
 void Canvas::pushClip(const Rect& r) {

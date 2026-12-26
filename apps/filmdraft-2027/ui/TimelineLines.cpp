@@ -36,6 +36,7 @@ double Editor::lineValue(bool opacity, float y, const Rect& area) const {
 bool Editor::hasLine(const ClipView& c) const {
     if (c.track >= m_tracks.size() || m_tracks[c.track].h < S::trackHeight) return false;
     if (!m_tracks[c.track].video) return shows("Show Volume Line");
+    if (hasSpeedLine(c) || m_keyLines.count(c.id)) return false;  // that one is shown instead
     return shows("Show Opacity Line", false) || m_tool == "pen" || !c.opacityCurve.empty();  // where it is wanted, it is there
 }
 
@@ -288,9 +289,9 @@ void Editor::paintLine(const ClipView& c, const Rect& area) {
     if (x1 <= x0) return;
     const Color ink = rgba(0xFFFFFFE6), under = rgba(0x00000066);
     if (points.empty()) {
-        const float y = std::round(lineY(opacity, still, area));
-        m_c->fillRect({x0, y - 1, x1 - x0, 3}, under);
-        m_c->fillRect({x0, y, x1 - x0, 1}, ink);
+        const float y = std::round(lineY(opacity, still, area)), thick = m_selected.count(c.id) ? 2.f : 1.f;  // clearer where it is worked on
+        m_c->fillRect({x0, y - 1, x1 - x0, thick + 2}, under);
+        m_c->fillRect({x0, y, x1 - x0, thick}, ink);
         return;
     }
     // Every pixel across, plus the points themselves so a corner is a corner.
@@ -307,8 +308,9 @@ void Editor::paintLine(const ClipView& c, const Rect& area) {
             if (points[i].kind == curve::Hold && std::fabs(float(timeToX(c.start + points[i + 1].time)) - x) < 0.01f) path.push_back({x, lineY(opacity, points[i].value, area)});
         path.push_back({x, y});
     }
-    m_c->polyline(path, 3.5f, under);
-    m_c->polyline(path, 1.5f, ink);
+    const float thick = m_selected.count(c.id) ? 2.f : 1.5f;
+    m_c->polyline(path, thick + 2, under);
+    m_c->polyline(path, thick, ink);
     if (area.w < 16) return;
     for (const auto& p : points) {
         if (p.time < -1e-6 || p.time > c.duration + 1e-6) continue;  // it is there, and comes back when the clip is pulled out
@@ -316,13 +318,13 @@ void Editor::paintLine(const ClipView& c, const Rect& area) {
         if (x < x0 - 6 || x > x1 + 6) continue;
         const bool on = m_points.clip == c.id && m_points.opacity == opacity &&
                         std::any_of(m_points.times.begin(), m_points.times.end(), [&](double t) { return std::fabs(t - p.time) < 0.25 / std::max(1.0, m_fps); });
-        const Color fill = on ? T(C::accent) : rgb(0xFFFFFF);
-        const auto mark = [&](float r, Color col) {  // straight: a diamond; bent: a disc; held: a square
-            if (p.kind == curve::Linear) m_c->fillPolygon({{x, y - r - 1}, {x + r + 1, y}, {x, y + r + 1}, {x - r - 1, y}}, col);
+        const Color fill = on ? T(C::accent) : rgb(0xC4C4C4);
+        const auto mark = [&](float r, Color col) {  // straight: a stone with six sides; bent: a disc; held: a square
+            if (p.kind == curve::Linear) m_c->fillPolygon({{x, y - r - 1.5f}, {x + r, y - r / 2 - 0.5f}, {x + r, y + r / 2 + 0.5f}, {x, y + r + 1.5f}, {x - r, y + r / 2 + 0.5f}, {x - r, y - r / 2 - 0.5f}}, col);
             else m_c->fillRoundRect({x - r, y - r, 2 * r, 2 * r}, p.kind == curve::Hold ? 0 : r, col);
         };
-        mark(5, rgba(0x000000B3));
-        mark(3.5f, fill);
+        mark(5, rgba(0x000000CC));
+        mark(4, fill);
     }
 }
 
@@ -337,8 +339,10 @@ std::optional<Editor::FadeHit> Editor::fadeAt(const Mouse& m) const {
     if (m_tool != "select" || m_exporting || (m.mods & (ModAlt | ModShift))) return std::nullopt;
     const ClipView* c = clipAt(m.x, m.y, m_tlTracks);
     if (!c || m_tracks[c->track].locked || m_tracks[c->track].h < S::trackHeight || lineArea(*c).w < 28) return std::nullopt;
+    if (!shows(m_tracks[c->track].video ? "Show Video Fade Handles" : "Show Audio Fade Handles")) return std::nullopt;
     if (const auto line = lineAt(m); line && line->point >= 0) return std::nullopt;  // a point under the corner is the one that is held
     for (const bool out : {false, true}) {
+        if (m_tracks[c->track].video && (endTaken(*c, out))) continue;
         const Rect r = fadeHandle(*c, out);
         if (m.x >= r.x - 2 && m.x < r.right() + 2 && m.y >= r.y - 2 && m.y < r.bottom() + 2) return FadeHit{c, out};
     }
@@ -348,6 +352,7 @@ std::optional<Editor::FadeHit> Editor::fadeAt(const Mouse& m) const {
 void Editor::pressFade(const Mouse& m, const FadeHit& hit) {
     const ClipView c = *hit.clip;
     const bool out = hit.out;
+    if (m_tracks[c.track].video && (out ? c.fadeOut : c.fadeIn) <= 0) return pressEnd(m, hit, false);  // a picture gets a transition
     if (!m_selected.count(c.id)) {
         m_selected = {c.id};
         refresh();
@@ -369,22 +374,15 @@ void Editor::pressFade(const Mouse& m, const FadeHit& hit) {
 // comes up and falls as it goes. The handle is beside it when the clip is pointed at.
 void Editor::paintFades(const ClipView& c, const Rect& a) {
     if (a.w < 6) return;
-    const auto box = [&](bool out, float w) {
-        const Rect r{out ? a.right() - w : a.x, a.y, w, a.h - 1};
-        if (r.w < 3) return;
-        m_c->fillRoundRect(r, 3, rgba(0x00000073));
-        const float in = std::min(1.5f, r.w / 4), l = r.x + in, t = r.y + in, e = r.right() - in, d = r.bottom() - in;
-        m_c->fillPolygon(out ? std::vector<Canvas::Point>{{l, t}, {e, d}, {l, d}} : std::vector<Canvas::Point>{{e, t}, {e, d}, {l, d}}, rgba(0xFFFFFF4D));
-        if (r.w >= 26 && r.h >= 22) text("Fade", {r.x + 6, r.y + 3, r.w - 10, 13}, 10.5f, rgba(0xFFFFFFE6));
-        m_c->strokeRoundRect(r, 3, 1.5f, rgba(0xC8C8C8E6));
-    };
+    const auto box = [&](bool out, float w) { paintEndBox({out ? a.right() - w : a.x, a.y, w, a.h - 1}, out, "Fade", false, false); };
     if (c.fadeIn > 0) box(false, std::min(a.w, float(c.fadeIn * m_pxPerSec)));
     if (c.fadeOut > 0) box(true, std::min(a.w, float(c.fadeOut * m_pxPerSec)));
-    if (a.w < 28 || m_tool != "select" || m_tracks[c.track].locked) return;
+    if (a.w < 28 || m_tool != "select" || m_tracks[c.track].locked || !shows(m_tracks[c.track].video ? "Show Video Fade Handles" : "Show Audio Fade Handles")) return;
     const bool over = m_mouseIn && m_mouse.x >= a.x && m_mouse.x < a.right() && m_mouse.y >= a.y - 14 && m_mouse.y < a.bottom() && !m_drag;
     for (const bool out : {false, true}) {
-        if (!over && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
+        if (!over && !m_selected.count(c.id) && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
         if (m_fadeNow >= 0 && !m_selected.count(c.id)) continue;
+        if (m_tracks[c.track].video && endTaken(c, out)) continue;
         const Rect h = fadeHandle(c, out);
         m_c->fillRoundRect(h, 2, rgba(0x3A3A3AE6));
         m_c->strokeRoundRect(h, 2, 1, rgb(0xC8C8C8));

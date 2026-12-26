@@ -1,6 +1,8 @@
 // DraftUI - buttons, fields and toggles, from the C-Button, C-Field and C-Toggle boards of FilmDraft Pro 2027.
 #include "draftui/Controls.h"
 
+#include "draftui/Flow.h"
+
 namespace draftui {
 namespace {
 using CC = ControlColors;
@@ -90,6 +92,13 @@ qd::Result<void> drawField(Canvas& canvas, const Rect& r, std::string_view text,
     return drawBox(canvas, r, text, style, Align::Leading);
 }
 
+void drawColourSquare(Canvas& canvas, float x, float centre, float size, Color colour) {
+    const float px = 1 / canvas.scale().factor(), edge = std::max(px, canvas.onPixel(1));
+    const float side = std::max(3 * edge, canvas.onPixel(size)), x0 = canvas.onPixel(x), y0 = canvas.onPixel(centre - side / 2);
+    canvas.fillRect({x0, y0, side, side}, rgba(0x000000A6));
+    canvas.fillRect({x0 + edge, y0 + edge, side - 2 * edge, side - 2 * edge}, colour);
+}
+
 void drawCheckBox(Canvas& canvas, float x, float y, Check value, bool disabled) {
     const Rect box{x, y, 14, 14};
     if (value == Check::Off) {
@@ -109,6 +118,18 @@ void drawSwitch(Canvas& canvas, float x, float y, bool on, bool disabled) {
     canvas.fillRoundRect({x, y, 26, 14}, 7, disabled ? CC::pressed : on ? kDark.accent : CC::pressed);
     const float knobX = on ? x + 14 : x + 2;
     canvas.fillRoundRect({knobX, y + 2, 10, 10}, 5, disabled ? CC::disabledText : on ? kDark.onAccent : kDark.text);
+}
+
+void drawSwitch(Canvas& canvas, const Rect& track, float on, float held, const SwitchColors& c) {
+    const float round = track.h / 2, off = track.h - 8, full = track.h - 6;
+    canvas.fillRoundRect(track, round, blend(c.offFill, c.on, on));
+    if (on < 1) canvas.strokeRoundRect(track, round, 2, blend(c.off, c.on, on));
+    // Drawn at rest where it stands when the switch is on, and brought from there: between pixels it goes evenly.
+    const Rect handle{track.right() - round - full / 2, track.y + 3, full, full};
+    const float size = (off + (full - off) * on) / full * (1 - (1 - motion::pressedScale(full, full)) * held);
+    canvas.pushMoved({.about = handle, .scale = size, .dx = -(track.w - track.h) * (1 - on)});
+    canvas.fillRoundRect(handle, full / 2, blend(c.off, c.onHandle, on));
+    canvas.popMoved();
 }
 
 void drawRadio(Canvas& canvas, float x, float y, bool selected, bool disabled) {

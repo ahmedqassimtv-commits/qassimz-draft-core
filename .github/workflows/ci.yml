@@ -289,6 +289,7 @@ jobs:
       - name: Tests under ASan + UBSan
         run: |
           # Memory errors, leaks (fontconfig's own global config suppressed, tests/lsan.supp) and undefined behaviour.
+          set -o pipefail  # a leak found at the end is a failure too, not only what tee returns
           ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp" \
           UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./build-asan/qd-tests | tee qd-tests-asan.txt
           : > changed.txt

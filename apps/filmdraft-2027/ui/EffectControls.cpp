@@ -25,7 +25,7 @@ using qd::Json;
 std::string timecode(double seconds, double fps);  // Panels.cpp
 
 namespace {
-constexpr Color kRowSelected = rgba(0xF0A34A14), kHeaderOpen = rgba(0xF0A34A1F), kHeader = rgb(0x232323);
+constexpr Color kRowSelected = rgba(0xFFFFFF0A), kHeaderOpen = rgb(0x2C2C2C), kHeader = rgb(0x262626);
 constexpr Color kLine = rgba(0xFFFFFF14), kTick = rgba(0xFFFFFF40);
 }  // namespace
 
@@ -97,6 +97,7 @@ void Editor::paintEffectControls(const Rect& b) {
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     const double cStart = ci.at("start").asNumber(), cDur = std::max(1e-6, ci.at("duration").asNumber());
     const double local = m_position - cStart;
+    const bool file = onFile();
     std::size_t trackAt = 0;
     Color labelled = kLabels[0].clip;
     for (const ClipView& c : m_clips)
@@ -115,21 +116,34 @@ void Editor::paintEffectControls(const Rect& b) {
             const std::string label = what + " \u00b7 " + clipName;
             const float w = std::min(room, measure(label, 11.5f, on ? 600 : 400) + (list ? 30 : 18));
             const Rect r{x, b.y + 4, w, 22};
-            m_c->fillRoundRect(r, 4, T(on ? C::controlRaised : hot(id) ? C::control : C::pill));
+            m_c->fillRoundRect(r, 4, T(on ? C::controlRaised : lit(id, C::control, C::pill)));
             ownText(label, {r.x + 9, r.y + 4, r.w - (list ? 28 : 16), 14}, 11.5f, on ? C::textStrong : C::textMuted, on ? 600 : 400);
             if (list) icon("chevron-down", {r.right() - 16, r.y + 7, 9, 9}, C::textMuted);
             return r;
         };
-        int file = -1;
+        int item = -1;
         for (std::size_t i = 0; i < m_media.size(); ++i)
-            if (m_media[i].path == media) file = int(i);
-        const Rect one = tab("ec:tab:source", b.x + 8, shownText("Source"), false, false);
-        auto& sh = hit(one, "ec:tab:source", file >= 0 ? Cursor::Hand : Cursor::Arrow);
-        sh.tip = shownText("Open the file in the Source monitor");
-        if (file >= 0) sh.down = [this, file](const Mouse&) { openInSource(file); };
-        else sh.tipWhy = shownText("This clip has no file of its own.");
-        const Rect two = tab("ec:tab:clip", one.right() + 4, m_seqName, true, true);
-        hit(two, "ec:tab:clip", Cursor::Hand).down = [this, clip, x = two.x, y = two.bottom() + 2](const Mouse&) {
+            if (m_media[i].path == media) item = int(i);
+        const auto ownTrack = std::ranges::find_if(m_clips, [this](const ClipView& c) { return !m_selected.empty() && c.id == *m_selected.begin(); });
+        const bool can = item >= 0 && ownTrack != m_clips.end() && ownTrack->kind == "media" && ownTrack->track < m_tracks.size() && m_tracks[ownTrack->track].video;
+        const Rect one = tab("ec:tab:source", b.x + 8, shownText("Source"), file, false);
+        auto& sh = hit(one, "ec:tab:source", can ? Cursor::Hand : Cursor::Arrow);
+        if (can) {  // what is put on here is seen wherever the file is used; pressed twice, the file itself opens
+            sh.down = [this](const Mouse&) {
+                m_fileOf = *m_selected.begin();
+                m_effectChosen.clear();
+                reloadClip();
+            };
+            sh.dbl = [this, item](const Mouse&) { openInSource(item); };
+        } else sh.tipWhy = shownText("This clip has no file of its own.");
+        const Rect two = tab("ec:tab:clip", one.right() + 4, m_seqName, !file, true);
+        hit(two, "ec:tab:clip", Cursor::Hand).down = [this, file, clip, x = two.x, y = two.bottom() + 2](const Mouse&) {
+            if (file) {
+                m_fileOf = 0;
+                m_effectChosen.clear();
+                reloadClip();
+                return;
+            }
             std::vector<MenuItem> items;
             for (const ClipView& c : m_clips)
                 if (c.track < m_tracks.size() && (c.id == clip || (m_position >= c.start && m_position < c.start + c.duration))) {
@@ -152,19 +166,24 @@ void Editor::paintEffectControls(const Rect& b) {
     }
     // The clip's timeline: the stretch of it in view across the right column, with marks along it.
     if (m_effectSpanOf != clip) m_effectSpanOf = clip, m_effectSpan = {0, 1};
-    const double seenFrom = m_effectSpan[0] * cDur, seenLong = std::max(1e-6, (m_effectSpan[1] - m_effectSpan[0]) * cDur);
+    // Pinned to the clip it goes no further than the clip does; else the whole sequence is there to go through.
+    const bool pinned = option("Pin to Clip");
+    const double lowest = pinned ? 0 : -cStart, whole = pinned ? cDur : std::max(cDur, std::max(m_duration, cStart + cDur));
+    const double seenFrom = lowest + m_effectSpan[0] * whole, seenLong = std::max(1e-6, (m_effectSpan[1] - m_effectSpan[0]) * whole);
     const float tx0 = right.x + 12, tx1 = std::max(right.x + 13, right.right() - 14);
     auto xOf = [&](double t) { return tx0 + float((t - seenFrom) / seenLong) * (tx1 - tx0); };
     const auto inView = [&](float x) { return timed && x >= tx0 - 7 && x <= tx1 + 7; };
+    m_keySpots.clear();
     if (timed) {
         m_c->fillRect({split, b.y, 1, 30}, T(kLine));
         double step = 1;
         for (double s : {0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0, 600.0})
             if ((step = s) / seenLong * (tx1 - tx0) >= 90) break;
         for (double t = std::ceil(seenFrom / step - 1e-9) * step; t <= seenFrom + seenLong + 1e-9; t += step) {
+            const double said = std::max(0.0, pinned ? t : t + cStart);
             char lab[24];
-            if (step < 1) std::snprintf(lab, sizeof lab, "%02d:%04.1f", int(t) / 60, std::fmod(t, 60));
-            else std::snprintf(lab, sizeof lab, "%02d:%02d", int(t + 1e-6) / 60, int(t + 1e-6) % 60);
+            if (step < 1) std::snprintf(lab, sizeof lab, "%02d:%04.1f", int(said) / 60, std::fmod(said, 60));
+            else std::snprintf(lab, sizeof lab, "%02d:%02d", int(said + 1e-6) / 60, int(said + 1e-6) % 60);
             const bool last = xOf(t) + 34 > b.right();  // the last mark has no room on its right
             text(lab, {last ? xOf(t) - 42 : xOf(t), b.y + 8, 40, 11}, 9.5f, C::textFaint, 400, last ? 2 : 0, true);
             m_c->fillRect({xOf(t), b.y + 20, 1, 5}, T(kTick));
@@ -201,8 +220,8 @@ void Editor::paintEffectControls(const Rect& b) {
         const bool open = !m_effectsClosed.count(id);
         if (seen(22)) {
             const Rect r{b.x, y, split - b.x, 22};
-            if (hot("ec:" + id)) m_c->fillRect(r, T(kHeader));
-            icon(open ? "chevron-down" : "chevron-right", {r.x + 8, y + 6, 10, 10}, C::textMuted);
+            hoverGround("ec:" + id, r, 0, kHeader);
+            chevron("ec:" + id, open, {r.x + 8, y + 6, 10, 10}, C::textMuted);
             text(name, {r.x + 24, y + 4, 200, 14}, 12, C::text, 600);
             hit(r, "ec:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
                 if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id);
@@ -235,15 +254,16 @@ void Editor::paintEffectControls(const Rect& b) {
     auto stopwatchRow = [&](const Row& r) {
         const std::string& id = r.id;
         const bool animated = r.keys && r.keys->isArray() && r.keys->size() > 0;
-        const bool slides = r.numbers.size() == 1 && r.numbers[0].hi - r.numbers[0].lo < 1e5, open = slides && m_effectSliders.count(id);
-        const float high = open ? 46.f : 24.f;
+        const bool slides = r.numbers.size() == 1 && r.numbers[0].hi - r.numbers[0].lo < 1e5, open = (slides || animated) && m_effectSliders.count(id);
+        const float high = !open ? 24.f : animated && timed ? 142.f : slides ? 46.f : 24.f;
         if ((only == "Only Keyframed" && !animated) || (only == "Only Edited" && !animated && !r.reset)) return;
         const Rect row{b.x, y, b.w, 24};
         if (!seen(high)) { y += high; return; }
-        if (hot("ecrow:" + id)) m_c->fillRect(row, T(kRowSelected));
-        hit(row, "ecrow:" + id);
-        if (slides) {
-            icon(open ? "chevron-down" : "chevron-right", {b.x + 7, y + 7, 10, 10}, C::textFaint);
+        hoverGround("ecrow:" + id, row, 0, kRowSelected);
+        auto& ground = hit(row, "ecrow:" + id);
+        if (timed) ground.down = [this, right](const Mouse& m) { if (m.x >= right.x) markKeys(m); };  // a frame drawn around keyframes
+        if (slides || animated) {
+            chevron("ec:slide:" + id, open, {b.x + 7, y + 7, 10, 10}, C::textFaint);
             hit({b.x + 3, y, 15, 24}, "ec:slide:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
                 if (!m_effectSliders.erase(id)) m_effectSliders.insert(id);
             };
@@ -251,20 +271,24 @@ void Editor::paintEffectControls(const Rect& b) {
         iconButton("ec:watch:" + id, "stopwatch", {b.x + 19, y + 3, 18, 18}, 12, animated ? C::accent : r.toggle ? C::textMuted : C::textOff, r.toggle);
         text(r.label, {b.x + 40, y + 5, labelW, 14}, 12, C::textMuted);
         if (r.draw) r.draw({valueX, y, split - 72 - valueX, 24});
-        float at = valueX;
+        // Each number has a place of its own: one that grows longer does not push the next.
+        const float place = std::min(72.f, (split - 72 - valueX) / float(std::max<std::size_t>(1, r.numbers.size())));
         for (std::size_t i = 0; i < r.numbers.size(); ++i) {
             const Number& n = r.numbers[i];
             m_fineValue = n.hi - n.lo <= 20;
-            at = valueCell("ec:val:" + id + (i ? ":" + std::to_string(i) : ""), at, y + 12, n.value, i + 1 == r.numbers.size() ? r.unit : "", n.lo, n.hi, n.perPx, true, n.set) + 14;
+            valueCell("ec:val:" + id + (i ? ":" + std::to_string(i) : ""), valueX + place * float(i), y + 12, n.value, i + 1 == r.numbers.size() ? r.unit : "", n.lo, n.hi, n.perPx, true, n.set);
         }
         m_fineValue = false;
         if (r.reset) {
             auto& back = hit({split - 68, y + 4, 16, 16}, "ec:back:" + id, Cursor::Hand);
-            icon("undo", {split - 66, y + 6, 12, 12}, hot("ec:back:" + id) ? C::text : C::textFaint);
+            icon("undo", {split - 66, y + 6, 12, 12}, lit("ec:back:" + id, C::text, C::textFaint));
             back.tip = "Reset Parameter";
             back.down = [go = r.reset](const Mouse&) { go(); };
+        } else {  // nothing to put back: the arrow is there and rests, so that the column is one column
+            icon("undo", {split - 66, y + 6, 12, 12}, ControlInk::off);
         }
-        if (open) {  // the slider: the whole of what the setting can be, end to end
+        if (open && animated && timed) paintKeyGraph({right.x, y + 26, right.w, high - 28}, clip, kfEffect, kfProp, xOf);
+        if (open && slides) {  // the slider: the whole of what the setting can be, end to end
             Number n = r.numbers[0];
             if (r.slide) n.lo = (*r.slide)[0], n.hi = (*r.slide)[1];
             const float sx = b.x + 40, sw = std::max(60.f, split - 76 - sx), sy = y + 30;
@@ -274,10 +298,7 @@ void Editor::paintEffectControls(const Rect& b) {
                 return std::string(t);
             };
             const auto along = [&r, &n](double q) { return r.along ? r.along(q) : (q - n.lo) / std::max(1e-9, n.hi - n.lo); };
-            const float done = float(std::clamp(along(n.value), 0.0, 1.0)) * sw;
-            m_c->fillRoundRect({sx, sy - 1, sw, 2}, 1, T(C::fieldRing));
-            m_c->fillRoundRect({sx, sy - 1, done, 2}, 1, T(C::accent));
-            m_c->fillRoundRect({sx + done - 5, sy - 5, 10, 10}, 5, T(hot("ec:slider:" + id) ? C::textStrong : C::text));
+            sliderMark("ec:slider:" + id, sx, sx + sw, sy, along(n.value));
             text(figure(n.lo), {sx, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 0, true);
             text(figure(n.hi), {sx + sw - 70, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 2, true);
             hit({sx - 6, sy - 9, sw + 12, 18}, "ec:slider:" + id, Cursor::Hand).down = [this, n, sx, sw, atPlace = r.atPlace](const Mouse& m) {
@@ -311,8 +332,8 @@ void Editor::paintEffectControls(const Rect& b) {
                 const float kx = xOf(k), cy = y + 12;
                 if (!inView(kx)) continue;
                 const int kind = kfKinds && kfKinds->isArray() && ki < kfKinds->size() ? int(kfKinds->asArray()[ki].asNumber()) : 0;
-                const std::string kid = std::to_string(kfEffect) + "/" + kfProp + "/" + std::to_string(k);
-                const Color kc = m_kfSelected == kid ? T(C::accent) : rgb(0xDBDBDB);
+                const KeyAt own{clip, kfEffect, kfProp, k};
+                const Color kc = keyChosen(own) ? T(C::accent) : rgb(0xDBDBDB);
                 // the shape shows the interpolation (board Keyframes): linear a diamond, bezier an hourglass,
                 // hold a square, ease in / ease out half diamonds
                 switch (kind) {
@@ -326,13 +347,14 @@ void Editor::paintEffectControls(const Rect& b) {
                 default: m_c->fillPolygon({{kx, cy - 5}, {kx + 5, cy}, {kx, cy + 5}, {kx - 5, cy}}, kc); break;
                 }
                 auto& kh = hit({kx - 6, y + 4, 12, 16}, "ec:key:" + id + std::to_string(k));
-                kh.down = [this, cStart, k, kid](const Mouse&) {
-                    m_kfSelected = kid;
-                    seek(cStart + k);
-                };
-                kh.right = [this, clip, cStart, k, kid, kind, fx = kfEffect, prop = kfProp](const Mouse& m) {
-                    m_kfSelected = kid;
-                    keyframeMenu(clip, fx, prop, cStart, k, kind, m.x, m.y);
+                if (kfKinds) m_keySpots.push_back({own, kx, cy});
+                // Pressed it is chosen and the playhead goes to it; pulled, it goes to another moment, and every other
+                // chosen one with it. Shift and Ctrl choose several.
+                kh.down = [this, own, cStart, cDur, per = seenLong / double(tx1 - tx0)](const Mouse& m) { pressKey(own, m, cStart, cDur, per); };
+                kh.right = [this, own, cStart, kind](const Mouse& m) {
+                    if (!keyChosen(own)) m_chosenKeys = {own};
+                    m_focus = "effect_controls";
+                    keyframeMenu(own, cStart, kind, m.x, m.y);
                 };
             }
         }
@@ -350,17 +372,20 @@ void Editor::paintEffectControls(const Rect& b) {
         int place = -1;     // its place among the added effects of its kind
     };
     auto header = [&](const std::string& id, const std::string& name, const Bar& bar) -> bool {
+        if (file && !bar.fx) return false;  // a file has no place in the frame: only what is put on it
         const bool open = !m_effectsClosed.count(id), chosen = m_effectChosen == id;
         const Rect row{b.x, y, b.w, 26};
         if (bar.fx) m_effectRows.push_back({id, bar.fx, bar.audio, bar.place, y});
         if (!seen(26)) { y += 26; return open; }
-        m_c->fillRect(row, T(chosen ? kHeaderOpen : kHeader));
-        icon(open ? "chevron-down" : "chevron-right", {b.x + 8, y + 8, 10, 10}, C::textMuted);
-        text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, bar.on ? C::textStrong : C::textOff, 600);
+        if (chosen) m_c->fillRect(row, T(kHeaderOpen));
+        else hoverGround("ec:bar:" + id, row, 0, kHeader);
+        chevron("ec:open:" + id, open, {b.x + 8, y + 8, 10, 10}, C::textMuted);
+        text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, bar.on ? C::text : C::textOff);
         m_c->fillRect({split, y, 1, 26}, T(kLine));
         auto& hh = hit({b.x, y, split - b.x, 26}, "ec:bar:" + id);
         hh.down = [this, id, bar](const Mouse& m) {
             m_effectChosen = id;
+            m_chosenKeys.clear();
             m_focus = "effect_controls";
             if (!bar.fx) return;
             const float y0 = m.y;
@@ -368,8 +393,9 @@ void Editor::paintEffectControls(const Rect& b) {
                       [this, bar](const Mouse&) { dropEffect(bar.fx, bar.audio, bar.place); }, Cursor::Arrow);
         };
         hh.dbl = [this, id](const Mouse&) { if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id); };
-        hh.right = [this, id, bar, clip](const Mouse& m) {
+        hh.right = [this, id, bar, clip, name](const Mouse& m) {
             m_effectChosen = id;
+            m_chosenKeys.clear();
             m_focus = "effect_controls";
             auto item = [](const char* label, const char* cmd, bool enabled, bool checked = false) {
                 MenuItem it;
@@ -383,20 +409,21 @@ void Editor::paintEffectControls(const Rect& b) {
             sep.separator = true;
             const std::string pick = menu({item("Enabled", "on", bar.fx != 0, bar.on), item("Edit…", "edit", bar.audio), item("Reset", "reset", bool(bar.reset)), sep,
                                            item("Move Up", "up", bar.fx != 0 && bar.place > 0), item("Move Down", "down", bar.fx != 0), sep,
-                                           item("Clear", "clear", bar.fx != 0)}, m.x, m.y);
+                                           item("Save Preset…", "preset", bar.fx != 0), item("Clear", "clear", bar.fx != 0)}, m.x, m.y);
             if (pick == "reset") bar.reset();
             else if (pick == "edit") openSoundWindow(clip, bar.fx);
             else if (pick == "on") editEffect(bar.fx, "enable", bar.on ? 0 : 1);
             else if (pick == "up") editEffect(bar.fx, "move", bar.place - 1);
             else if (pick == "down") editEffect(bar.fx, "move", bar.place + 1);
             else if (pick == "clear") editEffect(bar.fx, "remove", 0);
+            else if (pick == "preset") askEffectPreset(clip, bar.fx, name);
         };
         hit({b.x + 2, y, 20, 26}, "ec:open:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
             if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id);
         };
         const Rect fx{b.x + 21, y + 4, 18, 18};
-        if (bar.fx && hot("ec:fx:" + id)) m_c->fillRoundRect(fx, 3, T(C::hoverFill));
-        text("fx", {fx.x, y + 6, fx.w, 13}, 10, bar.on ? C::accent : C::textOff, 600, 1);
+        hoverGround("ec:fx:" + id, fx, 3, C::hoverFill, bar.fx);
+        icon("fx-clip", {fx.x + 2, y + 6, 14, 14}, bar.on ? C::text : C::textOff);
         if (!bar.on) m_c->fillRect({fx.x + 3, y + 12.5f, 12, 1}, T(C::textOff));
         auto& fh = hit(fx, "ec:fx:" + id, bar.fx ? Cursor::Hand : Cursor::Arrow);
         fh.tip = bar.on ? "Turn this effect off" : "Turn this effect on";
@@ -413,10 +440,8 @@ void Editor::paintEffectControls(const Rect& b) {
     const Json& mo = ci.at("motion");
     const Json& keys = ci.at("keyframes");
     auto animated = [&](const char* p) { return keys.at(p).isArray() && keys.at(p).size() > 0; };
-    auto refreshClip = [this, clip] {
-        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                              std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
-        m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");
+    auto refreshClip = [this] {
+        m_clipInfo = readClipInfo();
         if (m_pb) qd_playback_refresh(m_pb);
         m_dirty = true;
     };
@@ -435,6 +460,20 @@ void Editor::paintEffectControls(const Rect& b) {
     for (const auto& c : m_clips)
         if (c.id == clip) isVideo = m_tracks[c.track].video;
     char v[64];
+    // Where in the picture an effect works: the buttons that make a mask, and the masks it has.
+    const auto maskRows = [&](const Json* e, qd_id fx) {
+        if (only != "All Properties" && !(e && e->contains("masks"))) return;
+        if (seen(24)) {
+            paintMaskTools(fx, b.x + 36, y + 12);
+            m_c->fillRect({split, y, 1, 24}, T(kLine));
+        }
+        y += 24;
+        if (e && e->contains("masks")) {
+            const float from = y;
+            y = paintMaskList(*e, fx, b.x + 40, split - 14, y);
+            m_c->fillRect({split, from, 1, y - from}, T(kLine));
+        }
+    };
     if (isVideo && section("Video")) {
         const auto still = [this, clip](std::initializer_list<std::pair<const char*, std::array<double, 2>>> values) {
             for (const auto& [prop, v2] : values) {
@@ -443,7 +482,7 @@ void Editor::paintEffectControls(const Rect& b) {
             }
             edited();
         };
-        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}}); }})) {
+        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}, {"antiFlicker", {0, 0}}, {"cropLeft", {0, 0}}, {"cropTop", {0, 0}}, {"cropRight", {0, 0}}, {"cropBottom", {0, 0}}}); }})) {
         const double W2 = m_seqW / 2.0, H2 = m_seqH / 2.0;
         const auto pair = [&](const char* prop) { const auto& a = mo.at(prop).asArray(); return std::array<double, 2>{a[0].asNumber(), a[1].asNumber()}; };
         const auto place = [&](const char* prop, const char* label) {
@@ -526,11 +565,44 @@ void Editor::paintEffectControls(const Rect& b) {
             stopwatchRow(r);
         }
         place("anchor", "Anchor Point");
+        {
+            const double soft = mo.at("antiFlicker").asNumber(0);
+            const bool on = animated("antiFlicker");
+            kfEffect = 0;
+            kfProp = "antiFlicker";
+            kfKinds = &ci.at("keyframeKinds").at("antiFlicker");
+            m_fineValue = true;
+            Row r{"antiFlicker", "Anti-flicker Filter", {{soft, 0, 1, 0.005, [=](double x) { motion("antiFlicker", x, 0, on); }}}};
+            r.keys = &keys.at("antiFlicker");
+            r.toggle = [=] { toggle("antiFlicker", on, soft, 0); };
+            r.addKey = [=] { motion("antiFlicker", soft, 0, true); };
+            if (on || soft != 0) r.reset = [still] { still({{"antiFlicker", {0, 0}}}); };
+            stopwatchRow(r);
+            m_fineValue = false;
+        }
+        for (const auto& [prop, label] : {std::pair{"cropLeft", "Crop Left"}, std::pair{"cropTop", "Crop Top"}, std::pair{"cropRight", "Crop Right"}, std::pair{"cropBottom", "Crop Bottom"}}) {
+            const double off = mo.at(prop).asNumber();
+            const bool on = animated(prop);
+            kfEffect = 0;
+            kfProp = prop;
+            kfKinds = &ci.at("keyframeKinds").at(prop);
+            Row r{prop, label, {{off, 0, 100, 0.25, [=, name = prop](double x) { motion(name, x, 0, on); }}}};
+            r.unit = "%";
+            r.keys = &keys.at(prop);
+            r.toggle = [=, name = prop] { toggle(name, on, off, 0); };
+            r.addKey = [=, name = prop] { motion(name, off, 0, true); };
+            if (on || off != 0) r.reset = [still, name = prop] { still({{name, {0, 0}}}); };
+            stopwatchRow(r);
+        }
         }
         if (header("opacity", "Opacity", {[this, still, clip] {
                 qd_clip_set_blend(m_project, m_seq, clip, "normal");
                 still({{"opacity", {1, 0}}});
             }})) {
+        const Json* held = nullptr;
+        for (const auto& e : ci.at("effects").asArray())
+            if (e.at("type").asString() == "fx.opacity.mask") held = &e;
+        maskRows(held, held ? std::strtoull(held->at("id").asString().c_str(), nullptr, 10) : 0);
         const double op = mo.at("opacity").asNumber();
         const bool oa = animated("opacity");
         kfEffect = 0;
@@ -547,14 +619,10 @@ void Editor::paintEffectControls(const Rect& b) {
             text("Blend Mode", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
             const std::string blend = mo.at("blend").asString();
             const Rect field{valueX, y + 1, std::min(150.f, S::fit(split - 14 - valueX)), 22};
-            m_c->fillRoundRect(field, 3, T(C::field));
-            m_c->strokeRoundRect(field, 3, 1, T(hot("ec:blend") ? C::pillRing : C::fieldRing));
             std::string shown = "Normal";
             for (const auto& [k, n] : blendModes())
                 if (blend == k) shown = n;
-            text(shown, {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
-            icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
-            hit(field, "ec:blend", Cursor::Hand).down = [this, field, blend, clip](const Mouse&) {
+            picker("ec:blend", field, shown).down = [this, field, blend, clip](const Mouse&) {
                 std::vector<MenuItem> items;
                 for (const auto& [k, n] : blendModes()) {
                     MenuItem it;
@@ -571,23 +639,52 @@ void Editor::paintEffectControls(const Rect& b) {
         y += 24;
         }
         if (header("timeremap", "Time Remapping", {})) {
+            const auto at = std::ranges::find(m_clips, clip, &ClipView::id);
+            const bool ramps = at != m_clips.end() && canRamp(*at), on = ramps && at->remapped;
             if (seen(24)) {
-                double speed = 100;
-                bool back = false;
-                for (const auto& c : m_clips)
-                    if (c.id == clip) { speed = c.speed * 100; back = c.reverse; }
-                std::snprintf(v, sizeof v, "%s%.1f %%", back ? "-" : "", speed);
+                const double now = at == m_clips.end() ? 1 : on ? rampOf(*at).speedAt(std::clamp(local, 0.0, cDur)) : at->reverse ? -at->speed : at->speed;
+                std::snprintf(v, sizeof v, "%.1f %%", now * 100);
+                iconButton("ec:speed:clock", "stopwatch", {b.x + 18, y + 3, 18, 18}, 13, on ? C::accent : C::textMuted, [this, clip, on, ramps, local, cDur] {
+                    if (on) return removeRamp(clip);
+                    const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+                    if (!ramps || c == m_clips.end()) return say(shownText("Time Remapping works on clips of a file or a sequence, not run backwards"));
+                    speed::Ramp r = rampOf(*c);
+                    if (r.add(local) < 0) (void)r.add(cDur / 2);
+                    if (setRamp(clip, r)) edited();
+                });
                 text("Speed", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
                 text(v, {valueX, y + 5, 120, 14}, 12, C::accent);
-                hit({valueX - 4, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this](const Mouse&) { if (enabled("Speed/Duration…")) command("Speed/Duration…"); };
+                hit({valueX - 4, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this, clip, on, local, cDur, now](const Mouse&) {
+                    if (!on) {
+                        if (enabled("Speed/Duration…")) command("Speed/Duration…");
+                        return;
+                    }
+                    char s[24];
+                    std::snprintf(s, sizeof s, "%.10g", std::round(now * 10000) / 100);
+                    askText("Speed", s, [this, clip, t = std::clamp(local, 0.0, cDur)](const std::string& said) {
+                        const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+                        const double to = std::atof(said.c_str()) / 100;
+                        if (c == m_clips.end() || to < speed::Ramp::kLeast || to > speed::Ramp::kMost) return;
+                        speed::Ramp r = rampOf(*c);
+                        r.setSpeed(r.partAt(t), to);
+                        if (setRamp(clip, r)) edited();
+                    });
+                };
                 m_c->fillRect({split, y, 1, 24}, T(kLine));
             }
             y += 24;
+            if (ramps) {
+                constexpr float kGraph = 84;
+                if (timed && seen(kGraph)) paintSpeedGraph({right.x, y, right.w, kGraph}, clip, xOf);
+                if (seen(kGraph)) m_c->fillRect({split, y, 1, kGraph}, T(kLine));
+                y += timed ? kGraph : 0;
+            }
         }
         int place = -1;
         for (const auto& fx : ci.at("effects").asArray()) {
             const qd_id fid = std::strtoull(fx.at("id").asString().c_str(), nullptr, 10);
             ++place;
+            if (fx.at("type").asString() == "fx.opacity.mask") continue;  // its masks stand under Opacity
             if (!header("fx" + fx.at("id").asString(), fx.at("name").asString(),
                         {[this, fid] { editEffect(fid, "reset", 0); }, fid, fx.at("enabled").asBool(true), false, place}))
                 continue;
@@ -597,6 +694,7 @@ void Editor::paintEffectControls(const Rect& b) {
                 const Json* second = nullptr;  // the other half of a place: "Center X" and "Center Y" are one row
                 char way = 'b';                // of a row without a setting: h a title, n a sentence, b the board's own row
             };
+            maskRows(&fx, fid);
             std::vector<RowRef> rows;
             {
                 const Json& params = fx.at("params");
@@ -634,7 +732,21 @@ void Editor::paintEffectControls(const Rect& b) {
                 rows[i].label = name.substr(0, name.size() - 2);
                 rows.erase(rows.begin() + std::ptrdiff_t(i) + 1);
             }
+            if (fx.at("type").asString() == "fx.distort.warp_stabilizer") {  // looked at first: how the camera shook
+                if (seen(34)) {
+                    const auto params = fx.at("params").asArray();
+                    const auto done = std::ranges::find_if(params, [](const Json& p) { return p.at("key").asString() == "analysis" && !p.at("value").asString().empty(); }) != params.end();
+                    const bool busy = m_rendering && m_stabilizing == fid;
+                    dialogButton("ec:analyze", {b.x + 40, y + 5, 84, 24}, "Analyze", false, busy ? std::function<void()>() : [this, clip, fid] { analyzeShake(clip, fid); });
+                    dialogButton("ec:analyze:cancel", {b.x + 130, y + 5, 84, 24}, "Cancel", false, busy ? std::function<void()>([this] { cancelWork(); }) : nullptr);
+                    if (busy) text(std::to_string(int(std::lround(m_renderProgress * 100))) + " %", {valueX, y + 10, S::fit(split - 14 - valueX), 14}, 12, C::textMuted);
+                    else if (!done) text("Not analyzed yet", {valueX, y + 10, S::fit(split - 14 - valueX), 14}, 12, C::textMuted);
+                    m_c->fillRect({split, y, 1, 34}, T(kLine));
+                }
+                y += 34;
+            }
             for (const auto& rowRef : rows) {
+                if (rowRef.param && (rowRef.param->at("key").asString() == "analysis" || rowRef.param->at("key").asString() == "looks" || rowRef.param->at("key").asString() == "kerning")) continue;  // not for reading
                 if (!rowRef.param && rowRef.way != 'b') {
                     if (seen(24)) {
                         const bool title = rowRef.way == 'h';
@@ -734,11 +846,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     r.draw = [this, options, id, chosen = int(now[0]), put, key, when](const Rect& at) {
                         int value = chosen;
                         const Rect field{at.x, at.y + 1, std::min(190.f, at.w), 22};
-                        m_c->fillRoundRect(field, 3, T(C::field));
-                        m_c->strokeRoundRect(field, 3, 1, T(hot("ec:val:" + id) ? C::pillRing : C::fieldRing));
-                        text(value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string(), {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
-                        icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
-                        hit(field, "ec:val:" + id, Cursor::Hand).down = [this, options, field, value, put, key, when](const Mouse&) {
+                        picker("ec:val:" + id, field, value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string()).down = [this, options, field, value, put, key, when](const Mouse&) {
                             std::vector<MenuItem> items;
                             for (std::size_t i = 0; i < options.size(); ++i) {
                                 MenuItem it;
@@ -773,7 +881,7 @@ void Editor::paintEffectControls(const Rect& b) {
                         const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(now[i], 0.0, 1.0) * 255)); };
                         const Rect swatch{at.x, at.y + 4, 36, 16};
                         m_c->fillRoundRect(swatch, 3, rgb(part(0) << 16 | part(1) << 8 | part(2)));
-                        m_c->strokeRoundRect(swatch, 3, 1, T(hot("ec:val:" + id) ? C::text : C::pillRing));
+                        m_c->strokeRoundRect(swatch, 3, 1, T(lit("ec:val:" + id, C::text, C::pillRing)));
                         auto& sh = hit(swatch, "ec:val:" + id, Cursor::Hand);
                         sh.tip = "Set color";
                         sh.down = [this, now, paint](const Mouse&) { pickFrom({now[0], now[1], now[2]}, paint); };
@@ -920,7 +1028,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     for (std::size_t i = 0; i < used; ++i) {
                         const float cx = px(points[i].in), cy = py(points[i].out);
                         const std::string hid = "ec:curve:" + fxId + ":" + std::to_string(i + 1), n = "p" + std::to_string(i + 1);
-                        m_c->fillRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, T(hot(hid) ? C::accent : C::knobFill));
+                        m_c->fillRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, T(lit(hid, C::accent, C::knobFill)));
                         m_c->strokeRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 1.5f, T(C::text));
                         // A point stays between its neighbours, so what is held is always the same point of the curve.
                         const double left = i ? points[i - 1].in : -100.0, rightmost = i + 1 < used ? points[i + 1].in : 0.0;
@@ -960,7 +1068,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     for (std::size_t i = 0; i < cuts.size(); ++i) {
                         const float x = px(edge[i + 1]);
                         const std::string hid = "ec:cut:" + fxId + cuts[i];
-                        m_c->fillRect({x - 1, in.y, 2, in.h}, T(hot(hid) ? C::accent : C::text));
+                        m_c->fillRect({x - 1, in.y, 2, in.h}, T(lit(hid, C::accent, C::text)));
                         auto& ch = hit({x - 6, in.y, 12, in.h}, hid, Cursor::SizeWE);
                         ch.tip = audiofx::shown(edge[i + 1], hz);
                         ch.down = [this, in, hz, key = std::string(cuts[i]), lo = edge[i], hi = edge[i + 2], send, refreshClip](const Mouse&) {
@@ -985,7 +1093,7 @@ void Editor::paintEffectControls(const Rect& b) {
                         m_c->fillRoundRect({x - 1, ft, 2, fh}, 1, T(C::sliderTrack));
                         m_c->fillRect({x - 1, std::min(ky, ft + fh / 2), 2, std::fabs(ky - ft - fh / 2)}, T(C::accent));
                         m_c->fillRoundRect({x - 6, ky - 6, 12, 12}, 6, T(C::knobFill));
-                        m_c->strokeRoundRect({x - 6, ky - 6, 12, 12}, 6, 2, T(hot(hid) ? C::accent : C::text));
+                        m_c->strokeRoundRect({x - 6, ky - 6, 12, 12}, 6, 2, T(lit(hid, C::accent, C::text)));
                         char gain[16];
                         std::snprintf(gain, sizeof gain, "%.1f", std::fabs(band.value) < 0.05 ? 0.0 : band.value);
                         text(gain, {x - each / 2, g.y + 5, each, 11}, 9, C::accent, 400, 1, true);
@@ -1095,6 +1203,12 @@ void Editor::paintEffectControls(const Rect& b) {
     }
     m_c->popClip();
     clipHits(firstRow, {b.x, top, b.w, foot - top});
+    if (m_keyFrame) {
+        const Rect& f = *m_keyFrame;
+        const Color c = T(C::accent);
+        m_c->fillRect(f, Color{(c.rgba & 0xFFFFFF00u) | 0x26u});
+        m_c->strokeRoundRect(f, 0, 1, c);
+    }
     // The playhead through the right column.
     if (local >= 0 && local <= cDur && inView(xOf(local))) {
         const float px = m_c->onPixel(xOf(local));
@@ -1138,7 +1252,7 @@ void Editor::paintEffectControls(const Rect& b) {
         const Rect way{tx0, foot + 10, std::max(20.f, ex + 14 - tx0), 6};
         const float a = way.x + float(m_effectSpan[0]) * way.w, z = way.x + float(m_effectSpan[1]) * way.w;
         m_c->fillRoundRect(way, 3, T(C::field));
-        m_c->fillRoundRect({a, way.y, std::max(8.f, z - a), 6}, 3, T(hot("ec:span") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({a, way.y, std::max(8.f, z - a), 6}, 3, T(lit("ec:span", C::textMuted, C::controlRaised)));
         const auto pull = [&](const char* id, const Rect& r, int part, Cursor cursor) {  // 0: all of it, 1: its start, 2: its end
             hit(r, id, cursor).down = [this, part, w = way.w, cursor](const Mouse& m) {
                 startDrag([this, part, w, x0 = m.x, was = m_effectSpan](const Mouse& mm) {
@@ -1218,6 +1332,34 @@ void Editor::paintEffectPoints() {
     m_c->popClip();
 }
 
+void Editor::analyzeShake(qd_id clip, qd_id fx) {
+    if (m_rendering || m_exporting || !m_project) return;
+    m_stabilizing = fx;
+    bool closer = false;
+    const Json info = clipJson(clip);
+    if (info.isObject() && info.at("effects").isArray())
+        for (const Json& e : info.at("effects").asArray())
+            if (std::strtoull(e.at("id").asString().c_str(), nullptr, 10) == fx)
+                for (const Json& p : e.at("params").asArray())
+                    if (p.at("key").asString() == "detailed_analysis") closer = p.at("value").asNumber(0) > 0.5;
+    const auto found = std::make_shared<std::string>();
+    runWork("Warp Stabilizer", info.isObject() ? info.at("name").asString() : "", [this, p = m_project, seq = m_seq, clip, closer, found](const std::function<void(double)>& tell) {
+        struct Told { Editor* ed; const std::function<void(double)>* tell; } told{this, &tell};
+        const auto pass = [](double v, void* user) {
+            const auto* t = static_cast<const Told*>(user);
+            (*t->tell)(v);
+            return t->ed->m_workCancel ? 0 : 1;
+        };
+        *found = qd_stabilize_analyze(p, seq, clip, closer ? 1 : 0, pass, &told);
+        return found->empty() ? std::string(qd_last_error()) : std::string();
+    }, [this, clip, fx, found](const std::string& why) {
+        m_stabilizing = 0;
+        if (!why.empty()) return (void)m_host.ask("Warp Stabilizer", why, 1);
+        qd_effect_set_string(m_project, m_seq, clip, fx, "analysis", found->c_str());
+        edited();
+    });
+}
+
 void Editor::editEffect(qd_id fx, const char* what, int value) {
     if (!m_project || !m_effectClip) return;
     if (qd_clip_effect_edit(m_project, m_seq, m_effectClip, fx, what, value) != 1) {
@@ -1248,9 +1390,9 @@ bool Editor::removeChosenEffect() {
     return false;
 }
 
-// Right-click on a keyframe (board Keyframes): its interpolation, clear, copy, paste at the playhead.
-void Editor::keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y) {
-    auto item = [](const char* label, const std::string& cmd, bool checked, bool enabled = true) {
+// Right-click on a keyframe (board Keyframes): what is chosen gets the way it goes on to the next, is taken away or copied.
+void Editor::keyframeMenu(const KeyAt& at, double clipStart, int kind, float x, float y) {
+    const auto item = [](const char* label, const std::string& cmd, bool checked, bool enabled = true) {
         MenuItem it;
         it.label = label;
         it.command = cmd;
@@ -1260,65 +1402,34 @@ void Editor::keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double 
     };
     MenuItem sep;
     sep.separator = true;
-    // Auto and Continuous Bezier move the curve's handles on their own; the engine's keyframes have one ease curve,
-    // so these two wait for handles in the engine.
-    std::vector<MenuItem> kinds = {item("Linear", "kind:0", kind == 0), item("Bezier", "kind:1", kind == 1),
-                                   item("Auto Bezier", "", false, false), item("Continuous Bezier", "", false, false),
-                                   item("Hold", "kind:4", kind == 4), item("Ease In", "kind:5", kind == 5), item("Ease Out", "kind:6", kind == 6)};
-    std::vector<MenuItem> items = kinds;
-    items.push_back(sep);
-    MenuItem temporal;
-    temporal.label = "Temporal Interpolation";
-    temporal.submenu = true;
-    temporal.items = kinds;
-    items.push_back(temporal);
-    items.push_back(item("Spatial Interpolation", "", false, false));
-    items.push_back(sep);
-    items.push_back(item("Clear", "clear", false));
-    items.push_back(item("Copy", "copy", false));
-    items.push_back(item("Paste", "paste", false, m_kfCopy.valid && m_kfCopy.prop == prop && m_kfCopy.effect == fx));
+    const std::vector<MenuItem> kinds = {item("Linear", "kind:0", kind == 0), item("Bezier", "kind:1", kind == 1), item("Auto Bezier", "kind:2", false),
+                                         item("Hold", "kind:4", kind == 4), item("Ease In", "kind:5", kind == 5), item("Ease Out", "kind:6", kind == 6)};
+    std::vector<MenuItem> items{item("Cut", "cut", false), item("Copy", "copy", false), item("Paste", "paste", false, !m_keyCopies.empty()), item("Clear", "clear", false), sep,
+                                item("Select All", "all", false), sep};
+    const Json curve = Json::parse(qd_clip_curve_json(m_project, m_seq, at.clip, at.effect, at.prop.c_str())).value();
+    if (curve.isArray() && curve.size() > 0 && curve.asArray()[0].at("values").size() == 2 && at.prop != "scale") {  // a place: how it goes in time, and through the picture
+        bool bent = false;
+        for (const Json& k : curve.asArray())
+            if (std::fabs(k.at("time").asNumber() - at.time) < 1e-4) bent = k.contains("pathIn");
+        MenuItem time = item("Temporal Interpolation", "", false), space = item("Spatial Interpolation", "", false);
+        time.submenu = space.submenu = true;
+        time.items = kinds;
+        space.items = {item("Linear", "way:0", !bent), item("Bezier", "way:1", false), item("Auto Bezier", "way:2", false), item("Continuous Bezier", "way:3", bent)};
+        items.push_back(std::move(time)), items.push_back(std::move(space));
+    } else items.insert(items.end(), kinds.begin(), kinds.end());
     const std::string c = menu(items, x, y);
-    if (c.rfind("kind:", 0) == 0) {
-        if (qd_keyframe_set_kind(m_project, m_seq, clip, fx, prop.c_str(), k, std::stoi(c.substr(5))) == 1) edited();
-    } else if (c == "clear") {
-        if (qd_keyframe_remove(m_project, m_seq, clip, fx, prop.c_str(), k) == 1) edited();
-    } else if (c == "copy") {
-        // the value at the keyframe, read from the engine
-        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                              std::to_string(clip) + "\",\"time\":" + std::to_string(clipStart + k) + "}}";
-        auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
-        if (!r) return;
-        const Json& ci = r.value().at("result");
-        m_kfCopy = {};
-        m_kfCopy.effect = fx;
-        m_kfCopy.prop = prop;
-        m_kfCopy.kind = kind;
-        if (fx == 0) {
-            const Json& v = prop == "volume" ? ci.at("volumeDb") : ci.at("motion").at(prop);
-            if (v.isArray()) for (const auto& e : v.asArray()) m_kfCopy.values.push_back(e.asNumber());
-            else m_kfCopy.values.push_back(v.asNumber());
-        } else {
-            for (const auto& e : ci.at("effects").asArray())
-                if (e.at("id").isString() ? std::strtoull(e.at("id").asString().c_str(), nullptr, 10) == fx : qd_id(e.at("id").asNumber()) == fx)
-                    for (const auto& pj : e.at("params").asArray())
-                        if (pj.at("key").asString() == prop) {
-                            if (pj.at("value").isArray()) for (const auto& e2 : pj.at("value").asArray()) m_kfCopy.values.push_back(e2.asNumber());
-                            else if (pj.at("value").isNumber()) m_kfCopy.values.push_back(pj.at("value").asNumber());
-                        }
-        }
-        m_kfCopy.valid = !m_kfCopy.values.empty();
-    } else if (c == "paste" && m_kfCopy.valid) {
-        const double local = m_position - clipStart;
-        int ok = 0;
-        if (fx == 0 && prop == "volume") ok = qd_clip_set_volume(m_project, m_seq, clip, m_kfCopy.values[0], local);
-        else if (fx == 0)
-            ok = qd_clip_set_motion(m_project, m_seq, clip, prop.c_str(), m_kfCopy.values[0], m_kfCopy.values.size() > 1 ? m_kfCopy.values[1] : 0, local, 0);
-        else ok = qd_effect_set(m_project, m_seq, clip, fx, prop.c_str(), m_kfCopy.values.data(), int(m_kfCopy.values.size()), local);
-        if (ok == 1) {
-            (void)qd_keyframe_set_kind(m_project, m_seq, clip, fx, prop.c_str(), local, m_kfCopy.kind);
-            edited();
-        }
-    }
+    if (c == "copy") return copyKeys();
+    if (c == "all") return chooseAllKeys();
+    if (c.empty()) return;
+    const Step one(*this);
+    if (c.starts_with("way:")) setWayKind(std::stoi(c.substr(4))), edited();
+    else if (c.starts_with("kind:")) {
+        bool any = false;
+        for (const KeyAt& k : m_chosenKeys) any |= qd_keyframe_set_kind(m_project, m_seq, k.clip, k.effect, k.prop.c_str(), k.time, std::stoi(c.substr(5))) == 1;
+        if (any) edited();
+    } else if (c == "clear") (void)deleteKeyframe();
+    else if (c == "cut") copyKeys(), (void)deleteKeyframe();
+    else if (c == "paste") pasteKeys(at.clip, m_position - clipStart);
     reloadClip();
 }
 

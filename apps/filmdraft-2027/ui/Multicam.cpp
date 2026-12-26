@@ -10,19 +10,14 @@
 #include <vector>
 
 #include "Editor.h"
+#include "TimeCode.h"
 #include "Style.h"
 
 namespace fd {
 using namespace draftui;
 
 namespace {
-std::string tcOf(double seconds, double fps) {
-    const int f = std::max(1, int(std::lround(fps)));
-    const long long fr = std::llround(std::max(0.0, seconds) * fps);
-    char s[64];
-    std::snprintf(s, sizeof s, "%02lld:%02lld:%02lld:%02lld", fr / (3600LL * f), fr / (60LL * f) % 60, fr / f % 60, fr % f);
-    return s;
-}
+std::string tcOf(double seconds, double fps) { return timeCode(seconds, fps); }
 }  // namespace
 
 std::vector<std::size_t> Editor::cameraAngles() const {
@@ -105,7 +100,6 @@ void Editor::paintMulticam(const Rect& b) {
         h.down = [this, i](const Mouse& m) { switchCamera(i, m.mods & ModCtrl); };
         h.tip = "Camera " + std::to_string(i + 1);
         h.tipKeys = std::to_string(i + 1);
-        h.tipBody = shownText("Ctrl cuts here; while playing with the record button on, every press is a cut");
     }
     if (n == 0)
         text("Stack the camera angles on video tracks V1, V2, … to switch between them here",
@@ -118,14 +112,8 @@ void Editor::paintMulticam(const Rect& b) {
     const Rect pr{prog.x, prog.y, pw, ph};
     m_c->fillRect(pr, T(C::black));
     if (m_pb) {
-        int w = 0, h = 0;
-        if (qd_playback_frame(m_pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
-            if (w != m_frameW || h != m_frameH || m_frame.empty()) m_frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            m_frameW = w;
-            m_frameH = h;
-            m_frameIndex = qd_playback_frame(m_pb, m_frame.data(), w * 4, &w, &h);
-        }
-        if (!m_frame.empty() && m_frameIndex >= 0) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, pr);
+        takePicture(true);
+        drawPicture(true, pr);
     }
     auto& h = hit(pr, "mc:program");
     h.dbl = [this](const Mouse&) { togglePlay(); };

@@ -210,9 +210,8 @@ void Editor::paintSignIn(float w, float h) {
     auto field = [&](const std::string& id, float fy, std::string& value, bool secret) {
         const Rect r{x + 90, fy, 274, 24};
         const bool editing = m_editId == id;
-        m_c->fillRoundRect(r, 4, T(C::field));
-        m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : C::fieldRing));
-        fieldLine(id, value, {r.x + 8, r.y + 5, r.w - 16, 14}, r, 12, C::text, secret);
+        fieldBox(id, r, editing);
+        fieldLine(id, value, {r.x + kSmall.edge, r.y + 4, r.w - 2 * kSmall.edge, kSmall.line}, r, kSmall.font, ControlInk::ink, secret);
     };
     if (m_gate == 3) {
         text("FilmDraft Pro can't open on this computer", {x + 22, y + 60, 340, 22}, 18, C::textStrong, 700);

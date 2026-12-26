@@ -21,7 +21,7 @@ qd_id idOf(const Json& j) { return j.asU64(0); }
 
 enum Kind { None = -1, Dialogue, Music, Effects, Ambience };
 constexpr const char* kKinds[] = {"Dialogue", "Music", "SFX", "Ambience"};
-constexpr const char* kIcons[] = {"mic", "wave-audio", "fx", "review"};
+constexpr const char* kIcons[] = {"mic", "music", "bell", "waves"};
 // What each kind is brought to: speech over everything, the rest under it.
 constexpr double kLoudness[] = {-23, -25, -21, -30};
 
@@ -79,25 +79,33 @@ const std::vector<Whole>& wholes(int kind) {
 }  // namespace
 
 void Editor::paintEssentialSound(const Rect& all) {
-    if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
-        text("Select an audio clip", {all.x, all.y + 80, all.w, 16}, 12, C::textOff, 400, 1);
-        return;
-    }
-    const qd_id clip = idOf(m_clipInfo.at("id"));
-    std::size_t at = m_tracks.size();
+    // The sound clips among what is chosen, the picture a clip is linked to left out. The panel shows the first of them, and
+    // what is set is set for all.
+    std::vector<std::pair<qd_id, qd_id>> heard;  // clip, track
     bool enabled = true;
-    for (const ClipView& c : m_clips)
-        if (c.id == clip) at = c.track, enabled = c.enabled;
-    if (at >= m_tracks.size()) return;
-    if (m_tracks[at].video) {
+    double earliest = 1e300;
+    for (const ClipView& c : m_clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].video) continue;
+        heard.emplace_back(c.id, m_tracks[c.track].id);
+        if (c.start < earliest) earliest = c.start, enabled = c.enabled, std::swap(heard.front(), heard.back());
+    }
+    if (!heard.empty()) m_soundInfo = m_clipInfo.isObject() && idOf(m_clipInfo.at("id")) == heard.front().first ? m_clipInfo : clipJson(heard.front().first);
+    if (heard.empty() || !m_soundInfo.isObject()) {
         text("Select an audio clip", {all.x, all.y + 80, all.w, 16}, 12, C::textOff, 400, 1);
         return;
     }
-    const qd_id track = m_tracks[at].id;
-    const int kind = std::clamp(int(m_clipInfo.at("soundKind").asNumber(None)), int(None), int(Ambience));
-    const auto say = [this, clip](int what) {
-        return [this, clip, what](const Mouse&) {
-            qd_clip_set_sound_kind(m_project, m_seq, clip, what);
+    const qd_id clip = heard.front().first;
+    const auto again = [this, clip] {
+        reloadClip();
+        m_soundInfo = clipJson(clip);
+    };
+    const int kind = std::clamp(int(m_soundInfo.at("soundKind").asNumber(None)), int(None), int(Ambience));
+    const auto say = [this, heard](int what) {
+        return [this, heard, what](const Mouse&) {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) qd_clip_set_sound_kind(m_project, m_seq, id, what);
+            }
             edited();
         };
     };
@@ -108,7 +116,7 @@ void Editor::paintEssentialSound(const Rect& all) {
     m_c->pushClip(all);
     const Rect b{all.x, all.y - m_soundPanelScroll, all.w - 8, all.h};
     float y = b.y + 8;
-    ownText(m_clipInfo.at("name").asString(), {b.x + 10, y, b.w - 20, 14}, 12, C::textStrong, 600);
+    ownText(heard.size() > 1 ? std::to_string(heard.size()) + " " + shownText("clips") : m_soundInfo.at("name").asString(), {b.x + 10, y, b.w - 20, 14}, 12, C::textStrong, 600);
     y += 24;
 
     if (kind == None) {  // it is not said what it is yet: that comes first
@@ -117,7 +125,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         for (int i = 0; i < 4; ++i) {
             const Rect r{b.x + 10, y, b.w - 20, 34};
             const std::string id = std::string("es:kind:") + kKinds[i];
-            m_c->fillRoundRect(r, 5, T(hot(id) ? C::controlRaised : C::control));
+            m_c->fillRoundRect(r, 5, T(lit(id, C::controlRaised, C::control)));
             icon(kIcons[i], {r.x + 12, r.y + 10, 14, 14}, C::accent);
             text(kKinds[i], {r.x + 36, r.y + 10, r.w - 40, 14}, 12.5f, C::text);
             hit(r, id, Cursor::Hand).down = say(i);
@@ -134,7 +142,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         icon(kIcons[kind], {r.x + 10, r.y + 7, 14, 14}, C::accent);
         text(kKinds[kind], {r.x + 32, r.y + 7, 160, 14}, 12.5f, C::textStrong, 600);
         const Rect clear{r.right() - 78, r.y + 4, 72, 20};
-        text("Clear", {clear.x, clear.y + 3, clear.w - 6, 14}, 11.5f, hot("es:clear") ? C::text : C::textMuted, 400, 2);
+        text("Clear", {clear.x, clear.y + 3, clear.w - 6, 14}, 11.5f, lit("es:clear", C::text, C::textMuted), 400, 2);
         hit(clear, "es:clear", Cursor::Hand).down = say(None);
         y += 38;
     }
@@ -145,9 +153,10 @@ void Editor::paintEssentialSound(const Rect& all) {
         bool on = false;
         std::map<std::string, double> set;
     };
-    const auto look = [this](const std::string& type) {
+    const auto lookIn = [](const Json& info, const std::string& type) {
         Now n;
-        for (const Json& e : m_clipInfo.at("audioEffects").asArray())
+        if (!info.isObject()) return n;
+        for (const Json& e : info.at("audioEffects").asArray())
             if (e.at("type").asString() == type) {
                 n.id = idOf(e.at("id"));
                 n.on = e.at("enabled").asBool();
@@ -156,19 +165,24 @@ void Editor::paintEssentialSound(const Rect& all) {
             }
         return n;
     };
+    const auto look = [this, lookIn](const std::string& type) { return lookIn(m_soundInfo, type); };
     // Turns an effect on - put on the clip when it is not there - and gives it these settings.
-    const auto give = [this, clip, track, look](const std::string& type, const Values& set) {
-        Now n = look(type);
-        if (!n.id) n.id = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str());
-        else if (!n.on) qd_clip_effect_edit(m_project, m_seq, clip, n.id, "enable", 1);
-        for (const auto& [key, v] : set)
-            if (n.id && (!n.set.count(key) || std::fabs(n.set[key] - v) > 1e-6)) qd_audio_effect_set(m_project, m_seq, track, clip, n.id, key, v, -1);
-        reloadClip();
+    const auto give = [this, heard, lookIn, again](const std::string& type, const Values& set) {
+        for (const auto& [id, track] : heard) {
+            Now n = lookIn(heard.size() == 1 ? m_soundInfo : clipJson(id), type);
+            if (!n.id) n.id = qd_audio_effect_add(m_project, m_seq, track, id, type.c_str());
+            else if (!n.on) qd_clip_effect_edit(m_project, m_seq, id, n.id, "enable", 1);
+            for (const auto& [key, v] : set)
+                if (n.id && (!n.set.count(key) || std::fabs(n.set[key] - v) > 1e-6)) qd_audio_effect_set(m_project, m_seq, track, id, n.id, key, v, -1);
+        }
+        again();
     };
-    const auto off = [this, clip, look](const std::string& type) {
-        if (const Now n = look(type); n.id && n.on) qd_clip_effect_edit(m_project, m_seq, clip, n.id, "enable", 0);
-        reloadClip();
+    const auto turn = [this, heard, lookIn, again](const std::string& type, bool on) {  // one that is there, off or on
+        for (const auto& [id, track] : heard)
+            if (const Now n = lookIn(heard.size() == 1 ? m_soundInfo : clipJson(id), type); n.id && n.on != on) qd_clip_effect_edit(m_project, m_seq, id, n.id, "enable", on);
+        again();
     };
+    const auto off = [turn](const std::string& type) { turn(type, false); };
     const auto step = [this](std::function<void()> act) {
         return [this, act = std::move(act)] {
             {
@@ -179,17 +193,19 @@ void Editor::paintEssentialSound(const Rect& all) {
         };
     };
     const auto toggle = [&](const std::string& id, float x, float cy, bool on, std::function<void()> act) {  // a switch, its knob to the right when on
-        const Rect r{x, cy - 7, 26, 14};
-        m_c->fillRoundRect(r, 7, T(on ? C::accent : C::controlRaised));
-        m_c->fillRoundRect({on ? r.right() - 12 : r.x + 2, r.y + 2, 10, 10}, 5, T(on ? C::onAccent : C::textMuted));
-        hit({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, id, Cursor::Hand).down = [act = std::move(act)](const Mouse&) { act(); };
+        const Rect r{x + 26 - kSmall.switchWidth, cy - kSmall.switchHeight / 2, kSmall.switchWidth, kSmall.switchHeight};
+        switchMark(id, r, on, true);
+        auto& h = hit({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, id, Cursor::Hand);
+        h.gives = true;
+        h.down = [act = std::move(act)](const Mouse&) { act(); };
     };
     // A part of the panel: opened by its triangle, and its switch turns all of its effects off and on together.
     const auto part = [&](const char* name, const std::vector<const char*>& types) {
         const std::string id = std::string("es:part:") + name;
         const bool open = !m_soundFolded.count(name);
+        if (m_soundSeek == name) m_soundSeek.clear(), m_soundPanelScroll = y - b.y, m_host.invalidate();
         m_c->fillRect({b.x, y, b.w, 1}, T(C::barBorder));
-        icon(open ? "chevron-down" : "chevron-right", {b.x + 9, y + 12, 10, 10}, C::textMuted);
+        chevron(id, open, {b.x + 9, y + 12, 10, 10}, C::textMuted);
         text(name, {b.x + 26, y + 10, b.w - 80, 14}, 12, C::textStrong, 600);
         hit({b.x, y + 2, b.w - 46, 28}, id, Cursor::Hand).down = [this, name = std::string(name)](const Mouse&) {
             if (!m_soundFolded.erase(name)) m_soundFolded.insert(name);
@@ -201,10 +217,8 @@ void Editor::paintEssentialSound(const Rect& all) {
                 any = any || n.on;
                 there = there || n.id;
             }
-            toggle(id + ":on", b.right() - 38, y + 17, any, there ? step([this, clip, types, look, any] {
-                for (const char* t : types)
-                    if (const Now n = look(t); n.id && n.on == any) qd_clip_effect_edit(m_project, m_seq, clip, n.id, "enable", any ? 0 : 1);
-                reloadClip();
+            toggle(id + ":on", b.right() - 38, y + 17, any, there ? step([types, turn, any] {
+                for (const char* t : types) turn(t, !any);
             }) : std::function<void()>([this, name = std::string(name)] { m_soundFolded.erase(name); }));
         }
         y += 34;
@@ -231,9 +245,7 @@ void Editor::paintEssentialSound(const Rect& all) {
             })();
         });
         const float t = float(std::clamp((v - lo) / (hi - lo), 0.0, 1.0)), cy = y + 8;
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        if (on) m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(on ? hot(id) ? C::textStrong : C::text : C::textOff));
+        sliderMark(id, sliderX, sliderX + sliderW, cy, t, on);
         text(shownOf(v), {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, on ? C::accent : C::textOff, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, id, Cursor::Hand);
         h.down = [this, give, type, key, lo, hi, x = sliderX, w = sliderW, with, fresh = !n.id](const Mouse& m) {
@@ -299,9 +311,7 @@ void Editor::paintEssentialSound(const Rect& all) {
         const float t = float(std::clamp(much, 0.0, 1.0)), cy = y + 8;
         const bool live = on && which >= 0;
         text("Amount", {b.x + 36, y + 1, 90, 14}, 12, live ? C::textMuted : C::textOff);
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        if (live) m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(live ? C::text : C::textOff));
+        sliderMark("es:" + type + ":much", sliderX, sliderX + sliderW, cy, t, live);
         char s[16];
         std::snprintf(s, sizeof s, "%.1f", much * 10);
         text(s, {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, live ? C::accent : C::textOff, 400, 2, true);
@@ -357,17 +367,23 @@ void Editor::paintEssentialSound(const Rect& all) {
     if (part("Loudness", {})) {
         char s[64];
         std::snprintf(s, sizeof s, "%.0f LUFS", kLoudness[kind]);
-        dialogButton("es:match", {b.x + 26, y, 96, 24}, "Auto-Match", true, [this, clip, kind] {
-            const double start = m_clipInfo.at("start").asNumber(), dur = m_clipInfo.at("duration").asNumber();
-            qd_loudness l{};
-            if (qd_sequence_measure_loudness(m_project, m_seq, start, start + dur, &l) != 1 || l.integrated < -70) {
-                m_host.ask("Loudness", "The clip's loudness could not be measured.", 1);
-                return;
+        dialogButton("es:match", {b.x + 26, y, 96, 24}, "Auto-Match", true, [this, heard, kind, again] {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) {
+                    const auto c = std::ranges::find(m_clips, id, &ClipView::id);
+                    if (c == m_clips.end()) continue;
+                    qd_loudness l{};
+                    if (qd_sequence_measure_loudness(m_project, m_seq, c->start, c->start + c->duration, &l) != 1 || l.integrated < -70) {
+                        m_host.ask("Loudness", "The clip's loudness could not be measured.", 1);
+                        break;
+                    }
+                    const double was = c->volumeDb, gain = std::clamp(was + (kLoudness[kind] - l.integrated), -40.0, 15.0);
+                    addVolume(id, gain - was);
+                    m_matched[id] = kLoudness[kind];
+                }
             }
-            const double was = m_clipInfo.at("volumeDb").asNumber(), gain = std::clamp(was + (kLoudness[kind] - l.integrated), -40.0, 15.0);
-            addVolume(clip, gain - was);
-            m_matched[clip] = kLoudness[kind];
-            reloadClip();
+            again();
             edited();
         });
         text(m_matched.count(clip) ? shownText("Matched to") + " " + s : shownText("Target") + " " + s, {b.x + 132, y + 5, b.w - 140, 14}, 11.5f, C::textMuted);
@@ -413,18 +429,16 @@ void Editor::paintEssentialSound(const Rect& all) {
         y += 4;
     }
     if (kind == Effects && part("Pan", {})) {
-        const double pan = m_clipInfo.at("pan").asNumber();
+        const double pan = m_soundInfo.at("pan").asNumber();
         text("Position", {b.x + 26, y + 1, 90, 14}, 12, C::textMuted);
-        const float t = float(std::clamp((pan + 1) / 2, 0.0, 1.0)), cy = y + 8, mid = sliderX + sliderW / 2;
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        m_c->fillRect({std::min(mid, sliderX + sliderW * t), cy - 1, std::fabs(sliderX + sliderW * t - mid), 2}, T(C::accent));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(C::text));
+        const float t = float(std::clamp((pan + 1) / 2, 0.0, 1.0)), cy = y + 8;
+        sliderMark("es:pan", sliderX, sliderX + sliderW, cy, t);
         const int v = int(std::lround(pan * 100));
         text(v == 0 ? std::string("0") : (v < 0 ? "L " : "R ") + std::to_string(std::abs(v)), {sliderX + sliderW + 8, y + 1, 58, 14}, 11.5f, C::accent, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, "es:pan", Cursor::Hand);
-        const auto put = [this, clip](double p) {
-            qd_clip_set_pan(m_project, m_seq, clip, std::fabs(p) < 0.03 ? 0 : p);
-            reloadClip();
+        const auto put = [this, heard, again](double p) {
+            for (const auto& [id, track] : heard) qd_clip_set_pan(m_project, m_seq, id, std::fabs(p) < 0.03 ? 0 : p);
+            again();
         };
         h.down = [this, put, x = sliderX, w = sliderW](const Mouse& m) {
             const auto set = [put, x, w](const Mouse& mm) { put(std::clamp((mm.x - x) / w, 0.f, 1.f) * 2 - 1); };
@@ -437,41 +451,46 @@ void Editor::paintEssentialSound(const Rect& all) {
         };
         y += 30;
     }
+    if ((kind == Music || kind == Ambience) && part("Duration", {})) y = remixRows(b, y, sliderX, sliderW);
     if ((kind == Music || kind == Ambience) && part("Ducking", {})) {
         note("Goes down while the other audio tracks are heard.");
         dialogButton("es:duck", {b.x + 26, y, 150, 24}, "Generate Keyframes…", true, [this] { openClipDialog("auto-duck"); });
         y += 38;
     }
     if (part("Clip Volume", {})) {
-        const double db = m_clipInfo.at("volumeDb").asNumber();
+        const double db = m_soundInfo.at("volumeDb").asNumber();
         text("Level", {b.x + 26, y + 1, 90, 14}, 12, C::textMuted);
         const auto along = [](double v) { return std::clamp((v + 40) / 55, 0.0, 1.0); };
         const float t = float(along(db)), cy = y + 8;
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW, 2}, 1, T(C::sliderTrack));
-        m_c->fillRoundRect({sliderX, cy - 1, sliderW * t, 2}, 1, T(C::accent));
-        m_c->fillRect({sliderX + sliderW * float(along(0)), cy - 5, 1, 10}, T(C::textFaint));
-        m_c->fillRoundRect({sliderX + sliderW * t - 5.5f, cy - 5.5f, 11, 11}, 5.5f, T(C::text));
+        sliderMark("es:level", sliderX, sliderX + sliderW, cy, t);
+        if (std::fabs(along(0) - t) * sliderW > 9) m_c->fillRect({sliderX + sliderW * float(along(0)), cy - 5, 1, 10}, T(C::textFaint));
         char s[24];
         std::snprintf(s, sizeof s, "%.1f dB", std::fabs(db) < 0.05 ? 0.0 : db);
         text(s, {sliderX + sliderW + 4, y + 1, 62, 14}, 11.5f, C::accent, 400, 2, true);
         auto& h = hit({sliderX - 7, cy - 9, sliderW + 14, 18}, "es:level", Cursor::Hand);
-        h.down = [this, clip, x = sliderX, w = sliderW](const Mouse& m) {
-            const auto set = [this, clip, x, w](const Mouse& mm) {
+        h.down = [this, heard, again, x = sliderX, w = sliderW](const Mouse& m) {
+            const auto set = [this, heard, again, x, w](const Mouse& mm) {
                 const double v = -40 + std::clamp((mm.x - x) / w, 0.f, 1.f) * 55;
-                setVolumeHere(clip, std::fabs(v) < 0.6 ? 0 : v);
-                reloadClip();
+                for (const auto& [id, track] : heard) setVolumeHere(id, std::fabs(v) < 0.6 ? 0 : v);
+                again();
             };
             startDrag(set, [this](const Mouse&) { edited(); }, Cursor::Hand);
             set(m);
         };
-        h.dbl = [this, clip](const Mouse&) {
-            setVolumeHere(clip, 0);
+        h.dbl = [this, heard](const Mouse&) {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) setVolumeHere(id, 0);
+            }
             edited();
         };
         y += 26;
         bool muted = !enabled;
-        checkBox("es:mute", b.x + 26, y, muted, "Mute", true, [this, clip](bool now) {
-            qd_clip_set_enabled(m_project, m_seq, clip, now ? 0 : 1);
+        checkBox("es:mute", b.x + 26, y, muted, "Mute", true, [this, heard](bool now) {
+            {
+                const Step one(*this);
+                for (const auto& [id, track] : heard) qd_clip_set_enabled(m_project, m_seq, id, now ? 0 : 1);
+            }
             edited();
         });
         y += 30;
@@ -481,7 +500,7 @@ void Editor::paintEssentialSound(const Rect& all) {
     m_soundPanelLength = y - b.y + 8;
     if (m_soundPanelLength > all.h) {
         const float room = all.h - 8, h = std::max(24.f, room * all.h / m_soundPanelLength), top = all.y + 4 + (room - h) * m_soundPanelScroll / (m_soundPanelLength - all.h);
-        m_c->fillRoundRect({all.right() - 7, top, 4, h}, 2, T(hot("es:scroll") ? C::textMuted : C::controlRaised));
+        m_c->fillRoundRect({all.right() - 7, top, 4, h}, 2, T(lit("es:scroll", C::textMuted, C::controlRaised)));
         hit({all.right() - 9, all.y, 9, all.h}, "es:scroll", Cursor::Hand).down = [this, perPx = (m_soundPanelLength - all.h) / std::max(1.f, room - h)](const Mouse& m) {
             startDrag([this, perPx, last = m.y](const Mouse& mm) mutable {
                 m_soundPanelScroll += (mm.y - last) * perPx;

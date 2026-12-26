@@ -1,6 +1,7 @@
 #pragma once
 // Draft Core engine (EffectDraft Suite) - media I/O interfaces. Backends: FFmpeg (default). Other backends
 // (e.g. platform hardware decoders, RAW camera SDKs) implement the same interfaces.
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -171,6 +172,8 @@ struct EncodeSettings {
     int64_t audioBitrate = 192'000;
     int audioSampleRate = 0;  // the file's own rate and channels; 0 = the sound as it comes (audioFormat)
     int audioChannels = 0;
+    std::map<std::string, std::string> metadata;  // written into the file: title, artist, copyright, comment ...
+    int level = 0;  // H.264 and HEVC, times ten (41 = 4.1); 0 = as the size and the rate need
     int gop = 0;  // keyframe interval in frames; 0 = 2 seconds. Proxies use short GOPs for fast seeking.
     // Codec profile. ProRes ("prores_ks"): proxy | lt | standard | hq (default) | 4444 | 4444xq.
     // DNxHR ("dnxhd"): dnxhr_lb | dnxhr_sq | dnxhr_hq (default) | dnxhr_hqx | dnxhr_444.
@@ -185,6 +188,12 @@ struct EncodeSettings {
     // encoder has a pixel format of that depth (ProRes and DNxHR always run at 10 or 12), and refused when it has
     // none, rather than handing it 8-bit data under a 10-bit name.
     int bitDepth = 8;
+    // What nothing covers stays see-through in the file, where the coding can hold that (GIF, animated PNG, ProRes 4444,
+    // CineForm, VP9); another coding gets the background as before. MediaWriter::keepsAlpha says which it was.
+    bool alpha = false;
+    bool ditherAlpha = false;  // a GIF, which has no half-clear pixels, shows them as a pattern
+    // Audio only: every channel in a file of its own beside the name asked for (name_L, name_R).
+    bool separateChannels = false;
 
     // Audio-only export: the file holds a sound stream and no picture at all (an MP3, WAV, M4A, FLAC, Opus or
     // AIFF). `audioCodec` is the FFmpeg encoder; `withAudio` is ignored (there is nothing else to write).
@@ -218,6 +227,7 @@ public:
     // Smart rendering: what the video stream is coded as, and writing a compressed frame (from a source of a
     // matching format) in place of an encoded one.
     virtual CompressedFormat videoFormat() const { return {}; }
+    virtual bool keepsAlpha() const { return false; }  // EncodeSettings::alpha was asked for and this coding holds it
     virtual Result<void> writeVideoPacket(const CompressedFrame&) { return makeError("not supported"); }
     virtual bool encoderIsHardware() const { return false; } // true when it encodes on the GPU
 };

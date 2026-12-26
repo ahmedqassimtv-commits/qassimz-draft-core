@@ -159,6 +159,18 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     for (size_t i = 0; ref && i < got.size(); ++i) maxDiff = std::max(maxDiff, double(std::abs(got[i] - ref.value().samples()[i])));
     PCHECK(maxDiff < 1e-5);
     PCHECK(ref.ok() && ref.value().peak() > 0.3f);
+    // One channel is heard alone, or nothing: the clock and the meters go on.
+    const auto side = [&](PlaybackEngine::Heard what, int channel) {
+        pe.setHeard(what);
+        pe.pullAudio(buf, 480);
+        float most = 0;
+        for (int i = 0; i < 480; ++i) most = std::max(most, std::abs(buf[2 * i + channel]));
+        return most;
+    };
+    PCHECK(side(PlaybackEngine::Heard::Left, 1) == 0 && side(PlaybackEngine::Heard::Left, 0) > 0);
+    PCHECK(side(PlaybackEngine::Heard::Nothing, 0) == 0 && side(PlaybackEngine::Heard::Nothing, 1) == 0);
+    PCHECK(pe.loudness().seconds > 0);
+    pe.setHeard(PlaybackEngine::Heard::All);
     // Fast-forward: audio is muted (like an NLE at 2x without scrubbing audio), clock runs at 2x.
     pe.play(2.0);
     pe.pullAudio(buf, 480);

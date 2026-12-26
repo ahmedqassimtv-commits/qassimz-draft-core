@@ -326,6 +326,14 @@ void PlaybackEngine::setTransparencyGrid(bool on) {
     m_wakeVideo.notify_all();
 }
 
+void PlaybackEngine::setAlphaKept(bool on) {
+    std::lock_guard lk(m_mutex);
+    if (on == m_keepAlpha) return;
+    m_keepAlpha = on;
+    m_frames.clear();
+    m_wakeVideo.notify_all();
+}
+
 void PlaybackEngine::setOutputLatency(double s) {
     std::lock_guard lk(m_mutex);
     m_latency = std::max(0.0, s);
@@ -427,6 +435,12 @@ size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
         std::memcpy(b.data(), out, heard * size_t(ch) * sizeof(float));
         std::lock_guard ml(m_meterMutex);
         m_meter.add(b);
+    }
+    if (const Heard what = m_ears.load(std::memory_order_relaxed); what != Heard::All) {
+        const std::size_t ch = std::size_t(m_opt.audio.channels), kept = what == Heard::Left ? 0 : what == Heard::Right ? 1 : ch;
+        for (std::size_t i = 0; i < frames; ++i)
+            for (std::size_t c = 0; c < ch; ++c)
+                if (c != kept) out[i * ch + c] = 0;
     }
     return frames;
 }
@@ -549,7 +563,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         int64_t target = -1;
         float quality;
-        bool muted = false, grid = false;
+        bool muted = false, grid = false, keepAlpha = false;
         Rational frameFps;
         {
             std::unique_lock lk(m_mutex);
@@ -632,6 +646,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             quality = qualityLocked();
             muted = m_muteEffects;
             grid = m_grid;
+            keepAlpha = m_keepAlpha;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
             m_rendering.insert(target);
         }
@@ -645,8 +660,10 @@ void PlaybackEngine::videoLoop(size_t worker) {
             rs.quality = quality;
             rs.backend = m_opt.backend;
             rs.forDisplay = true;
+            rs.onCard = m_onCard.load(std::memory_order_relaxed);
             rs.muteEffects = muted;
-            rs.transparencyGrid = grid;
+            rs.transparencyGrid = grid && !keepAlpha;
+            rs.keepAlpha = keepAlpha;
             if (const auto pictures = picturesAt(at); pictures->seq) {
                 renderedRev = pictures->revision;
                 r = renderer.renderFrame(*pictures->seq, at, rs);
@@ -667,8 +684,8 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (r.value() && muted == m_muteEffects && grid == m_grid) showWhatIsMadeLocked(target, r.value(), renderedRev);
-        if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        if (r.value() && muted == m_muteEffects && grid == m_grid && keepAlpha == m_keepAlpha) showWhatIsMadeLocked(target, r.value(), renderedRev);
+        if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid || keepAlpha != m_keepAlpha) continue;  // stale by now
         m_framesQuality = std::min(m_framesQuality, quality);  // the least there is: more wanted, and all are made again
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;

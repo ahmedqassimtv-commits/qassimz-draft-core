@@ -12,7 +12,7 @@ namespace qd::memory {
 
 namespace {
 constexpr uint64_t MiB = uint64_t(1) << 20, GiB = uint64_t(1) << 30;
-std::atomic<uint64_t> g_set{0};
+std::atomic<uint64_t> g_set{0}, g_share{0};
 
 uint64_t installed() {
     static const uint64_t bytes = [] {
@@ -48,14 +48,21 @@ uint64_t pictureLimitFor(uint64_t installedBytes, uint64_t availableBytes, uint6
 
 uint64_t recycledLimitFor(uint64_t installedBytes) { return std::clamp<uint64_t>(installedBytes / 32, 64 * MiB, 512 * MiB); }
 
+void setShare(uint64_t bytes) { g_share.store(bytes, std::memory_order_relaxed); }
+
+uint64_t machineBytes() {
+    const uint64_t share = g_share.load(std::memory_order_relaxed);
+    return share ? std::min(share, installed()) / 11 * 16 : installed();
+}
+
 uint64_t pictureBudget() {
     const uint64_t set = g_set.load(std::memory_order_relaxed);
-    return set ? set : pictureBudgetFor(installed());
+    return set ? set : pictureBudgetFor(machineBytes());
 }
 
 uint64_t pictureLimit(uint64_t keptBytes) {
     if (const uint64_t set = g_set.load(std::memory_order_relaxed)) return set;
-    return pictureLimitFor(installed(), available(), keptBytes);
+    return pictureLimitFor(machineBytes(), available(), keptBytes);
 }
 
 void setPictureBudget(uint64_t bytes) { g_set.store(bytes, std::memory_order_relaxed); }

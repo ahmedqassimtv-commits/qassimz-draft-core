@@ -624,7 +624,7 @@ FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
     FCHECK(!ed.eventTitles().empty() && ed.eventTitles().front() == "Media not imported");
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(QD_UI_PICTURES)  // wherever a Canvas can be read back
 #include "draftui/Canvas.h"
 
 FTEST(filmdraft2027_the_press_look_belongs_to_the_control_under_the_pointer) {
@@ -761,15 +761,17 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     paintAll();
     const auto moved = at("project"), prog2 = at("program");
     FCHECK(moved.y == prog2.y && moved.right() <= prog2.x);  // now beside Program, on its left
-    // The Audio workspace (board Audio): the Audio Track Mixer's strips (#222222, 102 px wide) and the Mix strip.
+    // The Audio workspace (board Audio): the Audio Track Mixer's strips on the panel's own ground, each with its controls,
+    // and the Mix strip.
     ed.command("workspace:Audio");
     FCHECK(paintAll());
     const auto mixer = at("audio_mixer"), sound = at("essential_sound");
     FCHECK(mixer.w > 300 && sound.w > 200);
     // The first strip stands after the column with the arrow that opens the effects and sends.
     FCHECK(px(int(mixer.x + 8), int(mixer.y + 60)) == draftui::rgb(0x1E1E1E));
-    FCHECK(px(int(mixer.x + 24), int(mixer.y + 60)) == draftui::rgb(0x222222));
-    FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
+    FCHECK(px(int(mixer.x + 24), int(mixer.y + 60)) == draftui::rgb(0x1E1E1E));
+    const auto strips = std::count_if(ed.hitsForTests().begin(), ed.hitsForTests().end(), [&](const auto& h) { return h.id.rfind("mix:name:", 0) == 0; });
+    FCHECK(strips >= 3);
     // Color with Timeline (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
     ed.command("workspace:Color with Timeline");
     FCHECK(paintAll());
@@ -1256,8 +1258,8 @@ FTEST(filmdraft2027_home_has_no_menu_bar) {
 FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     // The user found the whole Text section of Preferences > Graphics inert: five controls that stored a value nothing
     // read. This is the rule that keeps it from coming back, applied to the page he found: every control there is
-    // either read by the program or drawn disabled with the reason, and no control is both. The other pages are
-    // listed by the same test so the ones still undecided are named rather than assumed.
+    // either read by the program or drawn disabled with the reason, and no control is both. The other pages have
+    // kept it since the owner found Brightness doing nothing as well.
     FakeHost host(freshDir("fd2027_prefs_wired"));
     fd::Editor ed(host, paths());
     std::string err;
@@ -1279,8 +1281,11 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
             const std::string key = std::string(page) + "/" + label;
             const std::string why = fd::prefWhyNot(key);
             FCHECK(why.empty() || !fd::prefReadByCode(key));  // never both: a wired control has no excuse
-            if (std::string(page) != "Graphics") continue;
-            ++graphics;
+            if (std::getenv("QD_DUMP_PREFS") && why.empty() && !fd::prefReadByCode(key)) std::printf("undecided %s | %s\n", page, row.c_str());
+            // Capture and Collaboration are greyed as a whole (prefPageWhy), and Labels is drawn by its own code.
+            const std::string on = page;
+            if (kind == "swatch" || on == "Capture" || on == "Collaboration" || on == "Labels") continue;
+            graphics += on == "Graphics";
             FCHECK(!why.empty() || fd::prefReadByCode(key));
         }
     }
@@ -1291,7 +1296,7 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     FCHECK(fd::prefReadByCode("Graphics/Default size"));
     FCHECK(fd::prefReadByCode("Graphics/Paragraph direction"));
     FCHECK(std::string(fd::prefWhyNot("Graphics/Text engine")).size() > 0);
-    FCHECK(std::string(fd::prefWhyNot("Graphics/Show safe margins when a text layer is selected")).size() > 0);
+    FCHECK(fd::prefReadByCode("Graphics/Show safe margins when a text layer is selected"));  // they are drawn now
 }
 
 FTEST(filmdraft2027_theme_changes_the_colours) {
@@ -1419,7 +1424,7 @@ FTEST(filmdraft2027_motion_settles_instead_of_jumping) {
     // The interface had no motion at all: every change happened in one step, and the window only repainted when a
     // message arrived. One set of values, one ease, and a progress that really passes through the middle - so a change
     // is drawn as intermediate frames rather than as a jump.
-    FCHECK(fd::motion::pressMs == 0.0f);                      // a press is the finger, not a transition
+    FCHECK(fd::motion::pressedScale(24, 24) < fd::motion::pressedScale(200, 24));  // a small control gives more than a wide one
     FCHECK(fd::motion::hoverMs > 0.0f && fd::motion::openMs > fd::motion::hoverMs);
     FCHECK(fd::easeOut(0.0f) == 0.0f && fd::easeOut(1.0f) == 1.0f);
     const float quarter = fd::easeOut(0.25f), mid = fd::easeOut(0.5f), three = fd::easeOut(0.75f);
@@ -1811,6 +1816,24 @@ FTEST(filmdraft2027_paste_attributes_carries_the_copied_clip_attributes) {
     FCHECK(std::fabs(afterTo.at("start").asNumber() - 4.0) < 1e-6);
     FCHECK(std::fabs(afterTo.at("duration").asNumber() - 4.0) < 1e-6);
     FCHECK(afterTo.at("name").asString() == "Target");
+    // One effect without the other: told apart by its own box, pasted alone, and taken off alone.
+    FCHECK(qd_effect_add(p, seq, from, "filter.vignette") != 0);
+    ed.refreshForTests();
+    ed.selectForTests({from});
+    ed.command("Copy");
+    ed.selectForTests({to});
+    ed.command("Paste Attributes…");
+    const qd::Json two = clipGet(from).at("effects");
+    auto* flags = ed.dialogFlagsForTests();
+    for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) (*flags)[k] = false;
+    (*flags)["fx:" + two.asArray()[1].at("id").asString()] = true;
+    FCHECK(ed.acceptClipDialogForTests());
+    FCHECK(clipGet(to).at("effects").asArray().size() == 2 && clipGet(to).at("effects").asArray()[1].at("type").asString() == "filter.vignette");
+    ed.selectForTests({to});
+    ed.command("Remove Attributes…");
+    (*ed.dialogFlagsForTests())["rx:" + afterTo.at("effects").asArray()[0].at("type").asString()] = true;
+    FCHECK(ed.acceptClipDialogForTests());
+    FCHECK(clipGet(to).at("effects").asArray().size() == 1 && clipGet(to).at("effects").asArray()[0].at("type").asString() == "filter.vignette");
 }
 
 // First run (board FirstRun): its drawn Workspace step is shown once per computer, and Continue records the choice.
@@ -2283,7 +2306,7 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
     // it is one width on both boards, it carries no text, and a mirrored screen has to put it exactly as far from the
     // right edge as it sits from the left edge here.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(QD_UI_PICTURES)
     // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
     // one width on both boards, no text in it, and a mirrored screen has to put it exactly as far from the right edge
     // as it sits from the left edge here. The panels are laid out by a paint, so both screens

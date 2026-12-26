@@ -5,6 +5,8 @@
 // composition, and filters in the photo editor are all Nodes. Clip effect stacks are
 // simply chains of single-input nodes; compositions are full graphs (NodeGraph).
 #include <functional>
+#include <array>
+#include <optional>
 #include <map>
 #include <memory>
 #include <span>
@@ -44,6 +46,10 @@ struct RenderContext {
     std::string mediaFileName;
     Time sequenceTime;
     Time mediaTime;
+    // How far the four edges of a layer pinned to another one, or to the frame, have been carried along: left, top, right,
+    // bottom, in the pixels its settings are written in. NodeGraph::contextOf works it out.
+    std::array<float, 4> pinned{};
+    Time clipLength;                 // how long the clip it is drawn for lasts; 0 = not known
 };
 
 // A parameter: animatable float / vec2 / color, with UI metadata.
@@ -83,6 +89,14 @@ public:
 
     // Produce the output image. `inputs` has inputCount() entries (may be null if unconnected).
     virtual ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> inputs) = 0;
+
+    // Where in the frame what this node draws lies, as {left, top, right, bottom} in the authoring size's pixels; nothing
+    // when it fills the frame or does not know. It lets a title be aligned by its letters.
+    virtual std::optional<std::array<float, 4>> drawnBox(const RenderContext& /*ctx*/) { return std::nullopt; }
+
+    // Where the letters it writes stand in the frame: for each code point ('\n' counted, '\r' not) and for the end of the text,
+    // {the side reading comes to first: x, y of its top and of its bottom; the other side: the same}. Empty: it writes none.
+    virtual std::vector<std::array<float, 8>> letterSpots(const RenderContext& /*ctx*/) { return {}; }
 
     // Optional GPU implementation. Nodes without one run on the CPU and the renderer
     // moves the image between GPU and CPU automatically (results are identical).
@@ -165,5 +179,9 @@ private:
 
 // Helper: create a node and load params from JSON.
 NodePtr nodeFromJson(const Json& j);
+// The masks of a clip's opacity: inside them the picture stays, outside it is clear. It is the last of a clip's effects,
+// and does nothing while it has no mask that is on.
+inline constexpr const char* kOpacityMask = "fx.opacity.mask";
+bool plays(const Node& fx);  // switched on, and with something to do
 
 } // namespace qd
