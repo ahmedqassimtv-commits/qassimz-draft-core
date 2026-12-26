@@ -196,6 +196,9 @@ public:
     static constexpr const char* kFromStart = "At playback end, return to beginning when restarting playback";
     static constexpr const char* kTransmit = "Show the picture on other monitors";
     static constexpr const char* kPlayRendered = "Play after rendering previews";
+    static constexpr const char* kRippleShifts = "Shift clips that overlap the trim point during ripple trimming";
+    static constexpr const char* kRippleCuts = "Ripple trim adds edits to keep both sides of the trim in sync";
+    static constexpr const char* kLoopAtPlayhead = "Playhead position determines Trim Monitor loop playback";
     static constexpr const char* kFocusEdits = "Set focus on the Timeline when performing Insert or Overwrite edits";
     static constexpr const char* kRestoreTabs = "Restore open sequences when opening projects";
     void openAtStart();  // Preferences > General > Show: Home, or the project worked on last
@@ -472,6 +475,7 @@ public:
     bool openPanelById(const std::string& id);
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
     void trimForTests(int frames, int side) { trimBy(frames, side); }
+    std::pair<double, double> trimLoopForTests() const { return trimLoopRange(); }
     const auto& referenceForTests() const { return m_ref; }
     const auto& markersForTests() const { return m_markers; }
     bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
@@ -1587,6 +1591,7 @@ private:
         bool active = false, roll = false, loops = false;
         qd_id out = 0, in = 0;      // the outgoing and incoming clips
         double edit = 0;            // the edit's time
+        double loopAt = 0;          // where the playhead was when the loop began
         int shiftOut = 0, shiftIn = 0, side = 0, dragBase = 0;
         std::vector<std::uint8_t> outPx, inPx;
         int outW = 0, outH = 0, inW = 0, inH = 0;
@@ -1594,6 +1599,8 @@ private:
     };
     TrimState m_trim;
     void loopTrim(bool on);
+    std::pair<double, double> trimLoopRange() const;
+    int rippleClip(qd_id clip, int edge, double delta);
     bool findTrimEdit();
     void toggleTrimMode();
     void trimBy(int frames, int side);

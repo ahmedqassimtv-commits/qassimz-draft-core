@@ -516,7 +516,7 @@ bool Editor::runShortcut(const std::string& cmd) {
         const double at = m_position, start = v.front().start;
         const bool done = eachOnce(v, [&](const ClipView& c) {
             const double end = c.start + c.duration;
-            if (ripple) return qd_clip_ripple_trim(m_project, m_seq, c.id, previous ? 0 : 1, previous ? at - c.start : at - end) == 1;
+            if (ripple) return rippleClip(c.id, previous ? 0 : 1, previous ? at - c.start : at - end) == 1;
             return (previous ? qd_clip_trim(m_project, m_seq, c.id, at, end - at) : qd_clip_trim(m_project, m_seq, c.id, c.start, at - c.start)) == 1;
         });
         if (!done) refused(cmd.c_str());

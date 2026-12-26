@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <iterator>
 #include <numeric>
 #include <map>
 #include <optional>
@@ -126,6 +127,64 @@ Result<void> shiftAfter(const std::set<Track*>& tracks, Time point, Time delta, 
         for (const auto& c : t->clips)
             if (!skip.count(c.get()) && c->start >= point) c->start = c->start + delta;
         t->sortClips();
+    }
+    return {};
+}
+
+// Cut what lies across `point` on these tracks; the right halves of linked clips stay linked to each other.
+void cutAcross(const std::set<Track*>& tracks, Time point) {
+    std::map<ObjectId, ObjectId> newGroups;
+    for (Track* t : tracks) {
+        const auto across = std::ranges::find_if(t->clips, [&](const ClipPtr& c) { return c->start < point && c->end() > point; });
+        if (across == t->clips.end()) continue;  // clips of a track never overlap: one at most
+        const ClipPtr right = cutAt(*t, ClipPtr(*across), point);
+        if (right->linkGroup) {
+            auto [it, fresh] = newGroups.emplace(right->linkGroup, 0);
+            if (fresh) it->second = generateId();
+            right->linkGroup = it->second;
+        }
+        t->sortClips();
+    }
+}
+
+// A ripple trim at `point` on the tracks that only follow it: what comes after moves by `delta`, and a clip that lies
+// across the trim moves whole (Shift) or is cut and trimmed on the same side by as much (Cut).
+Result<void> followTrim(const std::set<Track*>& tracks, Time point, Editor::Edge edge, Time delta, Editor::RippleOverlap how) {
+    if (delta == Time{}) return {};
+    if (how == Editor::RippleOverlap::Shift) {
+        const Time from = std::min(point, point + delta);
+        for (Track* t : tracks)
+            for (const auto& c : t->clips)
+                if (c->start >= point || c->end() > from) c->start = c->start + delta;
+        return {};
+    }
+    if (delta < Time{}) {  // the same stretch that left the trimmed clip leaves these too
+        const Time a = edge == Editor::Edge::Out ? point + delta : point, b = a - delta;
+        cutAcross(tracks, a);
+        cutAcross(tracks, b);
+        for (Track* t : tracks) {
+            std::erase_if(t->clips, [&](const ClipPtr& c) { return c->start >= a && c->end() <= b; });
+            for (const auto& c : t->clips)
+                if (c->start >= b) c->start = c->start + delta;
+        }
+        return {};
+    }
+    std::set<Track*> crossed;
+    for (Track* t : tracks)
+        if (std::ranges::any_of(t->clips, [&](const ClipPtr& c) { return c->start < point && c->end() > point; })) crossed.insert(t);
+    cutAcross(crossed, point);  // all at once, so a picture's half stays with its sound's
+    for (Track* t : tracks) {
+        const bool across = crossed.contains(t);
+        for (const auto& c : t->clips) {
+            if (across && edge == Editor::Edge::Out && c->end() == point) {
+                if (auto r = setOut(*c, point + delta); !r) return r;
+            } else if (c->start >= point) {
+                if (across && edge == Editor::Edge::In && c->start == point) {
+                    if (auto r = setIn(*c, point - delta); !r) return r;
+                }
+                c->start = c->start + delta;
+            }
+        }
     }
     return {};
 }
@@ -347,8 +406,15 @@ Result<void> Editor::rippleTrim(Sequence& seq, ObjectId clipId, Edge edge, Time 
                 l.clip->start = start;
             }
         }
-        if (auto r = shiftAfter(rippleTracks(seq, edited), point, edge == Edge::Out ? delta : Time{} - delta, skip, edited); !r)
-            return r;
+        const Time by = edge == Edge::Out ? delta : Time{} - delta;
+        auto moving = rippleTracks(seq, edited);
+        if (m_rippleOverlap != RippleOverlap::Keep) {
+            std::set<Track*> following;
+            std::ranges::set_difference(moving, edited, std::inserter(following, following.end()));
+            if (auto r = followTrim(following, point, edge, by, m_rippleOverlap); !r) return r;
+            moving = edited;
+        }
+        if (auto r = shiftAfter(moving, point, by, skip, edited); !r) return r;
         shiftMarkers(seq, m_rippleMarkers, point, edge == Edge::Out ? delta : Time{} - delta);
         return checkTimeline(seq, m_project->media);
     });

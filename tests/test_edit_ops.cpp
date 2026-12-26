@@ -184,6 +184,69 @@ ETEST(edit_ripple_trim_moves_later_clips_on_sync_locked_tracks) {
     ECHECK(tl.on(tl.v1, 1)->start == T(2) && tl.on(tl.v2, 0)->start == T(3) && tl.on(tl.v1, 0)->duration == T(2));  // undo rebuilds the clips
 }
 
+// A title and its sound lie across the cut that is trimmed, on tracks that only follow for sync.
+ETEST(edit_ripple_trim_moves_or_cuts_what_lies_across_it) {
+    if (media().empty()) return;
+    using Edge = Editor::Edge;
+    using How = Editor::RippleOverlap;
+    struct Piece {
+        Time start, in, length;
+        bool operator==(const Piece&) const = default;
+    };
+    struct Case {
+        How how;
+        Edge edge;
+        Time by;
+        std::vector<Piece> left;  // what is on V2 afterwards; nothing: the trim is refused
+    };
+    const Case cases[] = {
+        {How::Keep, Edge::Out, T(-1, 2), {}},
+        {How::Shift, Edge::Out, T(-1, 2), {{T(1, 2), T(0), T(3)}}},
+        {How::Shift, Edge::Out, T(1, 2), {{T(3, 2), T(0), T(3)}}},
+        {How::Shift, Edge::In, T(1, 2), {{T(1, 2), T(0), T(3)}}},
+        {How::Cut, Edge::Out, T(-1, 2), {{T(1), T(0), T(1, 2)}, {T(3, 2), T(1), T(2)}}},
+        {How::Cut, Edge::Out, T(1, 2), {{T(1), T(0), T(3, 2)}, {T(5, 2), T(1), T(2)}}},
+        {How::Cut, Edge::In, T(1, 2), {{T(1), T(0), T(1)}, {T(2), T(3, 2), T(3, 2)}}},
+        {How::Cut, Edge::In, T(-1, 2), {{T(1), T(0), T(1)}, {T(2), T(1, 2), T(5, 2)}}},
+    };
+    for (const Case& k : cases) {
+        TL tl;
+        auto a = tl.pair(T(0), T(0), T(2));
+        auto b = tl.pair(T(2), T(3), T(2));
+        ECHECK(tl.ed.addMediaClipLinked(*tl.seq, tl.v2->id, tl.a2->id, media(), T(1), T(0), T(3)).ok());
+        ECHECK(a.size() == 2 && b.size() == 2);
+        if (a.size() != 2 || b.size() != 2) return;
+        const std::string before = tl.dump();
+        tl.ed.setRippleOverlap(k.how);
+        const bool ok = tl.ed.rippleTrim(*tl.seq, k.edge == Edge::Out ? a[0]->id : b[0]->id, k.edge, k.by).ok();
+        ECHECK(ok == !k.left.empty());
+        if (!ok) {
+            ECHECK(tl.dump() == before);
+            continue;
+        }
+        for (const auto& track : {tl.v2, tl.a2}) {
+            std::vector<Piece> now;
+            for (const auto& c : track->clips) now.push_back({c->start, c->sourceIn, c->duration});
+            ECHECK(now == k.left);
+        }
+        if (tl.v2->clips.size() == 2 && tl.a2->clips.size() == 2) {  // each half stays with its own sound
+            ECHECK(tl.on(tl.v2, 0)->linkGroup == tl.on(tl.a2, 0)->linkGroup && tl.on(tl.v2, 1)->linkGroup == tl.on(tl.a2, 1)->linkGroup);
+            ECHECK(tl.on(tl.v2, 1)->linkGroup != 0 && tl.on(tl.v2, 0)->linkGroup != tl.on(tl.v2, 1)->linkGroup);
+        }
+        ECHECK(tl.ed.undo() && tl.v2->clips.size() == 1 && tl.on(tl.v2, 0)->start == T(1) && tl.on(tl.v2, 0)->duration == T(3));
+    }
+    // A whole move that would run into the clip before it is refused, and nothing is changed.
+    TL tl;
+    auto a = tl.pair(T(0), T(0), T(2));
+    tl.pair(T(2), T(3), T(2));
+    ECHECK(tl.ed.addMediaClip(*tl.seq, tl.v2->id, media(), T(0), T(0), T(1)).ok());
+    ECHECK(tl.ed.addMediaClip(*tl.seq, tl.v2->id, media(), T(1), T(0), T(3)).ok());
+    const std::string before = tl.dump();
+    tl.ed.setRippleOverlap(How::Shift);
+    ECHECK(a.size() == 2 && !tl.ed.rippleTrim(*tl.seq, a[0]->id, Edge::Out, T(-1, 2)).ok());
+    ECHECK(tl.dump() == before);
+}
+
 ETEST(edit_roll_slip_slide_keep_everything_else_in_place) {
     if (media().empty()) return;
     TL tl;
