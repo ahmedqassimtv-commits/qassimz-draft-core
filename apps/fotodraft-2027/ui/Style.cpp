@@ -195,8 +195,8 @@ void Editor::drawStyle() {
 
     if (m_style->chosen == "blending") {
         if (layer) drawBlending({r.x + side + pad, r.y + 55, r.w - side - 2 * pad, r.h - 110}, *layer);
-        button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 38, 84, 28}, [this] { closeStyle(true); }, true);
-        button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 38, 84, 28}, [this] { closeStyle(false); });
+        button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 40, 84, 30}, [this] { closeStyle(true); }, true);
+        button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 40, 84, 30}, [this] { closeStyle(false); });
         m_painter.place(1, 0);
         return;
     }
@@ -359,9 +359,9 @@ void Editor::drawStyle() {
         sx += sw;
     }
 
-    button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 37, 84, S::control}, [this] { closeStyle(true); }, true);
-    button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 37, 84, S::control}, [this] { closeStyle(false); });
-    button("style.reset", "Reset", {r.x + side + pad, r.bottom() - 37, 72, S::control}, [this, start = k->at("start")] {
+    button("style.ok", "OK", {r.right() - pad - 84, r.bottom() - 40, 84, 30}, [this] { closeStyle(true); }, true);
+    button("style.cancel", "Cancel", {r.right() - pad - 84 - 8 - 84, r.bottom() - 40, 84, 30}, [this] { closeStyle(false); });
+    button("style.reset", "Reset", {r.x + side + pad, r.bottom() - 40, 72, 30}, [this, start = k->at("start")] {
         for (const auto& [key, v] : start.asObject()) if (key != "effect" && key != "on") styleSet(key, v);
     });
     m_painter.place(1, 0);

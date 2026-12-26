@@ -628,6 +628,21 @@ void Editor::act(const std::string& ui, const Json& args) {
         else say("\"" + name + "\" comes with the program: only a workspace of your own can be deleted");
     } else if (is("workspace.lock")) set("workspace.lock", turnedOn("workspace.lock") ? "0" : "1");
     else if (is("help.about")) { m_about.emplace(openingLook(m_paths)); m_aboutBorn = m_clock; }
+    else if (is("color.fields")) set("color.fields", args.at("on").asBool() ? "1" : "0");
+    else if (ui.rfind("group.", 0) == 0) {
+        const std::string panel = arg("panel");
+        Group* g = groupOf(panel);
+        if (!g) return;
+        if (is("group.close")) g->open = false;
+        else if (is("group.fold")) { g->icons = !g->icons; g->share = 0; }
+        else if (is("group.closeTab") && g->tabs.size() > 1) {  // it comes back from the Window menu, on its own
+            std::erase(g->tabs, panel);
+            g->front = g->tabs.front();
+            m_groups.push_back(Group{{panel}, panel, false, 0, true});
+        }
+        if (m_flyout == panel) m_flyout.clear();
+        remind();
+    }
     else if (ui.rfind("panel.", 0) == 0) {
         show(ui.substr(6), true);
     }
@@ -956,18 +971,38 @@ void Editor::character(std::uint32_t c) {
 }
 
 void Editor::tick(double ms) {
-    ++m_ticks;
-    m_clock += std::clamp(ms, 0.0, 50.0);  // after a long frame motion goes on from where it was seen, it does not jump
+    ms = std::clamp(ms, 0.0, 50.0);  // after a long frame motion goes on from where it was seen, it does not jump
+    m_clock += ms;
     glide();
+    if (!m_drift.empty()) {
+        // Most of the way at once and the rest ever slower, by the time that passed: the same on every screen.
+        const float k = 1 - std::exp(-static_cast<float>(ms) / 42);
+        for (auto it = m_drift.begin(); it != m_drift.end();) {
+            *it->first += (it->second - *it->first) * k;
+            if (std::fabs(it->second - *it->first) < 0.4f) { *it->first = it->second; it = m_drift.erase(it); } else ++it;
+        }
+        redraw();
+    }
     if (!m_leaving.empty() && m_clock - m_menusLeft > motion::closeMs) { m_leaving.clear(); redraw(); }
     if (m_formLeaving && m_clock - m_formLeft > motion::closeMs) { m_formLeaving.reset(); redraw(); }
     if (!m_toastLeaving.empty() && m_clock - m_toastGone > motion::closeMs) { m_toastLeaving.clear(); redraw(); }
-    if (m_keepIn > 0 && --m_keepIn == 0) keep();
     if (m_sheetLeaving && m_clock - m_sheetLeft > motion::closeMs) { m_sheetLeaving.reset(); redraw(); }
     if (!m_jobs.empty()) { finishJobs(false); redraw(); }
-    if (const double every = settingNumber("file.recovery") * 60000; every > 0 && m_clock - m_safeAt > every && !m_drag.on && !m_box && !m_form && !m_style) { m_safeAt = m_clock; keepSafe(); }
-    if (m_about && m_motion && m_ticks % 2 == 0) redraw();
+    if (m_about && m_motion) redraw();
     if (std::exchange(m_again, false)) redraw();
+    for (m_beat += ms; m_beat >= 15; m_beat = std::max(0.0, m_beat - 16)) beat();  // the clock that calls when nothing moves is not exact
+    sendStyle();
+    if (m_formDirty && m_form && m_form->changed) {
+        m_formDirty = false;
+        m_form->changed(*m_form, "");
+        redraw();
+    }
+}
+
+void Editor::beat() {
+    ++m_ticks;
+    if (m_keepIn > 0 && --m_keepIn == 0) keep();
+    if (const double every = settingNumber("file.recovery") * 60000; every > 0 && m_clock - m_safeAt > every && !m_drag.on && !m_box && !m_form && !m_style) { m_safeAt = m_clock; keepSafe(); }
     if (m_toastLeft > 0 && --m_toastLeft == 0) {
         if (m_motion) { m_toastLeaving = std::move(m_toast); m_toastGone = m_clock; }
         m_toast.clear();
@@ -990,12 +1025,6 @@ void Editor::tick(double ms) {
     }
     if (m_ticks % 7 == 0 && m_extras && m_info.contains("selection") && m_info.at("selection").isArray()) { m_ants = (m_ants + 1) % 8; redraw(); }
     if (m_ticks % 32 == 0 && (m_field || m_typing)) redraw();  // the caret
-    sendStyle();
-    if (m_formDirty && m_form && m_form->changed) {
-        m_formDirty = false;
-        m_form->changed(*m_form, "");
-        redraw();
-    }
 }
 
 // ---------------------------------------------------------------- colours

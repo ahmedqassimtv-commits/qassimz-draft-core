@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -86,9 +87,11 @@ struct Paths {
 // control measures is in Component.h, how it moves in Motion.h. Here is only what no other program has.
 using C = draftui::BoardColors;
 struct S : draftui::Layout {
-    static constexpr float top = 40, options = 36, strip = 36, dock = 300, status = 26, ruler = 18;
-    static float tools() { return control + 2 * stripInset; }
+    static constexpr float top = 30, options = 40, strip = 36, dock = 320, status = 26, ruler = 18, head = 14, bars = 11;  // head: the arrows over the tools and the panels; bars: the picture's own scrollbars
+    static float tools(bool two = false) { return control * (two ? 2 : 1) + (two ? controlGap : 0) + 2 * stripInset; }
 };
+
+inline std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32); return s; }  // to look for words
 
 // The opening screen in FotoDraft's colour; About shows it too.
 opening::Look openingLook(const Paths& paths);
@@ -110,6 +113,7 @@ public:
     bool key(int vk, unsigned mods);  // true: used
     void keyUp(int vk);
     void character(std::uint32_t c);
+    void beat();  // sixty times a second, whatever the screen does: waits, the caret, the ants
     void tick(double ms = 16);  // about 60 times a second, with the time since the last
     void setTheme(const std::string& theme, const std::string& accent);  // "dark", "darkest", "light"; "blue", "amber"
     const std::string& theme() const { return m_theme; }
@@ -132,15 +136,17 @@ public:
     const qd::Json& info() const { return m_info; }
     std::string lastMessage() const { return m_toast; }
     bool offers(const std::string& id) const { return std::ranges::find(m_hits, id, &Hit::id) != m_hits.end(); }  // a control of this name is on the window
+    Rect where(const std::string& id) const { const auto it = std::ranges::find(m_hits, id, &Hit::id); return it == m_hits.end() ? Rect{} : it->r; }
+    float scrolled(const std::string& id) const { return id == "layers.scroll" ? m_layerScroll : id == "home:scroll" ? m_homeScroll : m_propScroll; }  // how far a list is scrolled
     const std::string& tool() const { return m_tool; }
     std::array<float, 2> onScreen(double x, double y) const { return toScreen(x, y); }  // a point of the picture, in the window
     double zoom() const { return m_docs.empty() ? 0 : m_docs[m_at].zoom; }
     std::array<double, 2> corner() const { return m_docs.empty() ? std::array<double, 2>{} : std::array<double, 2>{m_docs[m_at].x, m_docs[m_at].y}; }
     std::string arrangement() const;  // "color,swatches|properties*..." for tests: tabs, * the front one, () a closed group
-    bool moving() const { return m_glide.has_value() || !m_leaving.empty() || m_formLeaving.has_value() || m_again; }
+    bool moving() const { return m_glide.has_value() || !m_drift.empty() || !m_leaving.empty() || m_formLeaving.has_value() || (m_about && m_motion) || m_again; }  // another picture is wanted at the next refresh of the screen
 
 private:
-    struct Group { std::vector<std::string> tabs; std::string front; bool open = true; float share = 0; };  // share: 0 = as it comes
+    struct Group { std::vector<std::string> tabs; std::string front; bool open = true; float share = 0; bool icons = false; };  // share: 0 = as it comes; icons: stands beside the dock as its signs, and comes out over the picture
     struct Hit {
         Rect r;
         std::string id;
@@ -268,6 +274,7 @@ private:
     bool hot(const std::string& id) const { return m_hot == id; }
     void panel(const Rect& r);
     void iconButton(const std::string& id, std::string_view name, const Rect& r, const std::string& tip, std::function<void()> go, bool on = false, std::string_view off = {}, float size = 16);
+    static float capsuleFont(float height);
     void button(const std::string& id, std::string_view label, const Rect& r, std::function<void()> go, bool primary = false, std::string_view iconName = {}, std::string_view off = {});
     void checkbox(const std::string& id, std::string_view label, float x, float y, float h, bool on, std::function<void()> go);
     void number(const std::string& id, std::string_view label, const Rect& r, double value, double min, double max, double step, std::string_view unit, std::function<void(double, bool)> set, int digits = 0);
@@ -289,6 +296,7 @@ private:
         draftui::Canvas* c = nullptr;
     };
     void scrollbar(const std::string& id, const Rect& area, float content, float& at);
+    void scroll(float& at, float turns, float step);  // a wheel over a list: what `at` shows goes there, it does not jump
 
     // ---- the parts of the window
     void drawTop(const Rect& r);
@@ -351,7 +359,8 @@ private:
     void newSheet();
     void takePreset(const Preset& p);
     bool sheetKey(int vk, unsigned mods);
-    void nav(const std::string& id, std::string_view label, std::string_view iconName, const Rect& r, bool on, std::function<void()> go);
+    void nav(const std::string& id, std::string_view label, std::string_view iconName, const Rect& r, bool on, std::function<void()> go, std::string_view off = {});
+    void dashed(const Rect& r, Color c);  // a frame that something can be put in
     void sheetTitle(const Rect& r, const std::string& title);
     // ---- what the person set (Sheets.cpp)
     double settingNumber(const std::string& key) const;
@@ -365,6 +374,12 @@ private:
     void forgetSafe(std::uint64_t doc);
     void lookForLost();
     void drawStrip(const Rect& r);
+    void drawFlyout();
+    void drawPanel(const std::string& id, const Rect& r);
+    void columns(const Rect& r, bool wide, const std::string& id, const std::string& tip, std::function<void()> go);  // two small arrows: more or less
+    void drawSearch(const Rect& r);
+    std::function<void(const Mouse&)> searchIn(const Rect& b);  // what a press on the search does: the words are looked for, the menu under `b`
+    void drawBars(const Rect& all, const Rect& status);  // how far the picture goes past its window
     void drawDock(const Rect& r);
     Rect tabHeader(const Rect& r, std::size_t group);
     void drawTabDrag();
@@ -399,6 +414,8 @@ private:
 
     // ---- motion (Motion.cpp)
     float since(double born, float ms);  // 0..1, slowing down; asks for the next frame until it is there
+    // How far in what stands in a place is, since it is something else than before: 0 when it has just come.
+    float fresh(const std::string& place, const std::string& what, float ms = draftui::motion::hoverMs);
     float flow(const std::string& key, float target, float ms = draftui::motion::hoverMs) { return m_motion ? m_flow.to(key, target, ms) : target; }
     Rect flow(const std::string& key, const Rect& target) { return m_motion ? m_flow.to(key, target) : target; }  // from place to place
     float over(const std::string& id) { return flow(id + "/over", hot(id) ? 1.0f : 0.0f); }
@@ -502,6 +519,13 @@ private:
     bool m_motion = true, m_ghost = false;
     double m_clock = 0;  // milliseconds, moved on by tick()
     draftui::Flow m_flow;
+    std::unordered_map<std::string, std::pair<std::string, double>> m_shown;  // what stands in a place, and since when
+    std::string m_flyout;                       // the panel that came out of the strip of signs, "" for none
+    Rect m_flyRect{};
+    std::optional<std::array<float, 2>> m_barAt;  // where the task bar was put, from where it comes
+    float m_dockTall = 0, m_dockWide = 0;       // as they were drawn last: panels slide among themselves, not with the window
+    std::unordered_map<float*, float> m_drift;  // lists on their way to where the wheel sent them
+    double m_beat = 0;                          // towards the next sixtieth of a second
     std::optional<draftui::ThemeTokens> m_tokens;
     std::string m_theme = "dark", m_accent = "blue";  // the approved design: the tokens' dark theme and its own accent
     std::optional<Glide> m_glide;
@@ -529,7 +553,11 @@ private:
     std::vector<Lost> m_lost;
     std::map<std::string, bool> m_missing;  // recent files that are not there any more
     bool m_home = false, m_homeList = false, m_homeTips = true;  // over open documents; a list and not pictures; the row of sizes
-    std::string m_homeFind, m_homeSort = "last";
+    bool m_layerByName = false, m_docKeep = false;  // the layers are looked for by name; the canvas keeps its shape
+    std::string m_layerFind;
+    std::vector<std::string> m_folded;  // headings of Properties that are closed
+    std::string m_homeFind, m_homeSort = "last", m_homePage = "home";  // home, files
+    bool m_homeTurned = false;  // the last first
     float m_homeScroll = 0, m_homeEnd = 0;  // where its last row ended
     std::optional<Sheet> m_sheet, m_sheetLeaving;
     double m_sheetLeft = 0;
@@ -569,7 +597,7 @@ private:
     const qd_photo* m_drawnOf = nullptr;  // only compared; a new document never says it was drawn
     bool m_stale = true;
     int m_ants = 0, m_ticks = 0;
-    bool m_extras = true, m_rulers = true, m_panels = true, m_dockOn = true, m_optionsOn = true, m_toolsOn = true, m_barOn = true;
+    bool m_extras = true, m_rulers = false, m_panels = true, m_dockOn = true, m_optionsOn = true, m_toolsOn = true, m_barOn = true;
     bool m_edges = false, m_antsOn = true, m_grid = false, m_pixelGrid = true;
     int m_screen = 0;  // 0: a window, 1: the whole monitor, 2: the picture alone on it
     std::string m_workspace = "Essentials";

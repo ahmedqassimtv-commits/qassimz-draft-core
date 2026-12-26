@@ -66,6 +66,9 @@ void Editor::iconButton(const std::string& id, std::string_view name, const Rect
     h.down = [this, go = std::move(go), off = std::string(off), tip](const Mouse&) { if (off.empty()) { if (go) go(); } else say(tip + ": " + off); };
 }
 
+// The words of a capsule follow its height, as DraftUI's sizes do, and get smaller only where there is no room for them.
+float Editor::capsuleFont(float height) { return height >= 29 ? design::fontSize100 : height >= 25 ? 13.0f : design::fontSize75; }
+
 void Editor::button(const std::string& id, std::string_view label, const Rect& r, std::function<void()> go, bool primary, std::string_view iconName, std::string_view off) {
     const bool can = off.empty();
     primary = primary && can;
@@ -75,10 +78,12 @@ void Editor::button(const std::string& id, std::string_view label, const Rect& r
         const Color c = !can ? m_painter.tone(C::textOff) : primary ? m_painter.tone(C::onAccent) : ink(id, ControlInk::inkOver, ControlInk::ink);
         const Painter::Plain plain(m_painter);
         m_c->fillRoundRect(r, r.h / 2, ground);
-        const float w = measure(label, kSmall.font, 600), icons = iconName.empty() ? 0.0f : kSmall.icon + kSmall.gap;
+        const float mark = r.h >= 27 ? 16.0f : kSmall.icon, icons = iconName.empty() ? 0.0f : mark + kSmall.gap, room = r.w - icons - 22;
+        float size = capsuleFont(r.h), w = measure(label, size, 650);
+        while (w > room && size > 11) { size -= 0.5f; w = measure(label, size, 650); }
         float x = r.x + (r.w - w - icons) / 2;
-        if (icons > 0) { icon(iconName, {x, r.y + (r.h - kSmall.icon) / 2, kSmall.icon, kSmall.icon}, c); x += icons; }
-        text(label, {x, r.y, w + 2, r.h}, kSmall.font, c, 600);
+        if (icons > 0) { icon(iconName, {x, r.y + (r.h - mark) / 2, mark, mark}, c); x += icons; }
+        text(label, {x, r.y, w + 2, r.h}, size, c, 650);
     }
     Hit& k = hit(r, id);
     if (!can) k.tip = std::string(label) + ": " + std::string(off);
@@ -104,8 +109,8 @@ void Editor::checkbox(const std::string& id, std::string_view label, float x, fl
             c.popMoved();
         }
     }
-    const float w = measure(label, kSmall.font), to = kSmall.box + kSmall.boxGap;
-    text(label, {x + to, y, w + 2, h}, kSmall.font, line);
+    const float size = h > 30 ? 13.0f : kSmall.font, w = measure(label, size), to = kSmall.box + kSmall.boxGap;  // 13 in a bar
+    text(label, {x + to, y, w + 2, h}, size, line);
     hit({x - 3, y, w + to + 6, h}, id).down = [go = std::move(go)](const Mouse&) { go(); };
 }
 
@@ -228,13 +233,14 @@ void Editor::swatch(const Rect& r, const std::string& colour, float radius) {
 void Editor::scrollbar(const std::string& id, const Rect& area, float content, float& at) {
     const float most = std::max(0.0f, content - area.h);
     at = std::clamp(at, 0.0f, most);
+    if (const auto it = m_drift.find(&at); it != m_drift.end()) it->second = std::clamp(it->second, 0.0f, most);
     if (most <= 0) return;
     const float h = std::max(24.0f, area.h * area.h / content), y = area.y + (area.h - h) * at / most;
     m_c->fillRoundRect({area.right() - 7, y, 4, h}, 2, hot(id) || (m_held && m_held->id == id) ? C::textFaint : C::controlRaised);
     Hit& k = hit({area.right() - 10, area.y, 10, area.h}, id);
     float* where = &at;
     const float track = area.h - h;
-    k.down = [this, where](const Mouse& m) { m_drag.viewY = m.y; m_drag.viewX = *where; };
+    k.down = [this, where](const Mouse& m) { m_drift.erase(where); m_drag.viewY = m.y; m_drag.viewX = *where; };
     k.drag = [this, where, track, most](const Mouse& m) { *where = std::clamp(static_cast<float>(m_drag.viewX) + (m.y - static_cast<float>(m_drag.viewY)) / track * most, 0.0f, most); };
 }
 
@@ -255,30 +261,41 @@ void Editor::paint(Canvas& c, float w, float h) {
     if (!alone) {
         drawTop({g, g, w - 2 * g, S::top});
         y += S::top + g;
-        if (m_optionsOn && !home && !m_docs.empty()) { drawOptions({g, y, w - 2 * g, S::options}); y += S::options + g; }
+        // Under the menus: at home the program's sign and the search, at work what the tool can do.
+        if (home || m_docs.empty() || m_optionsOn || (m_field && m_field->id == "search")) { drawOptions({g, y, w - 2 * g, S::options}); y += S::options + g; }
     }
     const float bottom = h - g - y;
     if (m_panels && m_toolsOn && !alone && !home) {
-        drawTools({x, y, S::tools(), bottom});
-        x += S::tools() + g;
+        const float wide = flow("tools:wide", S::tools(turnedOn("tools.columns")), motion::slideMs);
+        drawTools({x, y, wide, bottom});
+        x += wide + g;
     }
     if (m_panels && m_dockOn && !alone && !home) {
-        if (std::ranges::any_of(m_groups, &Group::open)) {
+        if (std::ranges::any_of(m_groups, [](const Group& k) { return k.open && !k.icons; })) {
             // The picture keeps room to work in, however wide the dock was pulled in a larger window.
             const float dock = std::min(m_dockW, std::max(S::dock, right - x - S::strip - g - 420));
             drawDock({right - dock, y, dock, bottom});
             right -= dock + g;
         }
-        drawStrip({right - S::strip, y, S::strip, bottom});
-        right -= S::strip + g;
+        if (std::ranges::any_of(m_groups, [](const Group& k) { return k.open && k.icons; })) {
+            drawStrip({right - S::strip, y, S::strip, bottom});
+            right -= S::strip + g;
+            m_flyRect = {right - m_dockW, y, m_dockW, std::min(bottom, 420.0f)};
+        } else m_flyout.clear();
     }
     if (alone) {
         placeView({0, 0, w, h});
         drawView(m_view);
-    } else if (home) {
-        m_view = {};
-        drawHome({x, y, right - x, bottom});
-    } else drawDocument({x, y, right - x, bottom});
+    } else {
+        const float in = fresh("screen", home ? "home" : "work", motion::overlayMs);  // one screen comes in where the other was
+        m_painter.place(in, 0);
+        if (home) {
+            m_view = {};
+            drawHome({x, y, right - x, bottom});
+        } else drawDocument({x, y, right - x, bottom});
+        m_painter.place(1, 0);
+        if (m_panels && m_dockOn && !home) drawFlyout();
+    }
     drawTabDrag();
     drawStyle();
     drawForm();
@@ -292,19 +309,16 @@ void Editor::paint(Canvas& c, float w, float h) {
     m_painting = false;
 }
 
+// The menus, by themselves in the first row.
 void Editor::drawTop(const Rect& r) {
     m_c->fillRoundRect(r, S::panelRadius, C::bar);
-    m_c->drawImageFile(m_paths.logo, {r.x + 8, r.y + 8, 24, 24});
-    text("FotoDraft", {r.x + 40, r.y, 66, r.h}, 13, C::textStrong, 650);
-    const bool home = atHome();
-    float x = r.x + 114;
-    iconButton("home", "home", {x, r.y + 6, 28, 28}, "Home", [this] { act("app.home"); }, home);
-    x += 36;
+    m_c->drawImageFile(m_paths.logo, {r.x + 7, r.y + 6, 18, 18});
+    float x = r.x + 32;
     for (std::size_t i = 0; i < m_spec.menus.size(); ++i) {
         const float tw = measure(m_spec.menus[i].title, 13), bw = tw + 16;
         const std::string id = "bar:" + std::to_string(i);
         const bool open = !m_popups.empty() && m_popups.front().bar == static_cast<int>(i);
-        const Rect b{x, r.y + 7, bw, 26};
+        const Rect b{x, r.y + 3, bw, 24};
         if (open) m_c->fillRoundRect(b, MenuStyle::barPill / 2, MenuStyle::barOpen); else lit(b, MenuStyle::barPill / 2, id);
         text(m_spec.menus[i].title, b, 13, open || hot(id) ? C::textStrong : C::text, 400, 1);
         const auto show = [this, i, b] { openMenu(m_spec.menus[i].items, b.x, b.bottom() + 4, {}, static_cast<int>(i)); };
@@ -319,96 +333,125 @@ void Editor::drawTop(const Rect& r) {
         for (const Hit& h : m_nextHits)
             if (h.id == "bar:" + std::to_string(i)) { openMenu(m_spec.menus[static_cast<std::size_t>(i)].items, h.r.x, h.r.bottom() + 4, {}, i); break; }
     }
-    // From the right: share, the workspace, whether it is saved, search. Each only when it has room of its own.
-    float right = r.right() - 6;
-    const auto room = [&](float width) { return right - width >= x + 12; };
-    // Sharing, the arrangement of the panels and what is saved belong to a picture: the opening screen has none of them.
-    const bool working = !home && !m_docs.empty();
-    if (working && room(76)) {
-        button("share", "Share", {right - 76, r.y + 6, 76, 28}, {}, true, "import", "Sharing needs the EffectDraft account, which is not connected to this program yet");
-        right -= 76 + 12;
-    }
-    if (working && room(112)) {
-        const Rect b{right - 108, r.y + 6, 108, 28};
-        lit(b, kSmall.radius, "space");
-        icon("panel", {b.x + 6, b.y + 6, 16, 16}, C::text);
-        text(m_workspace, {b.x + 28, b.y, 62, b.h}, 12.5f, C::text);
-        icon("chevron-down", {b.right() - 16, b.y + 8, 12, 12}, C::textMuted);
-        hit(b, "space").down = [this, b](const Mouse&) {
+}
+
+std::function<void(const Mouse&)> Editor::searchIn(const Rect& b) {
+    return [this, b](const Mouse&) {
+        m_field = Field{"search", "", 0, false, false, 1, [this, b](const std::string& t, bool done) {
             std::vector<Row> rows;
-            for (const Menu& m : m_spec.menus)  // the same rows as Window > Workspace
-                for (const Row& k : m.items) if (k.label == "Workspace") rows = k.items;
-            openMenu(rows, b.x, b.bottom() + 4);
-        };
-        right -= 108 + 12;
+            const auto fold = [](std::string s) { for (char& ch : s) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + 32); return s; };
+            const std::string want = fold(t);
+            if (want.empty()) { m_popups.clear(); return; }
+            for (const auto& group : m_spec.tools)
+                for (const Tool& k : group)
+                    if (rows.size() < 14 && fold(k.label).find(want) != std::string::npos) { Row q; q.label = k.label + " tool"; q.key = k.key; q.ui = "tool:" + k.id; q.later = k.later; rows.push_back(q); }
+            const auto look = [&](const auto& self, const std::vector<Row>& in, const std::string& up) -> void {
+                for (const Row& k : in) {
+                    if (rows.size() < 14 && k.items.empty() && !k.separator && fold(k.label).find(want) != std::string::npos) { Row q = k; q.label = up.empty() ? k.label : up + " > " + k.label; rows.push_back(q); }
+                    self(self, k.items, k.label);
+                }
+            };
+            for (const Menu& m : m_spec.menus) look(look, m.items, "");
+            const auto go = [this](const Row& k) { m_field.reset(); if (k.ui.rfind("tool:", 0) == 0) setTool(k.ui.substr(5)); else choose(k); };
+            if (done) { m_popups.clear(); if (!rows.empty()) go(rows[0]); return; }
+            openMenu(std::move(rows), b.x, b.bottom() + 4, go);
+        }};
+    };
+}
+
+void Editor::drawSearch(const Rect& r) {
+    const bool typing = m_field && m_field->id == "search";
+    const Rect b = r;
+    fieldBox("search", b, typing);
+    icon("search", {b.x + 9, b.y + 7, 14, 14}, C::textMuted);
+    if (typing) editing({b.x + 30, b.y, b.w - 40, b.h}, 12, false, 0);
+    else {
+        text("Search tools and commands", {b.x + 30, b.y, b.w - 84, b.h}, 12, C::textFaint);
+        if (b.w > 220) text("Ctrl+F", {b.right() - 54, b.y, 46, b.h}, 11, C::textFaint, 400, 2, true);
     }
-    if (working && room(72)) {
-        const bool dirty = m_info.at("dirty").asBool();
-        const std::string s = dirty ? "Edited" : "Saved";
-        const float tw = measure(s, 12);
-        m_c->fillRoundRect({right - tw - 13, r.y + 17, 6, 6}, 3, dirty ? C::renderYellow : C::renderGreen);
-        text(s, {right - tw, r.y, tw + 1, r.h}, 12, C::textMuted);
-        right -= tw + 26;
-    }
-    const float sw = std::min(278.0f, right - x - 24);
-    if (sw >= 150) {
-        const Rect b{x + 12 + std::max(0.0f, (right - x - 24 - sw) / 2), r.y + 6, sw, 28};
-        const bool typing = m_field && m_field->id == "search";
-        fieldBox("search", b, typing);
-        icon("search", {b.x + 9, b.y + 7, 14, 14}, C::textMuted);
-        if (typing) editing({b.x + 30, b.y, b.w - 40, b.h}, 12, false, 0);
-        else {
-            text("Search tools and commands", {b.x + 30, b.y, b.w - 84, b.h}, 12, C::textFaint);
-            if (sw > 220) text("Ctrl+F", {b.right() - 54, b.y, 46, b.h}, 11, C::textFaint, 400, 2, true);
-        }
-        hit(b, "search", Cursor::Text).down = [this, b](const Mouse&) {
-            m_field = Field{"search", "", 0, false, false, 1, [this, b](const std::string& t, bool done) {
-                std::vector<Row> rows;
-                const auto fold = [](std::string s) { for (char& ch : s) if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch + 32); return s; };
-                const std::string want = fold(t);
-                if (want.empty()) { m_popups.clear(); return; }
-                for (const auto& group : m_spec.tools)
-                    for (const Tool& k : group)
-                        if (rows.size() < 14 && fold(k.label).find(want) != std::string::npos) { Row q; q.label = k.label + " tool"; q.key = k.key; q.ui = "tool:" + k.id; q.later = k.later; rows.push_back(q); }
-                const auto look = [&](const auto& self, const std::vector<Row>& in, const std::string& up) -> void {
-                    for (const Row& k : in) {
-                        if (rows.size() < 14 && k.items.empty() && !k.separator && fold(k.label).find(want) != std::string::npos) { Row q = k; q.label = up.empty() ? k.label : up + " > " + k.label; rows.push_back(q); }
-                        self(self, k.items, k.label);
-                    }
-                };
-                for (const Menu& m : m_spec.menus) look(look, m.items, "");
-                const auto go = [this](const Row& k) { m_field.reset(); if (k.ui.rfind("tool:", 0) == 0) setTool(k.ui.substr(5)); else choose(k); };
-                if (done) { m_popups.clear(); if (!rows.empty()) go(rows[0]); return; }
-                openMenu(std::move(rows), b.x, b.bottom() + 4, go);
-            }};
-        };
-    }
+    hit(b, "search", Cursor::Text).down = searchIn(b);
+}
+
+void Editor::columns(const Rect& r, bool wide, const std::string& id, const std::string& tip, std::function<void()> go) {
+    // Two small arrows at the edge the panel grows to or from.
+    const Rect b{r.right() - 26, r.y, 22, r.h};
+    icon(wide ? "expand" : "collapse", {b.x + 5, b.y + (b.h - 12) / 2, 12, 12}, ink(id, C::textStrong, C::textMuted));
+    Hit& h = hit(b, id);
+    h.tip = tip;
+    h.down = [go = std::move(go)](const Mouse&) { go(); };
 }
 
 void Editor::drawOptions(const Rect& r) {
     m_c->fillRoundRect(r, S::panelRadius, C::bar);
+    const bool home = atHome(), working = !home && !m_docs.empty();
+    // From the right: who is at work, the arrangement of the panels, search, share. At home only what belongs to no picture.
+    float right = r.right() - 6;
+    const float by = r.y + (r.h - 28) / 2;
+    constexpr const char* account = "The EffectDraft account is not connected to this program yet";
+    const auto place = [&](const char* id, const char* name, const char* tip, std::function<void()> go, const char* off = "") { right -= 30; iconButton(id, name, {right, by, 28, 28}, tip, std::move(go), false, off, 18); };
+    place("account", "account", "Account", {}, account);
+    if (working) {
+        const Rect b{right - 44, by, 42, 28};
+        lit(b, kSmall.radius, "space");
+        icon("panel", {b.x + 5, b.y + 5, 18, 18}, C::text);
+        icon("chevron-down", {b.right() - 15, b.y + 9, 10, 10}, C::textMuted);
+        Hit& k = hit(b, "space");
+        k.tip = "Workspace: " + m_workspace;
+        k.down = [this, b](const Mouse&) {
+            std::vector<Row> rows;
+            for (const Menu& m : m_spec.menus)  // the same rows as Window > Workspace
+                for (const Row& q : m.items) if (q.label == "Workspace") rows = q.items;
+            openMenu(rows, b.x, b.bottom() + 4);
+        };
+        right -= 46;
+    }
+    const float open = flow("search:open", m_field && m_field->id == "search" ? 1.0f : 0.0f, motion::slideMs);
+    if (open > 0) {
+        const float sw = 30 + (std::min(300.0f, r.w / 3) - 30) * open;
+        right -= sw + 4;
+        drawSearch({right, by, sw, 28});
+    } else {
+        right -= 30;
+        const Rect b{right, by, 28, 28};
+        iconButton("search", "search", b, "Search tools and commands  (Ctrl+F)", {}, false, {}, 18);
+        // The field it turns into answers to the same name, so what opens it is what it does.
+        const float sw = std::min(300.0f, r.w / 3);
+        m_nextHits.back().down = searchIn({right + 28 - sw, by, sw, 28});
+    }
+    if (working) place("share", "import", "Share", {}, "Sharing needs the EffectDraft account, which is not connected to this program yet");
+    right -= 8;
+    const float h = 26, y = r.y + (r.h - h) / 2, end = right;
     float x = r.x + 8;
-    const float y = r.y + 5, h = 26, end = r.right() - 10;
+    if (!working) {
+        m_c->drawImageFile(m_paths.logo, {r.x + 14, r.y + 6, 28, 28});
+        text("FotoDraft", {r.x + 52, r.y, 120, r.h}, 16, C::textStrong, 650);
+        return;
+    }
+    iconButton("home", "home", {x, by, 30, 28}, "Home", [this] { act("app.home"); }, false, {}, 18);
+    x += 38;
+    m_c->fillRect({x, r.y + 9, 1, r.h - 18}, C::divider);
+    x += 9;
+    if (!m_optionsOn) return;
     // Controls stand 10 apart, groups 10 either side of a rule. What has no room is left out from the end, never squeezed.
     const auto fits = [&](float w) { return x + w <= end; };
     const auto rule = [&] { if (fits(1)) { m_c->fillRect({x, r.y + 9, 1, r.h - 18}, C::divider); x += 11; } };
-    const auto label = [&](std::string_view s) { const float w = measure(s, 12); if (!fits(w)) return false; text(s, {x, r.y, w + 2, r.h}, 12, C::textMuted); x += w + 7; return true; };
+    const auto label = [&](std::string_view s) { const float w = measure(s, 13); if (!fits(w)) return false; text(s, {x, r.y, w + 2, r.h}, 13, C::textMuted); x += w + 7; return true; };
     const auto num = [&](const char* id, const char* name, float w, float& v, double min, double max, const char* unit, double step = 1) {
-        if (!fits(measure(name, 12) + 7 + w)) { x = end; return; }
+        if (!fits(measure(name, 13) + 7 + w)) { x = end; return; }
         (void)label(name);
         float* p = &v;
         number(std::string("opt:") + id, "", {x, y, w, h}, v, min, max, step, unit, [this, p](double k, bool) { *p = static_cast<float>(k); redraw(); });
         x += w + 10;
     };
     const auto chk = [&](const char* id, const char* name, bool& v) {
-        const float w = measure(name, 12) + 23;
+        const float w = measure(name, capsuleFont(r.h - 10)) + 23;
         if (!fits(w)) { x = end; return; }
         bool* p = &v;
         checkbox(std::string("opt:") + id, name, x, r.y, r.h, v, [this, p] { *p = !*p; redraw(); });
         x += w + 12;
     };
     const auto pickOne = [&](const std::string& id, const char* name, float w, std::vector<std::pair<std::string, std::string>> choices, const std::string& now, std::function<void(const std::string&)> pick) {
-        const float lw = *name ? measure(name, 12) + 7 : 0;
+        const float lw = *name ? measure(name, 13) + 7 : 0;
         if (!fits(lw + w)) { x = end; return; }
         if (*name) (void)label(name);
         std::string shown = now;
@@ -422,7 +465,7 @@ void Editor::drawOptions(const Rect& r) {
         x += w + 10;
     };
     const auto btn = [&](const std::string& id, const char* name, std::function<void()> go, bool primary = false, std::string_view off = {}) {
-        const float w = measure(name, 12, 500) + 24;
+        const float w = measure(name, capsuleFont(h), 650) + 28;
         if (!fits(w)) { x = end; return; }
         button("opt:" + id, name, {x, y, w, h}, std::move(go), primary, {}, off);
         x += w + 8;
@@ -438,8 +481,8 @@ void Editor::drawOptions(const Rect& r) {
     // The tool's own sign: what it does can be put back as it comes from here.
     const Rect sign{x, y, 38, h};
     lit(sign, kSmall.radius, "opt:tool");
-    icon(t->icon, {x + 5, r.y + 10, 16, 16}, C::textStrong);
-    icon("chevron-down", {x + 25, r.y + 14, 8, 8}, C::textMuted);
+    icon(t->icon, {x + 4, y + 4, 18, 18}, C::textStrong);
+    icon("chevron-down", {x + 26, y + 9, 8, 8}, C::textMuted);
     Hit& own = hit(sign, "opt:tool");
     own.tip = "Reset this tool, or all of them";
     own.down = [this, sign](const Mouse&) {
@@ -450,15 +493,15 @@ void Editor::drawOptions(const Rect& r) {
     };
     x += 46;
     const std::string title = m_box ? "Free Transform" : t->label;
-    const float tw = measure(title, 12, 600);
-    text(title, {x, r.y, tw + 2, r.h}, 12, C::textStrong, 600);
+    const float tw = measure(title, 13, 600);
+    text(title, {x, r.y, tw + 2, r.h}, 13, C::textStrong, 600);
     x += tw + 12;
     rule();
     if (m_box) {
         const Box& k = *m_box;
         const auto set = [this](auto change) { return [this, change](double v, bool) { if (m_box) { change(*m_box, v); sendTransform(); } }; };
         const auto one = [&](const char* id, const char* name, double v, double min, double max, const char* unit, float w, std::function<void(double, bool)> fn, int digits = 0) {
-            if (!fits(measure(name, 12) + 7 + w)) { x = end; return; }
+            if (!fits(measure(name, 13) + 7 + w)) { x = end; return; }
             (void)label(name);
             number(std::string("box:") + id, "", {x, y, w, h}, v, min, max, 1, unit, std::move(fn), digits);
             x += w + 10;
@@ -636,22 +679,27 @@ void Editor::drawOptions(const Rect& r) {
 
 void Editor::drawTools(const Rect& r) {
     m_c->fillRoundRect(r, S::panelRadius, C::bar);
+    const bool two = turnedOn("tools.columns");
+    columns({r.x, r.y, r.w, S::head}, !two, "tools:columns", two ? "One column" : "Two columns", [this, two] { set("tools.columns", two ? "0" : "1"); });
     // The tools and the colours in the height there is: DraftUI's step from one to the next, closer in a short window.
-    int groups = 0, rules = 0;
-    for (const auto& g : m_spec.tools) (g.empty() ? rules : groups)++;
-    const float foot = 92, step = std::clamp((r.h - 12 - 18 - foot - static_cast<float>(rules) * 9) / static_cast<float>(groups), 20.0f, S::control + S::controlGap), size = std::min(S::control, step - 1);
-    const float shape = std::min(S::toolIcon, size - 2);
-    float y = r.y + 6;
+    int lines = 0, rules = 0, along = 0;
+    for (const auto& g : m_spec.tools) { if (g.empty()) { ++rules; along = 0; } else if (!two || along++ % 2 == 0) ++lines; }
+    const float foot = two ? 104.0f : 142.0f, step = std::clamp((r.h - S::head - 22 - foot - static_cast<float>(rules) * 9) / static_cast<float>(std::max(1, lines)), 18.0f, S::control + S::controlGap), size = std::min(S::control, step - 1);
+    const float shape = std::min(S::toolIcon, size - 2), middle = r.x + r.w / 2;
+    int column = 0;
+    float y = r.y + S::head + 2;
     for (std::size_t g = 0; g < m_spec.tools.size(); ++g) {
         const auto& group = m_spec.tools[g];
-        if (group.empty()) { m_c->fillRect({r.x + 9, y + 4, r.w - 18, 1}, C::divider); y += 9; continue; }
+        if (group.empty()) { if (std::exchange(column, 0)) y += step; m_c->fillRect({r.x + 9, y + 4, r.w - 18, 1}, C::divider); y += 9; continue; }
         const Tool* t = m_spec.tool(m_groupTool[static_cast<int>(g)]);
         if (!t) t = &group[0];
         const bool on = std::ranges::any_of(group, [&](const Tool& k) { return k.id == m_tool; });
         const std::string id = "tool:" + t->id;
-        const Rect b{std::round(r.x + (r.w - S::control) / 2), y, S::control, size};
-        if (on) m_c->fillRoundRect(b, kTight.radius, C::accent);
-        else lit(b, kTight.radius, id, t->later.empty());
+        const Rect b{std::round(two ? middle + (column ? S::controlGap / 2 : -S::control - S::controlGap / 2) : middle - S::control / 2), y, S::control, size};
+        // The ground of the chosen tool comes and goes; the pictures that stand on it change at once.
+        const float chosen = flow("chosen:" + std::to_string(g), on ? 1.0f : 0.0f);
+        if (chosen < 1) lit(b, kTight.radius, id, t->later.empty());
+        if (chosen > 0) { Color a = m_painter.tone(C::accent); a.rgba = (a.rgba & 0xFFFFFF00u) | static_cast<std::uint32_t>(std::lround(a.a() * chosen)); const Painter::Plain plain(m_painter); m_c->fillRoundRect(b, kTight.radius, a); }
         icon(t->icon, {b.x + (b.w - shape) / 2, b.y + (b.h - shape) / 2, shape, shape}, !t->later.empty() ? C::textOff : on ? C::onAccent : C::text);
         if (group.size() > 1) m_c->fillPolygon({{b.right(), b.bottom() - 4}, {b.right(), b.bottom()}, {b.right() - 4, b.bottom()}}, on ? C::onAccent : C::text);
         Hit& h = hit(b, id);
@@ -666,22 +714,23 @@ void Editor::drawTools(const Rect& r) {
             if (many && (m.button == 1 || on)) more();  // the chosen tool, clicked again, shows the others of its group
             else setTool(k);
         };
-        y += step;
+        if (!two || column) y += step;
+        if (two) column ^= 1;
     }
     // The two colours, and the small marks beside them.
-    const float cx = r.x + r.w / 2, cy = r.bottom() - 78;
-    iconButton("tools:more", "more", {cx - 12, r.bottom() - foot - 14, 24, 20}, "Edit Toolbar", [this, r, foot] {
+    const float cx = middle, cy = r.bottom() - foot + 6;
+    iconButton("tools:more", "more", {cx - 12, r.bottom() - foot - 18, 24, 18}, "Edit Toolbar", [this, r, foot] {
         std::vector<Row> rows;
         for (const Tool& k : m_spec.extra) { Row q; q.label = k.label; q.key = k.key; q.ui = k.id; q.later = k.later; q.check = k.id == m_tool ? "on" : ""; rows.push_back(q); }
         if (!rows.empty()) { Row line; line.separator = true; rows.push_back(line); }
         Row edit;
         edit.label = "Edit Toolbar\u2026";
         rows.push_back(edit);
-        openMenu(rows, r.right() + S::panelGutter, r.bottom() - foot - 14, [this](const Row& q) { if (q.ui.empty()) act("app.toolbar"); else setTool(q.ui); });
+        openMenu(rows, r.right() + S::panelGutter, r.bottom() - foot - 18, [this](const Row& q) { if (q.ui.empty()) act("app.toolbar"); else setTool(q.ui); });
     }, false, {}, 14);
-    iconButton("colours:default", "fgbg", {r.x + 5, cy - 6, 16, 16}, "Black and white  (D)", [this] { m_back = "#FFFFFF"; setColour("#000000"); }, false, {}, 11);
-    iconButton("colours:swap", "swap", {r.right() - 21, cy - 6, 16, 16}, "Swap the colours  (X)", [this] { std::swap(m_front, m_back); setColour(m_front); }, false, {}, 11);
-    const Rect back{cx - 3, cy + 24, 18, 18}, front{cx - 15, cy + 13, 18, 18};
+    iconButton("colours:default", "fgbg", {cx - 17, cy - 4, 16, 16}, "Black and white  (D)", [this] { m_back = "#FFFFFF"; setColour("#000000"); }, false, {}, 11);
+    iconButton("colours:swap", "swap", {cx + 1, cy - 4, 16, 16}, "Swap the colours  (X)", [this] { std::swap(m_front, m_back); setColour(m_front); }, false, {}, 11);
+    const Rect back{cx - 3, cy + 25, 18, 18}, front{cx - 14, cy + 15, 18, 18};
     swatch(back, m_back, 4);
     Hit& bh = hit(back, "colours:back");
     bh.tip = "Background colour: " + m_back;
@@ -691,8 +740,21 @@ void Editor::drawTools(const Rect& r) {
     Hit& fh = hit(front, "colours:front");
     fh.tip = "Foreground colour: " + m_front;
     fh.down = [this](const Mouse&) { show("color"); };
-    iconButton("quickmask", "quick-mask", {cx - 20, r.bottom() - 28, 20, 22}, "Quick Mask  (Q)", {}, false, "Not in this version yet", 14);
-    iconButton("compare:tool", "compare", {cx + 1, r.bottom() - 28, 20, 22}, "Quick Compare: beside the picture as it was opened", [this] { act("view.compare"); }, m_compare.has_value(), m_docs.empty() ? "Open a picture first" : "", 14);
+    // One under another, or beside each other in two columns.
+    float at = cy + 49;
+    int nth = 0;
+    const auto mark = [&](const char* id, const char* name, const char* tip, std::function<void()> go, bool on, const char* off) {
+        iconButton(id, name, {two ? middle + (nth % 2 ? 1.0f : -25.0f) : cx - 12, at, 24, 22}, tip, std::move(go), on, off, 16);
+        if (!two || nth % 2) at += 24;
+        ++nth;
+    };
+    mark("quickmask", "quick-mask", "Quick Mask  (Q)", {}, false, "Not in this version yet");
+    mark("compare:tool", "compare", "Quick Compare: beside the picture as it was opened", [this] { act("view.compare"); }, m_compare.has_value(), m_docs.empty() ? "Open a picture first" : "");
+    mark("screen", "screen", "Screen Mode  (F)", [this, x = r.right() + S::panelGutter, y = at] {
+        std::vector<Row> rows;
+        for (const auto& [n, mode, name] : {std::tuple{0, "", "Standard Screen Mode"}, {1, "full", "Full Screen Mode With Menu Bar"}, {2, "picture", "Full Screen Mode"}}) { Row q; q.label = name; q.ui = "view.screen"; q.args = object({{"mode", Json(mode)}}); q.check = m_screen == n ? "on" : ""; rows.push_back(q); }
+        openMenu(rows, x, y - 70);
+    }, m_screen != 0, "");
 }
 
 // ---------------------------------------------------------------- the picture
@@ -762,7 +824,7 @@ void Editor::drawPane(const Rect& r, bool alone) {
     }
     const Rect status{r.x, r.bottom() - S::status, r.w, S::status};
     const float inset = m_rulers ? S::ruler : 0, top = r.y + S::tabRow + 2;
-    const Rect all{r.x + 1, top, r.w - 2, status.y - top};
+    const Rect whole{r.x + 1, top, r.w - 2, status.y - top}, all{whole.x, whole.y, whole.w - S::bars, whole.h};
     m_c->fillRect(all, C::pasteboard);
     placeView({all.x + inset, all.y + inset, all.w - inset, all.h - inset});
     drawView(m_view);
@@ -770,6 +832,7 @@ void Editor::drawPane(const Rect& r, bool alone) {
     if (m_compare) drawCompareChoice();
     else if (m_barOn) drawTaskBar();
     drawStatus(status);
+    drawBars(whole, status);
 }
 
 void Editor::placeView(const Rect& r) {
@@ -952,7 +1015,11 @@ void Editor::drawTaskBar() {
     struct Act { const char *id, *name, *icon; std::function<void()> go; std::string off; };
     const auto why = [&](const char* needs) { Row k; k.needs = needs; return whyNot(k); };
     std::vector<Act> acts;
-    if (sel) {
+    const bool blank = !sel && m_docs[m_at].path.empty() && m_info.at("history").size() < 2;  // new, and nothing in it yet
+    if (blank) {
+        acts = {{"generate", "Generate image", "sparkle", {}, "Needs Draft AI, which is not connected to this program yet"},
+                {"add", "Add from device", "add-image", [this] { act("file.place"); }, ""}};
+    } else if (sel) {
         acts = {{"fill", "Generative Fill", "sparkle", {}, "Needs Draft AI, which is not connected to this program yet"},
                 {"modify", "Modify", "marquee", {}, ""},
                 {"mask", "Create mask", "mask", [this] { run("mask.add", object({{"from", Json("selection")}})); }, a->contains("mask") ? "The layer already has a mask" : ""},
@@ -965,17 +1032,25 @@ void Editor::drawTaskBar() {
                 {"adjust", "Adjust", "adjust", [this] { show("adjustments"); }, ""},
                 {"crop", "Crop", "crop", [this] { setTool("crop"); }, ""}};
     }
-    float w = 10;
+    acts.push_back({"more", "", "more", {}, ""});
+    float w = 10 + 16;
     std::vector<float> wide;
-    for (const Act& k : acts) { wide.push_back(measure(k.name, 12.5f, 500) + 42); w += wide.back() + 4; }
+    for (const Act& k : acts) { wide.push_back(*k.name ? measure(k.name, 13.5f, 600) + 46 : 34); w += wide.back() + 4; }
     w += 2;
-    while (w > m_view.w - 24 && acts.size() > 2) { w -= wide.back() + 4; wide.pop_back(); acts.pop_back(); }
-    const Rect r{std::round(m_view.x + (m_view.w - w) / 2), m_view.bottom() - 58, w, 42};
+    while (w > m_view.w - 24 && acts.size() > 2) { w -= wide[wide.size() - 2] + 4; wide.erase(wide.end() - 2); acts.erase(acts.end() - 2); }
+    // Under the middle of the picture until it is taken by its grip and put elsewhere.
+    Rect r{std::round(m_view.x + (m_view.w - w) / 2), m_view.bottom() - 58, w, 42};
+    if (m_barAt) { r.x = std::clamp(r.x + (*m_barAt)[0], m_view.x + 4, std::max(m_view.x + 4, m_view.right() - w - 4)); r.y = std::clamp(r.y + (*m_barAt)[1], m_view.y + 4, m_view.bottom() - 46); }
     m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 3}, kPopoverRadius + 1, rgba(0x00000066));
     m_c->fillRoundRect(r, kPopoverRadius, ControlInk::popover);
     m_c->strokeRoundRect(r, kPopoverRadius, 1, ControlInk::popoverBorder);
     hit(r, "task");
-    float x = r.x + 6;
+    icon("grip", {r.x + 3, r.y + 11, 20, 20}, ink("task:grip", C::textStrong, C::textFaint));
+    Hit& grip = hit({r.x, r.y, 22, r.h}, "task:grip", Cursor::Move);
+    grip.tip = "Drag to move this bar";
+    grip.down = [this](const Mouse& m) { const auto at = m_barAt.value_or(std::array<float, 2>{}); m_drag.sx = m.x - at[0]; m_drag.sy = m.y - at[1]; };
+    grip.drag = [this](const Mouse& m) { m_barAt = {m.x - m_drag.sx, m.y - m_drag.sy}; };
+    float x = r.x + 22;
     for (std::size_t i = 0; i < acts.size(); ++i) {
         Act& k = acts[i];
         const std::string id = std::string("task:") + k.id;
@@ -985,12 +1060,20 @@ void Editor::drawTaskBar() {
             const Pressed press(*this, off ? std::string() : id, b);
             lit(b, kMedium.radius, id, !off);
             const Color c = off ? C::textOff : C::text;
-            icon(k.icon, {b.x + 10, b.y + 7, 16, 16}, c);
-            text(k.name, {b.x + 32, b.y, b.w - 38, b.h}, 12.5f, c, 500);
+            icon(k.icon, {b.x + 10, b.y + 6, 18, 18}, c);
+            text(k.name, {b.x + 35, b.y, b.w - 40, b.h}, 13.5f, c, 600);
         }
         Hit& h = hit(b, id);
         if (off) h.tip = std::string(k.name) + ": " + k.off;
-        if (std::string_view(k.id) == "modify")
+        if (std::string_view(k.id) == "more") {
+            h.tip = "More";
+            h.down = [this, b](const Mouse&) {
+                Row hide, back;
+                hide.label = "Hide This Bar"; hide.ui = "hide";
+                back.label = "Put It Back in Its Place"; back.ui = "back"; back.later = m_barAt ? "" : "It is in its place";
+                openMenu({hide, back}, b.x, b.y - 80, [this](const Row& q) { if (q.ui == "hide") { m_barOn = false; say("Window > Contextual Task Bar brings it back"); } else m_barAt.reset(); });
+            };
+        } else if (std::string_view(k.id) == "modify")
             h.down = [this, b](const Mouse&) {
                 for (const Menu& m : m_spec.menus)
                     for (const Row& q : m.items)
@@ -999,6 +1082,43 @@ void Editor::drawTaskBar() {
         else h.down = [this, go = k.go, why = k.off](const Mouse&) { if (why.empty()) go(); else say(why); };
         x += wide[i] + 4;
     }
+}
+
+void Editor::drawBars(const Rect& all, const Rect& status) {
+    // A picture can be pushed until a little of it is left at the edge: that is the way there is, and the thumb is the
+    // part of it that is seen.
+    Doc& d = m_docs[m_at];
+    const auto one = [&](const Rect& track, bool down, double size, double seen, double& at) {
+        constexpr double left = 40;
+        const double way = size + 2 * seen - 2 * left, from = seen - left - at;  // 0: the picture hangs at the far edge
+        const float length = down ? track.h : track.w, thumb = std::clamp(static_cast<float>(seen / way) * length, 28.0f, length);
+        const float place = static_cast<float>(std::clamp(from / std::max(1.0, way - seen), 0.0, 1.0)) * (length - thumb);
+        const std::string id = down ? "bar:down" : "bar:across";
+        const float g = std::max(over(id), held(id));
+        Color c = m_painter.tone(C::textFaint);
+        c.rgba = (c.rgba & 0xFFFFFF00u) | static_cast<std::uint32_t>(90 + 90 * g);
+        const float thin = 6 + 2 * g;
+        {
+            const Painter::Plain plain(m_painter);
+            m_c->fillRoundRect(down ? Rect{track.x + (track.w - thin) / 2, track.y + place, thin, thumb} : Rect{track.x + place, track.y + (track.h - thin) / 2, thumb, thin}, thin / 2, c);
+        }
+        Hit& h = hit(track, id);
+        h.down = [this, down, id, place, thumb, track, &at](const Mouse& m) {
+            land();
+            m_drag.viewX = at;
+            m_drag.viewY = down ? m.y : m.x;
+            const float p = static_cast<float>(m_drag.viewY) - (down ? track.y : track.x);
+            m_drag.x0 = p >= place && p <= place + thumb ? 0 : 1;  // beside the thumb: a windowful that way
+            if (m_drag.x0 > 0) { doc()->fitted = false; at += (p < place ? 1 : -1) * 0.9 * (down ? track.h : track.w); }
+        };
+        h.drag = [this, down, way, seen, size, length, thumb, &at](const Mouse& m) {
+            if (m_drag.x0 > 0) return;
+            doc()->fitted = false;
+            at = std::clamp(m_drag.viewX - ((down ? m.y : m.x) - m_drag.viewY) / std::max(1.0f, length - thumb) * (way - seen), left - size, seen - left);
+        };
+    };
+    one({all.right() - S::bars, all.y, S::bars, all.h}, true, d.height * d.zoom, m_view.h, d.y);
+    if (const Rect low{status.x + std::max(420.0f, status.w * 0.45f), status.y, status.w * 0.55f - 190, status.h}; low.w > 120) one(low, false, d.width * d.zoom, m_view.w, d.x);
 }
 
 void Editor::drawStatus(const Rect& r) {
@@ -1089,27 +1209,6 @@ void Editor::drawStart(const Rect& r) {
     y += 80;
     button("start:new", "New\u2026", {x, y, 110, 34}, [this] { act("file.new"); }, true, "plus");
     button("start:open", "Open\u2026", {x + 122, y, 110, 34}, [this] { act("file.open"); }, false, "folder");
-}
-
-void Editor::drawStrip(const Rect& r) {
-    m_c->fillRoundRect(r, S::panelRadius, C::bar);
-    float y = r.y + 6;
-    const auto one = [&](const char* id, const char* name, const char* tip, std::function<void()> go, bool on, const char* off = "") {
-        iconButton(std::string("strip:") + id, name, {std::round(r.x + (r.w - S::control) / 2), y, S::control, S::control}, tip, std::move(go), on, off, S::smallIcon);
-        y += S::control + S::controlGap;
-    };
-    one("history", "history", "History", [this] { act("panel.history"); }, shown("history"));
-    one("properties", "properties", "Properties", [this] { act("panel.properties"); }, shown("properties"));
-    one("adjustments", "adjust", "Adjustments", [this] { act("panel.adjustments"); }, shown("adjustments"));
-    m_c->fillRect({r.x + 9, y, r.w - 18, 1}, C::divider);
-    y += 8;
-    one("swatches", "swatches", "Swatches", [this] { act("panel.swatches"); }, shown("swatches"));
-    one("layers", "layers", "Layers", [this] { act("panel.layers"); }, shown("layers"));
-    m_c->fillRect({r.x + 9, y, r.w - 18, 1}, C::divider);
-    y += 8;
-    one("navigator", "fit", "Navigator", [this] { act("panel.navigator"); }, shown("navigator"));
-    one("histogram", "levels", "Histogram", [this] { act("panel.histogram"); }, shown("histogram"));
-    one("info", "info", "Info", [this] { act("panel.info"); }, shown("info"));
 }
 
 // ---------------------------------------------------------------- menus, messages, hints

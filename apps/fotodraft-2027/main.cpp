@@ -117,6 +117,7 @@ class Program final : public foto::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& file);
     int run();
+    void step();  // the time that passed, told to the editor
 
     void invalidate() override { if (m_window) InvalidateRect(m_window, nullptr, FALSE); }
     void setCursor(foto::Cursor c) override {
@@ -465,11 +466,27 @@ void Program::closeOpening() {
 
 int Program::run() {
     MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    for (;;) {
+        // While something moves: one step and one picture for every refresh of the screen, 60 or 120 or 144 of them a
+        // second. Else the program sleeps until it is told something.
+        if (m_editor->moving() && m_shot.empty() && !IsIconic(m_window)) {
+            if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                step();
+                UpdateWindow(m_window);
+                if (FAILED(DwmFlush())) Sleep(7);
+                continue;
+            }
+            if (msg.message == WM_QUIT) break;
+        } else if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
     return m_exit;
+}
+
+void Program::step() {
+    const auto now = std::chrono::steady_clock::now();
+    m_editor->tick(std::chrono::duration<double, std::milli>(now - std::exchange(m_ticked, now)).count());
 }
 
 void Program::paint() {
@@ -581,10 +598,7 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_window);
             return 0;
         }
-        {
-            const auto now = std::chrono::steady_clock::now();
-            m_editor->tick(std::chrono::duration<double, std::milli>(now - std::exchange(m_ticked, now)).count());
-        }
+        step();
         return 0;
     case WM_SETTINGCHANGE:
         m_editor->setMotion(wantsMotion());

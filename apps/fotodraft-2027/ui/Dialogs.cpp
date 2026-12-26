@@ -93,7 +93,7 @@ void Editor::drawForm() {
             text(std::to_string(static_cast<int>(m_propScroll) + 1) + " / " + std::to_string(pages), {r.x + pad + 34, r.bottom() - 39, 50, 28}, 12, C::textMuted, 400, 1);
             iconButton("form.more", "chevron-right", {r.x + pad + 90, r.bottom() - 39, 28, 28}, "Later", [this, pages] { m_propScroll = std::min(static_cast<float>(pages - 1), m_propScroll + 1); });
         }
-        button("form.ok", "Close", {r.right() - pad - 84, r.bottom() - 37, 84, S::control}, [this] { m_propScroll = 0; closeForm(true); }, true);
+        button("form.ok", "Close", {r.right() - pad - 84, r.bottom() - 40, 84, 30}, [this] { m_propScroll = 0; closeForm(true); }, true);
         if (!m_ghost) m_painter.place(1, 0);
         return;
     }
@@ -165,8 +165,8 @@ void Editor::drawForm() {
         y += heightOf(i);
     }
     const float ow = std::max(84.0f, measure(m_form->ok, 12, 500) + 28);
-    button("form.ok", m_form->ok, {r.right() - pad - ow, r.bottom() - 37, ow, S::control}, [this] { closeForm(true); }, true);
-    button("form.cancel", "Cancel", {r.right() - pad - ow - 8 - 84, r.bottom() - 37, 84, S::control}, [this] { closeForm(false); });
+    button("form.ok", m_form->ok, {r.right() - pad - ow, r.bottom() - 40, ow, 30}, [this] { closeForm(true); }, true);
+    button("form.cancel", "Cancel", {r.right() - pad - ow - 8 - 84, r.bottom() - 40, 84, 30}, [this] { closeForm(false); });
     if (!m_ghost) m_painter.place(1, 0);
 }
 

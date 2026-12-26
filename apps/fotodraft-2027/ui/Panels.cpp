@@ -69,7 +69,17 @@ std::vector<Row> Editor::blendRows(const std::string& now, bool group) {
 
 // ---------------------------------------------------------------- colour
 void Editor::drawColour(const Rect& r) {
-    const Rect sq{r.x + 12, r.y + 10, r.w - 12 - 12 - 96 - 28, r.h - 20};
+    // The two colours, the square, the hue; the numbers beside them for who asked for them in the panel's menu.
+    const bool fields = turnedOn("color.fields");
+    const Rect back{r.x + 21, r.y + 21, 20, 20}, front{r.x + 10, r.y + 10, 20, 20};
+    swatch(back, m_back, 4);
+    Hit& bh = hit(back, "colour.back");
+    bh.tip = "Background colour: " + m_back;
+    bh.down = [this](const Mouse&) { std::swap(m_front, m_back); setColour(m_front); };
+    m_c->fillRoundRect({front.x - 2, front.y - 2, front.w + 4, front.h + 4}, 5, C::panel);
+    swatch(front, m_front, 4);
+    hit(front, "colour.front").tip = "Foreground colour: " + m_front;
+    const Rect sq{r.x + 52, r.y + 10, r.w - 52 - 12 - 26 - (fields ? 104 : 0), r.h - 20};
     const int w = std::max(2, static_cast<int>(sq.w)), h = std::max(2, static_cast<int>(sq.h));
     std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4);
     // The square: white to the hue across, to black down.
@@ -97,7 +107,7 @@ void Editor::drawColour(const Rect& r) {
     Hit& q = hit(sq, "colour.square", Cursor::Cross);
     q.down = q.drag = [this, sq](const Mouse& m) { setHsb(m_hsb[0], (m.x - sq.x) / sq.w, 1 - (m.y - sq.y) / sq.h); };
 
-    const Rect bar{sq.right() + 10, sq.y, 12, sq.h};
+    const Rect bar{sq.right() + 12, sq.y, 14, sq.h};
     for (int y = 0; y < static_cast<int>(bar.h); ++y) {
         const Painter::Plain plain(m_painter);
         const auto [a, b, c] = rgbOf(hexOfHsb(360.0 * (1 - y / static_cast<double>(bar.h)), 1, 1));
@@ -112,6 +122,7 @@ void Editor::drawColour(const Rect& r) {
     Hit& s = hit({bar.x - 4, bar.y, bar.w + 8, bar.h}, "colour.hue", Cursor::SizeNS);
     s.down = s.drag = [this, bar](const Mouse& m) { setHsb(360.0 * (1 - std::clamp((m.y - bar.y) / bar.h, 0.0f, 1.0f)), m_hsb[1], m_hsb[2]); };
 
+    if (!fields) return;
     const float x = bar.right() + 12, wide = r.right() - 12 - x, rowH = 21;
     // As many boxes as stand free of each other; in a low panel the hue, seen beside them, goes first and the hex last.
     const int boxes = std::clamp(static_cast<int>((sq.h + 4) / (rowH + 4)), 1, 4);
@@ -223,24 +234,46 @@ void Editor::fontMenu(float x, float y, std::function<void(const std::string&)> 
 
 // With no layer chosen: the picture itself, and what it is measured in.
 void Editor::drawDocumentProperties(const Rect& r) {
-    const float x = r.x + 12, w = r.w - 24, half = (w - 8) / 2;
-    float y = r.y + 10;
-    icon("image", {x, y + 3, 16, 16}, C::text);
-    text("Document", {x + 24, y, w - 24, 22}, 12.5f, C::textStrong, 500);
-    y += 32;
-    const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber(), ppi = m_info.at("ppi").asNumber(72);
-    text("Canvas", {x, y, w, 20}, 12, C::text, 600);
-    y += 25;
-    const auto to = [this](double nw, double nh) { run("image.canvas", object({{"w", Json(nw)}, {"h", Json(nh)}})); };
-    number("doc.w", "W", {x, y, half, 26}, W, 1, 30000, 1, "px", [to, H](double v, bool live) { if (!live) to(v, H); });
-    number("doc.h", "H", {x + half + 8, y, half, 26}, H, 1, 30000, 1, "px", [to, W](double v, bool live) { if (!live) to(W, v); });
-    y += 33;
-    number("doc.ppi", "Resolution", {x, y, w, 26}, ppi, 1, 2400, 1, "ppi", [this](double v, bool live) { if (!live) run("image.resolution", object({{"ppi", Json(v)}})); });
-    y += 32;
-    text(trimmed(W / ppi * 2.54, 1) + " \u00D7 " + trimmed(H / ppi * 2.54, 1) + " cm printed  \u00B7  RGB, 8 bits a channel", {x, y, w, 18}, 11.5f, C::textMuted);
+    const float x = r.x + 12, w = r.w - 24, half = (w - 8) / 2, start = r.y + 8 - m_propScroll;
+    float y = start;
+    icon("file", {x, y + 2, 18, 18}, C::text);
+    text("Document Properties", {x + 26, y, w - 26, 22}, 12.5f, C::textStrong, 500);
     y += 30;
-    text("Rulers & Grid", {x, y, w, 20}, 12, C::text, 600);
-    y += 25;
+    m_c->fillRect({r.x, y, r.w, 1}, C::divider);
+    y += 8;
+    const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber(), ppi = m_info.at("ppi").asNumber(72);
+    const auto section = [&](const char* id, const char* name) {  // a heading that folds what is under it
+        const std::string key = std::string("doc.") + id;
+        const bool open = std::ranges::find(m_folded, key) == m_folded.end();
+        lit({x - 6, y, w + 12, 24}, kSmall.radius, key);
+        icon(open ? "chevron-down" : "chevron-right", {x, y + 7, 10, 10}, C::textMuted);
+        text(name, {x + 18, y, w - 18, 24}, 12.5f, C::text, 600);
+        hit({x - 6, y, w + 12, 24}, key).down = [this, key, open](const Mouse&) { if (open) m_folded.push_back(key); else std::erase(m_folded, key); };
+        y += 30;
+        return open;
+    };
+    if (section("canvas", "Canvas")) {
+        const auto to = [this](double nw, double nh) { run("image.canvas", object({{"w", Json(nw)}, {"h", Json(nh)}})); };
+        const float left = x + 34, box = (w - 34 - 8) / 2;
+        iconButton("doc.keep", "chain", {x, y + 17, 26, 26}, "Keep the shape", [this] { m_docKeep = !m_docKeep; }, m_docKeep, {}, 16);
+        number("doc.w", "W", {left, y, box, 26}, W, 1, 30000, 1, "px", [this, to, W, H](double v, bool live) { if (!live) to(v, m_docKeep ? std::max(1.0, std::round(H * v / W)) : H); });
+        number("doc.x", "X", {left + box + 8, y, box, 26}, 0, 0, 0, 1, "px", [](double, bool) {});
+        y += 33;
+        number("doc.h", "H", {left, y, box, 26}, H, 1, 30000, 1, "px", [this, to, W, H](double v, bool live) { if (!live) to(m_docKeep ? std::max(1.0, std::round(W * v / H)) : W, v); });
+        number("doc.y", "Y", {left + box + 8, y, box, 26}, 0, 0, 0, 1, "px", [](double, bool) {});
+        y += 34;
+        iconButton("doc.portrait", "portrait", {left, y, 28, 26}, "Portrait", [to, W, H] { if (W > H) to(H, W); }, H > W, {}, 18);
+        iconButton("doc.landscape", "landscape", {left + 32, y, 28, 26}, "Landscape", [to, W, H] { if (H > W) to(H, W); }, W > H, {}, 18);
+        y += 34;
+        number("doc.ppi", "Resolution", {x, y, w, 26}, ppi, 1, 2400, 1, "ppi", [this](double v, bool live) { if (!live) run("image.resolution", object({{"ppi", Json(v)}})); });
+        y += 34;
+        text("Mode", {x, y, 60, 26}, 12, C::textMuted);
+        dropdown("doc.mode", "RGB Color", {x + 74, y, w - 74, 26}, {}, "Only RGB, 8 bits a channel, in this version");
+        y += 32;
+        text(trimmed(W / ppi * 2.54, 1) + " \u00D7 " + trimmed(H / ppi * 2.54, 1) + " cm printed", {x, y, w, 18}, 11.5f, C::textMuted);
+        y += 28;
+    }
+    if (!section("rulers", "Rulers & Grids")) return;
     const std::string unit = setting("units.rulers");
     const std::array<std::pair<const char*, const char*>, 7> units{{{"px", "Pixels"}, {"in", "Inches"}, {"cm", "Centimeters"}, {"mm", "Millimeters"}, {"pt", "Points"}, {"pc", "Picas"}, {"%", "Percent"}}};
     std::string shown = unit;
@@ -253,6 +286,10 @@ void Editor::drawDocumentProperties(const Rect& r) {
     });
     iconButton("doc.rulers", "rulers", {x + half + 8, y, 28, 26}, "Rulers  (Ctrl+R)", [this] { act("view.rulers"); }, m_rulers);
     iconButton("doc.grid", "swatches", {x + half + 39, y, 28, 26}, "Grid  (Ctrl+')", [this] { act("view.grid"); }, m_grid);
+    y += 34;
+    hit(r, "properties.wheel").wheel = [this](float t) { scroll(m_propScroll, t, 40); };
+    std::rotate(m_nextHits.begin(), m_nextHits.end() - 1, m_nextHits.end());
+    scrollbar("properties.scroll", {r.x, r.y + 2, r.w, r.h - 4}, y - start + 10, m_propScroll);
 }
 
 void Editor::drawProperties(const Rect& r) {
@@ -438,7 +475,7 @@ void Editor::drawProperties(const Rect& r) {
         const std::string off = "Needs Draft AI, which is not connected to this program yet";
         pair([&](const Rect& q) { button("quick.bg", "Remove background", q, {}, false, {}, off); }, [&](const Rect& q) { button("quick.subject", "Select subject", q, {}, false, {}, off); });
     }
-    hit(r, "properties.wheel").wheel = [this](float t) { m_propScroll -= t * 40; };
+    hit(r, "properties.wheel").wheel = [this](float t) { scroll(m_propScroll, t, 40); };
     std::rotate(m_nextHits.begin(), m_nextHits.end() - 1, m_nextHits.end());  // under everything else here
     scrollbar("properties.scroll", {r.x, r.y + 2, r.w, r.h - 4}, y - start + 14, m_propScroll);
 }
@@ -463,7 +500,7 @@ void Editor::drawAdjustments(const Rect& r) {
         hit(b, key).down = [this, id](const Mouse&) { if (run("adjust.new", object({{"type", Json(id)}}))) { show("properties"); } };
     }
     m_c->popClip();
-    hit(r, "adjustments.wheel").wheel = [this](float t) { m_propScroll -= t * 40; };
+    hit(r, "adjustments.wheel").wheel = [this](float t) { scroll(m_propScroll, t, 40); };
     std::rotate(m_nextHits.begin(), m_nextHits.end() - 1, m_nextHits.end());
     scrollbar("adjustments.scroll", {r.x, r.y + 34, r.w, r.h - 38}, content - 30, m_propScroll);
 }
@@ -517,7 +554,7 @@ void Editor::drawHistory(const Rect& r) {
     // Nothing under the foot is pressed through it.
     std::erase_if(m_nextHits, [&](const Hit& k) { return (k.id.starts_with("history:") || k.id.starts_with("snapshot:")) && k.r.y >= list.bottom(); });
     for (Hit& k : m_nextHits) if ((k.id.starts_with("history:") || k.id.starts_with("snapshot:")) && k.r.bottom() > list.bottom()) k.r.h = list.bottom() - k.r.y;
-    hit(list, "history.wheel").wheel = [this](float t) { m_historyScroll -= t * 40; };
+    hit(list, "history.wheel").wheel = [this](float t) { scroll(m_historyScroll, t, 40); };
     std::rotate(m_nextHits.begin(), m_nextHits.end() - 1, m_nextHits.end());
     static std::size_t count = 0;
     if (count != all.size()) { count = all.size(); m_historyScroll = 1e6f; }  // a new step is brought into view
@@ -563,7 +600,13 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         Row k;
         k.label = "History Options\u2026"; k.ui = "app.preferences"; k.args = object({{"page", Json("Performance")}});
         rows.push_back(k);
-    } else {  // the layers': the rows of the Layer menu people look for here
+    } else if (panel == "color") {
+        const bool numbers = turnedOn("color.fields");
+        Row cube, fields;
+        cube.label = "Hue Cube"; cube.ui = "color.fields"; cube.args = object({{"on", Json(false)}}); cube.check = numbers ? "" : "on";
+        fields.label = "Hue Cube and Numbers"; fields.ui = "color.fields"; fields.args = object({{"on", Json(true)}}); fields.check = numbers ? "on" : "";
+        rows = {cube, fields};
+    } else if (panel == "layers") {  // the rows of the Layer menu people look for here
         const std::initializer_list<const char*> want{"layer.new", "layer.duplicate", "layer.delete", "-", "layer.newGroup", "layer.group", "-", "layer.lock", "-", "layer.clip", "style.open", "-", "layer.mergeDown", "layer.mergeVisible", "layer.flatten"};
         const auto find = [&](const auto& self, const std::vector<Row>& in, std::string_view id) -> const Row* {
             for (const Row& k : in) { if (k.command == id || (k.command.empty() && k.ui == id)) return &k; if (const Row* q = self(self, k.items, id)) return q; }
@@ -574,6 +617,13 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
             for (const Menu& m : m_spec.menus) if (m.title == "Layer") if (const Row* k = find(find, m.items, id)) rows.push_back(*k);
         }
         if (!rows.empty() && rows.back().separator) rows.pop_back();
+    }
+    if (!rows.empty()) line();
+    if (const Group* g = groupOf(panel)) {
+        const auto one = [&](const char* label, const char* ui, const char* later = "") { Row k; k.label = label; k.ui = ui; k.args = object({{"panel", Json(panel)}}); k.later = later; rows.push_back(k); };
+        one(g->icons ? "Put in the Dock" : "Fold Into Its Sign", "group.fold");
+        one("Close", "group.closeTab", g->tabs.size() < 2 ? "It is the only one of its group: close the group" : "");
+        one("Close Tab Group", "group.close");
     }
     openMenu(std::move(rows), x, y);
 }
@@ -587,27 +637,46 @@ void Editor::drawLayers(const Rect& r) {
     // What the list shows: every kind, or one of them.
     {
         const std::array<std::array<const char*, 3>, 5> kinds{{{"pixel", "image", "Pixel layers"}, {"adjustment", "adjust", "Adjustment layers"}, {"text", "type", "Type layers"}, {"shape", "rect", "Shape layers"}, {"group", "group", "Groups"}}};
-        text(m_layerKind == "all" ? "Kind" : "Only", {x, y, 40, 26}, 12, m_layerKind == "all" ? C::textMuted : C::textStrong);
-        float kx = x + 40;
-        for (const auto& [k, name, tip] : kinds) {
+        const Rect by{x, y, 92, 26};
+        dropdown("kind:by", m_layerByName ? "Name" : "Kind", by, [this, by] {
+            Row kind, name;
+            kind.label = "Kind"; kind.ui = "kind"; kind.check = m_layerByName ? "" : "on";
+            name.label = "Name"; name.ui = "name"; name.check = m_layerByName ? "on" : "";
+            openMenu({kind, name}, by.x, by.bottom() + 4, [this](const Row& q) { m_layerByName = q.ui == "name"; m_layerKind = "all"; m_layerFind.clear(); m_layerScroll = 0; });
+        });
+        float kx = x + 100;
+        if (m_layerByName) textField("kind:find", {kx, y, w - 100 - 32, 26}, m_layerFind, [this](const std::string& t, bool) { m_layerFind = t; m_layerScroll = 0; }, "Part of a name");
+        else for (const auto& [k, name, tip] : kinds) {
             iconButton(std::string("kind:") + k, name, {kx, y, 28, 26}, tip, [this, k = std::string(k)] { m_layerKind = m_layerKind == k ? "all" : k; m_layerScroll = 0; }, m_layerKind == k, {}, 15);
-            kx += 31;
+            kx += (w - 100 - 30) / 5;
         }
-        if (m_layerKind != "all") iconButton("kind:off", "close", {x + w - 26, y, 26, 26}, "Show every layer", [this] { m_layerKind = "all"; }, false, {}, 12);
+        // Lit while it hides some of the layers; pressed, all of them are there again.
+        const bool some = m_layerKind != "all" || !m_layerFind.empty();
+        const float lit = flow("kind:lit", some ? 1.0f : 0.0f);
+        const Rect sw{x + w - 13, y + 3, 9, 20};
+        m_c->fillRoundRect(sw, 4.5f, C::control);
+        m_c->fillRoundRect({sw.x + 1, sw.y + 1 + 11 * (1 - lit), 7, 7}, 3.5f, some ? C::accent : C::textMuted);
+        Hit& off = hit({sw.x - 5, y, 19, 26}, "kind:off");
+        off.tip = some ? "Show every layer" : "The filter is off";
+        off.down = [this](const Mouse&) { m_layerKind = "all"; m_layerFind.clear(); };
         y += 32;
     }
     const std::string blend = a ? blendName(a->at("blend").asString()) : "Normal";
-    dropdown("blend", blend, {x, y, w - 116, 26}, [this, x, y, group = a && a->at("kind").asString() == "group", now = a ? a->at("blend").asString() : std::string()] {
+    dropdown("blend", blend, {x, y, w - 120, 26}, [this, x, y, group = a && a->at("kind").asString() == "group", now = a ? a->at("blend").asString() : std::string()] {
         openMenu(blendRows(now, group), x, y + 30, [this](const Row& q) { setLayer("blend", Json(q.ui)); });
     }, locked);
-    number("opacity", "Opacity", {x + w - 108, y, 108, 26}, a ? a->at("opacity").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("opacity", Json(v / 100), live); });
+    number("opacity", "Opacity", {x + w - 112, y, 112, 26}, a ? a->at("opacity").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("opacity", Json(v / 100), live); });
     y += 34;
-    text("Lock", {x, y, 32, 24}, 12, C::textMuted);
-    float ix = x + 36;
+    text("Lock:", {x, y, 34, 24}, 12, C::textMuted);
+    float ix = x + 38;
     const bool la = a && a->at("lockAlpha").asBool(), lk = a && a->at("locked").asBool();
-    iconButton("lock.alpha", "quick-mask", {ix, y, 26, 24}, "Lock transparent pixels", [this, la] { if (photo()) setLayer("lockAlpha", Json(!la)); }, la, {}, 15);
-    iconButton("lock.all", "lock", {ix + 30, y, 26, 24}, "Lock the layer  (Ctrl+/)", [this, lk] { if (photo()) setLayer("locked", Json(!lk)); }, lk, {}, 15);
-    number("fill", "Fill", {x + w - 108, y - 1, 108, 26}, a ? a->at("fill").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("fill", Json(v / 100), live); });
+    const auto lock = [&](const char* id, const char* name, const char* tip, std::function<void()> go, bool on, const char* off = "") { iconButton(id, name, {ix, y, 24, 24}, tip, std::move(go), on, off, 15); ix += 26; };
+    lock("lock.alpha", "lock-alpha", "Lock transparent pixels", [this, la] { if (photo()) setLayer("lockAlpha", Json(!la)); }, la);
+    lock("lock.pixels", "brush", "Lock image pixels", {}, false, "Not in this version yet");
+    lock("lock.place", "move", "Lock position", {}, false, "Not in this version yet");
+    lock("lock.artboard", "lock-artboard", "Prevent auto-nesting into and out of artboards", {}, false, "Not in this version yet");
+    lock("lock.all", "lock", "Lock the layer  (Ctrl+/)", [this, lk] { if (photo()) setLayer("locked", Json(!lk)); }, lk);
+    number("fill", "Fill", {x + w - 112, y - 1, 112, 26}, a ? a->at("fill").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("fill", Json(v / 100), live); });
     y += 33;
     m_c->fillRect({r.x, y, r.w, 1}, C::divider);
     y += 1;
@@ -627,6 +696,7 @@ void Editor::drawLayers(const Rect& r) {
         const LayerRow& q = m_rows[i];
         const Json& l = *q.j;
         if (m_layerKind != "all" && l.at("kind").asString() != m_layerKind) continue;
+        if (!m_layerFind.empty() && lower(l.at("name").asString()).find(lower(m_layerFind)) == std::string::npos) continue;
         const Rect b{list.x + 5, next, list.w - 17, rowH - 2};
         const bool styled = l.contains("effects"), folded = std::ranges::find(m_fxFolded, q.id) != m_fxFolded.end();
         const float under = styled && !folded ? kFx * static_cast<float>(l.at("effects").at("list").size() + 1) + 2 : 0;
@@ -640,7 +710,7 @@ void Editor::drawLayers(const Rect& r) {
         if (b.bottom() + under < list.y || b.y > list.bottom()) continue;
         const std::string id = "layer:" + std::to_string(q.id);
         const bool on = std::ranges::find(chosen, q.id) != chosen.end(), visible = l.at("visible").asBool();
-        if (on) { m_c->fillRoundRect(b, kSmall.radius, C::accentSoft); m_c->strokeRoundRect(b, kSmall.radius, 1, C::accent); }
+        if (on) m_c->fillRoundRect(b, kSmall.radius, C::controlRaised);
         else if (m_hot == id || m_hot.starts_with(id + ".")) m_c->fillRoundRect(b, kSmall.radius, C::hoverFill);  // its eye, mask and name are the row too
 
         Hit& h = hit(b, id);
@@ -763,7 +833,7 @@ void Editor::drawLayers(const Rect& r) {
     if (dropLine >= 0) m_c->fillRoundRect({list.x + 8, dropLine, list.w - 24, 3}, 1.5f, C::accent);
     m_c->popClip();
     for (Hit& h : m_nextHits)
-        if (h.id.rfind("layer:", 0) == 0) { h.wheel = [this](float t) { m_layerScroll -= t * 40; }; const float t = std::max(h.r.y, list.y), e = std::min(h.r.bottom(), list.bottom()); h.r.y = t; h.r.h = std::max(0.0f, e - t); }
+        if (h.id.rfind("layer:", 0) == 0) { h.wheel = [this](float t) { scroll(m_layerScroll, t, 40); }; const float t = std::max(h.r.y, list.y), e = std::min(h.r.bottom(), list.bottom()); h.r.y = t; h.r.h = std::max(0.0f, e - t); }
     scrollbar("layers.scroll", {list.x, list.y + 2, list.w, list.h - 4}, next + m_layerScroll - list.y + 6, m_layerScroll);
 
     // What makes and removes layers.

@@ -36,6 +36,8 @@ const std::vector<Pref>& prefs() {
         {"Tools", "tools.shift", "Use Shift for the next tool of a group", "1"},
         {"Tools", "tools.spring", "Holding a tool's letter lends the tool until it is let go", "1"},
         {"Tools", "tools.hover", "Show a tool's group when the pointer rests on it", "0"},
+        {"Tools", "tools.columns", "The tools stand in two columns", "0"},
+        {"Interface", "color.fields", "Show the numbers of a colour in the Color panel", "0"},
         {"Tools", "tools.wheelZoom", "Zoom with the scroll wheel", "0"},
         {"Tools", "tools.animatedZoom", "Animated zoom", "1"},
         {"Tools", "crop.overlay", "Lines over a crop", "thirds", 0, 0, "", {{"thirds", "Rule of thirds"}, {"grid", "Grid"}, {"diagonal", "Diagonal"}, {"triangle", "Triangle"}, {"golden", "Golden ratio"}, {"spiral", "Golden spiral"}}},
@@ -185,6 +187,7 @@ void Editor::openSheet(Sheet s) {
     closeMenus();
     m_popups.clear();
     m_sheetLeaving.reset();
+    std::erase_if(m_drift, [this](const auto& d) { return m_sheet && d.first == &m_sheet->scroll; });
     m_sheet = std::move(s);
     m_sheet->born = m_clock;
     redraw();
@@ -229,6 +232,7 @@ void Editor::closeSheet(bool ok) {
         saveSpace(name, s.numbers["keys"] > 0, s.numbers["bar"] > 0);
         say("The workspace \"" + name + "\" was saved");
     }
+    std::erase_if(m_drift, [this](const auto& d) { return d.first == &m_sheet->scroll; });
     if (m_motion) { m_sheetLeaving = std::move(m_sheet); m_sheetLeft = m_clock; }
     m_sheet.reset();
     m_field.reset();
@@ -569,7 +573,7 @@ void Editor::drawKeysSheet(const Rect& r) {
         if (inside(area, area.x + 1, std::clamp(b.y + 1, area.y, area.bottom() - 1))) hit({b.x, std::max(b.y, area.y), b.w, std::min(b.bottom(), area.bottom()) - std::max(b.y, area.y)}, id).down = [this, k = l.id](const Mouse&) { m_sheet->chosen = k; m_sheet->message.clear(); };
     }
     m_c->popClip();
-    for (Hit& h : m_nextHits) if (h.id.starts_with("keys:")) h.wheel = [this](float turns) { m_sheet->scroll -= turns * 84; };
+    for (Hit& h : m_nextHits) if (h.id.starts_with("keys:")) h.wheel = [this](float turns) { scroll(m_sheet->scroll, turns, 84); };
     scrollbar("sheet.scroll", area, static_cast<float>(list.size()) * row + 12, s.scroll);
     text(s.message.empty() ? "Click a command, then press its keys. Backspace takes them away." : s.message, {r.x + 20, r.bottom() - 47, r.w - 420, 30}, 12, s.message.empty() ? C::textMuted : C::renderYellow);
     button("sheet.ok", "Done", {r.right() - 20 - 84, r.bottom() - 46, 84, 30}, [this] { closeSheet(true); }, true);
@@ -636,9 +640,9 @@ void Editor::drawMenusSheet(const Rect& r) {
         if (!whole) m_nextHits.resize(from);
     }
     m_c->popClip();
-    hit(area, "menus.wheel").wheel = [this](float turns) { m_sheet->scroll -= turns * 90; };
+    hit(area, "menus.wheel").wheel = [this](float turns) { scroll(m_sheet->scroll, turns, 90); };
     std::rotate(std::ranges::find(m_nextHits, "sheet", &Hit::id) + 1, m_nextHits.end() - 1, m_nextHits.end());
-    for (Hit& h : m_nextHits) if (h.id.starts_with("menus.eye:") || h.id.starts_with("menus.colour:")) h.wheel = [this](float turns) { m_sheet->scroll -= turns * 90; };
+    for (Hit& h : m_nextHits) if (h.id.starts_with("menus.eye:") || h.id.starts_with("menus.colour:")) h.wheel = [this](float turns) { scroll(m_sheet->scroll, turns, 90); };
     scrollbar("sheet.scroll", area, static_cast<float>(list.size()) * row + 12, s.scroll);
     text(s.message, {x, r.bottom() - 47, w - 290, 30}, 12, C::textMuted);
     button("sheet.ok", "Done", {r.right() - 20 - 84, r.bottom() - 46, 84, 30}, [this] { closeSheet(true); }, true);
@@ -686,7 +690,7 @@ void Editor::drawToolsSheet(const Rect& r) {
             // A group that lost its last tool goes; the dividers, which were empty before, are marked by "-" in here.
             std::erase_if(k.bar, [](const std::vector<std::string>& g) { return g.empty(); });
         };
-        h.wheel = [this](float turns) { m_sheet->scroll -= turns * 60; };
+        h.wheel = [this](float turns) { scroll(m_sheet->scroll, turns, 60); };
     };
     m_c->pushClip(strip);
     float y = strip.y + 8 - s.scroll;

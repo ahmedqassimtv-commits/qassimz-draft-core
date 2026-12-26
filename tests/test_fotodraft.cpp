@@ -211,21 +211,21 @@ struct Stage {
 FTEST(fotodraft_the_arrangement_is_kept) {
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "fotodraft-test" / "settings.json";
     std::filesystem::remove_all(file.parent_path());
-    const std::string at = file.string(), came = "color*,swatches,gradients|properties*,adjustments,history|layers*,channels,paths";
+    const std::string at = file.string(), came = "color*,swatches,gradients|properties*,adjustments|layers*,channels,paths|[history*]";
     TestHost host;
     std::string error;
     {
         foto::Editor e(host, paths(at));
         FCHECK(e.load(error) && e.arrangement() == came);
-        FCHECK(steps(e, R"([["act","panel.history"],["act","panel.color"]])").empty());
-        FCHECK(e.arrangement() == "(color*,swatches,gradients)|properties,adjustments,history*|layers*,channels,paths");
+        FCHECK(steps(e, R"([["act","panel.adjustments"],["act","panel.color"]])").empty());
+        FCHECK(e.arrangement() == "(color*,swatches,gradients)|properties,adjustments*|layers*,channels,paths|[history*]");
         FCHECK(!std::filesystem::exists(file));
         for (int i = 0; i < 60; ++i) e.tick();  // written once things are quiet, not at every step of a drag
         FCHECK(std::filesystem::exists(file) && !std::filesystem::exists(at + ".new"));
     }
     {
         foto::Editor e(host, paths(at));
-        FCHECK(e.load(error) && e.arrangement() == "(color*,swatches,gradients)|properties,adjustments,history*|layers*,channels,paths");
+        FCHECK(e.load(error) && e.arrangement() == "(color*,swatches,gradients)|properties,adjustments*|layers*,channels,paths|[history*]");
     }
     const auto with = [&](const std::string& s) {
         std::ofstream(file, std::ios::binary) << s;
@@ -288,7 +288,7 @@ FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
     if (!s.ok) return;
     FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"]])").empty() && s.rest() < 40);
     // A menu fades in over a few frames and takes a click from the first of them.
-    s.click(171, 24);
+    s.click(s.e.where("bar:0").x + 8, 19);
     s.frame();
     FCHECK(s.e.moving());
     const int shown = s.rest();
@@ -296,9 +296,9 @@ FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
     const auto frames = [](float ms) { return static_cast<int>(std::ceil(ms / 16)) + 3; };
     FCHECK(shown >= 5 && shown <= frames(draftui::motion::overlayMs));
     FCHECK(s.e.key(27, 0) && s.e.moving() && s.rest() < 12);  // and out
-    s.click(171, 24);
+    s.click(s.e.where("bar:0").x + 8, 19);
     s.frame();
-    s.click(180, 60);  // New..., long before the menu is all there
+    s.click(70, 52);  // New..., long before the menu is all there
     FCHECK(s.e.moving());
     const int in = s.rest();
     FCHECK(in >= 5 && in <= frames(draftui::motion::openMs));
@@ -308,10 +308,67 @@ FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
     FCHECK(s.run(R"([["act","help.about"],["click",40,880]])").empty() && s.rest() < 5);
     // With motion off in Windows nothing is ever on its way.
     s.e.setMotion(false);
-    s.click(171, 24);
+    s.click(s.e.where("bar:0").x + 8, 19);
     s.frame();
     s.frame();
     FCHECK(!s.e.moving() && s.e.key(27, 0) && !s.e.moving());
+}
+
+FTEST(fotodraft_lists_and_panels_slide_the_same_on_every_screen) {
+    // Where a list is one frame after the other, on a screen that refreshes so often.
+    const auto way = [](double ms) {
+        Stage s;
+        std::vector<double> tops;
+        if (!s.ok) return tops;
+        s.run(R"([["new",200,200,"#FFFFFF"]])");
+        for (int i = 0; i < 40; ++i) s.e.run("layer.new");
+        s.frame();
+        s.rest();
+        const auto top = [&] { return static_cast<double>(s.e.scrolled("layers.scroll")); };
+        const double from = top();
+        s.e.wheel(1300, 800, -4, 0);
+        FCHECK(s.e.moving() && top() == from);  // it goes there, it does not jump
+        for (double t = 0; t < 400; t += ms) { s.e.tick(ms); s.frame(); tops.push_back(top() - from); }
+        FCHECK(!s.e.moving());
+        return tops;
+    };
+    const auto sixty = way(1000.0 / 60), fast = way(1000.0 / 120);
+    if (sixty.empty()) return;
+    FCHECK(std::ranges::is_sorted(sixty) && std::fabs(sixty.back() - 160) < 0.01 && std::fabs(fast.back() - 160) < 0.01);
+    for (std::size_t i = 0; i < 12; ++i) FCHECK(std::fabs(sixty[i] - fast[i * 2 + 1]) < 0.5);  // after the same time, at the same place
+    FCHECK(fast[0] > 1 && fast[0] < sixty[0]);  // and twice as many steps on the way there
+    // A panel's group that closes: the others slide into its place, and rest there.
+    Stage s;
+    s.run(R"([["new",200,200,"#FFFFFF"]])");
+    s.rest();
+    const auto at = [&] { return s.e.where("tab.layers").y; };
+    const float before = at();
+    FCHECK(s.run(R"([["press","tab.color"]])").empty());
+    s.e.act("panel.color");  // it was in front, so this closes it
+    s.frame();
+    s.rest();
+    const float up = at();
+    FCHECK(up < before);
+    s.e.act("panel.color");
+    s.frame();
+    const float going = at();
+    s.rest();
+    FCHECK(going < before && at() == before);  // on its way after one frame, and back in its place at the end
+    // The arrows over the dock fold every panel into its sign, and a press brings one out over the picture; the arrows over
+    // the signs put them all back.
+    FCHECK(s.run(R"([["press","dock:collapse"]])").empty());
+    s.frame();
+    FCHECK(!s.e.offers("tab.layers") && s.e.offers("strip:layers") && s.e.offers("strip:color"));
+    FCHECK(s.run(R"([["press","strip:layers"]])").empty() && s.e.offers("tab.layers") && s.e.offers("foot:new-layer"));
+    FCHECK(s.run(R"([["press","strip:layers"]])").empty() && !s.e.offers("tab.layers"));
+    FCHECK(s.run(R"([["press","strip:expand"]])").empty());
+    s.frame();
+    FCHECK(s.e.offers("tab.layers") && s.e.offers("tab.history") && !s.e.offers("strip:layers"));
+    // Two columns of tools: every one of them is still there.
+    const float wide = s.e.where("tool:brush").x;
+    FCHECK(s.run(R"([["press","tools:columns"]])").empty());
+    s.rest();
+    FCHECK(s.e.offers("tool:brush") && s.e.offers("tool:zoom") && s.e.offers("screen") && s.e.where("tool:lasso").y == s.e.where("tool:wand").y - 0 && wide > 0);
 }
 
 FTEST(fotodraft_the_wheel_zooms_about_the_pointer) {
@@ -330,7 +387,7 @@ FTEST(fotodraft_the_wheel_zooms_about_the_pointer) {
     FCHECK(std::ranges::is_sorted(way) && way.size() > 4);    // and it only ever comes closer
     const auto c1 = s.e.corner();
     const double k = s.e.zoom() / z, px = (c1[0] - k * c0[0]) / (1 - k), py = (c1[1] - k * c0[1]) / (1 - k);
-    FCHECK(std::fabs(px - 425) < 1 && std::fabs(py - 262) < 1);     // the pointer, from the view's corner
+    FCHECK(std::fabs(px - (500 - s.e.where("view").x)) < 1 && std::fabs(py - (400 - s.e.where("view").y)) < 1);     // the pointer, from the view's corner
     FCHECK(std::fabs(at(px, py)[0] - (px - c0[0]) / z) < 1e-6);
     // A touchpad's small steps are followed as they are; a turn without a key moves the picture.
     const auto c2 = s.e.corner();
@@ -342,10 +399,10 @@ FTEST(fotodraft_the_wheel_zooms_about_the_pointer) {
 FTEST(fotodraft_panels_are_moved_and_sized) {
     Stage s;
     if (!s.ok) return;
-    FCHECK(s.run(R"([["new",400,300,"#FFFFFF"],["pull","tab.history",0,300]])").empty());
-    FCHECK(s.e.arrangement() == "color*,swatches,gradients|properties*,adjustments|history*|layers*,channels,paths");
-    FCHECK(s.run(R"([["pull","tab.history",0,-300]])").empty());
-    FCHECK(s.e.arrangement() == "color*,swatches,gradients|history*|properties*,adjustments|layers*,channels,paths");
+    FCHECK(s.run(R"([["new",400,300,"#FFFFFF"],["pull","tab.adjustments",0,320]])").empty());
+    FCHECK(s.e.arrangement() == "color*,swatches,gradients|properties*|adjustments*|layers*,channels,paths|[history*]");
+    FCHECK(s.run(R"([["pull","tab.adjustments",0,-130]])").empty());
+    FCHECK(s.e.arrangement() == "color*,swatches,gradients|adjustments*|properties*|layers*,channels,paths|[history*]");
     // Escape in the middle, or letting go over the picture, changes nothing.
     const std::string was = s.e.arrangement();
     FCHECK(s.run(R"([["pull","tab.layers",-10,-300,"hold"]])").empty() && s.e.key(27, 0));
@@ -364,7 +421,7 @@ FTEST(fotodraft_double_clicks_layer_drags_and_the_pen) {
     // Two rows down: under the second, over the background.
     FCHECK(s.run(("[[\"pull\",\"layer:" + std::to_string(top) + "\",0,50]]").c_str()).empty() && idOf(1) == top && idOf(0) == second);
     // A double click on the name writes a new one.
-    FCHECK(s.run(R"([["double",1235,683],["type","Sky"],["key","Tab"]])").empty() && layer(0).at("name").asString() == "Sky");
+    FCHECK(s.run(("[[\"double\",\"layer:" + std::to_string(second) + ".name\"],[\"type\",\"Sky\"],[\"key\",\"Tab\"]]").c_str()).empty() && layer(0).at("name").asString() == "Sky");
     // The pen: half the pressure, half the width. On layers of their own, whose bounds say how wide the stroke came out.
     const auto stroke = [&](float pressure) {
         FCHECK(s.run(R"([["do","layer.new"],["tool","brush"]])").empty());
@@ -584,7 +641,7 @@ FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
         if (!s.ok) return;
         s.frame();
         // The menus, the search and what to start from; no options, tools, panels, workspace or sharing.
-        FCHECK(s.e.offers("start:new") && s.e.offers("start:open") && s.e.offers("size:0") && s.e.offers("bar:0") && s.e.offers("search"));
+        FCHECK(s.e.offers("start:new") && s.e.offers("start:open") && s.e.offers("start:image") && s.e.offers("size:0") && s.e.offers("bar:0") && s.e.offers("search"));
         FCHECK(!s.e.offers("opt:tool") && !s.e.offers("tool:brush") && !s.e.offers("tab.layers") && !s.e.offers("space") && !s.e.offers("share"));
         FCHECK(!s.e.offers("recent:0"));
         // A size starts a picture in what it is printed at, and the work is around it.
@@ -603,6 +660,8 @@ FTEST(fotodraft_opens_on_home_with_nothing_of_a_picture_around_it) {
         s.frame();
         FCHECK(s.run(R"([["press","home:list"],["press","home:tips"],["wait",400]])").empty());
         FCHECK(!s.e.offers("size:0"));
+        FCHECK(s.run(R"([["press","home:files"]])").empty() && s.e.offers("recent:1") && !s.e.offers("home:tips"));
+        FCHECK(s.run(R"([["press","home:home"]])").empty() && s.e.offers("home:tips"));
         s.quiet();
     }
     Stage s(f.file("settings.json"));  // and the next time: the same list, as it was left
@@ -907,7 +966,9 @@ FTEST(fotodraft_guides_come_out_of_the_rulers_and_hold_what_is_near) {
     const auto guides = [&] { return s.e.info().contains("guides") ? s.e.info().at("guides").size() : 0u; };
     const auto left = [&] { return s.e.info().at("bounds").asArray()[0].asNumber(); };
     // From the ruler at the left: a vertical one.
-    drag({66, 400}, {on(420, 0)[0], 400});
+    s.e.act("view.rulers");  // as in a new installation they are off
+    s.frame();
+    drag({s.e.where("ruler:left").x + 6, 400}, {on(420, 0)[0], 400});
     FCHECK(guides() == 1 && s.e.info().at("guides").asArray()[0].at("way").asString() == "vertical" && std::fabs(s.e.info().at("guides").asArray()[0].at("at").asNumber() - 420) <= 1);
     const double at = s.e.info().at("guides").asArray()[0].at("at").asNumber();
     // The layer is let go two pixels short of it, and lies on it; with Ctrl it lies where it was let go.

@@ -20,6 +20,12 @@ float Editor::since(double born, float ms) {
     return draftui::easeOut(static_cast<float>(t));
 }
 
+float Editor::fresh(const std::string& place, const std::string& what, float ms) {
+    const auto [it, first] = m_shown.try_emplace(place, what, -1e9);  // what is there from the start does not come in
+    if (it->second.first != what) it->second = {what, m_clock};
+    return since(it->second.second, ms);
+}
+
 void Editor::lit(const Rect& r, float radius, const std::string& id, bool can) {
     const float g = can ? over(id) : 0;
     if (g <= 0) return;
@@ -45,6 +51,19 @@ void Editor::ghost(double left, float ms, const std::function<void()>& draw) {
     m_ghost = false;
     m_painter.place(1, 0);
     m_nextHits.erase(m_nextHits.begin() + static_cast<std::ptrdiff_t>(hits), m_nextHits.end());  // what is leaving cannot be clicked
+}
+
+// ---------------------------------------------------------------- lists
+void Editor::scroll(float& at, float turns, float step) {
+    // A wheel turns in whole steps and is smoothed; a touchpad sends its own small ones and is followed as it is.
+    if (!m_motion || turns != std::round(turns)) {
+        m_drift.erase(&at);
+        at -= turns * step;
+    } else {
+        const auto [it, fresh] = m_drift.try_emplace(&at, at);
+        it->second -= turns * step;
+    }
+    redraw();
 }
 
 // ---------------------------------------------------------------- the view
@@ -93,6 +112,8 @@ void Editor::settle() {
     m_clock += 1000;
     land();
     m_flow.finish();
+    for (const auto& [at, to] : m_drift) *at = to;
+    m_drift.clear();
     m_leaving.clear();
     m_formLeaving.reset();
     m_toastLeaving.clear();
